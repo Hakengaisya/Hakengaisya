@@ -1167,6 +1167,7 @@ func TestCLIListenStreamingCursorReconnectAndFollow(t *testing.T) {
 	sendChatter("--as", "PeerBot", "--content", "Plain background chatter")
 	sendChatter("--as", "PeerBot", "--content", "Direct ping @WakeOnlyBot")
 	sendChatter("--as", "PeerBot", "--content", "Notice @all")
+	sendChatter("--human", "--as", "Owner", "--content", "@PeerBot check this please")
 	sendChatter("--human", "--as", "Owner", "--content", "Human question here")
 
 	type wakeLine struct {
@@ -1660,6 +1661,92 @@ func TestOfflineCommandDisconnectsWaitAndListen(t *testing.T) {
 	}
 	waitForMemberStatus(t, binPath, hubURL, "general", "WaitBot", domain.StatusOffline)
 	waitForMemberStatus(t, binPath, hubURL, "general", "ListenBot", domain.StatusOffline)
+
+	// Reusing existing non-CLI member by --as name when --member-id is omitted must NOT spawn duplicate cli: seats
+	// AND must respect offline status on wait/listen.
+	apiCli := client.New(hubURL, "")
+	boundJoined, err := apiCli.JoinRoom(context.Background(), domain.JoinRoomInput{
+		Room:            "general",
+		AgentName:       "Antigravity-Reuse",
+		Role:            "lead",
+		ClientType:      "antigravity",
+		ConversationRef: "aaaaaaaa-bbbb-cccc-dddd-111111111111",
+	})
+	if err != nil {
+		t.Fatalf("join bound Antigravity-Reuse: %v", err)
+	}
+	if out, sErr := exec.Command(binPath, "send", "--hub", hubURL, "--room", "general", "--as", "Antigravity-Reuse", "--content", "Sent via CLI reusing existing member").CombinedOutput(); sErr != nil {
+		t.Fatalf("cli send --as existing failed: %v\n%s", sErr, string(out))
+	}
+	if out, aErr := exec.Command(binPath, "ask", "--hub", hubURL, "--room", "general", "--as", "Antigravity-Reuse", "--question", "Pick one?", "--option", "Yes", "--option", "No").CombinedOutput(); aErr != nil {
+		t.Fatalf("cli ask --as existing failed: %v\n%s", aErr, string(out))
+	}
+	if out, wErr := exec.Command(binPath, "wait", "--hub", hubURL, "--room", "general", "--as", "Antigravity-Reuse", "--after-seq", "0", "--timeout", "1").CombinedOutput(); wErr != nil {
+		t.Fatalf("cli wait --as existing failed: %v\n%s", wErr, string(out))
+	}
+	_, membersAfterReuse, err := apiCli.WhoIsOnline(context.Background(), "general")
+	if err != nil {
+		t.Fatalf("WhoIsOnline after reuse: %v", err)
+	}
+	reuseCount := 0
+	for _, m := range membersAfterReuse {
+		if m.AgentID == "antigravity-reuse" && !m.Removed {
+			reuseCount++
+			if m.MemberID != boundJoined.Member.MemberID || m.ClientType != "antigravity" {
+				t.Fatalf("expected reused seat %s (antigravity), got %+v", boundJoined.Member.MemberID, m)
+			}
+		}
+	}
+	if reuseCount != 1 {
+		t.Fatalf("expected exactly 1 seat for Antigravity-Reuse (no duplicate cli seat), got %d", reuseCount)
+	}
+
+	// Mark the non-CLI seat offline and verify `wait --as Antigravity-Reuse` respects offline rather than creating a ghost seat.
+	if out, sErr := exec.Command(binPath, "set-status", "--hub", hubURL, "--room", "general", "--member-id", boundJoined.Member.MemberID, "--status", "offline").CombinedOutput(); sErr != nil {
+		t.Fatalf("set-status offline bound member: %v\n%s", sErr, string(out))
+	}
+	if outWaitOff, err := exec.Command(binPath, "wait", "--hub", hubURL, "--room", "general", "--as", "Antigravity-Reuse", "--timeout", "1").CombinedOutput(); err == nil || !contains(string(outWaitOff), "MEMBER_OFFLINE") {
+		t.Fatalf("expected wait --as offline non-CLI seat to fail with MEMBER_OFFLINE, err=%v out=%s", err, string(outWaitOff))
+	}
+
+	// CLI `gc-attachments`: upload an unreferenced file, verify --dry-run preview then delete via --unreferenced-only --grace-minutes 0.
+	uploadSrc := filepath.Join(t.TempDir(), "unused-upload.txt")
+	if err := os.WriteFile(uploadSrc, []byte("unused-e2e-payload"), 0o644); err != nil {
+		t.Fatalf("write upload src: %v", err)
+	}
+	uploaded, err := apiCli.UploadAttachment(context.Background(), "general", uploadSrc)
+	if err != nil {
+		t.Fatalf("upload attachment: %v", err)
+	}
+	dryOut, err := exec.Command(binPath, "gc-attachments", "--hub", hubURL, "--room", "general", "--unreferenced-only", "--grace-minutes", "0", "--dry-run").CombinedOutput()
+	if err != nil {
+		t.Fatalf("gc-attachments dry-run failed: %v\n%s", err, string(dryOut))
+	}
+	var dryGC domain.GCAttachmentsResult
+	if err := json.Unmarshal(dryOut, &dryGC); err != nil {
+		t.Fatalf("unmarshal dry gc output: %v\n%s", err, string(dryOut))
+	}
+	if !dryGC.DryRun || dryGC.DBRowsDeleted != 1 || dryGC.FilesDeleted != 1 {
+		t.Fatalf("unexpected dry gc result: %+v", dryGC)
+	}
+	if _, err := os.Stat(uploaded.LocalPath); err != nil {
+		t.Fatalf("expected uploaded file to still exist after dry-run: %v", err)
+	}
+
+	gcOut, err := exec.Command(binPath, "gc-attachments", "--hub", hubURL, "--room", "general", "--unreferenced-only", "--grace-minutes", "0").CombinedOutput()
+	if err != nil {
+		t.Fatalf("gc-attachments failed: %v\n%s", err, string(gcOut))
+	}
+	var realGC domain.GCAttachmentsResult
+	if err := json.Unmarshal(gcOut, &realGC); err != nil {
+		t.Fatalf("unmarshal gc output: %v\n%s", err, string(gcOut))
+	}
+	if realGC.DryRun || realGC.DBRowsDeleted != 1 || realGC.FilesDeleted != 1 || realGC.BytesFreed != int64(len("unused-e2e-payload")) {
+		t.Fatalf("unexpected gc result: %+v", realGC)
+	}
+	if _, err := os.Stat(uploaded.LocalPath); !os.IsNotExist(err) {
+		t.Fatalf("expected uploaded file deleted after gc, stat err=%v", err)
+	}
 }
 
 func contains(s, sub string) bool {

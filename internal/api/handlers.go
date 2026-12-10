@@ -558,6 +558,22 @@ func (h *Handlers) ServeAttachment(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, att.LocalPath)
 }
 
+func (h *Handlers) GCAttachments(w http.ResponseWriter, r *http.Request) {
+	var in domain.GCAttachmentsInput
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := decodeJSON(r, &in); err != nil {
+			writeDomainError(w, err)
+			return
+		}
+	}
+	res, err := h.svc.GCAttachments(r.Context(), in)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (h *Handlers) ToggleDecision(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	seq, err := strconv.ParseInt(r.PathValue("seq"), 10, 64)

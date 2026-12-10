@@ -391,6 +391,14 @@ func (c *Client) UploadAttachment(ctx context.Context, slug, filePath string) (d
 	return out.Attachments[0], nil
 }
 
+func (c *Client) GCAttachments(ctx context.Context, in domain.GCAttachmentsInput) (domain.GCAttachmentsResult, error) {
+	var res domain.GCAttachmentsResult
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/attachments/gc", in, &res); err != nil {
+		return domain.GCAttachmentsResult{}, err
+	}
+	return res, nil
+}
+
 func (c *Client) PostMessage(ctx context.Context, slug string, req PostRequest) (domain.PostMessageResult, error) {
 	var res domain.PostMessageResult
 	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/rooms/"+url.PathEscape(slug)+"/messages", req, &res); err != nil {

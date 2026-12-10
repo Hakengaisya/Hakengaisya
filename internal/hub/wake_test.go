@@ -396,3 +396,74 @@ func TestOfflineDisconnectsWaitersAndBlocksAutoWake(t *testing.T) {
 		t.Fatalf("expected member revived to online after ReadMessages, got %+v err=%v", revived, err)
 	}
 }
+
+func TestAutoWakeSkipsHumanMessagesDirectedAtOtherMember(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "directed_wake.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	wokeCh := make(chan string, 8)
+	svc := NewService(
+		st,
+		WithWakeTimings(25*time.Millisecond, 25*time.Millisecond),
+		WithResumeRunner(func(rCtx context.Context, harness string, room domain.Room, member domain.Member, prompt string) (int, func() error, error) {
+			wokeCh <- member.DisplayName
+			return 1001, func() error { return nil }, nil
+		}),
+	)
+
+	codex, err := svc.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:            "general",
+		AgentName:       "Codex-Target",
+		Role:            "reviewer",
+		ClientType:      "codex",
+		ConversationRef: "11111111-1111-1111-1111-111111111111",
+		AutoWake:        true,
+	})
+	if err != nil {
+		t.Fatalf("join codex: %v", err)
+	}
+	claude, err := svc.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:            "general",
+		AgentName:       "Claude-Bystander",
+		Role:            "worker",
+		ClientType:      "claude-code",
+		ConversationRef: "22222222-2222-2222-2222-222222222222",
+		AutoWake:        true,
+	})
+	if err != nil {
+		t.Fatalf("join claude: %v", err)
+	}
+
+	if _, err := svc.SetStatus(ctx, "general", codex.Member.MemberID, domain.StatusIdle); err != nil {
+		t.Fatalf("codex idle: %v", err)
+	}
+	if _, err := svc.SetStatus(ctx, "general", claude.Member.MemberID, domain.StatusIdle); err != nil {
+		t.Fatalf("claude idle: %v", err)
+	}
+
+	// Human directly addresses ONLY @Codex-Target; Claude-Bystander must NOT be auto-woken.
+	if _, err := svc.PostHumanMessage(ctx, "general", "Haku", "@Codex-Target please inspect #1", domain.KindChat, nil, nil, "", "", nil); err != nil {
+		t.Fatalf("post directed human message: %v", err)
+	}
+
+	select {
+	case who := <-wokeCh:
+		if who != "Codex-Target" {
+			t.Fatalf("expected only Codex-Target to wake, got %q", who)
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatalf("timed out waiting for Codex-Target auto-wake")
+	}
+
+	select {
+	case extra := <-wokeCh:
+		t.Fatalf("unexpected second auto-wake for directed human message: %q", extra)
+	case <-time.After(150 * time.Millisecond):
+	}
+}

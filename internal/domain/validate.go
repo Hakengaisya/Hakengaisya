@@ -576,19 +576,91 @@ func ResolveMentions(content string, explicit []string, members []Member) []stri
 	return out
 }
 
-// MessageMentionsMember reports whether msg targets member (including @all).
-func MessageMentionsMember(msg Message, member Member) bool {
-	for _, target := range msg.Mentions {
-		if target == "all" {
+// MessageMentionSummary describes how a message addresses a target member.
+type MessageMentionSummary struct {
+	MentionsMember      bool
+	MentionsAll         bool
+	HasOtherDirectedTag bool
+}
+
+// AnalyzeMessageMentions inspects a message's resolved mentions (falling back to inline Markdown-safe
+// @tokens only when Mentions is empty) and classifies whether it targets member, @all, or other directed tags.
+func AnalyzeMessageMentions(msg Message, member Member) MessageMentionSummary {
+	var sum MessageMentionSummary
+	agentID := strings.TrimSpace(member.AgentID)
+	if agentID == "" {
+		agentID = NormalizeAgentID(member.DisplayName)
+	}
+	matchesSelf := func(tok string) bool {
+		if tok == "" {
+			return false
+		}
+		if member.MemberID != "" && strings.EqualFold(tok, member.MemberID) {
 			return true
 		}
-		if strings.EqualFold(target, member.MemberID) ||
-			strings.EqualFold(target, member.AgentID) ||
-			strings.EqualFold(target, member.DisplayName) {
+		if agentID != "" && strings.EqualFold(tok, agentID) {
 			return true
+		}
+		if member.DisplayName != "" && strings.EqualFold(tok, member.DisplayName) {
+			return true
+		}
+		return false
+	}
+
+	targets := msg.Mentions
+	if len(targets) == 0 {
+		// Defensive fallback if a caller constructed Message without running ResolveMentions.
+		targets = ExtractMentionTokens(msg.Content)
+	}
+	for _, raw := range targets {
+		t := strings.TrimSpace(strings.TrimPrefix(raw, "@"))
+		if t == "" {
+			continue
+		}
+		if isAllMentionKeyword(strings.ToLower(t)) {
+			sum.MentionsAll = true
+			continue
+		}
+		if matchesSelf(t) {
+			sum.MentionsMember = true
+			continue
+		}
+		if msg.MemberID == "" || !strings.EqualFold(t, msg.MemberID) {
+			sum.HasOtherDirectedTag = true
 		}
 	}
-	return false
+
+	// Callers without canonical MemberID (e.g. CLI listeners matched by --as name) can still
+	// match raw @DisplayName tokens when Mentions holds resolved mem_... IDs.
+	if !sum.MentionsMember && member.MemberID == "" && (member.DisplayName != "" || agentID != "") && len(msg.Mentions) > 0 {
+		for _, tok := range ExtractMentionTokens(msg.Content) {
+			if matchesSelf(tok) {
+				sum.MentionsMember = true
+				break
+			}
+		}
+	}
+	return sum
+}
+
+// MessageMentionsMember reports whether msg strictly targets member (or @all).
+func MessageMentionsMember(msg Message, member Member) bool {
+	sum := AnalyzeMessageMentions(msg, member)
+	return sum.MentionsMember || sum.MentionsAll
+}
+
+// MessageWakesMember reports whether msg should wake an AI listener or auto_wake session:
+// always true on @member or @all, true on human messages that do not target other specific @members,
+// and never true on messages authored by member itself.
+func MessageWakesMember(msg Message, member Member) bool {
+	if member.MemberID != "" && msg.MemberID == member.MemberID {
+		return false
+	}
+	sum := AnalyzeMessageMentions(msg, member)
+	if sum.MentionsMember || sum.MentionsAll {
+		return true
+	}
+	return msg.AuthorIsHuman && !sum.HasOtherDirectedTag
 }
 
 var idEncoding = base32.NewEncoding("0123456789abcdefghjkmnpqrstvwxyz").WithPadding(base32.NoPadding)

@@ -761,6 +761,10 @@ func (s *Service) GetAttachment(ctx context.Context, id string) (domain.Attachme
 	return s.store.GetAttachment(ctx, id)
 }
 
+func (s *Service) GCAttachments(ctx context.Context, in domain.GCAttachmentsInput) (domain.GCAttachmentsResult, error) {
+	return s.store.GCAttachments(ctx, in)
+}
+
 // --- Interactive Questionnaires ---
 
 // AskUser posts an interactive questionnaire card into a room so human participants

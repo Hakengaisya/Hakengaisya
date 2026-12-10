@@ -69,3 +69,133 @@ func TestResolveMentionsUnicodeAndMarkdownCodeExclusion(t *testing.T) {
 		})
 	}
 }
+
+func TestMessageWakesMemberAndDirectedHumanFiltering(t *testing.T) {
+	human := Member{MemberID: "human_general", AgentID: "human", DisplayName: "Haku", IsHuman: true}
+	hydro := Member{MemberID: "mem_hydro", AgentID: "hydrogen-chatdev", DisplayName: "Hydrogen-ChatDev"}
+	codex := Member{MemberID: "mem_codex", AgentID: "codex-reviewer", DisplayName: "Codex-Reviewer"}
+	roster := []Member{human, hydro, codex}
+
+	cases := []struct {
+		name       string
+		author     Member
+		content    string
+		wantHydro  bool
+		wantCodex  bool
+		strictH    bool
+		strictC    bool
+	}{
+		{
+			name:      "undirected human question wakes all idle/only-wake agents",
+			author:    human,
+			content:   "大家看下当前架构还有什么可以优化的地方？",
+			wantHydro: true,
+			wantCodex: true,
+			strictH:   false,
+			strictC:   false,
+		},
+		{
+			name:      "directed human mention to Codex skips Hydrogen-ChatDev",
+			author:    human,
+			content:   "@Codex-Reviewer 请帮我看下这一段 patch",
+			wantHydro: false,
+			wantCodex: true,
+			strictH:   false,
+			strictC:   true,
+		},
+		{
+			name:      "multi-mention human message wakes both explicitly named targets",
+			author:    human,
+			content:   "@Codex-Reviewer @Hydrogen-ChatDev 一起看一下",
+			wantHydro: true,
+			wantCodex: true,
+			strictH:   true,
+			strictC:   true,
+		},
+		{
+			name:      "human broadcast @all wakes all agents",
+			author:    human,
+			content:   "@all 上班了",
+			wantHydro: true,
+			wantCodex: true,
+			strictH:   true,
+			strictC:   true,
+		},
+		{
+			name:      "human message mentioning example @Codex-Reviewer only inside backticks stays undirected",
+			author:    human,
+			content:   "不要写 `@Codex-Reviewer` 这种格式，大家注意一下",
+			wantHydro: true,
+			wantCodex: true,
+			strictH:   false,
+			strictC:   false,
+		},
+		{
+			name:      "human self-mention does not suppress undirected broadcast",
+			author:    human,
+			content:   "这是我（@Haku）今天总结的要求，大家看下",
+			wantHydro: true,
+			wantCodex: true,
+			strictH:   false,
+			strictC:   false,
+		},
+		{
+			name:      "AI plain chatter never wakes peers",
+			author:    codex,
+			content:   "Running go test now",
+			wantHydro: false,
+			wantCodex: false,
+			strictH:   false,
+			strictC:   false,
+		},
+		{
+			name:      "AI @mention wakes targeted peer but never self",
+			author:    codex,
+			content:   "@Hydrogen-ChatDev @Codex-Reviewer please check",
+			wantHydro: true,
+			wantCodex: false, // self-authored message never wakes author
+			strictH:   true,
+			strictC:   true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := Message{
+				MemberID:      tc.author.MemberID,
+				AuthorName:    tc.author.DisplayName,
+				AuthorIsHuman: tc.author.IsHuman,
+				Content:       tc.content,
+				Mentions:      ResolveMentions(tc.content, nil, roster),
+			}
+			if got := MessageWakesMember(msg, hydro); got != tc.wantHydro {
+				t.Fatalf("MessageWakesMember(hydro) = %v, want %v (mentions=%v)", got, tc.wantHydro, msg.Mentions)
+			}
+			if got := MessageWakesMember(msg, codex); got != tc.wantCodex {
+				t.Fatalf("MessageWakesMember(codex) = %v, want %v (mentions=%v)", got, tc.wantCodex, msg.Mentions)
+			}
+			if got := MessageMentionsMember(msg, hydro); got != tc.strictH {
+				t.Fatalf("MessageMentionsMember(hydro) = %v, want %v", got, tc.strictH)
+			}
+			if got := MessageMentionsMember(msg, codex); got != tc.strictC {
+				t.Fatalf("MessageMentionsMember(codex) = %v, want %v", got, tc.strictC)
+			}
+		})
+	}
+
+	// Verify CLI --as lookup without MemberID matches resolved Mentions via raw content fallback.
+	resolvedMsg := Message{
+		MemberID:      human.MemberID,
+		AuthorIsHuman: true,
+		Content:       "@Hydrogen-ChatDev 请确认",
+		Mentions:      []string{"mem_hydro"},
+	}
+	cliHydroNoID := Member{DisplayName: "Hydrogen-ChatDev"}
+	cliOtherNoID := Member{DisplayName: "Other-Bot"}
+	if !MessageWakesMember(resolvedMsg, cliHydroNoID) {
+		t.Fatalf("expected CLI lookup without MemberID to match @Hydrogen-ChatDev")
+	}
+	if MessageWakesMember(resolvedMsg, cliOtherNoID) {
+		t.Fatalf("expected CLI lookup for Other-Bot not to wake on human @Hydrogen-ChatDev")
+	}
+}

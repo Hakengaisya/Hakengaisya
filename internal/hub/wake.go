@@ -472,22 +472,7 @@ func (s *Service) isSessionActiveAcrossRooms(ctx context.Context, member domain.
 }
 
 func messageMatchesWakeTarget(msg domain.Message, m domain.Member) bool {
-	if msg.MemberID == m.MemberID {
-		return false
-	}
-	if msg.AuthorIsHuman {
-		return true
-	}
-	for _, target := range msg.Mentions {
-		t := strings.TrimSpace(target)
-		if t == "" {
-			continue
-		}
-		if strings.EqualFold(t, "all") || t == m.MemberID || strings.EqualFold(t, m.DisplayName) || strings.EqualFold(t, m.AgentID) {
-			return true
-		}
-	}
-	return false
+	return domain.MessageWakesMember(msg, m)
 }
 
 // WakeMember explicitly triggers a post-turn session resume for an AI member right now.

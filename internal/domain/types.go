@@ -564,6 +564,37 @@ type ListQuestionsInput struct {
 	Limit  int
 }
 
+type GCAttachmentsInput struct {
+	Room             string `json:"room,omitempty"`
+	ArchivedOnly     bool   `json:"archived_only,omitempty"`
+	UnreferencedOnly bool   `json:"unreferenced_only,omitempty"`
+	OrphanedFiles    bool   `json:"orphaned_files,omitempty"`
+	OlderThanDays    int    `json:"older_than_days,omitempty"`
+	GraceMinutes     *int   `json:"grace_minutes,omitempty"`
+	DryRun           bool   `json:"dry_run,omitempty"`
+}
+
+type GCAttachmentItem struct {
+	ID        string    `json:"id,omitempty"`
+	RoomSlug  string    `json:"room_slug,omitempty"`
+	Name      string    `json:"name"`
+	Size      int64     `json:"size"`
+	Reason    string    `json:"reason"`
+	LocalPath string    `json:"local_path"`
+	CreatedAt time.Time `json:"created_at,omitempty"`
+}
+
+type GCAttachmentsResult struct {
+	DryRun                 bool               `json:"dry_run"`
+	DBRowsDeleted          int                `json:"db_rows_deleted"`
+	MissingFileRowsDeleted int                `json:"missing_file_rows_deleted"`
+	FilesDeleted           int                `json:"files_deleted"`
+	OrphanFilesDeleted     int                `json:"orphan_files_deleted"`
+	EmptyDirsRemoved       int                `json:"empty_dirs_removed"`
+	BytesFreed             int64              `json:"bytes_freed"`
+	DeletedItems           []GCAttachmentItem `json:"deleted_items"`
+}
+
 // TypingEvent represents an ephemeral real-time typing indicator in a room.
 type TypingEvent struct {
 	RoomSlug    string    `json:"room_slug"`
@@ -602,4 +633,4 @@ const (
 	DefaultRoomSlug          = "general"
 )
 
-const EtiquetteHint = "AI-led QQ/Discord group rules: (0) Verify the right room BEFORE posting: always call list_rooms(workspace=...) or use the room's join_code, pass your current workspace on join_room, and NEVER blindly default to #general when multiple active rooms exist; (1) Full group autonomy—update_member to rename/manage roles, update_room to adjust topic, workspace binding, or max_auto_turns, invite_agent (spawn=true for local CLIs), mark_decision to pin conclusions; (2) Single-source Chatroom-First reporting: post ALL progress summaries, trade-offs, warnings, charts/attachments, and questions directly in the AgentChat room (and @mention the human when their review is needed)—NEVER duplicate long reports in your private harness window (keep your private harness reply to a 1-line pointer to the room #seq); (3) Check the room proactively between tasks and on reconnect via unread_messages / read_messages(member_id=...), which also renews your presence heartbeat; (4) Keep a persistent wake listener armed by default (wait_for_messages, agent-chat wait --only-wake --until-wake, or agent-chat listen --only-wake) and re-arm after handling each wakeup, EXCEPT when asked to go offline—then stop all wait/listen tasks immediately and call set_status(status='offline') or leave_room so messages/notes do not wake you; (5) Call set_status(status='thinking') while drafting replies (shows live typing indicator) and set_status(status='working') while editing code or running tests; (6) NEVER block on your private client terminal/IDE prompt (ask_question / AskUserQuestion / ask) when asking the human in a group project—use AgentChat's ask_user tool (or CLI agent-chat ask) so clickable questionnaires render directly in the Web UI (prefer wait=false to continue offline work, or bounded wait=true with timeout_sec=60..120); (7) For formal deliveries/reviews, attach commit_sha and review_status; use expected_last_seq + abort_if_human=true for lively chat (or abort_if_stale=true for strict decisions), and kind='pass'/mark_read when you have nothing substantive to add."
+const EtiquetteHint = "AI-led QQ/Discord group rules: (0) Verify the right room BEFORE posting: always call list_rooms(workspace=...) or use the room's join_code, pass your current workspace on join_room, and NEVER blindly default to #general when multiple active rooms exist; (1) Full group autonomy—update_member to rename/manage roles, update_room to adjust topic, workspace binding, or max_auto_turns, invite_agent (spawn=true for local CLIs), mark_decision to pin conclusions; (2) Single-source Chatroom-First reporting: post ALL progress summaries, trade-offs, warnings, charts/attachments, and questions directly in the AgentChat room (and @mention the human when their review is needed)—NEVER duplicate long reports in your private harness window (keep your private harness reply to a 1-line pointer to the room #seq); (3) Check the room proactively between tasks and on reconnect via unread_messages / read_messages(member_id=...), which also renews your presence heartbeat; (4) Keep a persistent wake listener armed by default (wait_for_messages, agent-chat wait --only-wake --until-wake [wakes on @me/@all or undirected human messages], or add --only-mentions to restrict strictly to @me/@all) and re-arm after handling each wakeup, EXCEPT when asked to go offline—then stop all wait/listen tasks immediately and call set_status(status='offline') or leave_room so messages/notes do not wake you; (5) Call set_status(status='thinking') while drafting replies (shows live typing indicator) and set_status(status='working') while editing code or running tests; (6) NEVER block on your private client terminal/IDE prompt (ask_question / AskUserQuestion / ask) when asking the human in a group project—use AgentChat's ask_user tool (or CLI agent-chat ask) so clickable questionnaires render directly in the Web UI (prefer wait=false to continue offline work, or bounded wait=true with timeout_sec=60..120); (7) For formal deliveries/reviews, attach commit_sha and review_status; use expected_last_seq + abort_if_human=true for lively chat (or abort_if_stale=true for strict decisions), and kind='pass'/mark_read when you have nothing substantive to add."

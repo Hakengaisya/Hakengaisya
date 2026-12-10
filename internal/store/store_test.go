@@ -3,7 +3,9 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1018,5 +1020,178 @@ CREATE TABLE members (
 	}
 	if migMember2.LastReadSeq != 5 || migMember2.LastDeliveredSeq != 8 {
 		t.Fatalf("expected reopen to preserve read=5 delivered=8, got read=%d delivered=%d", migMember2.LastReadSeq, migMember2.LastDeliveredSeq)
+	}
+}
+
+func TestGCAttachmentsModesSafetyAndDryRun(t *testing.T) {
+	ctx := context.Background()
+	s, dbPath := openTestStore(t)
+
+	agent, err := s.JoinRoom(ctx, domain.JoinRoomInput{Room: "general", AgentName: "Builder"})
+	if err != nil {
+		t.Fatalf("join general: %v", err)
+	}
+	archRoom, err := s.CreateRoom(ctx, domain.CreateRoomInput{Slug: "done-work", Title: "Done", Topic: "Archive test"})
+	if err != nil {
+		t.Fatalf("create done-work: %v", err)
+	}
+	archAgent, err := s.JoinRoom(ctx, domain.JoinRoomInput{Room: archRoom.Slug, AgentName: "Builder"})
+	if err != nil {
+		t.Fatalf("join done-work: %v", err)
+	}
+
+	// 1. Active referenced recent attachment in #general (must survive default, archived-only, and older-than-days=1).
+	attKeep, err := s.SaveAttachment(ctx, "general", "keep.png", "image/png", strings.NewReader("PNGKEEP"))
+	if err != nil {
+		t.Fatalf("save keep: %v", err)
+	}
+	if _, _, _, err := s.PostMessage(ctx, domain.PostMessageInput{
+		Room:          "general",
+		MemberID:      agent.Member.MemberID,
+		Content:       "Active referenced file",
+		AttachmentIDs: []string{attKeep.ID},
+	}); err != nil {
+		t.Fatalf("post keep: %v", err)
+	}
+
+	// 2. Active referenced old attachment in #general (>30 days old).
+	attOld, err := s.SaveAttachment(ctx, "general", "old.png", "image/png", strings.NewReader("PNGOLD!!"))
+	if err != nil {
+		t.Fatalf("save old: %v", err)
+	}
+	if _, _, _, err := s.PostMessage(ctx, domain.PostMessageInput{
+		Room:          "general",
+		MemberID:      agent.Member.MemberID,
+		Content:       "Old referenced file",
+		AttachmentIDs: []string{attOld.ID},
+	}); err != nil {
+		t.Fatalf("post old: %v", err)
+	}
+	oldTS := time.Now().UTC().Add(-40 * 24 * time.Hour).Format(time.RFC3339Nano)
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open raw sqlite to backdate attOld: %v", err)
+	}
+	if _, err := rawDB.ExecContext(ctx, `UPDATE attachments SET created_at = ? WHERE id = ?`, oldTS, attOld.ID); err != nil {
+		_ = rawDB.Close()
+		t.Fatalf("backdate attOld: %v", err)
+	}
+	_ = rawDB.Close()
+
+	// 3. Unreferenced fresh draft upload in #general (protected by 60m grace window unless grace=0).
+	attDraft, err := s.SaveAttachment(ctx, "general", "draft.txt", "text/plain", strings.NewReader("draft payload"))
+	if err != nil {
+		t.Fatalf("save draft: %v", err)
+	}
+
+	// 4. Referenced attachment whose disk file already disappeared (missing_file).
+	attMissing, err := s.SaveAttachment(ctx, "general", "gone.txt", "text/plain", strings.NewReader("gone"))
+	if err != nil {
+		t.Fatalf("save missing: %v", err)
+	}
+	if err := os.Remove(attMissing.LocalPath); err != nil {
+		t.Fatalf("remove gone.txt: %v", err)
+	}
+
+	// 5. Orphaned file on disk inside AttachmentsDir()/general without any DB row (backdated > 2h).
+	orphanPath := filepath.Join(s.AttachmentsDir(), "general", "orphan-temp.bin")
+	if err := os.WriteFile(orphanPath, []byte("orphan-bytes"), 0o644); err != nil {
+		t.Fatalf("write orphan: %v", err)
+	}
+	twoHoursAgo := time.Now().UTC().Add(-2 * time.Hour)
+	if err := os.Chtimes(orphanPath, twoHoursAgo, twoHoursAgo); err != nil {
+		t.Fatalf("chtimes orphan: %v", err)
+	}
+
+	// 6. Referenced attachment inside an archived room (#done-work).
+	attArch, err := s.SaveAttachment(ctx, archRoom.Slug, "arch.png", "image/png", strings.NewReader("ARCHIVED_DATA"))
+	if err != nil {
+		t.Fatalf("save archived: %v", err)
+	}
+	if _, _, _, err := s.PostMessage(ctx, domain.PostMessageInput{
+		Room:          archRoom.Slug,
+		MemberID:      archAgent.Member.MemberID,
+		Content:       "Archived artifact",
+		AttachmentIDs: []string{attArch.ID},
+	}); err != nil {
+		t.Fatalf("post archived: %v", err)
+	}
+	archTrue := true
+	if _, _, err := s.UpdateRoom(ctx, archRoom.Slug, domain.UpdateRoomInput{Archived: &archTrue}); err != nil {
+		t.Fatalf("archive room: %v", err)
+	}
+
+	// Default safe GC dry-run (60m grace): should plan missing_file + orphan_file ONLY, keeping fresh draft, active keep, old, and archived.
+	dryDefault, err := s.GCAttachments(ctx, domain.GCAttachmentsInput{DryRun: true})
+	if err != nil {
+		t.Fatalf("dry default gc: %v", err)
+	}
+	if !dryDefault.DryRun || dryDefault.DBRowsDeleted != 1 || dryDefault.MissingFileRowsDeleted != 1 || dryDefault.OrphanFilesDeleted != 1 || dryDefault.FilesDeleted != 1 {
+		t.Fatalf("unexpected dry default gc: %+v", dryDefault)
+	}
+	// Disk/DB must remain unchanged after DryRun.
+	if _, err := os.Stat(orphanPath); err != nil {
+		t.Fatalf("expected orphan file preserved on dry run: %v", err)
+	}
+
+	// Real default GC (60m grace): cleans missing_file row and orphan_file, keeps fresh draft & active files.
+	realDefault, err := s.GCAttachments(ctx, domain.GCAttachmentsInput{})
+	if err != nil {
+		t.Fatalf("real default gc: %v", err)
+	}
+	if realDefault.DBRowsDeleted != 1 || realDefault.OrphanFilesDeleted != 1 || realDefault.BytesFreed != int64(len("orphan-bytes")) {
+		t.Fatalf("unexpected real default gc: %+v", realDefault)
+	}
+	if _, err := os.Stat(orphanPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected orphan file deleted, stat err=%v", err)
+	}
+	if _, err := s.GetAttachment(ctx, attMissing.ID); err == nil {
+		t.Fatalf("expected missing_file DB row removed")
+	}
+	if _, err := os.Stat(attDraft.LocalPath); err != nil {
+		t.Fatalf("expected fresh unreferenced draft protected by 60m grace: %v", err)
+	}
+
+	// Explicit --unreferenced-only --grace-minutes 0 removes fresh draft while sparing active referenced keep/old.
+	zero := 0
+	unrefRes, err := s.GCAttachments(ctx, domain.GCAttachmentsInput{
+		UnreferencedOnly: true,
+		GraceMinutes:     &zero,
+	})
+	if err != nil {
+		t.Fatalf("unreferenced grace=0 gc: %v", err)
+	}
+	if unrefRes.DBRowsDeleted != 1 || unrefRes.FilesDeleted != 1 || unrefRes.BytesFreed != int64(len("draft payload")) {
+		t.Fatalf("unexpected unreferenced gc: %+v", unrefRes)
+	}
+	if _, err := os.Stat(attDraft.LocalPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected draft deleted, stat err=%v", err)
+	}
+
+	// --archived-only deletes #done-work attachments + empty room dir while keeping #general intact.
+	archRes, err := s.GCAttachments(ctx, domain.GCAttachmentsInput{ArchivedOnly: true})
+	if err != nil {
+		t.Fatalf("archived-only gc: %v", err)
+	}
+	if archRes.DBRowsDeleted != 1 || archRes.FilesDeleted != 1 || archRes.EmptyDirsRemoved != 1 || archRes.BytesFreed != int64(len("ARCHIVED_DATA")) {
+		t.Fatalf("unexpected archived-only gc: %+v", archRes)
+	}
+	if _, err := os.Stat(attArch.LocalPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected archived file deleted: %v", err)
+	}
+
+	// --older-than-days 30 removes attOld while sparing attKeep!
+	oldRes, err := s.GCAttachments(ctx, domain.GCAttachmentsInput{OlderThanDays: 30})
+	if err != nil {
+		t.Fatalf("older-than-days gc: %v", err)
+	}
+	if oldRes.DBRowsDeleted != 1 || oldRes.FilesDeleted != 1 || oldRes.BytesFreed != int64(len("PNGOLD!!")) {
+		t.Fatalf("unexpected older-than-days gc: %+v", oldRes)
+	}
+	if _, err := s.GetAttachment(ctx, attKeep.ID); err != nil {
+		t.Fatalf("expected attKeep preserved in DB: %v", err)
+	}
+	if _, err := os.Stat(attKeep.LocalPath); err != nil {
+		t.Fatalf("expected attKeep preserved on disk: %v", err)
 	}
 }

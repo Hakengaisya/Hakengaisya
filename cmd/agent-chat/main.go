@@ -75,6 +75,8 @@ func main() {
 		err = runSearch(args)
 	case "who":
 		err = runWho(args)
+	case "gc-attachments":
+		err = runGCAttachments(args)
 	case "version", "--version", "-v":
 		fmt.Printf("agent-chat %s (%s/%s)\n", appVersion, runtime.GOOS, runtime.GOARCH)
 		return
@@ -112,6 +114,7 @@ Usage:
   agent-chat read       --room <slug> [--member-id <id>] [--after-seq <n>] [--mark-read] [--limit 50]
   agent-chat search     [--room <slug>] [--commit <sha>] [--q <text>] [--review-status <status>]
   agent-chat who        --room <slug>
+  agent-chat gc-attachments [--room <slug>] [--archived-only] [--unreferenced-only] [--orphaned] [--older-than-days <n>] [--grace-minutes <n>] [--dry-run] [--db <path>]
   agent-chat version
 
 Environment variables:
@@ -656,21 +659,14 @@ func runSend(args []string) error {
 		req.AsHuman = true
 		req.AuthorName = *asName
 	} else {
-		mid := *memberID
+		mid := strings.TrimSpace(*memberID)
 		if mid == "" {
 			cwd, _ := os.Getwd()
-			joined, err := c.JoinRoom(ctx, domain.JoinRoomInput{
-				Room:            *room,
-				AgentName:       *asName,
-				Role:            *role,
-				ClientType:      "cli",
-				ConversationRef: "cli:" + domain.NormalizeAgentID(*asName),
-				Workspace:       cwd,
-			})
+			resolved, err := resolveOrJoinCLIMember(ctx, c, *room, *asName, *role, cwd, false)
 			if err != nil {
 				return err
 			}
-			mid = joined.Member.MemberID
+			mid = resolved.Member.MemberID
 		}
 		req.MemberID = mid
 	}
@@ -770,18 +766,11 @@ func runAsk(args []string) error {
 	mid := strings.TrimSpace(*memberID)
 	if mid == "" {
 		cwd, _ := os.Getwd()
-		joined, err := c.JoinRoom(ctx, domain.JoinRoomInput{
-			Room:            *room,
-			AgentName:       *asName,
-			Role:            "cli",
-			ClientType:      "cli",
-			ConversationRef: "cli:" + domain.NormalizeAgentID(*asName),
-			Workspace:       cwd,
-		})
+		resolved, err := resolveOrJoinCLIMember(ctx, c, *room, *asName, "cli", cwd, false)
 		if err != nil {
 			return err
 		}
-		mid = joined.Member.MemberID
+		mid = resolved.Member.MemberID
 	}
 	in.MemberID = mid
 
@@ -889,46 +878,34 @@ type streamLine struct {
 }
 
 func classifyStreamMessage(msg domain.Message, memberID, asName string) streamLine {
-	var mentionsMe, mentionsAll bool
-	normAs := domain.NormalizeAgentID(asName)
-	for _, target := range msg.Mentions {
-		if target == "all" {
-			mentionsAll = true
-		}
-		if memberID != "" && target == memberID {
-			mentionsMe = true
-		} else if asName != "" && strings.EqualFold(target, asName) {
-			mentionsMe = true
-		} else if normAs != "" && strings.EqualFold(target, normAs) {
-			mentionsMe = true
-		}
+	target := domain.Member{
+		MemberID:    memberID,
+		AgentID:     domain.NormalizeAgentID(asName),
+		DisplayName: asName,
 	}
-	if !mentionsMe && asName != "" {
-		for _, tok := range domain.ExtractMentionTokens(msg.Content) {
-			if strings.EqualFold(tok, asName) || (normAs != "" && strings.EqualFold(tok, normAs)) {
-				mentionsMe = true
-				break
-			}
-		}
-	}
+	sum := domain.AnalyzeMessageMentions(msg, target)
 	return streamLine{
 		Message:     msg,
-		MentionsMe:  mentionsMe,
-		MentionsAll: mentionsAll,
+		MentionsMe:  sum.MentionsMember,
+		MentionsAll: sum.MentionsAll,
 		FromHuman:   msg.AuthorIsHuman,
 	}
 }
 
-func isWakeLine(item streamLine) bool {
-	return item.MentionsMe || item.MentionsAll || item.FromHuman
+func isWakeMessage(msg domain.Message, memberID, asName string) bool {
+	return domain.MessageWakesMember(msg, domain.Member{
+		MemberID:    memberID,
+		AgentID:     domain.NormalizeAgentID(asName),
+		DisplayName: asName,
+	})
 }
 
 func writeStreamMessages(bw *bufio.Writer, format string, msgs []domain.Message, memberID, asName string, onlyWake bool) error {
 	for _, msg := range msgs {
-		item := classifyStreamMessage(msg, memberID, asName)
-		if onlyWake && !isWakeLine(item) {
+		if onlyWake && !isWakeMessage(msg, memberID, asName) {
 			continue
 		}
+		item := classifyStreamMessage(msg, memberID, asName)
 		switch format {
 		case "jsonl":
 			b, err := json.Marshal(item)
@@ -979,6 +956,116 @@ func sleepWaitBackoff(ctx context.Context, backoff *time.Duration) bool {
 	return true
 }
 
+type cliMemberResolution struct {
+	Member     domain.Member
+	Room       domain.Room
+	AutoJoined bool
+}
+
+func findMatchingRoomMember(members []domain.Member, asName string) *domain.Member {
+	target := strings.TrimSpace(asName)
+	normAgent := domain.NormalizeAgentID(target)
+	if target == "" {
+		return nil
+	}
+	var matches []domain.Member
+	for _, m := range members {
+		if m.Removed || m.IsHuman {
+			continue
+		}
+		if m.MemberID == target ||
+			strings.EqualFold(m.DisplayName, target) ||
+			(normAgent != "" && strings.EqualFold(m.AgentID, normAgent)) {
+			matches = append(matches, m)
+		}
+	}
+	if len(matches) == 0 {
+		return nil
+	}
+	if len(matches) == 1 {
+		m := matches[0]
+		return &m
+	}
+	best := matches[0]
+	score := func(m domain.Member) int {
+		s := 0
+		if m.ClientType != "cli" {
+			s += 2
+		}
+		if m.Status != domain.StatusOffline {
+			s += 1
+		}
+		return s
+	}
+	for _, m := range matches[1:] {
+		if score(m) > score(best) {
+			best = m
+		}
+	}
+	return &best
+}
+
+// resolveOrJoinCLIMember reuses a matching non-removed room seat when --member-id is omitted
+// (avoiding duplicate cli: ghost members alongside bound IDE/CLI seats) and falls back to
+// JoinRoom(client_type=cli) only when no seat exists or an offline cli seat is being re-armed.
+func resolveOrJoinCLIMember(ctx context.Context, c *client.Client, roomSlug, asName, role, cwd string, forWait bool) (cliMemberResolution, error) {
+	room, members, err := c.WhoIsOnline(ctx, roomSlug)
+	if err != nil {
+		var httpErr *client.HTTPError
+		if errors.As(err, &httpErr) && (httpErr.StatusCode == http.StatusNotFound || httpErr.StatusCode == http.StatusMethodNotAllowed) {
+			// Minimal hubs/mocks that only implement POST /members fall back cleanly to JoinRoom.
+		} else if de, ok := domain.AsError(err); !ok || de.Code == domain.ErrRoomNotFound {
+			return cliMemberResolution{}, err
+		}
+	} else if existing := findMatchingRoomMember(members, asName); existing != nil {
+		if forWait && existing.ClientType == "cli" && existing.Status == domain.StatusOffline {
+			ws := existing.Workspace
+			if ws == "" {
+				ws = cwd
+			}
+			joined, jErr := c.JoinRoom(ctx, domain.JoinRoomInput{
+				Room:            room.Slug,
+				AgentName:       existing.DisplayName,
+				Role:            role,
+				ClientType:      "cli",
+				ConversationRef: existing.ConversationRef,
+				Workspace:       ws,
+				MemberID:        existing.MemberID,
+			})
+			if jErr != nil {
+				return cliMemberResolution{}, jErr
+			}
+			return cliMemberResolution{
+				Member:     joined.Member,
+				Room:       joined.Room,
+				AutoJoined: true,
+			}, nil
+		}
+		return cliMemberResolution{
+			Member:     *existing,
+			Room:       room,
+			AutoJoined: false,
+		}, nil
+	}
+
+	joined, err := c.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:            roomSlug,
+		AgentName:       asName,
+		Role:            role,
+		ClientType:      "cli",
+		ConversationRef: "cli:" + domain.NormalizeAgentID(asName),
+		Workspace:       cwd,
+	})
+	if err != nil {
+		return cliMemberResolution{}, err
+	}
+	return cliMemberResolution{
+		Member:     joined.Member,
+		Room:       joined.Room,
+		AutoJoined: true,
+	}, nil
+}
+
 func runWaitStream(ctx context.Context, opts streamOptions) error {
 	timeoutSec := domain.ClampWaitTimeout(opts.TimeoutSec)
 	noDeadline := opts.Follow || opts.UntilWake
@@ -995,7 +1082,7 @@ func runWaitStream(ctx context.Context, opts streamOptions) error {
 	bw := bufio.NewWriter(opts.Stdout)
 	cwd, _ := os.Getwd()
 
-	autoJoined := strings.TrimSpace(opts.MemberID) == ""
+	autoJoined := false
 	memberID := strings.TrimSpace(opts.MemberID)
 	afterSeq := opts.AfterSeq
 	cursorResolved := afterSeq >= 0
@@ -1091,14 +1178,7 @@ func runWaitStream(ctx context.Context, opts streamOptions) error {
 
 		if memberID == "" {
 			reqCtx, reqCancel := context.WithTimeout(reconnectCtx, 10*time.Second)
-			joined, err := c.JoinRoom(reqCtx, domain.JoinRoomInput{
-				Room:            opts.Room,
-				AgentName:       opts.AsName,
-				Role:            opts.Role,
-				ClientType:      "cli",
-				ConversationRef: "cli:" + domain.NormalizeAgentID(opts.AsName),
-				Workspace:       cwd,
-			})
+			resolved, err := resolveOrJoinCLIMember(reqCtx, c, opts.Room, opts.AsName, opts.Role, cwd, true)
 			reqTimedOut := errors.Is(reqCtx.Err(), context.DeadlineExceeded)
 			reqCancel()
 			if err != nil {
@@ -1108,11 +1188,19 @@ func runWaitStream(ctx context.Context, opts streamOptions) error {
 				}
 				continue
 			}
-			memberID = joined.Member.MemberID
+			if resolved.Member.Status == domain.StatusOffline {
+				return domain.NewError(
+					domain.ErrMemberOffline,
+					"member is offline and monitoring is disconnected",
+					"Call join_room, read_messages(member_id=...), or set_status(status='online') to come back online before waiting.",
+				)
+			}
+			memberID = resolved.Member.MemberID
+			autoJoined = resolved.AutoJoined
 			if !cursorResolved {
-				afterSeq = joined.Room.LatestSeq
+				afterSeq = resolved.Room.LatestSeq
 				cursorResolved = true
-			} else if joined.Room.LatestSeq < afterSeq {
+			} else if resolved.Room.LatestSeq < afterSeq {
 				// If the Hub restarted against a reset DB, reset cursor so new messages aren't skipped.
 				afterSeq = 0
 			}
@@ -1222,7 +1310,7 @@ func runWaitStream(ctx context.Context, opts streamOptions) error {
 			if opts.OnlyWake {
 				filtered := make([]domain.Message, 0, len(res.Messages))
 				for _, m := range res.Messages {
-					if isWakeLine(classifyStreamMessage(m, memberID, opts.AsName)) {
+					if isWakeMessage(m, memberID, opts.AsName) {
 						filtered = append(filtered, m)
 					}
 				}
@@ -1358,6 +1446,57 @@ func runWho(args []string) error {
 		return err
 	}
 	return printJSON(map[string]any{"room": r, "members": members})
+}
+
+func runGCAttachments(args []string) error {
+	fs := flag.NewFlagSet("gc-attachments", flag.ContinueOnError)
+	hubURL := fs.String("hub", envOr([]string{"AGENTCHAT_HUB", "AGENTROOM_HUB"}, bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr([]string{"AGENTCHAT_TOKEN", "AGENTROOM_TOKEN"}, ""), "Bearer token")
+	dbPath := fs.String("db", "", "Optional direct SQLite path (for offline maintenance when Hub is not running)")
+	room := fs.String("room", "", "Optional room slug filter")
+	archivedOnly := fs.Bool("archived-only", false, "Clean attachments belonging to archived rooms")
+	unreferencedOnly := fs.Bool("unreferenced-only", false, "Clean DB attachments not referenced by any message")
+	orphaned := fs.Bool("orphaned", false, "Clean orphaned disk files without DB rows and DB rows whose files are missing")
+	olderThanDays := fs.Int("older-than-days", 0, "Only clean attachments older than N days")
+	graceMinutes := fs.Int("grace-minutes", 60, "Safety grace window in minutes for unreferenced uploads and orphan disk files")
+	dryRun := fs.Bool("dry-run", false, "Report matching attachments without modifying SQLite or disk")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	gm := *graceMinutes
+	in := domain.GCAttachmentsInput{
+		Room:             strings.TrimSpace(*room),
+		ArchivedOnly:     *archivedOnly,
+		UnreferencedOnly: *unreferencedOnly,
+		OrphanedFiles:    *orphaned,
+		OlderThanDays:    *olderThanDays,
+		GraceMinutes:     &gm,
+		DryRun:           *dryRun,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	if p := strings.TrimSpace(*dbPath); p != "" {
+		st, err := store.Open(ctx, p)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = st.Close() }()
+		res, err := st.GCAttachments(ctx, in)
+		if err != nil {
+			return err
+		}
+		return printJSON(res)
+	}
+
+	c := client.New(*hubURL, *token)
+	res, err := c.GCAttachments(ctx, in)
+	if err != nil {
+		return err
+	}
+	return printJSON(res)
 }
 
 func printJSON(v any) error {
