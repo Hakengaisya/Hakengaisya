@@ -699,29 +699,126 @@ func stripRecommendedPrefix(label string) (string, bool) {
 	return trimmed, false
 }
 
-// ValidateQuestionSpec validates and normalizes an interactive questionnaire payload.
-func ValidateQuestionSpec(title, description string, rawItems []QuestionItemInput) (string, string, []QuestionItem, error) {
+func ValidateQuestionKind(raw QuestionKind) (QuestionKind, error) {
+	norm := QuestionKind(strings.ToLower(strings.TrimSpace(string(raw))))
+	switch norm {
+	case "", QuestionKindChoice, QuestionKindApproval:
+		return norm, nil
+	default:
+		return "", NewError(ErrInvalidArgument, "invalid question kind: "+string(raw), "Allowed values: choice, approval")
+	}
+}
+
+func ValidateOptionTone(raw QuestionOptionTone) (QuestionOptionTone, error) {
+	norm := QuestionOptionTone(strings.ToLower(strings.TrimSpace(string(raw))))
+	switch norm {
+	case OptionToneDefault, OptionToneApprove, OptionToneReject, OptionToneDefer:
+		return norm, nil
+	default:
+		return "", NewError(ErrInvalidArgument, "invalid option tone: "+string(raw), "Allowed values: approve, reject, defer")
+	}
+}
+
+// DefaultApprovalOptions returns the standard three-state approval options (同意 / 不同意 / 待定).
+func DefaultApprovalOptions() []QuestionOption {
+	return []QuestionOption{
+		{ID: "approve", Label: "同意", Tone: OptionToneApprove},
+		{ID: "reject", Label: "不同意", Tone: OptionToneReject},
+		{ID: "defer", Label: "待定", Tone: OptionToneDefer},
+	}
+}
+
+func inferApprovalOptionTone(id, label string) QuestionOptionTone {
+	lowID := strings.ToLower(strings.TrimSpace(id))
+	switch lowID {
+	case "approve", "agree", "yes", "accept", "ok":
+		return OptionToneApprove
+	case "reject", "disagree", "deny", "no", "decline":
+		return OptionToneReject
+	case "defer", "pending", "hold", "later", "wait":
+		return OptionToneDefer
+	}
+
+	low := strings.ToLower(strings.TrimSpace(label))
+	if low == "" {
+		return OptionToneDefault
+	}
+	for _, kw := range []string{"不同意", "拒绝", "驳回", "否决", "不通过", "不批准", "不合入", "不修", "disagree", "reject", "decline", "deny"} {
+		if strings.Contains(low, kw) {
+			return OptionToneReject
+		}
+	}
+	if low == "no" || low == "n" || low == "否" {
+		return OptionToneReject
+	}
+	for _, kw := range []string{"待定", "暂缓", "稍后", "再看", "延期", "搁置", "defer", "pending", "hold", "later"} {
+		if strings.Contains(low, kw) {
+			return OptionToneDefer
+		}
+	}
+	for _, kw := range []string{"同意", "批准", "通过", "合入", "接受", "确认", "agree", "approve", "accept"} {
+		if strings.Contains(low, kw) {
+			return OptionToneApprove
+		}
+	}
+	if low == "yes" || low == "ok" || low == "y" || low == "是" || low == "修" {
+		return OptionToneApprove
+	}
+	return OptionToneDefault
+}
+
+// DeriveQuestionKind infers card kind cleanly from its items (backward compatible with legacy rows).
+func DeriveQuestionKind(items []QuestionItem) QuestionKind {
+	if len(items) == 0 {
+		return QuestionKindChoice
+	}
+	for _, it := range items {
+		if it.Kind != QuestionKindApproval {
+			return QuestionKindChoice
+		}
+	}
+	return QuestionKindApproval
+}
+
+// ValidateQuestionSpec validates and normalizes an interactive questionnaire or approval payload.
+func ValidateQuestionSpec(title, description string, cardKind QuestionKind, rawItems []QuestionItemInput) (string, string, QuestionKind, []QuestionItem, error) {
+	normCardKind, err := ValidateQuestionKind(cardKind)
+	if err != nil {
+		return "", "", "", nil, err
+	}
 	t := strings.TrimSpace(title)
 	desc := strings.TrimSpace(description)
 	if utf8.RuneCountInString(desc) > 2000 {
-		return "", "", nil, NewError(ErrInvalidArgument, "question description too long", "Keep description under 2000 characters.")
+		return "", "", "", nil, NewError(ErrInvalidArgument, "question description too long", "Keep description under 2000 characters.")
 	}
 	if len(rawItems) == 0 {
-		return "", "", nil, NewError(ErrInvalidArgument, "questions must contain at least 1 item", "Provide 1..8 question items with options.")
+		return "", "", "", nil, NewError(ErrInvalidArgument, "questions must contain at least 1 item", "Provide 1..8 question items with options.")
 	}
 	if len(rawItems) > MaxQuestionsPerCard {
-		return "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("too many questions (max %d per card)", MaxQuestionsPerCard), "")
+		return "", "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("too many questions (max %d per card)", MaxQuestionsPerCard), "")
 	}
 
 	items := make([]QuestionItem, 0, len(rawItems))
 	seenQIDs := make(map[string]struct{}, len(rawItems))
 	for i, raw := range rawItems {
+		itemKind, kErr := ValidateQuestionKind(raw.Kind)
+		if kErr != nil {
+			return "", "", "", nil, kErr
+		}
+		if itemKind == "" {
+			if normCardKind != "" {
+				itemKind = normCardKind
+			} else {
+				itemKind = QuestionKindChoice
+			}
+		}
+
 		prompt := strings.TrimSpace(raw.Prompt)
 		if prompt == "" {
-			return "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("question #%d prompt cannot be empty", i+1), "")
+			return "", "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("question #%d prompt cannot be empty", i+1), "")
 		}
 		if utf8.RuneCountInString(prompt) > 500 {
-			return "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("question #%d prompt too long (max 500 chars)", i+1), "")
+			return "", "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("question #%d prompt too long (max 500 chars)", i+1), "")
 		}
 
 		qid := strings.TrimSpace(raw.ID)
@@ -733,31 +830,46 @@ func ValidateQuestionSpec(title, description string, rawItems []QuestionItemInpu
 		}
 		seenQIDs[qid] = struct{}{}
 
+		if itemKind == QuestionKindApproval && raw.MultiSelect {
+			return "", "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("question #%d: approval question cannot use multi_select=true", i+1), "")
+		}
+
+		rawOpts := raw.Options
 		allowCustom := true
+		if itemKind == QuestionKindApproval {
+			allowCustom = false
+			if len(rawOpts) == 0 {
+				rawOpts = DefaultApprovalOptions()
+			}
+		}
 		if raw.AllowCustom != nil {
 			allowCustom = *raw.AllowCustom
 		}
 
-		if len(raw.Options) == 0 && !allowCustom {
-			return "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("question #%d must have options or allow_custom=true", i+1), "")
+		if len(rawOpts) == 0 && !allowCustom {
+			return "", "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("question #%d must have options or allow_custom=true", i+1), "")
 		}
-		if len(raw.Options) > MaxOptionsPerQuestion {
-			return "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("question #%d has too many options (max %d)", i+1, MaxOptionsPerQuestion), "")
+		if len(rawOpts) > MaxOptionsPerQuestion {
+			return "", "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("question #%d has too many options (max %d)", i+1, MaxOptionsPerQuestion), "")
 		}
 
-		opts := make([]QuestionOption, 0, len(raw.Options))
-		seenOptIDs := make(map[string]struct{}, len(raw.Options))
-		for j, opt := range raw.Options {
+		opts := make([]QuestionOption, 0, len(rawOpts))
+		seenOptIDs := make(map[string]struct{}, len(rawOpts))
+		for j, opt := range rawOpts {
 			cleanLabel, inferredRec := stripRecommendedPrefix(opt.Label)
 			if cleanLabel == "" {
-				return "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("question #%d option #%d label cannot be empty", i+1, j+1), "")
+				return "", "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("question #%d option #%d label cannot be empty", i+1, j+1), "")
 			}
 			if utf8.RuneCountInString(cleanLabel) > 200 {
-				return "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("question #%d option #%d label too long (max 200 chars)", i+1, j+1), "")
+				return "", "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("question #%d option #%d label too long (max 200 chars)", i+1, j+1), "")
 			}
 			optDesc := strings.TrimSpace(opt.Description)
 			if utf8.RuneCountInString(optDesc) > 400 {
-				return "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("question #%d option #%d description too long (max 400 chars)", i+1, j+1), "")
+				return "", "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("question #%d option #%d description too long (max 400 chars)", i+1, j+1), "")
+			}
+			tone, tErr := ValidateOptionTone(opt.Tone)
+			if tErr != nil {
+				return "", "", "", nil, tErr
 			}
 			oid := strings.TrimSpace(opt.ID)
 			if oid == "" {
@@ -767,16 +879,21 @@ func ValidateQuestionSpec(title, description string, rawItems []QuestionItemInpu
 				oid = fmt.Sprintf("opt_%d", j+1)
 			}
 			seenOptIDs[oid] = struct{}{}
+			if itemKind == QuestionKindApproval && tone == OptionToneDefault {
+				tone = inferApprovalOptionTone(oid, cleanLabel)
+			}
 			opts = append(opts, QuestionOption{
 				ID:          oid,
 				Label:       cleanLabel,
 				Description: optDesc,
 				Recommended: opt.Recommended || inferredRec,
+				Tone:        tone,
 			})
 		}
 
 		items = append(items, QuestionItem{
 			ID:          qid,
+			Kind:        itemKind,
 			Prompt:      prompt,
 			Options:     opts,
 			MultiSelect: raw.MultiSelect,
@@ -791,7 +908,7 @@ func ValidateQuestionSpec(title, description string, rawItems []QuestionItemInpu
 		runes := []rune(t)
 		t = string(runes[:160])
 	}
-	return t, desc, items, nil
+	return t, desc, DeriveQuestionKind(items), items, nil
 }
 
 // ValidateQuestionAnswers checks and normalizes answers submitted against a Question's items.
@@ -860,6 +977,27 @@ func ValidateQuestionAnswers(items []QuestionItem, rawAnswers []QuestionItemAnsw
 	return out, note, nil
 }
 
+func tonePrefix(t QuestionOptionTone) string {
+	switch t {
+	case OptionToneApprove:
+		return "✓ "
+	case OptionToneReject:
+		return "✗ "
+	case OptionToneDefer:
+		return "◷ "
+	default:
+		return ""
+	}
+}
+
+func formatToneLabel(label string, tone QuestionOptionTone) string {
+	prefix := tonePrefix(tone)
+	if prefix == "" || strings.HasPrefix(label, prefix) {
+		return label
+	}
+	return prefix + label
+}
+
 // FormatQuestionMarkdown produces a clean plain-Markdown representation of a questionnaire
 // so CLI readers, Markdown exports, and agents without card UI still see the full prompt.
 func FormatQuestionMarkdown(humanMention, title, description string, items []QuestionItem) string {
@@ -869,7 +1007,11 @@ func FormatQuestionMarkdown(humanMention, title, description string, items []Que
 		b.WriteString(strings.TrimSpace(humanMention))
 		b.WriteString(" ")
 	}
-	b.WriteString("**[问卷] ")
+	headerTag := "**[问卷] "
+	if DeriveQuestionKind(items) == QuestionKindApproval {
+		headerTag = "**[审批确认] "
+	}
+	b.WriteString(headerTag)
 	b.WriteString(title)
 	b.WriteString("**")
 	if description != "" {
@@ -883,7 +1025,7 @@ func FormatQuestionMarkdown(humanMention, title, description string, items []Que
 		}
 		for _, opt := range item.Options {
 			b.WriteString("\n   - ")
-			b.WriteString(opt.Label)
+			b.WriteString(formatToneLabel(opt.Label, opt.Tone))
 			if opt.Recommended {
 				b.WriteString(" *(推荐)*")
 			}
@@ -903,20 +1045,42 @@ func FormatQuestionAnswerMarkdown(askerName, title string, items []QuestionItem,
 	for _, a := range answers {
 		byQID[a.QuestionID] = a
 	}
+	cardKind := DeriveQuestionKind(items)
 	var b strings.Builder
 	if strings.TrimSpace(askerName) != "" {
 		b.WriteString("@")
 		b.WriteString(strings.TrimSpace(askerName))
 		b.WriteString(" ")
 	}
-	b.WriteString("**[问卷回复] ")
+	replyTag := "**[问卷回复] "
+	if cardKind == QuestionKindApproval {
+		replyTag = "**[确认回复] "
+	}
+	b.WriteString(replyTag)
 	b.WriteString(title)
 	b.WriteString("**")
 	for i, item := range items {
+		optByID := make(map[string]QuestionOption, len(item.Options))
+		optByLabel := make(map[string]QuestionOption, len(item.Options))
+		for _, opt := range item.Options {
+			optByID[opt.ID] = opt
+			optByLabel[opt.Label] = opt
+		}
 		ans := byQID[item.ID]
 		parts := make([]string, 0, len(ans.SelectedLabels)+1)
-		for _, lbl := range ans.SelectedLabels {
-			parts = append(parts, "**"+lbl+"**")
+		for idx, lbl := range ans.SelectedLabels {
+			var tone QuestionOptionTone
+			if idx < len(ans.SelectedOptionIDs) {
+				if opt, ok := optByID[ans.SelectedOptionIDs[idx]]; ok {
+					tone = opt.Tone
+				}
+			}
+			if tone == OptionToneDefault {
+				if opt, ok := optByLabel[lbl]; ok {
+					tone = opt.Tone
+				}
+			}
+			parts = append(parts, "**"+formatToneLabel(lbl, tone)+"**")
 		}
 		if ans.CustomText != "" {
 			parts = append(parts, "自定义："+ans.CustomText)
@@ -924,7 +1088,11 @@ func FormatQuestionAnswerMarkdown(askerName, title string, items []QuestionItem,
 		b.WriteString(fmt.Sprintf("\n%d. %s -> %s", i+1, item.Prompt, strings.Join(parts, "；")))
 	}
 	if note != "" {
-		b.WriteString("\n\n补充说明：")
+		if cardKind == QuestionKindApproval {
+			b.WriteString("\n\n评论：")
+		} else {
+			b.WriteString("\n\n补充说明：")
+		}
 		b.WriteString(note)
 	}
 	return b.String()

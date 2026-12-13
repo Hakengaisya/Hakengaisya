@@ -1983,14 +1983,20 @@ button:disabled {
   font-weight: 700;
 }
 
+.q-banner-wrap {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  border-bottom: 1px solid rgba(234, 179, 8, 0.32);
+  background: rgba(234, 179, 8, 0.08);
+}
+
 .q-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 8px 16px;
-  background: rgba(234, 179, 8, 0.1);
-  border-bottom: 1px solid rgba(234, 179, 8, 0.32);
   flex-shrink: 0;
 }
 
@@ -2009,6 +2015,19 @@ button:disabled {
   white-space: nowrap;
 }
 
+.q-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.q-banner-toggle {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
 .q-banner-btn {
   height: 26px;
   padding: 0 10px;
@@ -2016,6 +2035,64 @@ button:disabled {
   border-color: rgba(234, 179, 8, 0.45);
   color: var(--signal-idle);
   flex-shrink: 0;
+}
+
+.q-banner-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 16px 8px;
+  max-height: 170px;
+  overflow-y: auto;
+}
+
+.q-banner-list-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline);
+  background: var(--room-surface);
+  color: var(--ink-primary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.q-banner-list-item:hover {
+  border-color: rgba(234, 179, 8, 0.55);
+  background: var(--room-hover);
+}
+
+.q-banner-list-seq {
+  color: var(--ink-tertiary);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.q-banner-kind {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--signal-accent-soft);
+  color: var(--signal-accent);
+  flex-shrink: 0;
+}
+
+.q-banner-kind.approval {
+  background: rgba(16, 185, 129, 0.14);
+  color: var(--signal-listening);
+}
+
+.q-banner-list-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .q-pulse-dot {
@@ -2076,6 +2153,11 @@ button:disabled {
   background: var(--signal-accent-soft);
   color: var(--signal-accent);
   flex-shrink: 0;
+}
+
+.q-kind-badge.approval {
+  background: rgba(16, 185, 129, 0.14);
+  color: var(--signal-listening);
 }
 
 .q-card-title {
@@ -2163,6 +2245,117 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.q-approval-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 560px) {
+  .q-approval-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.q-approval-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--room-surface);
+  color: var(--ink-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
+}
+
+.q-approval-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border: 1.5px solid var(--hairline-strong);
+  color: var(--ink-secondary);
+  transition: all 120ms ease;
+}
+
+.q-approval-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.q-approval-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.q-approval-desc {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  line-height: 1.35;
+}
+
+.q-approval-btn.tone-approve .q-approval-icon {
+  border-color: rgba(16, 185, 129, 0.45);
+  color: var(--signal-listening);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.q-approval-btn.tone-approve:hover:not(:disabled),
+.q-approval-btn.tone-approve.selected {
+  border-color: var(--signal-listening);
+  background: rgba(16, 185, 129, 0.14);
+}
+
+.q-approval-btn.tone-approve.selected .q-approval-icon {
+  border-color: var(--signal-listening);
+  background: var(--signal-listening);
+  color: #fff;
+}
+
+.q-approval-btn.tone-reject .q-approval-icon {
+  border-color: rgba(244, 63, 94, 0.45);
+  color: var(--signal-paused);
+  background: rgba(244, 63, 94, 0.08);
+}
+
+.q-approval-btn.tone-reject:hover:not(:disabled),
+.q-approval-btn.tone-reject.selected {
+  border-color: var(--signal-paused);
+  background: rgba(244, 63, 94, 0.13);
+}
+
+.q-approval-btn.tone-reject.selected .q-approval-icon {
+  border-color: var(--signal-paused);
+  background: var(--signal-paused);
+  color: #fff;
+}
+
+.q-approval-btn.tone-defer .q-approval-icon {
+  border-color: rgba(234, 179, 8, 0.48);
+  color: var(--signal-idle);
+  background: rgba(234, 179, 8, 0.1);
+}
+
+.q-approval-btn.tone-defer:hover:not(:disabled),
+.q-approval-btn.tone-defer.selected {
+  border-color: var(--signal-idle);
+  background: rgba(234, 179, 8, 0.14);
+}
+
+.q-approval-btn.tone-defer.selected .q-approval-icon {
+  border-color: var(--signal-idle);
+  background: var(--signal-idle);
+  color: #11151c;
 }
 
 .q-option {
@@ -2259,29 +2452,42 @@ button:disabled {
 }
 
 .q-custom-input,
-.q-note-input {
+.q-note-input,
+.q-note-textarea {
   width: 100%;
-  height: 32px;
   padding: 0 10px;
   border-radius: 6px;
   border: 1px solid var(--hairline);
   background: var(--room-surface);
   color: var(--ink-primary);
+  font-family: var(--font-sans);
   font-size: 12.5px;
   outline: none;
 }
 
+.q-custom-input,
+.q-note-input {
+  height: 32px;
+}
+
+.q-note-textarea {
+  min-height: 56px;
+  padding: 8px 10px;
+  resize: vertical;
+  line-height: 1.45;
+}
+
 .q-custom-input:focus,
-.q-note-input:focus {
+.q-note-input:focus,
+.q-note-textarea:focus {
   border-color: var(--signal-accent);
 }
 
 .q-footer {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
 }
 
 .q-note-input {
@@ -2292,6 +2498,7 @@ button:disabled {
 .q-footer-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   flex-shrink: 0;
 }
@@ -2342,6 +2549,21 @@ button:disabled {
   font-weight: 500;
   background: rgba(52, 211, 153, 0.14);
   color: var(--signal-listening);
+}
+
+.q-choice-chip.tone-approve {
+  background: rgba(16, 185, 129, 0.16);
+  color: var(--signal-listening);
+}
+
+.q-choice-chip.tone-reject {
+  background: rgba(244, 63, 94, 0.14);
+  color: var(--signal-paused);
+}
+
+.q-choice-chip.tone-defer {
+  background: rgba(234, 179, 8, 0.16);
+  color: var(--signal-idle);
 }
 
 .q-choice-chip.custom {

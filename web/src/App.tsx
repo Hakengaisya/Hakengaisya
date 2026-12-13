@@ -13,6 +13,7 @@ import {
   type Member,
   type Message,
   type PostableKind,
+  type Question,
   type QuestionItemAnswer,
   type Room,
   type ServerMeta,
@@ -96,6 +97,15 @@ function mergeMessages(existing: Message[], incoming: Message[]): Message[] {
   return Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq);
 }
 
+function upsertOpenQuestionList(list: Question[], q: Question): Question[] {
+  if (q.status !== "open") {
+    return list.filter((item) => item.id !== q.id);
+  }
+  const idx = list.findIndex((item) => item.id === q.id);
+  const next = idx >= 0 ? list.map((item, i) => (i === idx ? q : item)) : [...list, q];
+  return [...next].sort((a, b) => a.message_seq - b.message_seq);
+}
+
 function readAckMentionSeq(slug: string): number | null {
   try {
     const raw = window.localStorage.getItem(`agentchat_ack_mention_seq_${slug}`);
@@ -128,6 +138,7 @@ export const App: React.FC = () => {
   const [activeSlug, setActiveSlug] = useState<string>("general");
   const [members, setMembers] = useState<Member[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [openQuestions, setOpenQuestions] = useState<Question[]>([]);
   const [hasOlderMessages, setHasOlderMessages] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [ackMentionSeq, setAckMentionSeq] = useState<number>(0);
@@ -209,13 +220,15 @@ export const App: React.FC = () => {
   const loadRoomData = useCallback(
     async (slug: string) => {
       try {
-        const [{ room, members: roomMembers, typing: activeTyping }, msgRes] = await Promise.all([
+        const [{ room, members: roomMembers, typing: activeTyping }, msgRes, openQList] = await Promise.all([
           api.listMembers(slug),
           api.readMessages(slug, { tail: true, limit: 200, includePasses: true }),
+          api.listQuestions(slug, "open").catch(() => [] as Question[]),
         ]);
         if (activeSlugRef.current !== slug) return;
         setRooms((prev) => upsertRoom(prev, room));
         setMembers(roomMembers);
+        setOpenQuestions([...openQList].sort((a, b) => a.message_seq - b.message_seq));
         const alreadyInRoom = messagesRef.current.length > 0 && messagesRef.current[0]?.room_slug === slug;
         const prevLastSeq = alreadyInRoom ? (messagesRef.current[messagesRef.current.length - 1]?.seq ?? 0) : 0;
         const incomingFirstSeq = msgRes.messages[0]?.seq ?? 0;
@@ -306,7 +319,7 @@ export const App: React.FC = () => {
     let oldestSeq = cur[0]?.seq ?? 0;
     let canLoad = hasOlderRef.current;
     let pages = 0;
-    while (canLoad && oldestSeq > targetSeq && pages < 10) {
+    while (canLoad && oldestSeq > targetSeq && pages < 25) {
       pages += 1;
       const older = await api.readMessages(slug, {
         beforeSeq: oldestSeq,
@@ -449,8 +462,11 @@ export const App: React.FC = () => {
                 m.seq === ev.payload.message_seq ? { ...m, question: ev.payload, question_id: ev.payload.id } : m,
               ),
             );
+            setOpenQuestions((prev) => upsertOpenQuestionList(prev, ev.payload));
           }
-          notify(`新问卷（#${ev.room_slug}）· ${ev.payload.author_name}：${ev.payload.title}`);
+          notify(
+            `${ev.payload.kind === "approval" ? "新审批确认" : "新问卷"}（#${ev.room_slug}）· ${ev.payload.author_name}：${ev.payload.title}`,
+          );
           break;
         case "question.updated":
           if (ev.room_slug === activeSlugRef.current) {
@@ -461,6 +477,7 @@ export const App: React.FC = () => {
                   : m,
               ),
             );
+            setOpenQuestions((prev) => upsertOpenQuestionList(prev, ev.payload));
           }
           break;
       }
@@ -613,6 +630,7 @@ export const App: React.FC = () => {
       if (slug === activeSlugRef.current) return;
       setActiveSlug(slug);
       activeSlugRef.current = slug;
+      setOpenQuestions([]);
       setReplyTo(null);
       setOnlyDecisions(false);
       setSearchQuery("");
@@ -724,7 +742,8 @@ export const App: React.FC = () => {
           );
           return upsertMessage(withUpdatedQ, res.reply_message);
         });
-        notify("问卷已提交并自动通知提问代理");
+        setOpenQuestions((prev) => prev.filter((item) => item.id !== questionId));
+        notify(res.question.kind === "approval" ? "审批确认已提交并自动通知代理" : "问卷已提交并自动通知提问代理");
       } catch (err: unknown) {
         notify(err instanceof Error ? err.message : "提交问卷失败");
         throw err;
@@ -744,7 +763,8 @@ export const App: React.FC = () => {
               : m,
           ),
         );
-        notify("已忽略该问卷");
+        setOpenQuestions((prev) => prev.filter((item) => item.id !== questionId));
+        notify(q.kind === "approval" ? "已忽略该审批确认" : "已忽略该问卷");
       } catch (err: unknown) {
         notify(err instanceof Error ? err.message : "操作失败");
       }
@@ -1064,6 +1084,7 @@ export const App: React.FC = () => {
       activeSlugRef.current = created.slug;
       setMembers([]);
       setMessages([]);
+      setOpenQuestions([]);
       setReplyTo(null);
       setSearchQuery("");
       setSearchResults(null);
@@ -1184,6 +1205,7 @@ export const App: React.FC = () => {
           room={activeRoom}
           messages={displayedMessages}
           members={members}
+          openQuestions={openQuestions}
           onlyDecisions={onlyDecisions}
           searchQuery={searchQuery}
           searching={searching}

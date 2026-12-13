@@ -108,7 +108,7 @@ Usage:
   agent-chat set-status --room <slug> --member-id <id> --status online|listening|thinking|working|idle|offline
   agent-chat invite     --room <slug> --agent <name> [--harness claude-code|codex|omp|antigravity] [--spawn]
   agent-chat send       --room <slug> --as <name> [--content <text>] [--attach <path> ...] [flags]
-  agent-chat ask        --room <slug> --as <name> --question <text> --option <label[::desc]> ... [--wait] [--timeout 60] | --list
+  agent-chat ask        --room <slug> --as <name> [--approval] --question <text> [--option <label[::desc]> ...] [--wait] [--timeout 60] | --list
   agent-chat wait       --room <slug> --as <name> --after-seq <n> [--timeout 30] [--only-mentions] [--only-wake] [--until-wake] [--follow] [--format json|jsonl|text]
   agent-chat listen     [--room general] [--as CLI-Listener] [--role listener] [--after-seq -1] [--timeout 30] [--only-mentions] [--only-wake] [--format jsonl|text] [--mark-read]
   agent-chat read       --room <slug> [--member-id <id>] [--after-seq <n>] [--mark-read] [--limit 50]
@@ -692,6 +692,7 @@ func runAsk(args []string) error {
 	fs.Var(&rawOptions, "option", "Selectable option as 'Label' or 'Label::Description' (repeatable)")
 	multi := fs.Bool("multi", false, "Allow selecting multiple options")
 	noCustom := fs.Bool("no-custom", false, "Disable the custom free-text 'Other' box")
+	approval := fs.Bool("approval", false, "Use approval/confirmation preset (✓ 同意 / ✗ 不同意 / ◷ 待定 + optional comment box)")
 	spec := fs.String("spec", "", "Multi-question JSON spec (inline JSON or @path/to/file.json)")
 	wait := fs.Bool("wait", false, "Wait up to --timeout seconds for the human to submit an answer")
 	timeoutSec := fs.Int("timeout", domain.DefaultAskTimeoutSec, "Wait timeout in seconds when --wait is set (5..300)")
@@ -726,6 +727,12 @@ func runAsk(args []string) error {
 			return fmt.Errorf("parse --spec JSON: %w", err)
 		}
 	}
+	noCustomExplicit := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "no-custom" {
+			noCustomExplicit = true
+		}
+	})
 	if strings.TrimSpace(*questionPrompt) != "" {
 		opts := make([]domain.QuestionOption, 0, len(rawOptions))
 		for _, entry := range rawOptions {
@@ -735,16 +742,23 @@ func runAsk(args []string) error {
 				Description: strings.TrimSpace(desc),
 			})
 		}
-		allowCustom := !*noCustom
+		var allowCustomPtr *bool
+		if !*approval || noCustomExplicit {
+			allowCustom := !*noCustom
+			allowCustomPtr = &allowCustom
+		}
 		in.Questions = append(in.Questions, domain.QuestionItemInput{
 			Prompt:      strings.TrimSpace(*questionPrompt),
 			Options:     opts,
 			MultiSelect: *multi,
-			AllowCustom: &allowCustom,
+			AllowCustom: allowCustomPtr,
 		})
 	}
 	if len(in.Questions) == 0 {
-		return fmt.Errorf("provide --question (with --option) or --spec JSON")
+		return fmt.Errorf("provide --question (with --option or --approval) or --spec JSON")
+	}
+	if *approval {
+		in.Kind = domain.QuestionKindApproval
 	}
 	if strings.TrimSpace(*title) != "" {
 		in.Title = strings.TrimSpace(*title)

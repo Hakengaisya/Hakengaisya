@@ -1747,6 +1747,49 @@ func TestOfflineCommandDisconnectsWaitAndListen(t *testing.T) {
 	if _, err := os.Stat(uploaded.LocalPath); !os.IsNotExist(err) {
 		t.Fatalf("expected uploaded file deleted after gc, stat err=%v", err)
 	}
+
+	// CLI `ask --approval`: creates an approval card with preset 同意/不同意/待定 options & optional comment support.
+	askOut, err := exec.Command(binPath, "ask", "--hub", hubURL, "--room", "general", "--as", "ApprovalBot", "--approval", "--question", "是否同意合并补丁？").CombinedOutput()
+	if err != nil {
+		t.Fatalf("cli ask --approval failed: %v\n%s", err, string(askOut))
+	}
+	var askRes domain.AskUserResult
+	if err := json.Unmarshal(askOut, &askRes); err != nil {
+		t.Fatalf("unmarshal ask --approval output: %v\n%s", err, string(askOut))
+	}
+	if askRes.Question.Kind != domain.QuestionKindApproval || len(askRes.Question.Items) != 1 || askRes.Question.Items[0].AllowCustom {
+		t.Fatalf("unexpected approval question payload: %+v", askRes.Question)
+	}
+	opts := askRes.Question.Items[0].Options
+	if len(opts) != 3 || opts[0].ID != "approve" || opts[1].ID != "reject" || opts[2].ID != "defer" {
+		t.Fatalf("unexpected approval preset options: %+v", opts)
+	}
+
+	// Answer approval card cleanly with empty optional comment via REST API.
+	ansBody, _ := json.Marshal(domain.AnswerQuestionInput{
+		QuestionID: askRes.Question.ID,
+		AuthorName: "Owner",
+		Answers: []domain.QuestionItemAnswer{
+			{QuestionID: askRes.Question.Items[0].ID, SelectedOptionIDs: []string{"approve"}},
+		},
+		Note: "",
+	})
+	ansResp, err := http.Post(hubURL+"/api/v1/questions/"+askRes.Question.ID+"/answer", "application/json", bytes.NewReader(ansBody))
+	if err != nil {
+		t.Fatalf("answer approval POST: %v", err)
+	}
+	defer ansResp.Body.Close()
+	if ansResp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(ansResp.Body)
+		t.Fatalf("expected 200 OK answering approval, got %d: %s", ansResp.StatusCode, string(raw))
+	}
+	var ansRes domain.AnswerQuestionResult
+	if err := json.NewDecoder(ansResp.Body).Decode(&ansRes); err != nil {
+		t.Fatalf("decode answer response: %v", err)
+	}
+	if ansRes.Question.Status != domain.QuestionAnswered || !strings.Contains(ansRes.ReplyMessage.Content, "**✓ 同意**") {
+		t.Fatalf("unexpected answered approval result: %+v", ansRes)
+	}
 }
 
 func contains(s, sub string) bool {

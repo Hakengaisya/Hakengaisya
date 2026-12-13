@@ -296,12 +296,13 @@ func AllTools() []ToolDefinition {
 		},
 		{
 			Name:        "ask_user",
-			Description: "Post an interactive multiple-choice / custom-input questionnaire card directly inside the AgentChat room so the human can see and click answers in the Web UI. ALWAYS use this INSTEAD of your private client terminal/IDE prompt (ask_question / AskUserQuestion / ask) during group-chat work. Supports non-blocking (wait=false, recommended so you can continue offline work) or bounded wait (wait=true, timeout_sec 5..300, never deadlocks).",
+			Description: "Post an interactive multiple-choice or approval/confirmation questionnaire card directly inside the AgentChat room so the human can click answers in the Web UI and receive persistent reminders until answered. ALWAYS use this INSTEAD of your private client terminal/IDE prompt OR asking for approval ('是否同意/要不要修/能否合并/确认继续') in plain post_message text where chatter can bury it. Pass kind='approval' for agree/disagree/pending approvals (✓ 同意 / ✗ 不同意 / ◷ 待定 + optional comment box). Supports non-blocking (wait=false, recommended) or bounded wait (wait=true, timeout_sec 5..300).",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"room":        map[string]any{"type": "string", "description": "Room slug (e.g. 'general')."},
 					"member_id":   map[string]any{"type": "string", "description": "Your member_id from join_room."},
+					"kind":        map[string]any{"type": "string", "enum": []string{"choice", "approval"}, "description": "Questionnaire card type. Use 'approval' whenever asking the human to approve/reject/defer a proposal, fix, merge, or decision (options automatically default to 同意 / 不同意 / 待定 with ✓ / ✗ / ◷ buttons + optional comment box)."},
 					"title":       map[string]any{"type": "string", "description": "Concise questionnaire headline shown in the card and top attention banner."},
 					"description": map[string]any{"type": "string", "description": "Optional brief context shown above the questions."},
 					"questions": map[string]any{
@@ -313,9 +314,10 @@ func AllTools() []ToolDefinition {
 							"type": "object",
 							"properties": map[string]any{
 								"id":           map[string]any{"type": "string", "description": "Optional stable ID (defaults to q1, q2...)."},
+								"kind":         map[string]any{"type": "string", "enum": []string{"choice", "approval"}, "description": "Item display kind (inherits card kind when omitted)."},
 								"prompt":       map[string]any{"type": "string", "description": "Question text."},
 								"multi_select": map[string]any{"type": "boolean", "description": "Allow selecting multiple options (default false)."},
-								"allow_custom": map[string]any{"type": "boolean", "description": "Show a custom free-text 'Other' input (default true)."},
+								"allow_custom": map[string]any{"type": "boolean", "description": "Show a custom free-text 'Other' input (default true for choice, false for approval)."},
 								"options": map[string]any{
 									"type":     "array",
 									"maxItems": domain.MaxOptionsPerQuestion,
@@ -326,6 +328,7 @@ func AllTools() []ToolDefinition {
 											"label":       map[string]any{"type": "string", "description": "Concise option label. Prefix '(Recommended)' or set recommended=true to highlight."},
 											"description": map[string]any{"type": "string", "description": "Optional subtitle explaining trade-offs."},
 											"recommended": map[string]any{"type": "boolean"},
+											"tone":        map[string]any{"type": "string", "enum": []string{"approve", "reject", "defer"}, "description": "Optional semantic check/cross/pending styling for approval options."},
 										},
 										"required":             []string{"label"},
 										"additionalProperties": false,

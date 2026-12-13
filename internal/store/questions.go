@@ -52,6 +52,7 @@ func scanQuestion(sc scanner) (domain.Question, error) {
 	if err := json.Unmarshal([]byte(itemsJSON), &q.Items); err != nil || q.Items == nil {
 		q.Items = []domain.QuestionItem{}
 	}
+	q.Kind = domain.DeriveQuestionKind(q.Items)
 	if strings.TrimSpace(answersJSON) != "" && answersJSON != "[]" {
 		var ans []domain.QuestionItemAnswer
 		if err := json.Unmarshal([]byte(answersJSON), &ans); err == nil && len(ans) > 0 {
@@ -198,7 +199,7 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 			"Call join_room first to obtain your member_id.",
 		)
 	}
-	title, desc, items, err := domain.ValidateQuestionSpec(in.Title, in.Description, in.Questions)
+	title, desc, kind, items, err := domain.ValidateQuestionSpec(in.Title, in.Description, in.Kind, in.Questions)
 	if err != nil {
 		return domain.Question{}, domain.Message{}, domain.Room{}, domain.Member{}, err
 	}
@@ -355,6 +356,7 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 			MessageSeq:  newSeq,
 			MemberID:    member.MemberID,
 			AuthorName:  member.DisplayName,
+			Kind:        kind,
 			Title:       title,
 			Description: desc,
 			Items:       items,

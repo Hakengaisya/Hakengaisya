@@ -1195,3 +1195,109 @@ func TestGCAttachmentsModesSafetyAndDryRun(t *testing.T) {
 		t.Fatalf("expected attKeep preserved on disk: %v", err)
 	}
 }
+
+func TestApprovalQuestionRoundTripAndAutoWakeMCPDisconnectLifecycle(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTestStore(t)
+
+	asker, err := s.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:            "general",
+		AgentName:       "Codex-Auto",
+		ClientType:      "codex",
+		ConversationRef: "01a26e44-1111-7222-8333-444444444444",
+		MCPSessionID:    "sess_codex_1",
+		AutoWake:        true,
+	})
+	if err != nil {
+		t.Fatalf("join codex-auto: %v", err)
+	}
+	nonAuto, err := s.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:            "general",
+		AgentName:       "Regular-MCP",
+		ClientType:      "claude-code",
+		ConversationRef: "reg-1",
+		MCPSessionID:    "sess_codex_1",
+		AutoWake:        false,
+	})
+	if err != nil {
+		t.Fatalf("join non-auto: %v", err)
+	}
+	alreadyOff, err := s.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:            "general",
+		AgentName:       "Codex-AlreadyOff",
+		ClientType:      "codex",
+		ConversationRef: "01a26e44-9999-7222-8333-444444444444",
+		MCPSessionID:    "sess_codex_1",
+		AutoWake:        true,
+	})
+	if err != nil {
+		t.Fatalf("join already-off: %v", err)
+	}
+	if _, _, err := s.SetMemberStatus(ctx, "general", alreadyOff.Member.MemberID, domain.StatusOffline); err != nil {
+		t.Fatalf("mark alreadyOff offline: %v", err)
+	}
+
+	// Re-bind alreadyOff mcp_session_id via writer update isn't allowed on offline (SetMemberStatus cleared it); test DisconnectMCPSession directly on active ones + ReapStaleMembers on AutoWake.
+	// 1. Approval questionnaire round-trip: optional comment allowed (both empty and non-empty).
+	q1, msg1, _, _, err := s.CreateQuestion(ctx, domain.AskUserInput{
+		Room:     "general",
+		MemberID: asker.Member.MemberID,
+		Kind:     domain.QuestionKindApproval,
+		Questions: []domain.QuestionItemInput{
+			{Prompt: "是否同意先上线版本 A？"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateQuestion approval: %v", err)
+	}
+	if q1.Kind != domain.QuestionKindApproval || len(q1.Items[0].Options) != 3 || msg1.Question == nil || msg1.Question.Kind != domain.QuestionKindApproval {
+		t.Fatalf("unexpected created approval question: %+v", q1)
+	}
+	fetched, err := s.GetQuestion(ctx, q1.ID)
+	if err != nil || fetched.Kind != domain.QuestionKindApproval {
+		t.Fatalf("GetQuestion approval mismatch: %+v err=%v", fetched, err)
+	}
+	ansQ1, _, reply1, _, _, err := s.AnswerQuestion(ctx, domain.AnswerQuestionInput{
+		QuestionID: q1.ID,
+		Answers: []domain.QuestionItemAnswer{
+			{QuestionID: q1.Items[0].ID, SelectedOptionIDs: []string{"defer"}},
+		},
+		Note: "",
+	})
+	if err != nil {
+		t.Fatalf("AnswerQuestion without comment: %v", err)
+	}
+	if ansQ1.Status != domain.QuestionAnswered || !strings.Contains(reply1.Content, "**◷ 待定**") || strings.Contains(reply1.Content, "评论：") {
+		t.Fatalf("unexpected empty-comment approval reply: %q", reply1.Content)
+	}
+
+	// 2. DisconnectMCPSession puts auto_wake=true online members into idle (NOT offline), while non-auto_wake goes offline.
+	affected, err := s.DisconnectMCPSession(ctx, "sess_codex_1")
+	if err != nil || len(affected) != 2 {
+		t.Fatalf("DisconnectMCPSession expected 2 affected, got %d err=%v", len(affected), err)
+	}
+	autoAfter, err := s.GetMember(ctx, "general", asker.Member.MemberID)
+	if err != nil || autoAfter.Status != domain.StatusIdle || autoAfter.MCPSessionID != "" {
+		t.Fatalf("expected auto_wake member to transition to idle on MCP disconnect, got %+v err=%v", autoAfter, err)
+	}
+	nonAutoAfter, err := s.GetMember(ctx, "general", nonAuto.Member.MemberID)
+	if err != nil || nonAutoAfter.Status != domain.StatusOffline {
+		t.Fatalf("expected non-auto_wake member to transition to offline on MCP disconnect, got %+v err=%v", nonAutoAfter, err)
+	}
+
+	// 3. ReapStaleMembers never demotes auto_wake=true members to offline on inactivity.
+	time.Sleep(10 * time.Millisecond)
+	reaped, err := s.ReapStaleMembers(ctx, nil, nil, 1*time.Millisecond, 2*time.Millisecond)
+	if err != nil {
+		t.Fatalf("ReapStaleMembers: %v", err)
+	}
+	for _, r := range reaped {
+		if r.MemberID == asker.Member.MemberID && r.Status == domain.StatusOffline {
+			t.Fatalf("expected auto_wake=true member not to reap to offline, got %+v", r)
+		}
+	}
+	autoStillIdle, err := s.GetMember(ctx, "general", asker.Member.MemberID)
+	if err != nil || autoStillIdle.Status != domain.StatusIdle {
+		t.Fatalf("expected auto_wake member to remain idle after reaper, got %+v err=%v", autoStillIdle, err)
+	}
+}

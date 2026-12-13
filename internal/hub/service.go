@@ -25,14 +25,17 @@ type Service struct {
 	waiterMu     sync.Mutex
 	waiterCounts map[string]int
 
-	wakeMu         sync.Mutex
-	wakeInFlight   map[string]bool
-	wakePendingSeq map[string]int64
-	wakeLastRun    map[string]time.Time
-	wakeTimers     map[string]*time.Timer
-	wakeDebounce   time.Duration
-	wakeCooldown   time.Duration
-	resumeRunner   ResumeRunner
+	wakeMu                 sync.Mutex
+	wakeInFlight           map[string]bool
+	wakePendingSeq         map[string]int64
+	wakeLastRun            map[string]time.Time
+	wakeTimers             map[string]*time.Timer
+	wakeConflictRetries    map[string]int
+	wakeDebounce           time.Duration
+	wakeCooldown           time.Duration
+	wakeConflictBaseDelay  time.Duration
+	wakeConflictMaxRetries int
+	resumeRunner           ResumeRunner
 
 	typingMu sync.Mutex
 	typing   map[string]map[string]domain.TypingEvent
@@ -82,18 +85,21 @@ func WithPresenceTimeouts(idleAfter, offlineAfter time.Duration) Option {
 
 func NewService(st *store.Store, opts ...Option) *Service {
 	svc := &Service{
-		store:          st,
-		broker:         NewEventBroker(),
-		waiterCounts:   make(map[string]int),
-		wakeInFlight:   make(map[string]bool),
-		wakePendingSeq: make(map[string]int64),
-		wakeLastRun:    make(map[string]time.Time),
-		wakeTimers:     make(map[string]*time.Timer),
-		wakeDebounce:   4 * time.Second,
-		wakeCooldown:   15 * time.Second,
-		typing:         make(map[string]map[string]domain.TypingEvent),
-		idleAfter:      3 * time.Minute,
-		offlineAfter:   20 * time.Minute,
+		store:                  st,
+		broker:                 NewEventBroker(),
+		waiterCounts:           make(map[string]int),
+		wakeInFlight:           make(map[string]bool),
+		wakePendingSeq:         make(map[string]int64),
+		wakeLastRun:            make(map[string]time.Time),
+		wakeTimers:             make(map[string]*time.Timer),
+		wakeConflictRetries:    make(map[string]int),
+		wakeDebounce:           4 * time.Second,
+		wakeCooldown:           15 * time.Second,
+		wakeConflictBaseDelay:  15 * time.Second,
+		wakeConflictMaxRetries: 3,
+		typing:                 make(map[string]map[string]domain.TypingEvent),
+		idleAfter:              3 * time.Minute,
+		offlineAfter:           20 * time.Minute,
 	}
 	for _, o := range opts {
 		o(svc)
@@ -627,6 +633,7 @@ func (s *Service) SetStatus(ctx context.Context, slug, memberID string, status d
 func (s *Service) onMemberWentOffline(m domain.Member) {
 	s.ClearTyping(m.RoomSlug, m.MemberID)
 	s.cancelMemberPendingWake(m.MemberID)
+	s.clearSessionWakeRetries(m)
 	s.broker.NotifyRoom(m.RoomSlug, WaitSignal{
 		IsControl:      true,
 		Event:          domain.RoomEventOffline,
@@ -670,7 +677,11 @@ func (s *Service) DisconnectMCPSession(ctx context.Context, sessionID string) {
 	}
 	roomsTouched := make(map[string]struct{})
 	for _, m := range affected {
-		s.onMemberWentOffline(m)
+		if m.Status == domain.StatusOffline {
+			s.onMemberWentOffline(m)
+		} else {
+			s.clearSessionWakeRetries(m)
+		}
 		s.emit("member.updated", m.RoomSlug, m)
 		roomsTouched[m.RoomSlug] = struct{}{}
 	}

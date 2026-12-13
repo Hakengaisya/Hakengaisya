@@ -854,7 +854,8 @@ func (s *Store) advanceMemberCursors(ctx context.Context, slug, memberID string,
 	return s.GetMember(ctx, norm, memberID)
 }
 
-// DisconnectMCPSession transitions all active members tied to an MCP session to offline.
+// DisconnectMCPSession closes a dead/disconnected MCP session: non-auto_wake members go offline,
+// already-offline members stay offline, and auto_wake=true members return to idle so pending wakes can drain.
 func (s *Store) DisconnectMCPSession(ctx context.Context, sessionID string) ([]domain.Member, error) {
 	if sessionID == "" {
 		return nil, nil
@@ -887,13 +888,29 @@ func (s *Store) DisconnectMCPSession(ctx context.Context, sessionID string) ([]d
 
 		now := formatTime(time.Now().UTC())
 		if _, err := s.writer.ExecContext(ctx, `
-			UPDATE members SET status = 'offline', mcp_session_id = '', last_seen_at = ?
+			UPDATE members
+			SET status = CASE
+				WHEN status = 'offline' THEN 'offline'
+				WHEN auto_wake = 1 THEN 'idle'
+				ELSE 'offline'
+			END,
+			mcp_session_id = '',
+			last_seen_at = CASE
+				WHEN status = 'offline' THEN last_seen_at
+				ELSE ?
+			END
 			WHERE mcp_session_id = ? AND removed = 0 AND is_human = 0
 		`, now, sessionID); err != nil {
 			return err
 		}
 		for i := range affected {
-			affected[i].Status = domain.StatusOffline
+			if affected[i].Status != domain.StatusOffline {
+				if affected[i].AutoWake {
+					affected[i].Status = domain.StatusIdle
+				} else {
+					affected[i].Status = domain.StatusOffline
+				}
+			}
 			affected[i].MCPSessionID = ""
 		}
 		return nil
@@ -955,7 +972,11 @@ func (s *Store) ReapStaleMembers(ctx context.Context, activeWaiters, activeSessi
 						next = domain.StatusIdle
 					}
 				} else if m.LastSeenAt.Before(offlineCutoff) {
-					next = domain.StatusOffline
+					if m.AutoWake {
+						next = domain.StatusIdle
+					} else {
+						next = domain.StatusOffline
+					}
 				} else if m.LastSeenAt.Before(noSessionWorkingCutoff) {
 					next = domain.StatusIdle
 				}
@@ -965,12 +986,16 @@ func (s *Store) ReapStaleMembers(ctx context.Context, activeWaiters, activeSessi
 						next = domain.StatusIdle
 					}
 				} else if m.LastSeenAt.Before(offlineCutoff) {
-					next = domain.StatusOffline
+					if m.AutoWake {
+						next = domain.StatusIdle
+					} else {
+						next = domain.StatusOffline
+					}
 				} else if m.LastSeenAt.Before(idleCutoff) {
 					next = domain.StatusIdle
 				}
 			case domain.StatusIdle:
-				if !sessionAlive && m.LastSeenAt.Before(offlineCutoff) {
+				if !sessionAlive && !m.AutoWake && m.LastSeenAt.Before(offlineCutoff) {
 					next = domain.StatusOffline
 				}
 			}

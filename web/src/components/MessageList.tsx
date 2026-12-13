@@ -4,7 +4,9 @@ import {
   ArrowUp,
   AtSign,
   Check,
+  CheckCheck,
   CheckCircle2,
+  ChevronDown,
   ChevronUp,
   ClipboardList,
   Copy,
@@ -28,6 +30,7 @@ import {
   type Attachment,
   type Member,
   type Message,
+  type Question,
   type QuestionItemAnswer,
   type Room,
   type ThemeMode,
@@ -42,6 +45,7 @@ interface MessageListProps {
   room: Room;
   messages: Message[];
   members: Member[];
+  openQuestions: Question[];
   onlyDecisions: boolean;
   searchQuery: string;
   searching: boolean;
@@ -454,6 +458,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(({
   room,
   messages,
   members,
+  openQuestions: openQuestionsProp,
   onlyDecisions,
   searchQuery,
   searching,
@@ -516,6 +521,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(({
 
   const roomSlug = room.slug;
   const [copiedQuickJoin, setCopiedQuickJoin] = useState(false);
+  const [openQListExpanded, setOpenQListExpanded] = useState(false);
 
   const copyQuickJoin = useCallback(async () => {
     try {
@@ -541,19 +547,33 @@ export const MessageList: React.FC<MessageListProps> = React.memo(({
   }, [messages, onlyDecisions]);
 
   const openQuestions = useMemo(() => {
-    const out: Array<{ seq: number; author: string; title: string; id: string }> = [];
-    for (const m of messages) {
-      if (m.question && m.question.status === "open") {
-        out.push({
-          seq: m.seq,
-          author: m.question.author_name || m.author_name,
-          title: m.question.title,
-          id: m.question.id,
-        });
+    const byId = new Map<string, Question>();
+    for (const q of openQuestionsProp) {
+      if (q.status === "open") {
+        byId.set(q.id, q);
       }
     }
-    return out;
-  }, [messages]);
+    for (const m of messages) {
+      if (m.question) {
+        if (m.question.status === "open") {
+          byId.set(m.question.id, m.question);
+        } else {
+          byId.delete(m.question.id);
+        }
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => a.message_seq - b.message_seq);
+  }, [openQuestionsProp, messages]);
+
+  useEffect(() => {
+    setOpenQListExpanded(false);
+  }, [roomSlug]);
+
+  useEffect(() => {
+    if (openQuestions.length <= 1) {
+      setOpenQListExpanded(false);
+    }
+  }, [openQuestions.length]);
 
   const humanMentionSeqSet = useMemo(() => {
     const s = new Set<number>();
@@ -734,27 +754,89 @@ export const MessageList: React.FC<MessageListProps> = React.memo(({
   return (
     <div className="stream-wrap">
       {openQuestions.length > 0 && (
-        <div className="q-banner" role="region" aria-label="Pending questionnaires">
-          <div className="q-banner-info">
-            <span className="q-pulse-dot" />
-            <ClipboardList size={14} style={{ flexShrink: 0, color: "var(--signal-idle)" }} />
-            <span className="q-banner-text">
-              <strong>{openQuestions.length} 个待回答问卷</strong>
-              {" · "}
-              {openQuestions[openQuestions.length - 1]?.author}：{openQuestions[openQuestions.length - 1]?.title}
-            </span>
+        <div className="q-banner-wrap" role="region" aria-label="Pending approvals and questionnaires">
+          <div className="q-banner">
+            <div className="q-banner-info">
+              <span className="q-pulse-dot" />
+              {openQuestions[0]?.kind === "approval" ? (
+                <CheckCheck size={14} style={{ flexShrink: 0, color: "var(--signal-idle)" }} />
+              ) : (
+                <ClipboardList size={14} style={{ flexShrink: 0, color: "var(--signal-idle)" }} />
+              )}
+              <span className="q-banner-text">
+                <strong>
+                  {openQuestions.length === 1
+                    ? openQuestions[0]?.kind === "approval"
+                      ? "1 个待确认审批"
+                      : "1 个待回答问卷"
+                    : `${openQuestions.length} 个待处理审批/问卷`}
+                </strong>
+                {" · "}
+                <span className="mono">#{openQuestions[0]?.message_seq}</span>{" "}
+                {openQuestions[0]?.author_name}：{openQuestions[0]?.title}
+              </span>
+            </div>
+            <div className="q-banner-actions">
+              {openQuestions.length > 1 && (
+                <button
+                  type="button"
+                  className="btn q-banner-toggle"
+                  onClick={() => setOpenQListExpanded((v) => !v)}
+                  aria-expanded={openQListExpanded}
+                >
+                  <span>查看全部 ({openQuestions.length})</span>
+                  {openQListExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn q-banner-btn"
+                onClick={() => {
+                  const target = openQuestions[0];
+                  if (target) {
+                    setOpenQListExpanded(false);
+                    jumpToSeq(target.message_seq);
+                  }
+                }}
+              >
+                <span>
+                  {openQuestions.length > 1
+                    ? "处理下一条"
+                    : openQuestions[0]?.kind === "approval"
+                      ? "去确认"
+                      : "去回答"}
+                </span>
+                <ArrowDown size={12} />
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            className="btn q-banner-btn"
-            onClick={() => {
-              const target = openQuestions[openQuestions.length - 1];
-              if (target) jumpToSeq(target.seq);
-            }}
-          >
-            <span>去回答</span>
-            <ArrowDown size={12} />
-          </button>
+
+          {openQListExpanded && openQuestions.length > 1 && (
+            <div className="q-banner-list">
+              {openQuestions.map((oq) => {
+                const isApp = oq.kind === "approval";
+                return (
+                  <button
+                    key={oq.id}
+                    type="button"
+                    className="q-banner-list-item"
+                    onClick={() => {
+                      setOpenQListExpanded(false);
+                      jumpToSeq(oq.message_seq);
+                    }}
+                  >
+                    <span className="q-banner-list-seq mono">#{oq.message_seq}</span>
+                    <span className={isApp ? "q-banner-kind approval" : "q-banner-kind"}>
+                      {isApp ? "审批确认" : "问卷"}
+                    </span>
+                    <span className="q-banner-list-title">
+                      {oq.author_name}：{oq.title}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
       {isFiltered && (

@@ -2,6 +2,7 @@ package domain
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -197,5 +198,71 @@ func TestMessageWakesMemberAndDirectedHumanFiltering(t *testing.T) {
 	}
 	if MessageWakesMember(resolvedMsg, cliOtherNoID) {
 		t.Fatalf("expected CLI lookup for Other-Bot not to wake on human @Hydrogen-ChatDev")
+	}
+}
+
+func TestApprovalQuestionnaireValidationAndMarkdown(t *testing.T) {
+	// 1. Preset approval card without options auto-generates 同意 / 不同意 / 待定 and disables per-item custom box by default.
+	title, _, cardKind, items, err := ValidateQuestionSpec("", "", QuestionKindApproval, []QuestionItemInput{
+		{Prompt: "是否同意将该优化合入主线？"},
+	})
+	if err != nil {
+		t.Fatalf("ValidateQuestionSpec approval preset failed: %v", err)
+	}
+	if title != "是否同意将该优化合入主线？" || cardKind != QuestionKindApproval {
+		t.Fatalf("unexpected title=%q cardKind=%q", title, cardKind)
+	}
+	if len(items) != 1 || items[0].Kind != QuestionKindApproval || items[0].AllowCustom {
+		t.Fatalf("expected approval item with AllowCustom=false, got %+v", items[0])
+	}
+	if len(items[0].Options) != 3 ||
+		items[0].Options[0].ID != "approve" || items[0].Options[0].Tone != OptionToneApprove ||
+		items[0].Options[1].ID != "reject" || items[0].Options[1].Tone != OptionToneReject ||
+		items[0].Options[2].ID != "defer" || items[0].Options[2].Tone != OptionToneDefer {
+		t.Fatalf("unexpected preset approval options: %+v", items[0].Options)
+	}
+
+	// 2. Custom approval options infer semantic tones and honor explicit AllowCustom=true.
+	customTrue := true
+	_, _, kindCustom, customItems, err := ValidateQuestionSpec("自定义审批", "", QuestionKindApproval, []QuestionItemInput{
+		{
+			Prompt:      "确认继续发布吗？",
+			AllowCustom: &customTrue,
+			Options: []QuestionOption{
+				{ID: "go", Label: "同意并立即发布"},
+				{ID: "stop", Label: "不同意，先退回"},
+				{ID: "later", Label: "暂缓待定"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ValidateQuestionSpec custom approval options: %v", err)
+	}
+	if kindCustom != QuestionKindApproval || !customItems[0].AllowCustom {
+		t.Fatalf("expected AllowCustom=true to be honored, got %+v", customItems[0])
+	}
+	if customItems[0].Options[0].Tone != OptionToneApprove ||
+		customItems[0].Options[1].Tone != OptionToneReject ||
+		customItems[0].Options[2].Tone != OptionToneDefer {
+		t.Fatalf("expected inferred tones, got %+v", customItems[0].Options)
+	}
+
+	// 3. Reject multi_select=true on approval items.
+	if _, _, _, _, err := ValidateQuestionSpec("", "", QuestionKindApproval, []QuestionItemInput{
+		{Prompt: "是否同意？", MultiSelect: true},
+	}); err == nil {
+		t.Fatalf("expected approval item with MultiSelect=true to be rejected")
+	}
+
+	// 4. Markdown rendering uses [审批确认], [确认回复], ✓/✗/◷ prefixes, and 评论： when note is non-empty.
+	askMD := FormatQuestionMarkdown("Haku", title, "", items)
+	if !strings.Contains(askMD, "**[审批确认]") || !strings.Contains(askMD, "✓ 同意") || !strings.Contains(askMD, "✗ 不同意") || !strings.Contains(askMD, "◷ 待定") {
+		t.Fatalf("unexpected FormatQuestionMarkdown output:\n%s", askMD)
+	}
+	ansMD := FormatQuestionAnswerMarkdown("Codex-Reviewer", title, items, []QuestionItemAnswer{
+		{QuestionID: items[0].ID, SelectedOptionIDs: []string{"approve"}, SelectedLabels: []string{"同意"}},
+	}, "附带运行测试后即可合并")
+	if !strings.Contains(ansMD, "**[确认回复]") || !strings.Contains(ansMD, "**✓ 同意**") || !strings.Contains(ansMD, "评论：附带运行测试后即可合并") {
+		t.Fatalf("unexpected FormatQuestionAnswerMarkdown output:\n%s", ansMD)
 	}
 }

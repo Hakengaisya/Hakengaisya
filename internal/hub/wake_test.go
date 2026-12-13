@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -465,5 +466,265 @@ func TestAutoWakeSkipsHumanMessagesDirectedAtOtherMember(t *testing.T) {
 	case extra := <-wokeCh:
 		t.Fatalf("unexpected second auto-wake for directed human message: %q", extra)
 	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+func TestCodexThreadStoreConflictRetriesAndRecovers(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "conflict-retry.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	var mu sync.Mutex
+	attempts := 0
+	succeeded := make(chan int, 1)
+
+	svc := NewService(
+		st,
+		WithWakeTimings(20*time.Millisecond, 10*time.Millisecond),
+		WithWakeConflictRetry(30*time.Millisecond, 3),
+		WithResumeRunner(func(rCtx context.Context, harness string, room domain.Room, member domain.Member, prompt string) (int, func() error, error) {
+			mu.Lock()
+			attempts++
+			curAttempt := attempts
+			mu.Unlock()
+			return 2000 + curAttempt, func() error {
+				if curAttempt < 3 {
+					return errors.New("exit status 1: 2026-12-13T07:45:25.571879Z ERROR codex_core::session::session: failed to initialize thread persistence: thread-store conflict: thread 01a26e44-d008-77a3-8091-0609a8c74ca7 already has an active writer")
+				}
+				select {
+				case succeeded <- curAttempt:
+				default:
+				}
+				return nil
+			}, nil
+		}),
+	)
+
+	subID, evCh := svc.Broker().SubscribeEvents()
+	defer svc.Broker().UnsubscribeEvents(subID)
+
+	joined, err := svc.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:            "general",
+		AgentName:       "Codex-Reviewer",
+		ClientType:      "codex",
+		ConversationRef: "01a26e44-d008-77a3-8091-0609a8c74ca7",
+		AutoWake:        true,
+	})
+	if err != nil {
+		t.Fatalf("join codex: %v", err)
+	}
+	if _, err := svc.SetStatus(ctx, "general", joined.Member.MemberID, domain.StatusIdle); err != nil {
+		t.Fatalf("set idle: %v", err)
+	}
+	if _, err := svc.PostHumanMessage(ctx, "general", "Haku", "@Codex-Reviewer please check", domain.KindChat, nil, nil, "", "", nil); err != nil {
+		t.Fatalf("post message: %v", err)
+	}
+
+	select {
+	case n := <-succeeded:
+		if n != 3 {
+			t.Fatalf("expected success on attempt 3, got %d", n)
+		}
+	case <-time.After(3 * time.Second):
+		mu.Lock()
+		gotAttempts := attempts
+		mu.Unlock()
+		t.Fatalf("timed out waiting for thread-store conflict retry recovery (attempts=%d)", gotAttempts)
+	}
+
+	// Ensure zero member.wake_failed events were emitted during transient conflict retries.
+	drainDeadline := time.After(80 * time.Millisecond)
+	for {
+		select {
+		case ev := <-evCh:
+			if ev.Type == "member.wake_failed" {
+				t.Fatalf("unexpected member.wake_failed during transient retry: %#v", ev.Payload)
+			}
+		case <-drainDeadline:
+			return
+		}
+	}
+}
+
+func TestCodexThreadStoreConflictExhaustedEmitsFriendlyErrorAndRecoversOnMCPClose(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "conflict-exhausted.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	var mu sync.Mutex
+	writerLocked := true
+	activeSessions := map[string]bool{"sess_active_writer": true}
+	attempts := 0
+	recovered := make(chan int, 1)
+
+	svc := NewService(
+		st,
+		WithWakeTimings(20*time.Millisecond, 10*time.Millisecond),
+		WithWakeConflictRetry(20*time.Millisecond, 2),
+		WithResumeRunner(func(rCtx context.Context, harness string, room domain.Room, member domain.Member, prompt string) (int, func() error, error) {
+			mu.Lock()
+			attempts++
+			curAttempt := attempts
+			locked := writerLocked
+			mu.Unlock()
+			return 3000 + curAttempt, func() error {
+				if locked {
+					return errors.New("exit status 1: 2026-12-13T07:45:25Z ERROR codex_core::session: Failed to create session: thread-store conflict: thread 01a26e44-d008-77a3-8091-0609a8c74ca7 already has an active writer")
+				}
+				select {
+				case recovered <- curAttempt:
+				default:
+				}
+				return nil
+			}, nil
+		}),
+	)
+	svc.SetActiveSessionsProvider(func() map[string]bool {
+		mu.Lock()
+		defer mu.Unlock()
+		cp := make(map[string]bool, len(activeSessions))
+		for k, v := range activeSessions {
+			cp[k] = v
+		}
+		return cp
+	})
+
+	subID, evCh := svc.Broker().SubscribeEvents()
+	defer svc.Broker().UnsubscribeEvents(subID)
+
+	joined, err := svc.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:            "general",
+		AgentName:       "Codex-Busy",
+		ClientType:      "codex",
+		ConversationRef: "01a26e44-d008-77a3-8091-0609a8c74ca7",
+		MCPSessionID:    "sess_active_writer",
+		AutoWake:        true,
+	})
+	if err != nil {
+		t.Fatalf("join codex: %v", err)
+	}
+	if _, err := svc.SetStatus(ctx, "general", joined.Member.MemberID, domain.StatusIdle); err != nil {
+		t.Fatalf("set idle: %v", err)
+	}
+	if _, err := svc.PostHumanMessage(ctx, "general", "Haku", "@Codex-Busy ping", domain.KindChat, nil, nil, "", "", nil); err != nil {
+		t.Fatalf("post message: %v", err)
+	}
+
+	var wakeFailErr string
+	deadline := time.After(3 * time.Second)
+waitFailLoop:
+	for {
+		select {
+		case ev := <-evCh:
+			if ev.Type == "member.wake_failed" {
+				payload, _ := ev.Payload.(map[string]any)
+				wakeFailErr, _ = payload["error"].(string)
+				break waitFailLoop
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for friendly member.wake_failed event")
+		}
+	}
+	if !strings.Contains(wakeFailErr, "写入锁") || !strings.Contains(wakeFailErr, "thread-store conflict") || strings.Contains(wakeFailErr, "ERROR codex_core::session") {
+		t.Fatalf("expected friendly Chinese thread-store conflict diagnostic, got %q", wakeFailErr)
+	}
+
+	// Simulate user closing the occupying Codex session; AutoWake member must go idle and drain deferred wake.
+	mu.Lock()
+	writerLocked = false
+	delete(activeSessions, "sess_active_writer")
+	mu.Unlock()
+	svc.DisconnectMCPSession(ctx, "sess_active_writer")
+
+	mAfterClose, err := st.GetMember(ctx, "general", joined.Member.MemberID)
+	if err != nil || (mAfterClose.Status != domain.StatusIdle && mAfterClose.Status != domain.StatusWorking) {
+		t.Fatalf("expected auto_wake member not to stay offline after MCP close, got %+v err=%v", mAfterClose, err)
+	}
+
+	select {
+	case <-recovered:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("expected deferred pending wake to recover automatically after MCP writer closed")
+	}
+}
+
+func TestCodexThreadStoreConflictSuppressedWhenWriterAlreadyRead(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "conflict-already-read.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	var mu sync.Mutex
+	attempts := 0
+	var memberID string
+	var svc *Service
+
+	svc = NewService(
+		st,
+		WithWakeTimings(20*time.Millisecond, 10*time.Millisecond),
+		WithWakeConflictRetry(20*time.Millisecond, 3),
+		WithResumeRunner(func(rCtx context.Context, harness string, room domain.Room, member domain.Member, prompt string) (int, func() error, error) {
+			mu.Lock()
+			attempts++
+			mu.Unlock()
+			// While external resume fails on active writer lock, simulate active Codex window marking the message read.
+			_, _ = svc.MarkRead(ctx, room.Slug, memberID, room.LatestSeq)
+			return 4001, func() error {
+				return errors.New("thread-store conflict: thread 01a26e44-d008-77a3-8091-0609a8c74ca7 already has an active writer")
+			}, nil
+		}),
+	)
+
+	subID, evCh := svc.Broker().SubscribeEvents()
+	defer svc.Broker().UnsubscribeEvents(subID)
+
+	joined, err := svc.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:            "general",
+		AgentName:       "Codex-Active",
+		ClientType:      "codex",
+		ConversationRef: "01a26e44-d008-77a3-8091-0609a8c74ca7",
+		AutoWake:        true,
+	})
+	if err != nil {
+		t.Fatalf("join codex: %v", err)
+	}
+	memberID = joined.Member.MemberID
+	if _, err := svc.SetStatus(ctx, "general", memberID, domain.StatusIdle); err != nil {
+		t.Fatalf("set idle: %v", err)
+	}
+	if _, err := svc.PostHumanMessage(ctx, "general", "Haku", "@Codex-Active ping", domain.KindChat, nil, nil, "", "", nil); err != nil {
+		t.Fatalf("post message: %v", err)
+	}
+
+	deadline := time.After(350 * time.Millisecond)
+	for {
+		select {
+		case ev := <-evCh:
+			if ev.Type == "member.wake_failed" {
+				t.Fatalf("expected no member.wake_failed once active writer read the message, got %#v", ev.Payload)
+			}
+		case <-deadline:
+			mu.Lock()
+			got := attempts
+			mu.Unlock()
+			if got != 1 {
+				t.Fatalf("expected exactly 1 attempt with zero retries after writer marked read, got %d", got)
+			}
+			return
+		}
 	}
 }

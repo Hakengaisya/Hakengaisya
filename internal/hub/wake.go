@@ -40,6 +40,19 @@ func WithWakeTimings(debounce, cooldown time.Duration) Option {
 	}
 }
 
+// WithWakeConflictRetry configures the backoff base delay and max retries for
+// transient Codex thread-store writer conflicts during auto-wake.
+func WithWakeConflictRetry(baseDelay time.Duration, maxRetries int) Option {
+	return func(s *Service) {
+		if baseDelay > 0 {
+			s.wakeConflictBaseDelay = baseDelay
+		}
+		if maxRetries >= 0 {
+			s.wakeConflictMaxRetries = maxRetries
+		}
+	}
+}
+
 // SupportsAutoResume reports whether clientType maps to a local CLI harness with documented
 // session-resume support (codex, claude-code, antigravity).
 func SupportsAutoResume(clientType string) (string, string, bool) {
@@ -587,6 +600,48 @@ func (s *Service) validateAutoWakeConfig(clientType, conversationRef string) err
 	return nil
 }
 
+func isCodexThreadStoreConflict(err error) bool {
+	if err == nil {
+		return false
+	}
+	low := strings.ToLower(err.Error())
+	return strings.Contains(low, "thread-store conflict") || strings.Contains(low, "already has an active writer")
+}
+
+func formatWakeFailureMessage(normHarness, convRef string, err error, retries int) string {
+	if err == nil {
+		return ""
+	}
+	if isCodexThreadStoreConflict(err) {
+		shortRef := strings.TrimSpace(convRef)
+		if len(shortRef) > 12 {
+			shortRef = shortRef[:8]
+		}
+		if retries > 0 {
+			return fmt.Sprintf(
+				"Codex 会话 %s 持续被另一活跃 Codex 进程/窗口占用写入锁（thread-store conflict），已自动重试 %d 次仍被占用。若该线程正处于 Codex 桌面端或终端打开/运行状态，请等待当前回合结束或关闭占用窗口（关闭后将自动补发待处理消息），或在原窗口内改用 agent-chat wait 监听。",
+				shortRef, retries,
+			)
+		}
+		return fmt.Sprintf(
+			"Codex 会话 %s 正被另一活跃 Codex 进程/窗口占用写入锁（thread-store conflict），暂时无法从外部 resume。请等待该会话当前回合结束或关闭占用该线程的 Codex 窗口后再重试。",
+			shortRef,
+		)
+	}
+	return strings.TrimSpace(err.Error())
+}
+
+func (s *Service) clearSessionWakeRetries(m domain.Member) {
+	normHarness, _, ok := SupportsAutoResume(m.ClientType)
+	if !ok || strings.TrimSpace(m.ConversationRef) == "" {
+		return
+	}
+	lockKey := sessionWakeKey(normHarness, m.ConversationRef)
+	s.wakeMu.Lock()
+	delete(s.wakeConflictRetries, lockKey)
+	s.wakeMu.Unlock()
+}
+
 func (s *Service) emitWakeFailed(roomSlug string, member domain.Member, normHarness string, err error) {
 	if err == nil {
 		return
@@ -688,6 +743,11 @@ func (s *Service) launchMemberResume(
 		}
 	}
 
+	triggerSeq := int64(0)
+	if trigger != nil {
+		triggerSeq = trigger.Seq
+	}
+
 	go func() {
 		defer cancel()
 		var waitErr error
@@ -709,6 +769,8 @@ func (s *Service) launchMemberResume(
 			}
 		}
 
+		// Clear in-flight gate BEFORE scheduling follow-up wakes or conflict retries,
+		// since scheduleSessionDrainTimer returns early while wakeInFlight[lockKey] is true.
 		s.wakeMu.Lock()
 		delete(s.wakeInFlight, lockKey)
 		s.wakeMu.Unlock()
@@ -716,10 +778,70 @@ func (s *Service) launchMemberResume(
 		// Preserve all remaining per-room unread wake triggers (e.g. rooms B & C while A ran)
 		// and schedule the next eligible room cleanly without dropping any other room's pending seq.
 		if waitErr == nil {
+			s.wakeMu.Lock()
+			delete(s.wakeConflictRetries, lockKey)
+			s.wakeMu.Unlock()
 			s.scheduleNextPendingRoomWake(finishCtx, lockKey, member.ConversationRef)
-		} else {
-			s.emitWakeFailed(room.Slug, member, normHarness, waitErr)
+			return
 		}
+
+		if isCodexThreadStoreConflict(waitErr) {
+			if trigger != nil {
+				freshMember, mErr := s.store.GetMember(finishCtx, room.Slug, member.MemberID)
+				if mErr != nil || freshMember.Removed || freshMember.Muted || !freshMember.AutoWake ||
+					freshMember.Status == domain.StatusOffline || freshMember.LastReadSeq >= triggerSeq {
+					s.wakeMu.Lock()
+					delete(s.wakeConflictRetries, lockKey)
+					s.wakeMu.Unlock()
+					return
+				}
+
+				s.wakeMu.Lock()
+				s.wakeConflictRetries[lockKey]++
+				attempt := s.wakeConflictRetries[lockKey]
+				maxRetries := s.wakeConflictMaxRetries
+				baseDelay := s.wakeConflictBaseDelay
+				if baseDelay <= 0 {
+					baseDelay = 15 * time.Second
+				}
+				if attempt <= maxRetries {
+					if triggerSeq > s.wakePendingSeq[member.MemberID] {
+						s.wakePendingSeq[member.MemberID] = triggerSeq
+					}
+					s.wakeMu.Unlock()
+					retryDelay := baseDelay * time.Duration(attempt)
+					fmt.Fprintf(os.Stderr, "[AgentChat Wake] member=%s (%s) thread-store writer busy (attempt %d/%d); deferring retry in %s\n",
+						member.DisplayName, member.MemberID, attempt, maxRetries, retryDelay)
+					s.scheduleSessionDrainTimer(lockKey, member.ConversationRef, retryDelay)
+					return
+				}
+
+				delete(s.wakeConflictRetries, lockKey)
+				sessions := s.snapshotActiveSessions()
+				if freshMember.MCPSessionID != "" && sessions != nil && sessions[freshMember.MCPSessionID] {
+					if triggerSeq > s.wakePendingSeq[member.MemberID] {
+						s.wakePendingSeq[member.MemberID] = triggerSeq
+					}
+				} else if s.wakePendingSeq[member.MemberID] <= triggerSeq {
+					delete(s.wakePendingSeq, member.MemberID)
+				}
+				s.wakeMu.Unlock()
+
+				s.emitWakeFailed(room.Slug, member, normHarness, errors.New(formatWakeFailureMessage(normHarness, member.ConversationRef, waitErr, maxRetries)))
+				return
+			}
+
+			s.wakeMu.Lock()
+			delete(s.wakeConflictRetries, lockKey)
+			s.wakeMu.Unlock()
+			s.emitWakeFailed(room.Slug, member, normHarness, errors.New(formatWakeFailureMessage(normHarness, member.ConversationRef, waitErr, 0)))
+			return
+		}
+
+		s.wakeMu.Lock()
+		delete(s.wakeConflictRetries, lockKey)
+		s.wakeMu.Unlock()
+		s.emitWakeFailed(room.Slug, member, normHarness, waitErr)
 	}()
 
 	return domain.WakeMemberResult{
