@@ -47,7 +47,11 @@ type Board = {
   };
 };
 
-async function launch(db: string, installed?: { binary: string; env: NodeJS.ProcessEnv }) {
+async function launch(
+  db: string,
+  installed?: { binary: string; env: NodeJS.ProcessEnv },
+  retries = 3,
+): Promise<ReturnType<typeof connectFixture>> {
   const cmd = spawn(
     installed?.binary ??
       path.resolve('dist', process.platform === 'win32' ? 'hakengaisya.exe' : 'hakengaisya'),
@@ -77,6 +81,33 @@ async function launch(db: string, installed?: { binary: string; env: NodeJS.Proc
       }
     });
   });
+  // Some OS-assigned ephemeral ports are reserved by the Fetch standard.
+  try {
+    const check = await fetch(`${startup}/healthz`, { signal: AbortSignal.timeout(2500) });
+    if (!check.ok) throw new Error('Fixture health check failed');
+  } catch (error) {
+    const done = once(cmd, 'exit');
+    cmd.kill();
+    await done;
+    lines.close();
+    if (
+      retries > 0 &&
+      error instanceof TypeError &&
+      error.cause instanceof Error &&
+      error.cause.message === 'bad port'
+    )
+      return launch(db, installed, retries - 1);
+    throw error;
+  }
+  return connectFixture(startup, async () => {
+    const done = once(cmd, 'exit');
+    cmd.kill();
+    await done;
+    lines.close();
+  });
+}
+
+function connectFixture(startup: string, stop: () => Promise<void>) {
   const boardPath = `${startup}/api/v1/rooms/general/company`;
   const owner = async (change?: object): Promise<Board> => {
     const response = await fetch(
@@ -179,12 +210,7 @@ async function launch(db: string, installed?: { binary: string; env: NodeJS.Proc
     owner,
     join,
     base: startup,
-    stop: async () => {
-      const done = once(cmd, 'exit');
-      cmd.kill();
-      await done;
-      lines.close();
-    },
+    stop,
   };
 }
 

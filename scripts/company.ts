@@ -125,6 +125,8 @@ if (action === 'build' || action === 'test' || action === 'package') {
     }
   }
   if (action === 'test') {
+    invoke(process.execPath, ['--test', 'scripts/verify-mentions.ts'], web);
+    invoke(process.execPath, ['scripts/verify-backdrop-dismiss.ts'], web);
     invoke('go', ['test', '-count=1', './...'], hub);
     invoke(process.execPath, ['--test', 'tests/company-room.e2e.ts'], root);
   }
