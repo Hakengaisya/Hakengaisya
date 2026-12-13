@@ -84,6 +84,7 @@ func NewRouter(svc *hub.Service, mcp *mcpserver.Server, meta ServerMeta, sec Sec
 	mux.HandleFunc("POST /api/v1/questions/{id}/answer", h.AnswerQuestion)
 	mux.HandleFunc("POST /api/v1/questions/{id}/cancel", h.CancelQuestion)
 	mux.HandleFunc("GET /api/v1/rooms/{slug}/wait", h.WaitForMessages)
+	mux.HandleFunc("GET /api/v1/wait", h.WaitChannels)
 	mux.HandleFunc("GET /api/v1/rooms/{slug}/export.md", h.ExportMarkdown)
 
 	// WebSocket

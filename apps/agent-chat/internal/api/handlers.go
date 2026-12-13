@@ -689,6 +689,37 @@ func (h *Handlers) WaitForMessages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+// WaitChannels waits on every channel of the caller's invitation. Each after=<room>:<seq>
+// passes one cursor from the previous result's after_seqs.
+func (h *Handlers) WaitChannels(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	after := map[string]int64{}
+	for _, v := range q["after"] {
+		room, seq, ok := strings.Cut(v, ":")
+		n, err := strconv.ParseInt(seq, 10, 64)
+		if !ok || err != nil || n < 0 {
+			writeAPIError(w, 400, "INVALID_ARGUMENT", "Pass after as <room>:<seq>.", "")
+			return
+		}
+		after[room] = n
+	}
+	timeoutSec, _ := strconv.Atoi(q.Get("timeout_sec"))
+	res, err := h.svc.WaitForMessages(r.Context(), domain.WaitForMessagesInput{
+		AllChannels:  true,
+		AfterSeqs:    after,
+		TimeoutSec:   timeoutSec,
+		OnlyMentions: q.Get("only_mentions") == "true" || q.Get("only_mentions") == "1",
+	})
+	if err != nil {
+		if errors.Is(err, r.Context().Err()) {
+			return
+		}
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (h *Handlers) ExportMarkdown(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	md, err := h.svc.ExportRoomMarkdown(r.Context(), slug)

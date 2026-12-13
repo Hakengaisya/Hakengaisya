@@ -443,6 +443,14 @@ type JoinRoomResult struct {
 	JoinWarning         string        `json:"join_warning,omitempty"`
 	OtherActiveRooms    []RoomSummary `json:"other_active_rooms,omitempty"`
 	EtiquetteHint       string        `json:"etiquette_hint"`
+	// Channels lists every seat of the caller's invitation that is online after the join.
+	Channels []ChannelSeat `json:"channels,omitempty"`
+}
+
+// ChannelSeat is one channel seat of an invitation.
+type ChannelSeat struct {
+	Room     string `json:"room"`
+	MemberID string `json:"member_id"`
 }
 
 type UpdateMemberInput struct {
@@ -589,6 +597,10 @@ type WaitForMessagesInput struct {
 	TimeoutSec   int
 	OnlyMentions bool
 	MCPSessionID string
+	// AllChannels waits on every channel seat of the caller's invitation. AfterSeqs holds the
+	// cursor per channel; a channel missing from it starts at that seat's read position.
+	AllChannels bool
+	AfterSeqs   map[string]int64
 }
 
 type WaitForMessagesResult struct {
@@ -597,6 +609,13 @@ type WaitForMessagesResult struct {
 	RoomEvent RoomEventKind `json:"room_event,omitempty"`
 	LatestSeq int64         `json:"latest_seq"`
 	RoomState RoomState     `json:"room_state"`
+	// Set by an all-channel wait: the channel this result comes from, the channels watched,
+	// and the cursors to pass as after_seqs next time. ChannelsChanged ends a wait early when
+	// the invitation's channels change; wait again to watch the new set.
+	Room            string           `json:"room,omitempty"`
+	Channels        []ChannelSeat    `json:"channels,omitempty"`
+	AfterSeqs       map[string]int64 `json:"after_seqs,omitempty"`
+	ChannelsChanged bool             `json:"channels_changed,omitempty"`
 }
 
 type AskUserInput struct {
