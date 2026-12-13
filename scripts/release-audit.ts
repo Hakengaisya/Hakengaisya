@@ -4,7 +4,8 @@ import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { root, runtimeFiles, runtimeRoot, stagedFiles } from './runtime-files.ts';
 
-// Fingerprint only the inherited localized characters from AgentChat a206a9a.
+// Fingerprint the localized characters inherited from AgentChat, including the Chinese
+// stop and watch phrases the owner types, so new localized source text is rejected.
 const inherited: Record<string, string> = JSON.parse(
   readFileSync(path.join(root, 'config/imported-text.json'), 'utf8'),
 );

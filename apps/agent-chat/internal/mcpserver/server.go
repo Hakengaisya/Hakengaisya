@@ -71,6 +71,7 @@ type Session struct {
 	mu            sync.Mutex
 	subscriptions map[string]bool
 	seats         map[string]string
+	waitSeats     map[string]string
 	inflight      map[string]context.CancelFunc
 	notifyCh      chan []byte
 	lastActivity  time.Time
@@ -87,48 +88,88 @@ func newSession(id string) *Session {
 		cancel:        cancel,
 		subscriptions: make(map[string]bool),
 		seats:         make(map[string]string),
+		waitSeats:     make(map[string]string),
 		inflight:      make(map[string]context.CancelFunc),
 		notifyCh:      make(chan []byte, 64),
 		lastActivity:  time.Now().UTC(),
 	}
 }
 
+func normalizeRoomSeatKey(roomSlug string) string {
+	if slug, err := domain.ValidateSlug(roomSlug); err == nil {
+		return slug
+	}
+	return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(roomSlug)), "#")
+}
+
 func (s *Session) setSeat(roomSlug, memberID string) {
-	if roomSlug == "" || memberID == "" {
+	key := normalizeRoomSeatKey(roomSlug)
+	if key == "" || memberID == "" {
 		return
 	}
 	s.mu.Lock()
-	s.seats[roomSlug] = memberID
+	s.seats[key] = memberID
+	s.mu.Unlock()
+}
+
+func (s *Session) setWaitSeat(roomSlug, memberID string) {
+	key := normalizeRoomSeatKey(roomSlug)
+	if key == "" || memberID == "" {
+		return
+	}
+	s.mu.Lock()
+	s.waitSeats[key] = memberID
 	s.mu.Unlock()
 }
 
 func (s *Session) clearSeat(roomSlug, memberID string) {
-	if roomSlug == "" {
+	key := normalizeRoomSeatKey(roomSlug)
+	if key == "" {
 		return
 	}
 	s.mu.Lock()
-	if memberID == "" || s.seats[roomSlug] == memberID {
-		delete(s.seats, roomSlug)
+	if memberID == "" || s.seats[key] == memberID {
+		delete(s.seats, key)
+	}
+	if memberID == "" || s.waitSeats[key] == memberID {
+		delete(s.waitSeats, key)
+	}
+	s.mu.Unlock()
+}
+
+func (s *Session) clearWaitSeat(roomSlug, memberID string) {
+	key := normalizeRoomSeatKey(roomSlug)
+	if key == "" {
+		return
+	}
+	s.mu.Lock()
+	if memberID == "" || s.waitSeats[key] == memberID {
+		delete(s.waitSeats, key)
 	}
 	s.mu.Unlock()
 }
 
 func (s *Session) seat(roomSlug string) string {
+	key := normalizeRoomSeatKey(roomSlug)
+	if key == "" {
+		return ""
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.seats[roomSlug]
+	return s.seats[key]
 }
 
 // ownsSeat reports whether this MCP session is a long-lived SSE stream or explicitly bound
-// to (roomSlug, memberID) via join_room or wait_for_messages. One-shot HTTP /mcp tool calls
-// must not overwrite a member's persistent mcp_session_id or disconnect status.
+// to (roomSlug, memberID) via join_room or a verified wait_for_messages call. One-shot
+// HTTP /mcp tool calls must not overwrite a member's persistent mcp_session_id or disconnect status.
 func (s *Session) ownsSeat(roomSlug, memberID string) bool {
-	if roomSlug == "" || memberID == "" {
+	key := normalizeRoomSeatKey(roomSlug)
+	if key == "" || memberID == "" {
 		return false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.sseCount > 0 || s.seats[roomSlug] == memberID
+	return s.sseCount > 0 || s.seats[key] == memberID || s.waitSeats[key] == memberID
 }
 
 func (s *Session) touch() {
@@ -311,6 +352,14 @@ func (s *Server) SessionSeat(sessionID, roomSlug string) string {
 		return ""
 	}
 	return sess.seat(roomSlug)
+}
+
+// ClearSessionSeat clears any join or wait seat binding for sessionID in roomSlug
+// (restricted to memberID when non-empty).
+func (s *Server) ClearSessionSeat(sessionID, roomSlug, memberID string) {
+	if sess := s.getSession(sessionID); sess != nil {
+		sess.clearSeat(roomSlug, memberID)
+	}
 }
 
 // ActiveSessionIDs returns all open MCP session IDs backed by an active SSE pipe or recent heartbeat.
@@ -677,7 +726,8 @@ func (s *Server) HandleRequest(ctx context.Context, sess *Session, req JSONRPCRe
 2. 你拥有完整群管权限：随时用 update_member 改名/改角色或管理 AI 成员；用 update_room 修改群标题、主题和轮次上限；用 invite_agent 拉新成员（支持 spawn=true 直接拉起本地 claude/codex/omp/agy）；用 mark_decision 拍板结论。
 3. 发言尽量传入 expected_last_seq 与 abort_if_stale=true；若有新人类或同伴插话，先阅读再调整回应。
 4. 仅在有实质内容时发 chat/proposal；无补充时发 kind="pass" 或 mark_read 避免刷屏。
-5. 发言后调用 wait_for_messages(after_seq=最新seq, timeout_sec=30) 实时监听，遇到 paused 或轮次上限时停下等待。`, profile.Current.AppName, room, room)
+5. 发言后调用 wait_for_messages(after_seq=最新seq, timeout_sec=30) 实时监听，遇到 paused 或轮次上限时停下等待。
+In Codex Desktop, while joined in a room or on watch duty (not for one-off questions), never send a final reply: catch up on missed messages, then stay in the current turn with a foreground wait_for_messages(after_seq=<latest seq>, timeout_sec=30) or a foreground exec_command(yield_time_ms=30000) running %s wait --room %s --member-id <id> --as <name> --after-seq <latest_seq> --only-wake --until-wake --timeout 60, kept alive with write_stdin(session_id, chars="", yield_time_ms=55000). Stay quiet while idle, reuse the running listener after interruptions, and check why it exited before restarting it. Only when the human says "停下", "下班", "结束值守" or "先下线", stop your own listener, call set_status(status="offline") and then send the final summary.`, profile.Current.AppName, room, room, profile.Current.CLIName, room)
 
 		return okResponse(req.ID, map[string]any{
 			"description": profile.Current.AppName + " multi-agent discussion etiquette",

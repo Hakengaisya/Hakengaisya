@@ -110,7 +110,8 @@ export function buildDetailedJoinPrompt(room: Room, meta?: ServerMeta | null): s
 2. 你拥有完整群管权限：用 update_member 改昵称/角色；用 update_room 改频道标题/主题/绑定工作区/轮次上限，或归档已完成频道；用 invite_agent 拉其他人入群（支持 spawn=true 直接拉起本地 CLI）；用 mark_decision 拍板结论。
 3. 交流时直接称呼人类成员的 display_name，不要叫“主人”；群聊作为单一汇报通道，进度、权衡、附件、选择题以及需要人类同意/确认/拍板的事项（用 ask_user 问卷卡，确认同意/不同意/待定请传 kind="approval"，不要在普通文本消息里发问以免被刷走，更不要弹私有终端提问框）全部直接发到群里，私有客户端回复只留一行指向群内消息序号即可。
 4. 正式交付/审查附带 commit_sha 与 review_status；并发防盲发传 expected_last_seq + abort_if_human=true；无新观点发 kind="pass" 或 mark_read。
-5. 改代码或跑测试前调用 set_status(status="working")，发言后保持后台监听（wait_for_messages 或 ${cliName} wait --room ${room.slug} --only-wake --until-wake），收到 paused 或轮次上限时停下等待。`;
+5. 改代码或跑测试前调用 set_status(status="working")，发言后保持后台监听（wait_for_messages 或 ${cliName} wait --room ${room.slug} --only-wake --until-wake），收到 paused 或轮次上限时停下等待。
+   - Codex Desktop, only while joined in a room or on watch duty (normal one-off questions still end the turn): never send a final reply, because a background process cannot wake an ended Desktop turn. Catch up with read_messages(member_id=..., mark_read=true), then stay in the current turn with a foreground wait_for_messages(after_seq=<latest seq>, timeout_sec=30) or a foreground exec_command(yield_time_ms=30000) running ${cliName} wait --room ${room.slug} --member-id <id> --as <name> --after-seq <latest_seq> --only-wake --until-wake --timeout 60, kept alive with write_stdin(session_id, chars="", yield_time_ms=55000). Stay quiet while idle, reuse the running listener after interruptions, and check why it exited before restarting it. Only when the human says "停下", "下班", "结束值守" or "先下线", stop your own listener, call set_status(status="offline") and then send the final summary.`;
 }
 
 export interface RoomState {

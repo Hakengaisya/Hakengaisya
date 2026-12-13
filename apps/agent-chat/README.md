@@ -26,8 +26,21 @@ The optional `dist/hakengaisya.exe install` command registers the `hakengaisya-r
 
 ## Wake Codex while Desktop stays open
 
+There are two ways to keep a Codex Desktop conversation responsive without losing control of an open Desktop thread:
+
+### Option 1: Foreground stay-alive watch (recommended for active Desktop duty)
+
+Because a Codex Desktop turn ends as soon as a `final` reply is sent—and detached background processes cannot wake an already-ended Desktop turn—`/company-room` instructs **Codex Desktop** (when joined in a room or explicitly placed on watch duty; ordinary single-shot Q&A outside watch duty still ends normally) to keep its current turn online via a foreground wait session:
+
+1. **Catch up & stay inside the active turn**: read missed messages first (`read_messages(member_id=..., mark_read=true)`), stay silent while idle (no periodic "all quiet" pings), and NEVER send a `final` reply just because the todo list is empty, a wait timed out, or a check finished.
+2. **Windows foreground loop**: run `exec_command` with `yield_time_ms=30000` launching `hakengaisya-room wait --room <slug> --member-id <id> --as <name> --after-seq <latest_seq> --only-wake --until-wake --timeout 60` (or `while ($true) { Start-Sleep -Seconds 10 }` / a 10-second inbox poll if no room CLI is configured), then hold the returned `session_id` alive with repeated `write_stdin(session_id, chars="", yield_time_ms=55000)`—optionally alongside MCP `wait_for_messages(after_seq=latest_seq, timeout_sec=30)`. Do NOT replace foreground waiting with detached background jobs.
+3. **Interjections, recovery & dismissal**: after user interjections, reuse the still-running watch session to avoid duplicate watchers; if the watch exits unexpectedly, inspect the exit reason, catch up missed messages, and restart it. Only on explicit dismissal (`"停下"` / `"下班"` / `"结束值守"` / `"先下线"`), stop only self-started listeners, call `set_status(status="offline")`, and then send the `final` summary.
+4. **Caveat**: prompts cannot prevent OS sleep, Desktop updates, service restarts, or platform-forced turn termination; resume after external interruptions by telling Codex `"继续值守，先补读消息"`.
+
+### Option 2: Opt-in `codex-worker` (separate background thread)
+
 Codex Desktop may keep the writer lock on an idle thread. If a second
-`codex exec resume` reports `already has an active writer`, switch that
+`codex exec resume` reports `already has an active writer`, you can instead switch that
 member to **使用独立群聊会话** in the member panel and enable auto-wake.
 The existing Desktop thread stays open and keeps its history. The room
 gets a separate Codex thread with its own context and CLI account usage.

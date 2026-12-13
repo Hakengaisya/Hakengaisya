@@ -1,0 +1,91 @@
+package installer
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/agent-chat/agent-chat/internal/profile"
+)
+
+func TestGroupchatDocsCodexDesktopForegroundWatch(t *testing.T) {
+	cliCmdPrefix := profile.Current.CLIName + " wait --room <slug> --member-id <id> --as <name> --after-seq <latest_seq> --only-wake --until-wake --timeout 60"
+
+	docs := []struct {
+		name string
+		text string
+	}{
+		{name: "skill_default", text: groupchatSkillDoc(false)},
+		{name: "skill_cursor", text: groupchatSkillDoc(true)},
+		{name: "command", text: groupchatCommandDoc()},
+	}
+
+	required := []string{
+		"Codex Desktop",
+		"Scope boundary",
+		"outside room/watch duty",
+		"exec_command",
+		"yield_time_ms=30000",
+		"write_stdin",
+		"yield_time_ms=55000",
+		"wait_for_messages(after_seq=latest_seq, timeout_sec=30)",
+		cliCmdPrefix,
+		"停下",
+		"下班",
+		"结束值守",
+		"先下线",
+		`status="offline"`,
+	}
+
+	for _, doc := range docs {
+		t.Run(doc.name, func(t *testing.T) {
+			if strings.Contains(doc.text, "Codex CLI / Codex Desktop") {
+				t.Fatalf("found contradictory Codex Desktop auto_wake grouping in %s", doc.name)
+			}
+			for _, want := range required {
+				if !strings.Contains(doc.text, want) {
+					t.Fatalf("expected %s to contain %q", doc.name, want)
+				}
+			}
+		})
+	}
+
+	if !strings.Contains(docs[1].text, "disable-model-invocation: false") {
+		t.Fatalf("expected cursor skill doc to include disable-model-invocation flag")
+	}
+}
+
+func TestBuildSkillBodyProfileSubstitution(t *testing.T) {
+	orig := profile.Current
+	t.Cleanup(func() {
+		profile.Current = orig
+	})
+
+	profile.Current = profile.Profile{
+		AppName:       "CustomChat",
+		SkillName:     "custom-room",
+		CLIName:       "custom-cli",
+		DefaultHubURL: "http://127.0.0.1:49999",
+	}
+
+	body := buildSkillBody()
+	skillDoc := groupchatSkillDoc(false)
+	cmdDoc := groupchatCommandDoc()
+
+	for _, want := range []string{
+		"# /custom-room — Open or Join an CustomChat Live Group Discussion",
+		"http://127.0.0.1:49999",
+		"`custom-cli wait --room <slug> --member-id <id> --as <name> --after-seq <latest_seq> --only-wake --until-wake --timeout 60`",
+		"`custom-cli set-status --room <slug> --member-id <id> --status offline`",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected substituted body to contain %q", want)
+		}
+	}
+
+	if !strings.Contains(skillDoc, "name: custom-room") || !strings.Contains(skillDoc, "Open or join an CustomChat multi-agent live group discussion room") {
+		t.Fatalf("unexpected skill doc frontmatter: %s", skillDoc)
+	}
+	if !strings.Contains(cmdDoc, "Open or join an CustomChat multi-agent live group discussion room") {
+		t.Fatalf("unexpected command doc frontmatter: %s", cmdDoc)
+	}
+}

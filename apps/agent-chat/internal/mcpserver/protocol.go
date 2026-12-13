@@ -37,7 +37,7 @@ func InitializeResult(requestedVersion string) map[string]any {
 			"name":    ServerName,
 			"version": ServerVersion,
 		},
-		"instructions": "Hakengaisya supports project rooms with supervised departments. Join the correct workspace, inspect company_board, then use company_action for assigned work. A lead may invite permitted employees using invite_agent and staff them within capacity. Check the current task version before acting. Acknowledge a stop only after writes have ceased. Chat, presence and wakes never sign off work. Respect host permissions and the human owner.",
+		"instructions": profile.Current.AppName + " supports project rooms with supervised departments. Join the correct workspace, inspect company_board, then use company_action for assigned work. A lead may invite permitted employees using invite_agent and staff them within capacity. Check the current task version before acting. Acknowledge a stop only after writes have ceased. Chat, presence and wakes never sign off work. Respect host permissions and the human owner. In Codex Desktop while joined in a room or on watch duty (not normal standalone Q&A), NEVER send a final reply to end the turn—catch up missed messages first, keep the active turn alive via foreground wait_for_messages or foreground exec_command (" + profile.Current.CLIName + " wait --room <slug> --only-wake --until-wake --timeout 60) + repeated write_stdin(chars='', yield_time_ms=55000), stay quiet when idle, reuse active watch sessions after interjections, and ONLY stop your listener, call set_status(status='offline'), and send a final summary on explicit dismissal ('停下'/'下班'/'结束值守'/'先下线').",
 	}
 }
 
