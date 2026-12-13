@@ -697,7 +697,7 @@ func (h *Handlers) WaitChannels(w http.ResponseWriter, r *http.Request) {
 	for _, v := range q["after"] {
 		room, seq, ok := strings.Cut(v, ":")
 		n, err := strconv.ParseInt(seq, 10, 64)
-		if !ok || err != nil || n < 0 {
+		if !ok || strings.TrimSpace(room) == "" || err != nil || n < 0 {
 			writeAPIError(w, 400, "INVALID_ARGUMENT", "Pass after as <room>:<seq>.", "")
 			return
 		}

@@ -188,11 +188,12 @@ func (s *Service) waitChannels(ctx context.Context, in domain.WaitForMessagesInp
 	defer cancel(nil)
 	done := make(chan channelOutcome, len(channels))
 	for _, c := range channels {
+		cursor := after[c.Room]
 		go func() {
 			res, err := s.WaitForMessages(waitCtx, domain.WaitForMessagesInput{
 				Room:         c.Room,
 				MemberID:     c.MemberID,
-				AfterSeq:     after[c.Room],
+				AfterSeq:     cursor,
 				TimeoutSec:   in.TimeoutSec,
 				OnlyMentions: in.OnlyMentions,
 				MCPSessionID: in.MCPSessionID,
@@ -229,21 +230,22 @@ func (s *Service) waitChannels(ctx context.Context, in domain.WaitForMessagesInp
 				}
 				continue
 			case o.res.TimedOut:
-				// Every channel times out together; each cursor moves to its room's latest seq.
-				after[o.room] = max(after[o.room], o.res.LatestSeq)
+				// Every channel times out together; each cursor moves past what it scanned.
+				after[o.room] = s.scannedTo(ctx, o.room, seatOf(channels, o.room), after[o.room], in.OnlyMentions)
 				if timeout == nil {
 					timeout = &o
 				}
 				continue
 			}
-			cancel(siblingDone{domain.StatusWorking, 250 * time.Millisecond})
 			if n := len(o.res.Messages); n > 0 {
 				if fresh, err := s.store.ResolveAccess(ctx, a.Digest); err != nil || fresh.Seats[o.room] != seatOf(channels, o.room) {
 					// The invitation lost this channel while waiting: withhold its messages.
+					cancel(siblingDone{domain.StatusOnline, 1500 * time.Millisecond})
 					return domain.WaitForMessagesResult{Messages: []domain.Message{}, ChannelsChanged: true, Channels: channels, AfterSeqs: after}, nil
 				}
 				after[o.room] = max(after[o.room], o.res.Messages[n-1].Seq)
 			}
+			cancel(siblingDone{domain.StatusWorking, 250 * time.Millisecond})
 			return withChannels(o, channels, after), nil
 		}
 	}
@@ -254,6 +256,26 @@ func (s *Service) waitChannels(ctx context.Context, in domain.WaitForMessagesInp
 		firstErr = errNoChannel
 	}
 	return domain.WaitForMessagesResult{}, firstErr
+}
+
+// scannedTo moves a timed-out channel's cursor to the end of the window a waiter scans, unless
+// a message in that window would wake the seat: a message that arrived as the wait timed out
+// is then returned by the next wait instead of skipped. Moving past the window keeps a channel
+// with many messages that do not wake the seat from hiding later ones.
+func (s *Service) scannedTo(ctx context.Context, room, memberID string, cursor int64, onlyMentions bool) int64 {
+	end, err := s.store.WaiterScanEnd(ctx, room, cursor)
+	if err != nil || end <= cursor {
+		return cursor
+	}
+	m, err := s.store.GetMember(ctx, room, memberID)
+	if err != nil {
+		return cursor
+	}
+	msgs, _, err := s.store.ReadMessagesForWaiter(ctx, m, cursor, onlyMentions)
+	if err != nil || len(msgs) > 0 && msgs[0].Seq <= end {
+		return cursor
+	}
+	return end
 }
 
 func seatOf(channels []domain.ChannelSeat, room string) string {
