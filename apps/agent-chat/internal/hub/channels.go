@@ -1,0 +1,279 @@
+package hub
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/agent-chat/agent-chat/internal/domain"
+)
+
+// One invitation holds a seat in every channel it is granted. A join or an all-channel wait
+// brings all of them online on the same connection; messages, read and delivery cursors stay
+// per channel, and a seat that left or went offline in its own channel stays out until it
+// joins that channel again.
+
+// siblingDone ends the other channel waits of an all-channel wait. It carries the status the
+// finished wait leads to, so the other seats settle the same way instead of going idle.
+type siblingDone struct {
+	status   domain.MemberStatus
+	debounce time.Duration
+}
+
+func (siblingDone) Error() string { return "another channel wait finished" }
+
+var errNoChannel = domain.NewError(domain.ErrMemberOffline, "None of this invitation's channels is joined.", "Call join_room first.")
+
+type channelSeat struct {
+	room   string
+	member domain.Member
+}
+
+// stayedOut reports a seat that left or went offline in its own channel.
+func stayedOut(m domain.Member) bool {
+	return m.Status == domain.StatusOffline && (m.StatusReason == domain.StatusReasonLeftRoom || m.StatusReason == domain.StatusReasonExplicitOffline)
+}
+
+// invitationSeats lists the invitation's current seats in channel order, except seats that
+// stayed out of their channel. The returned context carries the current grants, since store
+// reads only see the channels of the access in their context.
+func (s *Service) invitationSeats(ctx context.Context, a *domain.Access) (context.Context, []channelSeat, error) {
+	fresh, err := s.store.ResolveAccess(ctx, a.Digest)
+	if err != nil {
+		return ctx, nil, domain.NewError(domain.ErrMemberRemoved, "Access changed.", "")
+	}
+	fresh.Digest = a.Digest
+	ctx = domain.WithAccess(ctx, fresh)
+	rooms := make([]string, 0, len(fresh.Seats))
+	for room := range fresh.Seats {
+		rooms = append(rooms, room)
+	}
+	slices.Sort(rooms)
+	out := make([]channelSeat, 0, len(rooms))
+	for _, room := range rooms {
+		m, err := s.store.GetMember(ctx, room, fresh.Seats[room])
+		if err != nil {
+			if de, ok := domain.AsError(err); ok && de.Code == domain.ErrMemberNotFound {
+				continue
+			}
+			return ctx, nil, err
+		}
+		if !m.Removed && !stayedOut(m) {
+			out = append(out, channelSeat{room, m})
+		}
+	}
+	return ctx, out, nil
+}
+
+// seatJoin joins one invitation seat. A board position pins the seat's session, so that seat
+// joins without the first client binding; fellBack reports it.
+func (s *Service) seatJoin(ctx context.Context, in domain.JoinRoomInput, unbound *domain.JoinRoomInput) (res domain.JoinRoomResult, fellBack bool, err error) {
+	res, err = s.store.JoinRoom(ctx, in)
+	if de, ok := domain.AsError(err); ok && de.Code == domain.ErrSeatInUse && unbound != nil {
+		res, err = s.store.JoinRoom(ctx, *unbound)
+		fellBack = true
+	}
+	return res, fellBack, err
+}
+
+// boundSeat returns a seat of the invitation whose client binding is set, if any.
+func boundSeat(seats []channelSeat) *domain.Member {
+	for i := range seats {
+		if c := seats[i].member.ClientType; c != invitedClient && c != "" {
+			return &seats[i].member
+		}
+	}
+	return nil
+}
+
+// attachSeat joins another seat of the invitation on the same connection. With no client
+// binding of its own in the request, a still unbound seat takes the binding of the
+// invitation's bound seat, so a channel granted later can wake the same conversation.
+func (s *Service) attachSeat(ctx context.Context, a *domain.Access, name string, seat channelSeat, reported domain.JoinRoomInput, bound *domain.Member) (domain.JoinRoomResult, error) {
+	reported.Room, reported.ContextLimit = seat.room, 1
+	in, unbound := scopedJoin(a, seat.member.MemberID, name, reported)
+	if unbound == nil && bound != nil && seat.member.ClientType == invitedClient {
+		in, unbound = scopedJoin(a, seat.member.MemberID, name, domain.JoinRoomInput{
+			Room: seat.room, MCPSessionID: reported.MCPSessionID, ContextLimit: 1,
+			ClientType: bound.ClientType, ConversationRef: bound.ConversationRef, Workspace: bound.Workspace, AutoWake: bound.AutoWake,
+		})
+	}
+	res, _, err := s.seatJoin(ctx, in, unbound)
+	if err != nil {
+		return res, err
+	}
+	if res.Member.ClientType != codexWorkerClient || !res.Member.AutoWake {
+		s.closeWorker(res.Member.MemberID)
+	}
+	s.emit("member.joined", res.Room.Slug, res.Member)
+	s.emit("room.updated", res.Room.Slug, res.Room)
+	return res, nil
+}
+
+// joinChannels brings the invitation's other seats online with the same client after a
+// successful join of one channel.
+func (s *Service) joinChannels(ctx context.Context, a *domain.Access, name string, reported domain.JoinRoomInput, joined domain.Member) []domain.ChannelSeat {
+	out := []domain.ChannelSeat{{Room: joined.RoomSlug, MemberID: joined.MemberID}}
+	ctx, seats, err := s.invitationSeats(ctx, a)
+	if err != nil {
+		return out
+	}
+	a = domain.Scope(ctx)
+	bound := boundSeat([]channelSeat{{joined.RoomSlug, joined}})
+	if bound == nil {
+		bound = boundSeat(seats)
+	}
+	for _, seat := range seats {
+		if seat.room == joined.RoomSlug {
+			continue
+		}
+		if res, err := s.attachSeat(ctx, a, name, seat, reported, bound); err == nil {
+			out = append(out, domain.ChannelSeat{Room: res.Room.Slug, MemberID: res.Member.MemberID})
+		}
+	}
+	return out
+}
+
+type channelOutcome struct {
+	room string
+	res  domain.WaitForMessagesResult
+	err  error
+}
+
+// waitChannels long-polls every channel seat of the caller's invitation. It brings offline
+// seats back online first, so a channel granted since the last wait joins in, and restarts
+// when the invitation's channels change while waiting. It returns the first channel with
+// messages or a room event, or a timeout once every channel timed out. Only the returned
+// channel's cursor moves; the others keep theirs.
+func (s *Service) waitChannels(ctx context.Context, in domain.WaitForMessagesInput) (domain.WaitForMessagesResult, error) {
+	a := domain.Scope(ctx)
+	if a == nil {
+		return domain.WaitForMessagesResult{}, domain.NewError(domain.ErrInvalidArgument, "all_channels needs an invitation key.", "Wait on one room with member_id and after_seq.")
+	}
+	// Subscribe before listing the channels so a grant in between is not missed.
+	evID, events := s.broker.SubscribeEvents()
+	defer s.broker.UnsubscribeEvents(evID)
+
+	callerCtx := ctx
+	ctx, seats, err := s.invitationSeats(ctx, a)
+	if err != nil {
+		return domain.WaitForMessagesResult{}, err
+	}
+	if len(seats) == 0 {
+		return domain.WaitForMessagesResult{}, errNoChannel
+	}
+	a = domain.Scope(ctx)
+	bound := boundSeat(seats)
+	channels := make([]domain.ChannelSeat, len(seats))
+	after := make(map[string]int64, len(seats))
+	for i, seat := range seats {
+		attached := false
+		if bound != nil && seat.member.ClientType == invitedClient {
+			_, err := s.attachSeat(ctx, a, a.Name, seat, domain.JoinRoomInput{MCPSessionID: in.MCPSessionID}, bound)
+			attached = err == nil
+		}
+		if !attached && seat.member.Status == domain.StatusOffline {
+			s.TouchMember(ctx, seat.room, seat.member.MemberID, in.MCPSessionID)
+		}
+		channels[i] = domain.ChannelSeat{Room: seat.room, MemberID: seat.member.MemberID}
+		cursor, ok := in.AfterSeqs[seat.room]
+		if !ok || cursor < 0 {
+			cursor = seat.member.LastReadSeq
+		}
+		after[seat.room] = cursor
+	}
+
+	waitCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	done := make(chan channelOutcome, len(channels))
+	for _, c := range channels {
+		go func() {
+			res, err := s.WaitForMessages(waitCtx, domain.WaitForMessagesInput{
+				Room:         c.Room,
+				MemberID:     c.MemberID,
+				AfterSeq:     after[c.Room],
+				TimeoutSec:   in.TimeoutSec,
+				OnlyMentions: in.OnlyMentions,
+				MCPSessionID: in.MCPSessionID,
+			})
+			done <- channelOutcome{c.Room, res, err}
+		}()
+	}
+
+	var (
+		firstErr error
+		timeout  *channelOutcome
+	)
+	for pending := len(channels); pending > 0; {
+		select {
+		case <-ctx.Done():
+			return domain.WaitForMessagesResult{}, ctx.Err()
+		case ev := <-events:
+			if ev.Type != "workspace.changed" && ev.Type != "room.created" {
+				continue
+			}
+			_, now, err := s.invitationSeats(callerCtx, a)
+			if err == nil && sameChannels(now, channels) {
+				continue
+			}
+			cancel(siblingDone{domain.StatusOnline, 1500 * time.Millisecond})
+			return domain.WaitForMessagesResult{Messages: []domain.Message{}, ChannelsChanged: true, Channels: channels, AfterSeqs: after}, nil
+		case o := <-done:
+			pending--
+			switch {
+			case o.err != nil:
+				// One channel failing (left, removed, set offline) leaves the others watched.
+				if firstErr == nil && !errors.Is(o.err, context.Canceled) {
+					firstErr = o.err
+				}
+				continue
+			case o.res.TimedOut:
+				// Every channel times out together; each cursor moves to its room's latest seq.
+				after[o.room] = max(after[o.room], o.res.LatestSeq)
+				if timeout == nil {
+					timeout = &o
+				}
+				continue
+			}
+			cancel(siblingDone{domain.StatusWorking, 250 * time.Millisecond})
+			if n := len(o.res.Messages); n > 0 {
+				if fresh, err := s.store.ResolveAccess(ctx, a.Digest); err != nil || fresh.Seats[o.room] != seatOf(channels, o.room) {
+					// The invitation lost this channel while waiting: withhold its messages.
+					return domain.WaitForMessagesResult{Messages: []domain.Message{}, ChannelsChanged: true, Channels: channels, AfterSeqs: after}, nil
+				}
+				after[o.room] = max(after[o.room], o.res.Messages[n-1].Seq)
+			}
+			return withChannels(o, channels, after), nil
+		}
+	}
+	if timeout != nil {
+		return withChannels(*timeout, channels, after), nil
+	}
+	if firstErr == nil {
+		firstErr = errNoChannel
+	}
+	return domain.WaitForMessagesResult{}, firstErr
+}
+
+func seatOf(channels []domain.ChannelSeat, room string) string {
+	for _, c := range channels {
+		if c.Room == room {
+			return c.MemberID
+		}
+	}
+	return ""
+}
+
+func sameChannels(seats []channelSeat, channels []domain.ChannelSeat) bool {
+	return slices.EqualFunc(seats, channels, func(s channelSeat, c domain.ChannelSeat) bool {
+		return s.room == c.Room && s.member.MemberID == c.MemberID
+	})
+}
+
+func withChannels(o channelOutcome, channels []domain.ChannelSeat, after map[string]int64) domain.WaitForMessagesResult {
+	o.res.Room = o.room
+	o.res.Channels = channels
+	o.res.AfterSeqs = after
+	return o.res
+}

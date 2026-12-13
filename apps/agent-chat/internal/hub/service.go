@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -308,12 +309,14 @@ func summarizeRooms(rooms []domain.Room, excludeSlug string) []domain.RoomSummar
 
 func (s *Service) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain.JoinRoomResult, error) {
 	var unbound *domain.JoinRoomInput
-	if a := domain.Scope(ctx); a != nil {
+	reported, name := in, ""
+	a := domain.Scope(ctx)
+	if a != nil {
 		id := a.Seats[in.Room]
 		if id == "" || in.MemberID != "" && in.MemberID != id || in.JoinCode != "" {
 			return domain.JoinRoomResult{}, domain.NewError(domain.ErrInvalidArgument, "Use your assigned channel and identity.", "")
 		}
-		name := a.Name
+		name = a.Name
 		if name == "" {
 			claimed, err := s.claimName(ctx, a, in.AgentName)
 			if err != nil {
@@ -485,14 +488,12 @@ func (s *Service) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain
 		}
 	}
 
-	res, err := s.store.JoinRoom(ctx, in)
-	if de, ok := domain.AsError(err); ok && de.Code == domain.ErrSeatInUse && unbound != nil {
-		// A board position pins the seat's session; join without the first binding.
-		res, err = s.store.JoinRoom(ctx, *unbound)
-		joinWarning = "Your seat holds a position on the project board, so the reported client binding was not applied. Ask the owner to bind it."
-	}
+	res, fellBack, err := s.seatJoin(ctx, in, unbound)
 	if err != nil {
 		return domain.JoinRoomResult{}, err
+	}
+	if fellBack {
+		joinWarning = "Your seat holds a position on the project board, so the reported client binding was not applied. Ask the owner to bind it."
 	}
 	res.JoinWarning = joinWarning
 	if res.Member.ClientType != codexWorkerClient || !res.Member.AutoWake {
@@ -501,6 +502,9 @@ func (s *Service) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain
 	res.OtherActiveRooms = otherActiveRooms
 	s.emit("member.joined", res.Room.Slug, res.Member)
 	s.emit("room.updated", res.Room.Slug, res.Room)
+	if a != nil {
+		res.Channels = s.joinChannels(ctx, a, name, reported, res.Member)
+	}
 	return res, nil
 }
 
@@ -1029,6 +1033,9 @@ func (s *Service) advanceDeliveredOnWait(ctx context.Context, slug string, membe
 // WaitForMessages implements race-free, context-cancellable long-polling wakeup (< 10ms)
 // with coalesced listening presence management and zero goroutine leaks.
 func (s *Service) WaitForMessages(ctx context.Context, in domain.WaitForMessagesInput) (domain.WaitForMessagesResult, error) {
+	if in.AllChannels {
+		return s.waitChannels(ctx, in)
+	}
 	slug, err := domain.ValidateSlug(in.Room)
 	if err != nil {
 		return domain.WaitForMessagesResult{}, err
@@ -1101,7 +1108,12 @@ func (s *Service) WaitForMessages(ctx context.Context, in domain.WaitForMessages
 			}
 			nextStatus := domain.StatusIdle
 			debounce := 250 * time.Millisecond
-			if wokeWithMessages && ctx.Err() == nil {
+			var sibling siblingDone
+			bySibling := errors.As(context.Cause(ctx), &sibling)
+			if bySibling {
+				// Another channel of an all-channel wait finished: settle as that one does.
+				nextStatus, debounce = sibling.status, sibling.debounce
+			} else if wokeWithMessages && ctx.Err() == nil {
 				nextStatus = domain.StatusWorking
 				debounce = 250 * time.Millisecond
 			} else if timedOut && ctx.Err() == nil {
@@ -1127,7 +1139,7 @@ func (s *Service) WaitForMessages(ctx context.Context, in domain.WaitForMessages
 					}
 				}
 			}
-			if ctx.Err() != nil {
+			if ctx.Err() != nil && !bySibling {
 				transition()
 			} else {
 				// Debounce transition so fast timeout/poll loops don't flap listening -> online/working -> listening.

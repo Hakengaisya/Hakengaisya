@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -118,6 +119,7 @@ Usage:
   %[3]s send       --room <slug> --as <name> [--content <text>] [--attach <path> ...] [flags]
   %[3]s ask        --room <slug> --as <name> [--approval] --question <text> [--option <label[::desc]> ...] [--wait] [--timeout 60] | --list
   %[3]s wait       --room <slug> --as <name> --after-seq <n> [--timeout 30] [--only-mentions] [--only-wake] [--until-wake] [--follow] [--format json|jsonl|text]
+  %[3]s wait       --all-channels --as <name> [--timeout 30] [--only-mentions] [--only-wake] [--until-wake] [--follow] [--format json|jsonl|text]
   %[3]s listen     [--room general] [--as CLI-Listener] [--role listener] [--after-seq -1] [--timeout 30] [--only-mentions] [--only-wake] [--format jsonl|text] [--mark-read]
   %[3]s read       --room <slug> [--member-id <id>] [--after-seq <n>] [--mark-read] [--limit 50]
   %[3]s search     [--room <slug>] [--commit <sha>] [--q <text>] [--review-status <status>]
@@ -842,6 +844,7 @@ type streamOptions struct {
 	Follow       bool
 	Format       string
 	MarkRead     bool
+	AllChannels  bool
 	Stdout       io.Writer
 	Stderr       io.Writer
 }
@@ -866,6 +869,7 @@ func runWait(args []string) error {
 	addStreamFlags(fs, &opts, "CLI-Agent", "cli", 0, "")
 	fs.BoolVar(&opts.Follow, "follow", false, "Keep streaming messages continuously across polls and Hub restarts")
 	fs.BoolVar(&opts.UntilWake, "until-wake", false, "Keep waiting across idle polls and Hub restarts until a matching message or room event arrives, then exit 0")
+	fs.BoolVar(&opts.AllChannels, "all-channels", false, "With an invitation key: wait on every channel of the invitation (ignores --room, --member-id and --after-seq)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -889,6 +893,9 @@ func runWait(args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if opts.AllChannels {
+		return runChannelsStream(ctx, opts)
+	}
 	return runWaitStream(ctx, opts)
 }
 
@@ -1402,6 +1409,102 @@ func runWaitStream(ctx context.Context, opts streamOptions) error {
 			if !opts.UntilWake && res.TimedOut && time.Until(deadline) < time.Second {
 				return writeWaitResult(opts.Stdout, bw, opts.Format, res, memberID, opts.AsName, opts.OnlyWake)
 			}
+		}
+	}
+}
+
+// runChannelsStream waits on every channel of the invitation the token belongs to. It keeps
+// one cursor per channel from each result's after_seqs, starting at the seats' read positions,
+// and judges mentions against the seat of the channel each message comes from.
+func runChannelsStream(ctx context.Context, opts streamOptions) error {
+	timeoutSec := domain.ClampWaitTimeout(opts.TimeoutSec)
+	noDeadline := opts.Follow || opts.UntilWake
+	var deadline time.Time
+	if !noDeadline {
+		deadline = time.Now().Add(time.Duration(timeoutSec) * time.Second)
+	}
+	c := client.New(opts.HubURL, opts.Token)
+	bw := bufio.NewWriter(opts.Stdout)
+	after := map[string]int64{}
+	backoff := 500 * time.Millisecond
+	var lastErr error
+
+	for {
+		if ctx.Err() != nil {
+			if noDeadline {
+				return nil
+			}
+			return ctx.Err()
+		}
+		pollTimeout := timeoutSec
+		if !noDeadline {
+			rem := time.Until(deadline)
+			if rem <= 0 {
+				if lastErr != nil {
+					return fmt.Errorf("wait deadline exceeded while reconnecting: %w", lastErr)
+				}
+				return writeWaitResult(opts.Stdout, bw, opts.Format, domain.WaitForMessagesResult{TimedOut: true, Messages: []domain.Message{}}, "", opts.AsName, opts.OnlyWake)
+			}
+			pollTimeout = min(pollTimeout, max(1, int((rem+time.Second-1)/time.Second)))
+		}
+
+		reqCtx, reqCancel := context.WithTimeout(ctx, time.Duration(pollTimeout+10)*time.Second)
+		res, err := c.WaitChannels(reqCtx, after, pollTimeout, opts.OnlyMentions)
+		reqTimedOut := errors.Is(reqCtx.Err(), context.DeadlineExceeded)
+		reqCancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				continue
+			}
+			if _, ok := domain.AsError(err); ok || !(client.IsTransientError(err) || reqTimedOut) {
+				return err
+			}
+			c.CloseIdleConnections()
+			lastErr = err
+			fmt.Fprintf(opts.Stderr, "[%s] connection lost (%v); reconnecting in %s...\n", profile.Current.CLIName, err, backoff)
+			sleepWaitBackoff(ctx, &backoff)
+			continue
+		}
+		if lastErr != nil {
+			fmt.Fprintf(opts.Stderr, "[%s] reconnected to %s\n", profile.Current.CLIName, opts.HubURL)
+			lastErr = nil
+			backoff = 500 * time.Millisecond
+		}
+		for room, seq := range res.AfterSeqs {
+			after[room] = seq
+		}
+		if res.ChannelsChanged {
+			fmt.Fprintf(opts.Stderr, "[%s] channels changed; watching %d channels\n", profile.Current.CLIName, len(res.Channels))
+			continue
+		}
+		memberID := ""
+		for _, ch := range res.Channels {
+			if ch.Room == res.Room {
+				memberID = ch.MemberID
+			}
+		}
+		if res.RoomEvent != "" && (opts.Follow || opts.Format != "json") {
+			fmt.Fprintf(opts.Stderr, "[%s] #%s room event: %s\n", profile.Current.CLIName, res.Room, res.RoomEvent)
+		}
+		if opts.OnlyWake {
+			res.Messages = slices.DeleteFunc(res.Messages, func(m domain.Message) bool { return !isWakeMessage(m, memberID, opts.AsName) })
+		}
+		if len(res.Messages) > 0 {
+			if err := writeWaitResult(opts.Stdout, bw, opts.Format, res, memberID, opts.AsName, opts.OnlyWake); err != nil {
+				return err
+			}
+		}
+		if opts.Follow {
+			continue
+		}
+		if len(res.Messages) > 0 || res.RoomEvent != "" {
+			if len(res.Messages) == 0 && opts.Format == "json" {
+				return writeWaitResult(opts.Stdout, bw, opts.Format, res, memberID, opts.AsName, opts.OnlyWake)
+			}
+			return nil
+		}
+		if !opts.UntilWake && res.TimedOut && time.Until(deadline) < time.Second {
+			return writeWaitResult(opts.Stdout, bw, opts.Format, res, memberID, opts.AsName, opts.OnlyWake)
 		}
 	}
 }

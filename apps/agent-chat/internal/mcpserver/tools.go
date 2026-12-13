@@ -77,7 +77,7 @@ func AllTools() []ToolDefinition {
 		},
 		{
 			Name:        "join_room",
-			Description: "Register or rebind this agent conversation to a room (by room slug and/or short join_code), returning member_id, live roster, and recent messages. IMPORTANT: Call list_rooms(workspace=...) first whenever the user did not give an explicit room slug or join_code—NEVER blindly default to #general when multiple active rooms exist. Always pass your current workspace so the Hub can guard against wrong-room joins.",
+			Description: "Register or rebind this agent conversation to a room (by room slug and/or short join_code), returning member_id, live roster, and recent messages. IMPORTANT: Call list_rooms(workspace=...) first whenever the user did not give an explicit room slug or join_code—NEVER blindly default to #general when multiple active rooms exist. Always pass your current workspace so the Hub can guard against wrong-room joins. With an invitation key, one join also brings the invitation's other channels online on this session (returned as channels), except channels you left or set offline yourself.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -237,17 +237,18 @@ func AllTools() []ToolDefinition {
 		},
 		{
 			Name:        "wait_for_messages",
-			Description: "Long-poll until new messages or room control events (paused/resumed/muted/offline/kicked) arrive. Automatically sets member status to listening (refuses if already offline) and returns empty list gracefully on timeout or when room_event='offline' (stop polling if room_event='offline').",
+			Description: "Long-poll until new messages or room control events (paused/resumed/muted/offline/kicked) arrive. Automatically sets member status to listening (refuses if already offline) and returns empty list gracefully on timeout or when room_event='offline' (stop polling if room_event='offline'). With an invitation key, pass all_channels=true instead of room, member_id and after_seq to watch every channel of the invitation at once: the result names its room, and its after_seqs are the cursors to pass next time; a room_event then applies to that room only. Reply in the room a message came from.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"room":          map[string]any{"type": "string"},
 					"member_id":     map[string]any{"type": "string"},
-					"after_seq":     map[string]any{"type": "integer", "minimum": 0, "description": "Wait for messages with seq > after_seq."},
+					"after_seq":     map[string]any{"type": "integer", "minimum": 0, "description": "Wait for messages with seq > after_seq. Required unless all_channels is set."},
 					"timeout_sec":   map[string]any{"type": "integer", "minimum": 1, "maximum": 120, "description": "Max wait seconds before clean timeout return (default 30, max 120)."},
 					"only_mentions": map[string]any{"type": "boolean", "description": "If true, only wake on messages mentioning you or @all (default false)."},
+					"all_channels":  map[string]any{"type": "boolean", "description": "Invitation keys only: wait on every channel of the invitation, bringing offline seats online. Channels you left or set offline stay out."},
+					"after_seqs":    map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "integer", "minimum": 0}, "description": "With all_channels: cursor per room from the previous result's after_seqs. A room missing here starts at your read position."},
 				},
-				"required":             []string{"room", "member_id", "after_seq"},
 				"additionalProperties": false,
 			},
 		},
@@ -408,14 +409,17 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 
 	if a := domain.Scope(ctx); a != nil {
 		var p struct {
-			Room   string `json:"room"`
-			Member string `json:"member_id"`
-			Kind   string `json:"kind"`
+			Room        string `json:"room"`
+			Member      string `json:"member_id"`
+			Kind        string `json:"kind"`
+			AllChannels bool   `json:"all_channels"`
 		}
 		if len(args) > 0 && json.Unmarshal(args, &p) != nil {
 			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "Invalid arguments.", "")), nil
 		}
-		if !scopedTool(name) || name != "list_rooms" && (a.Seats[p.Room] == "" || p.Member != "" && p.Member != a.Seats[p.Room] ||
+		// An all-channel wait names no room; the service limits it to the invitation's own seats.
+		allChannels := name == "wait_for_messages" && p.AllChannels && p.Room == "" && p.Member == ""
+		if !scopedTool(name) || name != "list_rooms" && !allChannels && (a.Seats[p.Room] == "" || p.Member != "" && p.Member != a.Seats[p.Room] ||
 			(name == "post_message" || name == "company_action" || name == "ask_user") && !a.Writable[p.Room] ||
 			name == "post_message" && strings.EqualFold(strings.TrimSpace(p.Kind), "decision") && a.Role != "lead") {
 			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "Channel, identity or action outside this invitation.", "")), nil
@@ -548,6 +552,9 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		}
 		if sess := s.getSession(sessionID); sess != nil {
 			sess.setSeat(res.Room.Slug, res.Member.MemberID)
+			for _, c := range res.Channels {
+				sess.setSeat(c.Room, c.MemberID)
+			}
 		}
 		return toolJSONResult(res, false), nil
 
@@ -775,14 +782,19 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 
 	case "wait_for_messages":
 		var p struct {
-			Room         string `json:"room"`
-			MemberID     string `json:"member_id"`
-			AfterSeq     *int64 `json:"after_seq"`
-			TimeoutSec   int    `json:"timeout_sec"`
-			OnlyMentions bool   `json:"only_mentions"`
+			Room         string           `json:"room"`
+			MemberID     string           `json:"member_id"`
+			AfterSeq     *int64           `json:"after_seq"`
+			TimeoutSec   int              `json:"timeout_sec"`
+			OnlyMentions bool             `json:"only_mentions"`
+			AllChannels  bool             `json:"all_channels"`
+			AfterSeqs    map[string]int64 `json:"after_seqs"`
 		}
 		if err := decodeStrict(args, &p); err != nil {
 			return wrapDomainErr(err), nil
+		}
+		if p.AllChannels {
+			return s.waitChannels(ctx, sessionID, p.TimeoutSec, p.OnlyMentions, p.AfterSeqs, wrapDomainErr), nil
 		}
 		if p.AfterSeq == nil {
 			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "after_seq is required", "Pass the latest seq you have already read (or 0).")), nil

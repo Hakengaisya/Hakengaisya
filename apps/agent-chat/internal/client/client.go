@@ -425,6 +425,25 @@ func (c *Client) WaitForMessages(ctx context.Context, slug, memberID string, aft
 	return res, nil
 }
 
+// WaitChannels waits on every channel of the invitation the client's key belongs to.
+func (c *Client) WaitChannels(ctx context.Context, after map[string]int64, timeoutSec int, onlyMentions bool) (domain.WaitForMessagesResult, error) {
+	q := url.Values{}
+	for room, seq := range after {
+		q.Add("after", room+":"+strconv.FormatInt(seq, 10))
+	}
+	if timeoutSec > 0 {
+		q.Set("timeout_sec", strconv.Itoa(timeoutSec))
+	}
+	if onlyMentions {
+		q.Set("only_mentions", "true")
+	}
+	var res domain.WaitForMessagesResult
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/wait?"+q.Encode(), nil, &res); err != nil {
+		return domain.WaitForMessagesResult{}, err
+	}
+	return res, nil
+}
+
 func (c *Client) MarkRead(ctx context.Context, slug, memberID string, lastReadSeq int64) (domain.Member, error) {
 	var res struct {
 		Member domain.Member `json:"member"`
