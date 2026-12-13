@@ -522,6 +522,15 @@ url = "${mcpHTTP}"${meta?.token_required ? `\nbearer_token_env_var = "AGENTCHAT_
         </div>
 
         <div className="modal-foot">
+          <div className="modal-foot-meta legal-links">
+            <a href="/license.txt" target="_blank" rel="noopener noreferrer">
+              GPL-3.0-only
+            </a>
+            <span aria-hidden="true">·</span>
+            <a href="/notice.txt" target="_blank" rel="noopener noreferrer">
+              Notices
+            </a>
+          </div>
           <button type="button" className="btn" onClick={onClose}>
             Done
           </button>

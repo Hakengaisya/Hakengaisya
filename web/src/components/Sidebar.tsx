@@ -192,6 +192,16 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
           )}
         </div>
       </section>
+
+      <footer className="sidebar-footer legal-links" aria-label="License and copyright notices">
+        <a href="/license.txt" target="_blank" rel="noopener noreferrer">
+          GPL-3.0-only
+        </a>
+        <span aria-hidden="true">·</span>
+        <a href="/notice.txt" target="_blank" rel="noopener noreferrer">
+          Notices
+        </a>
+      </footer>
     </aside>
   );
 });

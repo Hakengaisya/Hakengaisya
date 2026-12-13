@@ -17,6 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	agentchat "github.com/agent-chat/agent-chat"
 	"github.com/agent-chat/agent-chat/internal/api"
 	"github.com/agent-chat/agent-chat/internal/domain"
 	"github.com/agent-chat/agent-chat/internal/hub"
@@ -968,5 +969,47 @@ func TestAPIAutoWakeAndToolsListChangedCapability(t *testing.T) {
 	_ = wakeResp.Body.Close()
 	if wakeOut.Woken || wakeOut.Status != "already_active" {
 		t.Fatalf("expected woken=false already_active while working, got %+v", wakeOut)
+	}
+}
+
+func TestLicenseAndNoticeRoutes(t *testing.T) {
+	ts, _ := newTestServer(t, "secret-token")
+
+	// Protected API must still reject unauthenticated requests.
+	metaResp, err := http.Get(ts.URL + "/api/v1/meta")
+	if err != nil {
+		t.Fatalf("GET /api/v1/meta: %v", err)
+	}
+	_ = metaResp.Body.Close()
+	if metaResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on /api/v1/meta without token, got %d", metaResp.StatusCode)
+	}
+
+	cases := []struct {
+		path string
+		want string
+	}{
+		{path: "/license.txt", want: agentchat.LicenseText},
+		{path: "/notice.txt", want: agentchat.NoticeText},
+	}
+	for _, tc := range cases {
+		resp, err := http.Get(ts.URL + tc.path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", tc.path, err)
+		}
+		body, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if readErr != nil {
+			t.Fatalf("read %s body: %v", tc.path, readErr)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", tc.path, resp.StatusCode)
+		}
+		if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+			t.Fatalf("GET %s content-type = %q, want text/plain", tc.path, ct)
+		}
+		if string(body) != tc.want {
+			t.Fatalf("GET %s body mismatch (got %d bytes, want %d bytes)", tc.path, len(body), len(tc.want))
+		}
 	}
 }

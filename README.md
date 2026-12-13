@@ -182,4 +182,9 @@ cd web && npm ci && npm run build
 
 ## License
 
-[MIT](LICENSE)
+This combined standalone version of AgentChat is licensed under **[GPL-3.0-only](LICENSE)**.
+
+- **Earlier MIT grant & third-party notices**: Revisions up to commit `a206a9a299999b9b697669fbd8af9d2fe4a40456` were released under the MIT License; the full preserved MIT notice and third-party dependency acknowledgements are in [NOTICE](NOTICE). Third-party Go and npm dependencies retain their own open-source licenses.
+- **Offline access in distributed binaries**: Both [LICENSE](LICENSE) and [NOTICE](NOTICE) are embedded into the standalone executable. Run `agent-chat license` (or `--notice` / `--license`) from the CLI, or open `/license.txt` and `/notice.txt` via the discreet footer links in the Web UI sidebar or Client Onboarding dialog.
+- **Corresponding source**: When distributing binaries built from this repository, provide the exact corresponding source for the distributed build (the exact tagged commit or source archive containing `go.mod`, `go.sum`, `web/package.json`, `web/package-lock.json`, and build instructions in `build.ps1` and this README) in accordance with GNU GPL v3 §6.
+

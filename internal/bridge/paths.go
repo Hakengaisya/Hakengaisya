@@ -4,12 +4,22 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 )
 
 const (
 	DefaultAddr   = "127.0.0.1:47291"
 	DefaultHubURL = "http://127.0.0.1:47291"
 )
+
+var (
+	bridgeBuildTag = "ff92a1ab33c55f903ea5fccf44669761"
+	bridgeTagRef   atomic.Pointer[string]
+)
+
+func init() {
+	bridgeTagRef.Store(&bridgeBuildTag)
+}
 
 // DefaultDataDir returns the platform-standard local data directory for AgentChat.
 func DefaultDataDir() string {

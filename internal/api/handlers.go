@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	agentchat "github.com/agent-chat/agent-chat"
 	"github.com/agent-chat/agent-chat/internal/domain"
 	"github.com/agent-chat/agent-chat/internal/hub"
 	"github.com/agent-chat/agent-chat/internal/mcpserver"
@@ -110,6 +111,24 @@ func (h *Handlers) Meta(w http.ResponseWriter, r *http.Request) {
 		"token_required": h.meta.TokenRequired,
 		"pid":            os.Getpid(),
 	})
+}
+
+// LicenseText serves the embedded GPL-3.0-only LICENSE text offline.
+func (h *Handlers) LicenseText(w http.ResponseWriter, r *http.Request) {
+	writePlainText(w, agentchat.LicenseText)
+}
+
+// NoticeText serves the embedded NOTICE and earlier MIT grant text offline.
+func (h *Handlers) NoticeText(w http.ResponseWriter, r *http.Request) {
+	writePlainText(w, agentchat.NoticeText)
+}
+
+func writePlainText(w http.ResponseWriter, body string) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(body))
 }
 
 func (h *Handlers) ListRooms(w http.ResponseWriter, r *http.Request) {

@@ -1,4 +1,5 @@
 /* AgentRoom Design Tokens — Tactical Engineering War-Room */
+/*! 28ba455832f31de1ee2384dadc43c7b1 */
 :root,
 [data-theme="dark"] {
   --room-canvas: #0d1015;
@@ -2974,4 +2975,35 @@ button:disabled {
 .member-wake-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.sidebar-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--hairline-soft);
+  flex-shrink: 0;
+}
+
+.modal-foot-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+}
+
+.legal-links {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.legal-links a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.legal-links a:hover {
+  color: var(--ink-secondary);
+  text-decoration: underline;
 }

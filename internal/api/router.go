@@ -12,9 +12,11 @@ func NewRouter(svc *hub.Service, mcp *mcpserver.Server, meta ServerMeta, sec Sec
 	h := NewHandlers(svc, meta)
 	mux := http.NewServeMux()
 
-	// Health & Meta
+	// Health, Meta & Embedded Legal Notices
 	mux.HandleFunc("GET /healthz", h.Healthz)
 	mux.HandleFunc("GET /api/v1/meta", h.Meta)
+	mux.HandleFunc("GET /license.txt", h.LicenseText)
+	mux.HandleFunc("GET /notice.txt", h.NoticeText)
 
 	// Rooms
 	mux.HandleFunc("GET /api/v1/rooms", h.ListRooms)

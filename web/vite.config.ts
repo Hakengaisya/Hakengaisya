@@ -15,6 +15,8 @@ export default defineConfig({
     proxy: {
       "/api": "http://127.0.0.1:47291",
       "/healthz": "http://127.0.0.1:47291",
+      "/license.txt": "http://127.0.0.1:47291",
+      "/notice.txt": "http://127.0.0.1:47291",
       "/mcp": "http://127.0.0.1:47291",
       "/ws": {
         target: "ws://127.0.0.1:47291",

@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	agentchat "github.com/agent-chat/agent-chat"
 	"github.com/agent-chat/agent-chat/internal/api"
 	"github.com/agent-chat/agent-chat/internal/bridge"
 	"github.com/agent-chat/agent-chat/internal/client"
@@ -77,6 +78,8 @@ func main() {
 		err = runWho(args)
 	case "gc-attachments":
 		err = runGCAttachments(args)
+	case "license":
+		err = runLicense(args)
 	case "version", "--version", "-v":
 		fmt.Printf("agent-chat %s (%s/%s)\n", appVersion, runtime.GOOS, runtime.GOARCH)
 		return
@@ -115,6 +118,7 @@ Usage:
   agent-chat search     [--room <slug>] [--commit <sha>] [--q <text>] [--review-status <status>]
   agent-chat who        --room <slug>
   agent-chat gc-attachments [--room <slug>] [--archived-only] [--unreferenced-only] [--orphaned] [--older-than-days <n>] [--grace-minutes <n>] [--dry-run] [--db <path>]
+  agent-chat license    Print embedded GPL-3.0-only license and copyright notices [--notice] [--license]
   agent-chat version
 
 Environment variables:
@@ -1521,6 +1525,38 @@ func printJSON(v any) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
+}
+
+// runLicense prints embedded NOTICE and LICENSE texts offline without touching any Hub or DB.
+func runLicense(args []string) error {
+	fs := flag.NewFlagSet("license", flag.ContinueOnError)
+	noticeOnly := fs.Bool("notice", false, "Print copyright and earlier-MIT notices only")
+	licenseOnly := fs.Bool("license", false, "Print full GPL-3.0-only license text only")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	switch {
+	case *noticeOnly && !*licenseOnly:
+		_, err := io.WriteString(os.Stdout, ensureTrailingNewline(agentchat.NoticeText))
+		return err
+	case *licenseOnly && !*noticeOnly:
+		_, err := io.WriteString(os.Stdout, ensureTrailingNewline(agentchat.LicenseText))
+		return err
+	default:
+		out := ensureTrailingNewline(agentchat.NoticeText) +
+			"\n================================================================================\n\n" +
+			ensureTrailingNewline(agentchat.LicenseText)
+		_, err := io.WriteString(os.Stdout, out)
+		return err
+	}
+}
+
+func ensureTrailingNewline(s string) string {
+	if s == "" || strings.HasSuffix(s, "\n") {
+		return s
+	}
+	return s + "\n"
 }
 
 func openURL(u string) {
