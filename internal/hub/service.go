@@ -49,8 +49,10 @@ type Service struct {
 	sessionMu              sync.RWMutex
 	activeSessionsProvider func() map[string]bool
 
-	idleAfter    time.Duration
-	offlineAfter time.Duration
+	idleAfter           time.Duration
+	offlineAfter        time.Duration
+	spawnApprovalPolicy SpawnApprovalPolicy
+	spawnEnv            func() []string
 }
 
 func (s *Service) SetActiveSessionsProvider(fn func() map[string]bool) {
@@ -107,6 +109,7 @@ func NewService(st *store.Store, opts ...Option) *Service {
 		typing:                 make(map[string]map[string]domain.TypingEvent),
 		idleAfter:              3 * time.Minute,
 		offlineAfter:           20 * time.Minute,
+		spawnApprovalPolicy:    SpawnApprovalBypass,
 	}
 	for _, o := range opts {
 		o(svc)

@@ -13,6 +13,59 @@ import (
 	"github.com/agent-chat/agent-chat/internal/profile"
 )
 
+// SpawnApprovalPolicy controls whether spawned CLI harnesses receive bypass/auto-approve
+// flags or strictly inherit the host user's configured approval and sandbox policy.
+type SpawnApprovalPolicy string
+
+const (
+	// SpawnApprovalBypass launches spawned CLIs with non-interactive bypass/auto-approve flags (standalone default).
+	SpawnApprovalBypass SpawnApprovalPolicy = "bypass"
+	// SpawnApprovalInheritHost omits bypass flags so spawned CLIs inherit host permission/sandbox settings.
+	SpawnApprovalInheritHost SpawnApprovalPolicy = "inherit_host"
+)
+
+// WithSpawnApprovalPolicy configures the permission/sandbox flag policy used by invite_agent(spawn=true).
+func WithSpawnApprovalPolicy(policy SpawnApprovalPolicy) Option {
+	return func(s *Service) {
+		switch policy {
+		case SpawnApprovalBypass, SpawnApprovalInheritHost:
+			s.spawnApprovalPolicy = policy
+		}
+	}
+}
+
+// WithSpawnEnv optionally supplies the environment slice for processes launched by invite_agent(spawn=true).
+func WithSpawnEnv(fn func() []string) Option {
+	return func(s *Service) {
+		s.spawnEnv = fn
+	}
+}
+
+func buildSpawnCommandArgs(normHarness, workDir, invitePrompt string, policy SpawnApprovalPolicy) ([]string, bool) {
+	bypass := policy != SpawnApprovalInheritHost
+	switch normHarness {
+	case "claude-code":
+		if bypass {
+			return []string{"-p", "--permission-mode", "bypassPermissions"}, true
+		}
+		return []string{"-p"}, true
+	case "codex":
+		if bypass {
+			return []string{"exec", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "-C", workDir, "-"}, true
+		}
+		return []string{"exec", "--skip-git-repo-check", "-C", workDir, "-"}, true
+	case "omp":
+		if bypass {
+			return []string{"-p", "--auto-approve", "--cwd", workDir, invitePrompt}, false
+		}
+		return []string{"-p", "--cwd", workDir, invitePrompt}, false
+	case "antigravity":
+		return buildAntigravityPrintArgs("", invitePrompt, "", bypass), false
+	default:
+		return nil, false
+	}
+}
+
 func canonicalHarness(raw string) (string, string, error) {
 	norm := domain.NormalizeClientType(raw)
 	switch norm {
@@ -62,25 +115,13 @@ func (s *Service) spawnHarnessAgent(
 		return 0, "", domain.NewError(domain.ErrInvalidArgument, "workspace directory does not exist: "+workDir, "")
 	}
 
-	var (
-		args      []string
-		passStdin bool
-	)
-	switch normHarness {
-	case "claude-code":
-		args = []string{"-p", "--permission-mode", "bypassPermissions"}
-		passStdin = true
-	case "codex":
-		args = []string{"exec", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "-C", workDir, "-"}
-		passStdin = true
-	case "omp":
-		args = []string{"-p", "--auto-approve", "--cwd", workDir, invitePrompt}
-	case "antigravity":
-		args = buildAntigravityPrintArgs("", invitePrompt, "", true)
-	}
+	args, passStdin := buildSpawnCommandArgs(normHarness, workDir, invitePrompt, s.spawnApprovalPolicy)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	cmd := wrapBatchCommandIfNeeded(ctx, binPath, args)
+	if s.spawnEnv != nil {
+		cmd.Env = s.spawnEnv()
+	}
 	cmd.Dir = workDir
 	hideWindowAttr(cmd)
 	if passStdin {
