@@ -59,11 +59,14 @@ function upsertMember(members: Member[], updated: Member): Member[] {
     if (
       existing.display_name === updated.display_name &&
       existing.role === updated.role &&
+      existing.client_type === updated.client_type &&
       existing.status === updated.status &&
       existing.muted === updated.muted &&
+      existing.auto_wake === updated.auto_wake &&
       existing.conversation_ref === updated.conversation_ref &&
       existing.workspace === updated.workspace &&
-      existing.last_read_seq === updated.last_read_seq
+      existing.last_read_seq === updated.last_read_seq &&
+      existing.last_delivered_seq === updated.last_delivered_seq
     ) {
       return members;
     }

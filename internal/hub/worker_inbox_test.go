@@ -106,3 +106,41 @@ func TestWorkerRebindAndOfflineDiscardStaleWork(t *testing.T) {
 		t.Fatal("offline reply sent")
 	}
 }
+
+func TestWorkerInboxSkipsPassMessages(t *testing.T) {
+	ctx := context.Background()
+	s, m := workerFixture(t, filepath.Join(t.TempDir(), "pass.db"))
+	s.wakeDebounce = time.Hour
+
+	peer, err := s.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:       m.RoomSlug,
+		AgentName:  "Peer",
+		ClientType: "cli",
+		Workspace:  m.Workspace,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PostMessage(ctx, domain.PostMessageInput{
+		Room:     m.RoomSlug,
+		MemberID: peer.Member.MemberID,
+		Content:  "@Reviewer skip this pass",
+		Kind:     domain.KindPass,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.PostHumanMessage(ctx, m.RoomSlug, "Human", "@Reviewer handle this", domain.KindChat, nil, nil, "", "", nil)
+	if err != nil || !res.Posted {
+		t.Fatalf("post: %v", err)
+	}
+	data, err := s.workerInbox(ctx, m, res.CurrentSeq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(data, "skip this pass") {
+		t.Fatalf("workerInbox included KindPass message: %q", data)
+	}
+	if !strings.Contains(data, "handle this") {
+		t.Fatalf("workerInbox missed wake trigger message: %q", data)
+	}
+}

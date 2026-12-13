@@ -39,7 +39,7 @@ func (s *Service) workerInbox(ctx context.Context, m domain.Member, seq int64) (
 				return "", errors.New("missing wake trigger")
 			}
 			after = msg.Seq
-			if msg.Kind != domain.KindSystem && domain.MessageWakesMember(msg, fresh) {
+			if msg.Kind != domain.KindPass && msg.Kind != domain.KindSystem && domain.MessageWakesMember(msg, fresh) {
 				payload, err := json.Marshal(map[string]any{"seq": msg.Seq, "author": msg.AuthorName, "human": msg.AuthorIsHuman, "text": msg.Content})
 				if err != nil {
 					return "", err
