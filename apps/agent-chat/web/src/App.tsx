@@ -342,7 +342,8 @@ export const App: React.FC = () => {
             return cur;
           });
         }
-        if (memberKey || room.latest_seq > room.human_last_read_seq) {
+        const readSeq = memberKey ? (room.my_last_read_seq ?? 0) : room.human_last_read_seq;
+        if (room.latest_seq > readSeq) {
           scheduleMarkHumanRead(slug, room.latest_seq);
         }
       } catch (err: unknown) {
@@ -1422,6 +1423,7 @@ export const App: React.FC = () => {
           connect={openConnect}
           reset={handleResetTurns}
           archive={handleToggleArchive}
+          position={roster.find((m) => m.member_id === self?.seats[activeSlug])?.role}
         />
       )}
       {showDivergence && (

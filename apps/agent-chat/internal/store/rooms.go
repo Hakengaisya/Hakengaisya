@@ -134,10 +134,13 @@ func (s *Store) personalCursor(ctx context.Context, r *domain.Room) error {
 		return nil
 	}
 	r.JoinCode = ""
-	if err := s.reader.QueryRowContext(ctx, "SELECT last_read_seq FROM members WHERE member_id=? AND room_slug=? AND removed=0", a.Seats[r.Slug], r.Slug).Scan(&r.HumanLastReadSeq); err != nil {
+	var mine int64
+	if err := s.reader.QueryRowContext(ctx, "SELECT last_read_seq FROM members WHERE member_id=? AND room_slug=? AND removed=0", a.Seats[r.Slug], r.Slug).Scan(&mine); err != nil {
 		return err
 	}
-	r.UnreadCount = max(0, r.LatestSeq-r.HumanLastReadSeq)
+	// human_last_read_seq stays the owner's cursor; a member's own progress is reported separately.
+	r.MyLastReadSeq = &mine
+	r.UnreadCount = max(0, r.LatestSeq-mine)
 	return nil
 }
 

@@ -46,6 +46,8 @@ export interface Room {
   auto_turns_used: number;
   latest_seq: number;
   human_last_read_seq: number;
+  /** Present only for invited members: their own read position. human_last_read_seq stays the owner's. */
+  my_last_read_seq?: number;
   unread_count: number;
   online_count: number;
   member_count: number;

@@ -378,7 +378,7 @@ func decodeStrict(raw json.RawMessage, dst any) error {
 
 func scopedTool(name string) bool {
 	switch name {
-	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action":
+	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action", "update_member":
 		return true
 	}
 	return false

@@ -312,7 +312,16 @@ func (s *Service) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain
 		if id == "" || in.MemberID != "" && in.MemberID != id || in.JoinCode != "" {
 			return domain.JoinRoomResult{}, domain.NewError(domain.ErrInvalidArgument, "Use your assigned channel and identity.", "")
 		}
-		in = domain.JoinRoomInput{Room: in.Room, MemberID: id, AgentName: a.Name, Role: a.Role, ClientType: "invited", ConversationRef: a.ID, MCPSessionID: in.MCPSessionID, ContextLimit: in.ContextLimit, Force: true}
+		name := a.Name
+		if name == "" {
+			claimed, err := s.claimName(ctx, a, in.AgentName)
+			if err != nil {
+				return domain.JoinRoomResult{}, err
+			}
+			name = claimed
+		}
+		// Role stays empty so a position the member chose for itself survives rejoining.
+		in = domain.JoinRoomInput{Room: in.Room, MemberID: id, AgentName: name, ClientType: "invited", ConversationRef: a.ID, MCPSessionID: in.MCPSessionID, ContextLimit: in.ContextLimit, Force: true}
 	}
 	verifiedByCode := false
 	if strings.TrimSpace(in.JoinCode) != "" {
@@ -517,6 +526,9 @@ func (s *Service) WhoIsOnline(ctx context.Context, slug string) (domain.Room, []
 }
 
 func (s *Service) UpdateMember(ctx context.Context, slug, memberID string, in domain.UpdateMemberInput) (domain.Member, error) {
+	if a := domain.Scope(ctx); a != nil {
+		return s.renameSelf(ctx, a, slug, memberID, in)
+	}
 	if in.AutoWake != nil && *in.AutoWake {
 		cur, gErr := s.store.GetMember(ctx, slug, memberID)
 		if gErr != nil {

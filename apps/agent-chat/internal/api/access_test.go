@@ -13,6 +13,102 @@ import (
 	"github.com/coder/websocket"
 )
 
+// An owner may invite without naming the member. The invited client names itself on its first
+// join, may later change its own name and position, and never renames anyone else.
+func TestUnnamedInvitationClaimAndSelfRename(t *testing.T) {
+	const owner = "local-owner"
+	ts, _ := newTestServer(t, owner)
+	call := func(key, method, path, body string, want int) string {
+		t.Helper()
+		req, err := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+key)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != want {
+			t.Fatalf("%s %s: wanted %d, got %d, %s", method, path, want, resp.StatusCode, b)
+		}
+		return string(b)
+	}
+	mcp := func(key, tool, args string) string {
+		t.Helper()
+		return call(key, "POST", "/mcp", `{"id":1,"method":"tools/call","params":{"name":"`+tool+`","arguments":`+args+`}}`, 200)
+	}
+	call(owner, "POST", "/api/v1/rooms", `{"slug":"build","title":"Build"}`, 201)
+	issue := func(body string) (string, domain.Access) {
+		t.Helper()
+		var issued struct{ Token string }
+		if err := json.Unmarshal([]byte(call(owner, "POST", "/api/v1/access", body, 200)), &issued); err != nil {
+			t.Fatal(err)
+		}
+		var d domain.Directory
+		if err := json.Unmarshal([]byte(call(issued.Token, "GET", "/api/v1/directory", "", 200)), &d); err != nil || d.Self == nil {
+			t.Fatal("missing directory", err)
+		}
+		return issued.Token, *d.Self
+	}
+	worker, self := issue(`{"server_id":"home","name":"  ","role":"worker","channels":["general","build"]}`)
+	other, otherSelf := issue(`{"server_id":"home","name":"Reviewer","role":"worker","channels":["general"]}`)
+	if self.Name != "" {
+		t.Fatalf("blank invitation name stored as %q", self.Name)
+	}
+	members := call(owner, "GET", "/api/v1/rooms/general/members", "", 200)
+	if !strings.Contains(members, `"New worker `) {
+		t.Fatalf("unclaimed seat has no placeholder name: %s", members)
+	}
+
+	if res := mcp(worker, "join_room", `{"room":"general"}`); !strings.Contains(res, `"isError":true`) {
+		t.Fatalf("unclaimed invitation joined without a name: %s", res)
+	}
+	if res := mcp(worker, "join_room", `{"room":"general","agent_name":"Scout"}`); !strings.Contains(res, `\"display_name\": \"Scout\"`) {
+		t.Fatalf("first join did not claim the name: %s", res)
+	}
+	// The claim names every seat of the invitation and cannot be repeated by a later join.
+	mcp(worker, "join_room", `{"room":"build","agent_name":"Impostor"}`)
+	for _, slug := range []string{"general", "build"} {
+		got := call(owner, "GET", "/api/v1/rooms/"+slug+"/members", "", 200)
+		if !strings.Contains(got, `"display_name":"Scout"`) || strings.Contains(got, "Impostor") {
+			t.Fatalf("seat in %s not named Scout: %s", slug, got)
+		}
+	}
+
+	seat := self.Seats["general"]
+	call(worker, "PATCH", "/api/v1/rooms/general/members/"+seat, `{"display_name":"Scout Prime","role":"QA reviewer"}`, 200)
+	call(worker, "PATCH", "/api/v1/rooms/general/members/"+seat, `{"muted":true}`, 400)
+	call(worker, "PATCH", "/api/v1/rooms/general/members/"+otherSelf.Seats["general"], `{"display_name":"Hijacked"}`, 403)
+	if res := mcp(other, "update_member", `{"room":"general","member_id":"`+otherSelf.Seats["general"]+`","target_member_id":"`+seat+`","display_name":"Hijacked"}`); !strings.Contains(res, `"isError":true`) {
+		t.Fatalf("MCP renamed another member: %s", res)
+	}
+	// Raising the permission level keeps the member's chosen name and position.
+	call(owner, "PATCH", "/api/v1/access/"+self.ID, `{"server_id":"home","name":"","role":"lead","channels":["general","build"]}`, 200)
+	got := call(owner, "GET", "/api/v1/rooms/build/members", "", 200)
+	if !strings.Contains(got, `"display_name":"Scout Prime"`) || !strings.Contains(got, `"role":"QA reviewer"`) || strings.Contains(got, "Hijacked") {
+		t.Fatalf("self rename lost after owner edit: %s", got)
+	}
+
+	// Owner and member read cursors are reported separately.
+	call(owner, "POST", "/api/v1/rooms/general/messages", `{"as_human":true,"author_name":"Owner","content":"one"}`, 200)
+	call(owner, "POST", "/api/v1/rooms/general/messages", `{"as_human":true,"author_name":"Owner","content":"two"}`, 200)
+	var view struct{ Room domain.Room }
+	if err := json.Unmarshal([]byte(call(worker, "GET", "/api/v1/rooms/general", "", 200)), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Room.MyLastReadSeq == nil || view.Room.HumanLastReadSeq != view.Room.LatestSeq ||
+		view.Room.UnreadCount != view.Room.LatestSeq-*view.Room.MyLastReadSeq || view.Room.UnreadCount == 0 {
+		t.Fatalf("cursors not separated: %+v", view.Room)
+	}
+	var ownerView struct{ Room domain.Room }
+	if err := json.Unmarshal([]byte(call(owner, "GET", "/api/v1/rooms/general", "", 200)), &ownerView); err != nil || ownerView.Room.MyLastReadSeq != nil {
+		t.Fatalf("owner view carries a member cursor: %+v %v", ownerView.Room, err)
+	}
+}
 func TestWorkspaceInvitationEnforcedAcrossTransports(t *testing.T) {
 	const owner = "local-owner"
 	ts, svc := newTestServer(t, owner)

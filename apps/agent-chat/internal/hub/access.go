@@ -38,3 +38,62 @@ func (s *Service) SaveAccess(ctx context.Context, id string, in domain.Access, r
 	}
 	return token, err
 }
+
+// claimName names an unclaimed invitation after the name its client reports on first join.
+func (s *Service) claimName(ctx context.Context, a *domain.Access, reported string) (string, error) {
+	name, err := domain.ValidateDisplayName(reported)
+	if err != nil {
+		return "", domain.NewError(domain.ErrInvalidArgument, "This invitation has no name yet.", "Join with agent_name set to the name you want to use.")
+	}
+	stored, seats, err := s.store.RenameAccess(ctx, a.ID, name, nil, true)
+	if err != nil {
+		return "", err
+	}
+	s.emitRenamed(ctx, seats)
+	return stored, nil
+}
+
+// renameSelf changes an invited member's own name and position on every seat it holds.
+// Permission level, client binding, mute and wake settings remain owner-controlled.
+func (s *Service) renameSelf(ctx context.Context, a *domain.Access, slug, memberID string, in domain.UpdateMemberInput) (domain.Member, error) {
+	if a.Seats[slug] == "" || a.Seats[slug] != memberID || in.ClientType != nil || in.ConversationRef != nil ||
+		in.Workspace != nil || in.Muted != nil || in.AutoWake != nil {
+		return domain.Member{}, domain.NewError(domain.ErrInvalidArgument, "You can change only your own name and position.", "")
+	}
+	cur, err := s.store.GetMember(ctx, slug, memberID)
+	if err != nil {
+		return domain.Member{}, err
+	}
+	name := cur.DisplayName
+	if in.DisplayName != nil {
+		if name, err = domain.ValidateDisplayName(*in.DisplayName); err != nil {
+			return domain.Member{}, err
+		}
+	}
+	var position *string
+	if in.Role != nil {
+		p, err := domain.ValidateRole(*in.Role)
+		if err != nil {
+			return domain.Member{}, err
+		}
+		position = &p
+	}
+	_, seats, err := s.store.RenameAccess(ctx, a.ID, name, position, false)
+	if err != nil {
+		return domain.Member{}, err
+	}
+	s.emitRenamed(ctx, seats)
+	return s.store.GetMember(ctx, slug, memberID)
+}
+
+func (s *Service) emitRenamed(ctx context.Context, seats map[string]string) {
+	if len(seats) == 0 {
+		return
+	}
+	for slug, mid := range seats {
+		if m, err := s.store.GetMember(ctx, slug, mid); err == nil {
+			s.emit("member.updated", slug, m)
+		}
+	}
+	s.emit("workspace.changed", "", struct{}{})
+}

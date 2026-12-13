@@ -118,5 +118,6 @@ func granted(r *http.Request, a *domain.Access) bool {
 			return a.Writable[slug]
 		}
 	}
-	return false
+	// Own name and position only; the service rejects any other member field.
+	return r.Method == "PATCH" && action == "members/"+id
 }

@@ -243,9 +243,12 @@ func (s *Store) SaveAccess(ctx context.Context, id string, in domain.Access, rev
 	}
 	token := ""
 	if !revoke {
-		name, err := domain.ValidateDisplayName(in.Name)
-		if err != nil {
-			return "", err
+		// A blank name leaves the invitation unclaimed: the invited client names itself on first join.
+		name := ""
+		if strings.TrimSpace(in.Name) != "" {
+			if name, err = domain.ValidateDisplayName(in.Name); err != nil {
+				return "", err
+			}
 		}
 		if (in.Role != "worker" && in.Role != "lead") || len(in.Channels) == 0 {
 			return "", badInput("Choose a worker or lead and at least one channel.")
@@ -255,10 +258,16 @@ func (s *Store) SaveAccess(ctx context.Context, id string, in domain.Access, rev
 			token = domain.NewKey("hkw_")
 			_, err = tx.ExecContext(ctx, "INSERT INTO workspace_access VALUES(?,?,?,?,?)", id, in.ServerID, name, in.Role, domain.KeyHash(token))
 		} else {
-			_, err = tx.ExecContext(ctx, "UPDATE workspace_access SET name=?,role=? WHERE id=?", name, in.Role, id)
+			_, err = tx.ExecContext(ctx, "UPDATE workspace_access SET name=CASE WHEN ?='' THEN name ELSE ? END,role=? WHERE id=?", name, name, in.Role, id)
 		}
 		if err != nil {
 			return "", err
+		}
+		if err = tx.QueryRowContext(ctx, "SELECT name FROM workspace_access WHERE id=?", id).Scan(&name); err != nil {
+			return "", err
+		}
+		if name == "" {
+			name = pendingName(id, in.Role)
 		}
 		now := formatTime(time.Now().UTC())
 		seen := map[string]bool{}
@@ -278,7 +287,8 @@ func (s *Store) SaveAccess(ctx context.Context, id string, in domain.Access, rev
 			mid := prev[slug]
 			if mid != "" {
 				delete(prev, slug)
-				_, err = tx.ExecContext(ctx, "UPDATE members SET display_name=?,role=?,removed=0 WHERE member_id=?", name, in.Role, mid)
+				// A position the member chose for itself survives permission changes.
+				_, err = tx.ExecContext(ctx, "UPDATE members SET display_name=?,role=CASE WHEN role IN ('','worker','lead') THEN ? ELSE role END,removed=0 WHERE member_id=?", name, in.Role, mid)
 			} else {
 				mid = domain.NewID("mem")
 				_, err = tx.ExecContext(ctx, `INSERT INTO members(member_id,room_slug,agent_id,display_name,role,client_type,conversation_ref,status,joined_at,last_seen_at)
@@ -303,4 +313,66 @@ func (s *Store) SaveAccess(ctx context.Context, id string, in domain.Access, rev
 		}
 	}
 	return token, tx.Commit()
+}
+
+// pendingName labels the seats of an unclaimed invitation, distinct per invitation.
+func pendingName(id, role string) string {
+	return "New " + role + " " + id[max(0, len(id)-4):]
+}
+
+// RenameAccess renames an invitation and every seat it holds. With onlyUnclaimed it is a
+// first-join claim that applies only while the invitation has no name, and returns the name
+// already stored when another session claimed it first. A non-nil position replaces the
+// display position on every seat; it never changes the invitation's permission level.
+func (s *Store) RenameAccess(ctx context.Context, accessID, name string, position *string, onlyUnclaimed bool) (string, map[string]string, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return "", nil, err
+	}
+	defer tx.Rollback()
+	query := "UPDATE workspace_access SET name=? WHERE id=?"
+	if onlyUnclaimed {
+		query += " AND name=''"
+	}
+	res, err := tx.ExecContext(ctx, query, name, accessID)
+	if err != nil {
+		return "", nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		var current string
+		if err := tx.QueryRowContext(ctx, "SELECT name FROM workspace_access WHERE id=?", accessID).Scan(&current); err != nil {
+			return "", nil, badInput("Unknown invitation.")
+		}
+		return current, nil, nil
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT room_slug,member_id FROM workspace_seats WHERE access_id=?", accessID)
+	if err != nil {
+		return "", nil, err
+	}
+	seats := map[string]string{}
+	for rows.Next() {
+		var slug, mid string
+		if err := rows.Scan(&slug, &mid); err != nil {
+			rows.Close()
+			return "", nil, err
+		}
+		seats[slug] = mid
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return "", nil, err
+	}
+	for _, mid := range seats {
+		if position != nil {
+			_, err = tx.ExecContext(ctx, "UPDATE members SET display_name=?,role=? WHERE member_id=?", name, *position, mid)
+		} else {
+			_, err = tx.ExecContext(ctx, "UPDATE members SET display_name=? WHERE member_id=?", name, mid)
+		}
+		if err != nil {
+			return "", nil, err
+		}
+	}
+	return name, seats, tx.Commit()
 }

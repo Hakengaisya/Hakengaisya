@@ -31,6 +31,7 @@ import {
   X,
 } from "lucide-react";
 import { api, request, setStoredToken } from "../api/client";
+import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
 import type {
   Access,
   ChannelType,
@@ -62,6 +63,7 @@ export type Panel =
   | "rename"
   | "channel"
   | "settings"
+  | "channels"
   | "access"
   | "invite"
   | "member"
@@ -85,6 +87,8 @@ export function Glyph({ kind, size = 17 }: { kind: ChannelType; size?: number })
   const Icon = kinds[kind]?.icon ?? Hash;
   return <Icon size={size} strokeWidth={1.85} />;
 }
+// Invitations created without a name stay unclaimed until the member joins and names itself.
+export const personName = (p: Access) => p.name || "Unclaimed invitation";
 export function initials(name: string) {
   const words = name.trim().split(/\s+/);
   return (
@@ -203,6 +207,10 @@ export function Navigation({
                     <button onClick={() => present("channel")}>
                       <Plus />
                       Create channel
+                    </button>
+                    <button onClick={() => present("channels")}>
+                      <Settings2 />
+                      All channel settings
                     </button>
                     <button onClick={() => present("access")}>
                       <ShieldCheck />
@@ -490,6 +498,9 @@ export function Dialog({
   close: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  // Close on the backdrop only when the press also started there, so dragging a text
+  // selection out of a field does not dismiss the dialog.
+  const backdrop = useBackdropDismiss(close);
   useEffect(() => {
     const d = ref.current!;
     d.showModal();
@@ -504,9 +515,7 @@ export function Dialog({
         e.preventDefault();
         close();
       }}
-      onClick={(e) => {
-        if (e.target === ref.current) close();
-      }}
+      {...backdrop}
     >
       <div>
         <header>
@@ -525,6 +534,7 @@ const actions = {
   rename: "Rename server",
   channel: "Create channel",
   settings: "Channel settings",
+  channels: "All channel settings",
   access: "Member access",
   invite: "Invite member",
   member: "Edit access",
@@ -546,6 +556,7 @@ export function Editor({
   connect,
   reset,
   archive,
+  position,
 }: Props & {
   panel: Panel;
   person?: Access;
@@ -557,8 +568,10 @@ export function Editor({
   connect: () => void;
   reset: () => void;
   archive: () => void;
+  position?: string;
 }) {
   const edit = panel === "settings";
+  const self = directory.self;
   const eligible = rooms.filter((r) => r.server_id === server.id && !r.archived).sort(ordered);
   const people = (directory.people ?? []).filter((p) => p.server_id === server.id);
   const [kind, setKind] = useState<ChannelType>(edit ? room.channel_type : "work");
@@ -572,6 +585,15 @@ export function Editor({
           ? room.title
           : (person?.name ?? ""),
   );
+  const [title, setTitle] = useState(position ?? "");
+  const dragging = useRef<boolean | null>(null);
+  useEffect(() => {
+    const stop = () => {
+      dragging.current = null;
+    };
+    window.addEventListener("pointerup", stop);
+    return () => window.removeEventListener("pointerup", stop);
+  }, []);
   const [slug, setSlug] = useState("");
   const [role, setRole] = useState<Level>(person?.role ?? "worker");
   const [selected, check] = useState<string[]>(
@@ -592,6 +614,9 @@ export function Editor({
     .replace(/^-+|-+$/g, "")
     .slice(0, 48 - prefix.length);
   const invite = panel === "member" || panel === "invite";
+  const available = eligible.filter((r) => level[r.min_role] <= level[role]);
+  const toggle = (slugs: string[], on: boolean) =>
+    check((cur) => (on ? Array.from(new Set([...cur, ...slugs])) : cur.filter((s) => !slugs.includes(s))));
   const dismiss = () => {
     if (!busy) close();
   };
@@ -601,7 +626,13 @@ export function Editor({
     pending(true);
     try {
       let target: string | undefined;
-      if (panel === "profile") {
+      if (panel === "profile" && self) {
+        // A member renames its own seats; the owner keeps control of its permission level.
+        await request("/api/v1/rooms/" + encodeURIComponent(room.slug) + "/members/" + self.seats[room.slug], {
+          method: "PATCH",
+          body: JSON.stringify({ display_name: name.trim(), role: title.trim() }),
+        });
+      } else if (panel === "profile") {
         await rename(name);
       } else if (panel === "server" || panel === "rename") {
         const s = await request<Server>("/api/v1/servers" + (panel === "rename" ? "/" + server.id : ""), {
@@ -673,23 +704,29 @@ export function Editor({
             ? "Server name"
             : "Channel name"}
       <input
-        required
+        required={!invite}
         maxLength={edit || panel === "channel" ? 120 : 64}
         value={name}
         onChange={(e) => setName(e.target.value)}
         autoFocus
         placeholder={
-          invite ? "Name or agent alias" : panel === "server" ? "e.g. Product studio" : "e.g. Design review"
+          invite
+            ? "Optional. The member names itself on first join."
+            : panel === "server"
+              ? "e.g. Product studio"
+              : "e.g. Design review"
         }
       />
     </label>
   );
   return (
     <Dialog title={key ? "Invitation ready" : actions[panel]} close={dismiss}>
-      {key ? (
+      {panel === "channels" ? (
+        <ChannelBoard rooms={rooms} server={server} refresh={refresh} close={dismiss} />
+      ) : key ? (
         <div className="ws-fields">
           <p>
-            <strong>{name}</strong> has access to {picked.length}{" "}
+            <strong>{name.trim() || "The new member"}</strong> has access to {picked.length}{" "}
             {picked.length === 1 ? "channel" : "channels"} in {server.name}. This key is shown once. Share
             it privately.
           </p>
@@ -727,9 +764,9 @@ export function Editor({
           <div className="access-list">
             {people.map((p) => (
               <button key={p.id} onClick={() => present("member", p)}>
-                <span className="face">{initials(p.name)}</span>
+                <span className="face">{initials(personName(p))}</span>
                 <span>
-                  <strong>{p.name}</strong>
+                  <strong>{personName(p)}</strong>
                   <small>
                     {p.role} · {p.channels.length} channels
                   </small>
@@ -754,12 +791,22 @@ export function Editor({
             void save(new FormData(e.currentTarget));
           }}
         >
-          {panel === "profile" && directory.self ? (
-            <p>
-              {directory.self.name} · {directory.self.role}
-            </p>
-          ) : (
-            field
+          {field}
+          {panel === "profile" && self && (
+            <>
+              <label>
+                Position
+                <input
+                  maxLength={64}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="e.g. Backend reviewer"
+                />
+              </label>
+              <small>
+                Access level: {self.role === "lead" ? "Team lead" : "Worker"}. Only the owner can change it.
+              </small>
+            </>
           )}
           {panel === "profile" && (
             <small className="license-links">
@@ -956,25 +1003,64 @@ export function Editor({
               </div>
               <section className="channel-picker">
                 <strong>Channel access</strong>
-                <small>Only selected channels will be visible. Future channels stay private.</small>
+                <small>
+                  Only selected channels will be visible. Future channels stay private. Drag across rows to
+                  select several.
+                </small>
+                <div className="form-buttons">
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => toggle(available.map((r) => r.slug), picked.length < available.length)}
+                  >
+                    {picked.length < available.length ? "Select all" : "Clear all"}
+                  </button>
+                  {Array.from(new Set(available.map((r) => r.category))).map((g) => {
+                    const slugs = available.filter((r) => r.category === g).map((r) => r.slug);
+                    const all = slugs.every((s) => selected.includes(s));
+                    return (
+                      <button
+                        type="button"
+                        key={g}
+                        className="secondary"
+                        aria-pressed={all}
+                        onClick={() => toggle(slugs, !all)}
+                      >
+                        {g}
+                      </button>
+                    );
+                  })}
+                </div>
                 <div>
                   {[...eligible]
                     .sort((a, b) => Number(b.slug === room.slug) - Number(a.slug === room.slug))
                     .map((r) => {
                       const locked = level[r.min_role] > level[role];
                       return (
-                        <label key={r.slug}>
+                        <label
+                          key={r.slug}
+                          onPointerDown={(e) => {
+                            if (locked || e.button !== 0) return;
+                            e.preventDefault();
+                            dragging.current = !selected.includes(r.slug);
+                            toggle([r.slug], dragging.current);
+                          }}
+                          onPointerEnter={() => {
+                            if (!locked && dragging.current !== null) toggle([r.slug], dragging.current);
+                          }}
+                          onClick={(e) => e.preventDefault()}
+                        >
                           <input
                             type="checkbox"
                             disabled={locked}
                             checked={!locked && selected.includes(r.slug)}
-                            onChange={(e) =>
-                              check(
-                                e.target.checked
-                                  ? [...selected, r.slug]
-                                  : selected.filter((s) => s !== r.slug),
-                              )
-                            }
+                            onChange={(e) => toggle([r.slug], e.target.checked)}
+                            onKeyDown={(e) => {
+                              if (e.key === " ") {
+                                e.preventDefault();
+                                toggle([r.slug], !selected.includes(r.slug));
+                              }
+                            }}
                           />
                           <Glyph kind={r.channel_type} />
                           <span>
@@ -1034,20 +1120,144 @@ export function Editor({
             <button type="button" className="secondary" onClick={dismiss}>
               Cancel
             </button>
-            {!(panel === "profile" && directory.self) && (
-              <button className="primary" disabled={busy || !name.trim() || (invite && !picked.length)}>
-                {busy
-                  ? "Saving…"
-                  : panel === "invite"
-                    ? "Create invitation"
-                    : panel === "server" || panel === "channel"
-                      ? actions[panel]
-                      : "Save changes"}
-              </button>
-            )}
+            <button className="primary" disabled={busy || (!invite && !name.trim()) || (invite && !picked.length)}>
+              {busy
+                ? "Saving…"
+                : panel === "invite"
+                  ? "Create invitation"
+                  : panel === "server" || panel === "channel"
+                    ? actions[panel]
+                    : "Save changes"}
+            </button>
           </footer>
         </form>
       )}
     </Dialog>
+  );
+}
+
+// One place to review and adjust agent turn limits and pauses for every channel on a server.
+function ChannelBoard({
+  rooms,
+  server,
+  refresh,
+  close,
+}: {
+  rooms: Room[];
+  server: Server;
+  refresh: (slug?: string) => Promise<void>;
+  close: () => void;
+}) {
+  const channels = rooms.filter((r) => r.server_id === server.id).sort(ordered);
+  const active = channels.filter((r) => !r.archived);
+  const [limit, setLimit] = useState("");
+  const [busy, pending] = useState(false);
+  const [error, report] = useState("");
+  async function apply(changes: [string, Parameters<typeof api.updateRoom>[1]][]) {
+    if (busy || !changes.length) return;
+    report("");
+    pending(true);
+    try {
+      for (const [slug, patch] of changes) await api.updateRoom(slug, patch);
+      await refresh();
+    } catch (e) {
+      report(e instanceof Error ? e.message : "Unable to update channels.");
+    } finally {
+      pending(false);
+    }
+  }
+  const batch = Number(limit);
+  const valid = limit.trim() !== "" && Number.isInteger(batch) && batch >= 0;
+  return (
+    <div className="ws-fields channel-board">
+      <p>Turn limits stop agents after that many replies in a row without a human message. 0 means no limit.</p>
+      <div className="two-fields">
+        <label>
+          Limit for all active channels
+          <input
+            type="number"
+            min={0}
+            value={limit}
+            placeholder="e.g. 12"
+            onChange={(e) => setLimit(e.target.value)}
+          />
+        </label>
+        <div className="form-buttons">
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy || !valid}
+            onClick={() => void apply(active.map((r) => [r.slug, { max_auto_turns: batch }]))}
+          >
+            Apply to {active.length}
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={() =>
+              void apply(
+                active.filter((r) => r.auto_turns_used > 0).map((r) => [r.slug, { reset_auto_turns: true }]),
+              )
+            }
+          >
+            Reset all counters
+          </button>
+        </div>
+      </div>
+      <div className="channel-list">
+        {channels.map((r) => (
+          <div key={r.slug} className="channel-row">
+            <Glyph kind={r.channel_type} />
+            <span>
+              <strong>{r.title}</strong>
+              <small>
+                {r.category} · Turns {r.auto_turns_used} / {r.max_auto_turns || "∞"}
+                {r.paused ? " · Paused" : ""}
+                {r.archived ? " · Archived" : ""}
+              </small>
+            </span>
+            <input
+              key={r.max_auto_turns}
+              type="number"
+              min={0}
+              aria-label={"Turn limit for " + r.title}
+              defaultValue={r.max_auto_turns}
+              disabled={busy || r.archived}
+              onBlur={(e) => {
+                const v = Number(e.target.value);
+                if (Number.isInteger(v) && v >= 0 && v !== r.max_auto_turns)
+                  void apply([[r.slug, { max_auto_turns: v }]]);
+              }}
+            />
+            <button
+              type="button"
+              className="plain"
+              disabled={busy || r.archived || !r.auto_turns_used}
+              title="Reset turn counter"
+              onClick={() => void apply([[r.slug, { reset_auto_turns: true }]])}
+            >
+              Reset
+            </button>
+            <button
+              type="button"
+              className="plain"
+              disabled={busy || r.archived}
+              title={r.paused ? "Resume agents" : "Pause agents"}
+              aria-label={(r.paused ? "Resume agents in " : "Pause agents in ") + r.title}
+              onClick={() => void apply([[r.slug, { paused: !r.paused }]])}
+            >
+              {r.paused ? <Play size={15} /> : <Pause size={15} />}
+            </button>
+          </div>
+        ))}
+      </div>
+      {error && <p role="alert">{error}</p>}
+      <footer>
+        <button type="button" className="secondary" onClick={close}>
+          Done
+        </button>
+      </footer>
+    </div>
   );
 }

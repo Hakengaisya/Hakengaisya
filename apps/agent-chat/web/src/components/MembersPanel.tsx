@@ -150,9 +150,20 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
           <span className="status-light" />
           {connected} active
         </span>
-        <span title="Automatic turns used">
-          Turns {room.auto_turns_used} / {room.max_auto_turns || "∞"}
-        </span>
+        {owner ? (
+          <button
+            className="plain"
+            title="Change turn limits"
+            aria-label="Change turn limits"
+            onClick={() => present("channels")}
+          >
+            Turns {room.auto_turns_used} / {room.max_auto_turns || "∞"}
+          </button>
+        ) : (
+          <span title="Automatic turns used">
+            Turns {room.auto_turns_used} / {room.max_auto_turns || "∞"}
+          </span>
+        )}
       </div>
       {owner && active && (
         <Dialog title={active.display_name} close={() => select("")}>

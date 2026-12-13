@@ -498,6 +498,36 @@
   min-width: 0;
   flex: 1;
 }
+.channel-board .channel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.channel-board .channel-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 9px;
+}
+.channel-board .channel-row > span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.channel-board .channel-row strong {
+  font-weight: 600;
+  font-size: 13.5px;
+  color: var(--ink-primary);
+}
+.ws-fields.channel-board .channel-row > input {
+  width: 64px;
+  flex: none;
+}
+.channel-board .two-fields {
+  align-items: end;
+}
 .profile strong,
 .person strong,
 .access-list strong {

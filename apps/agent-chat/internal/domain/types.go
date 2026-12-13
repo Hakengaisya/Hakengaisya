@@ -169,6 +169,7 @@ type Room struct {
 	AutoTurnsUsed     int       `json:"auto_turns_used"`
 	LatestSeq         int64     `json:"latest_seq"`
 	HumanLastReadSeq  int64     `json:"human_last_read_seq"`
+	MyLastReadSeq     *int64    `json:"my_last_read_seq,omitempty"` // Set only for invited members' own seat.
 	UnreadCount       int64     `json:"unread_count"`
 	OnlineCount       int       `json:"online_count"`
 	MemberCount       int       `json:"member_count"`
