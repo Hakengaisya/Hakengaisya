@@ -63,7 +63,14 @@ func TestPairedStdioUsesPerClientInvitation(t *testing.T) {
 	t.Setenv("USERPROFILE", base)
 	t.Setenv(profile.Current.TokenEnvVar(), domain.NewKey("hko_"))
 	keys := map[string]string{"codex": domain.NewKey("hkw_"), "omp": domain.NewKey("hkw_")}
+	hits := make(chan bool, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && r.URL.Path == "/api/v1/wait" {
+			hits <- r.Header.Get("Authorization") == "Bearer "+keys["codex"]
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"room": "delivery", "channels": []any{map[string]string{"room": "delivery", "member_id": "codex-seat"}}, "after_seqs": map[string]int{"delivery": 1}, "messages": []any{map[string]any{"seq": 1, "member_id": "human_delivery", "room_slug": "delivery", "content": "Fixture", "author_is_human": true}}})
+			return
+		}
 		if r.Method != "POST" || r.URL.Path != "/mcp" {
 			w.WriteHeader(404)
 			return
@@ -96,6 +103,23 @@ func TestPairedStdioUsesPerClientInvitation(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.Close()
+	}
+	if err := runWait([]string{"--all-channels", "--client", "codex", "--timeout", "3", "--format", "jsonl"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case valid := <-hits:
+		if !valid {
+			t.Fatal("foreground wait sent the wrong invitation")
+		}
+	default:
+		t.Fatal("foreground wait did not reach the Hub")
+	}
+	if got, err := pairedToken("codex", server.URL); err != nil || got != keys["codex"] {
+		t.Fatal("stored wait key mismatch")
+	}
+	if err := runWait([]string{"--all-channels", "--client", "codex", "--hub", "http://127.0.0.1:1", "--timeout", "1"}); err == nil {
+		t.Fatal("wrong Hub accepted a paired key")
 	}
 	for name := range keys {
 		t.Run(name, func(t *testing.T) {

@@ -92,7 +92,7 @@ func New(baseURL, token string) *Client {
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		token:   token,
-		http:    &http.Client{},
+		http:    &http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 }
 
@@ -133,7 +133,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, out 
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		var apiErr struct {
 			Error *domain.Error `json:"error"`
 		}
@@ -370,7 +370,7 @@ func (c *Client) UploadAttachment(ctx context.Context, slug, filePath string) (d
 	if err != nil {
 		return domain.Attachment{}, err
 	}
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		var errWrap struct {
 			Error *domain.Error `json:"error"`
 		}
@@ -520,7 +520,7 @@ func (c *Client) ExportMarkdown(ctx context.Context, slug string) (string, error
 	if err != nil {
 		return "", err
 	}
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		return "", &HTTPError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(b))}
 	}
 	return string(b), nil

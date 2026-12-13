@@ -142,7 +142,7 @@ Usage:
   %[3]s send       --room <slug> --as <name> [--content <text>] [--attach <path> ...] [flags]
   %[3]s ask        --room <slug> --as <name> [--approval] --question <text> [--option <label[::desc]> ...] [--wait] [--timeout 60] | --list
   %[3]s wait       --room <slug> --as <name> --after-seq <n> [--timeout 30] [--only-mentions] [--only-wake] [--until-wake] [--follow] [--format json|jsonl|text]
-  %[3]s wait       --all-channels --as <name> [--timeout 30] [--only-mentions] [--only-wake] [--until-wake] [--follow] [--format json|jsonl|text]
+  %[3]s wait       --all-channels [--client <name>] --as <name> [--timeout 30] [--only-mentions] [--only-wake] [--until-wake] [--follow] [--format json|jsonl|text]
   %[3]s listen     [--room general] [--as CLI-Listener] [--role listener] [--after-seq -1] [--timeout 30] [--only-mentions] [--only-wake] [--format jsonl|text] [--mark-read]
   %[3]s read       --room <slug> [--member-id <id>] [--after-seq <n>] [--mark-read] [--limit 50]
   %[3]s search     [--room <slug>] [--commit <sha>] [--q <text>] [--review-status <status>]
@@ -306,6 +306,13 @@ func serveWithBrowser(args []string, openBrowserURL func(string)) error {
 
 func runMCPStdio(args []string) error { return runClientBridge(args, os.Stdin, os.Stdout, os.Stderr) }
 
+func pairedToken(name, url string) (string, error) {
+	if url != bridge.DefaultHubURL {
+		return "", errors.New("paired clients require the default local Hub")
+	}
+	return installer.ClientToken(name)
+}
+
 func runClientBridge(args []string, input io.Reader, output, diagnostics io.Writer) error {
 	fs := flag.NewFlagSet("mcp-stdio", flag.ContinueOnError)
 	hubURL := fs.String("hub", envOr(profile.Current.EnvKeys("HUB"), bridge.DefaultHubURL), profile.Current.AppName+" Hub base URL")
@@ -322,12 +329,9 @@ func runClientBridge(args []string, input io.Reader, output, diagnostics io.Writ
 
 	if *clientName != "" {
 		var err error
-		*token, err = installer.ClientToken(*clientName)
+		*token, err = pairedToken(*clientName, *hubURL)
 		if err != nil {
 			return err
-		}
-		if *hubURL != bridge.DefaultHubURL {
-			return errors.New("paired clients require the default local Hub")
 		}
 		*autoStart = false
 	}
@@ -950,12 +954,20 @@ func addStreamFlags(fs *flag.FlagSet, opts *streamOptions, defaultAs, defaultRol
 func runWait(args []string) error {
 	var opts streamOptions
 	fs := flag.NewFlagSet("wait", flag.ContinueOnError)
+	clientName := fs.String("client", "", "Select a stored personal invitation for the local Hub")
 	addStreamFlags(fs, &opts, "CLI-Agent", "cli", 0, "")
 	fs.BoolVar(&opts.Follow, "follow", false, "Keep streaming messages continuously across polls and Hub restarts")
 	fs.BoolVar(&opts.UntilWake, "until-wake", false, "Keep waiting across idle polls and Hub restarts until a matching message or room event arrives, then exit 0")
 	fs.BoolVar(&opts.AllChannels, "all-channels", false, "With an invitation key: wait on every channel of the invitation (ignores --room, --member-id and --after-seq)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *clientName != "" {
+		var err error
+		opts.Token, err = pairedToken(*clientName, opts.HubURL)
+		if err != nil {
+			return err
+		}
 	}
 	if opts.Format == "" {
 		if opts.Follow {
