@@ -27,6 +27,31 @@ type StdioConfig struct {
 	Stderr    io.Writer
 }
 
+// isJSONRPCMessage reports whether body is a JSON-RPC envelope the client can match to a request.
+func isJSONRPCMessage(body []byte) bool {
+	var probe struct {
+		JSONRPC string `json:"jsonrpc"`
+	}
+	return json.Unmarshal(body, &probe) == nil && probe.JSONRPC == "2.0"
+}
+
+func hubHTTPErrorMessage(status int, body []byte) string {
+	detail := strings.TrimSpace(string(body))
+	var apiErr struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &apiErr) == nil && apiErr.Error.Message != "" {
+		detail = apiErr.Error.Message
+	}
+	msg := fmt.Sprintf("%s Hub HTTP %d: %s", profile.Current.AppName, status, detail)
+	if status == http.StatusUnauthorized {
+		msg += fmt.Sprintf(" Set %s for this MCP client to its personal key or pass --token.", profile.Current.TokenEnvVar())
+	}
+	return msg
+}
+
 // RunStdioBridge runs a stateless MCP stdio <-> Hub Streamable HTTP bridge.
 // It never writes diagnostic output to Stdout, supports concurrent in-flight tool calls
 // (such as wait_for_messages alongside notifications/cancelled), forwards SSE notifications,
@@ -611,7 +636,9 @@ func RunStdioBridge(ctx context.Context, cfg StdioConfig) error {
 		if resp.StatusCode == http.StatusAccepted || len(bytes.TrimSpace(body)) == 0 {
 			return
 		}
-		if resp.StatusCode >= 400 && !json.Valid(body) {
+		if resp.StatusCode >= 400 && !isJSONRPCMessage(body) {
+			// HTTP-level failures (for example a missing or revoked key) carry no request id,
+			// so forwarding them raw would leave the client waiting until its own timeout.
 			if rpcReq.IsNotification() {
 				return
 			}
@@ -620,7 +647,7 @@ func RunStdioBridge(ctx context.Context, cfg StdioConfig) error {
 				ID:      rpcReq.ID,
 				Error: &mcpserver.JSONRPCError{
 					Code:    mcpserver.CodeInternalError,
-					Message: fmt.Sprintf("Hub HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body))),
+					Message: hubHTTPErrorMessage(resp.StatusCode, body),
 				},
 			}
 			b, _ := json.Marshal(errResp)
