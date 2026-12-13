@@ -4,25 +4,73 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 	"github.com/agent-chat/agent-chat/internal/hub"
+	"github.com/agent-chat/agent-chat/internal/profile"
 )
 
+// ToolHandler executes a registered MCP extension tool and returns a JSON-serializable result or error.
+type ToolHandler func(ctx context.Context, sessionID string, args json.RawMessage) (any, error)
+
+// ToolExtension bundles a custom MCP ToolDefinition and its execution handler.
+type ToolExtension struct {
+	Definition ToolDefinition
+	Handler    ToolHandler
+}
+
+// ToolGuard runs before every tools/call dispatch; returning a non-nil error blocks tool execution.
+type ToolGuard func(ctx context.Context, sessionID, toolName string, args json.RawMessage) error
+
+// SessionIdentityFunc derives an opaque caller identity key from an HTTP request to isolate MCP sessions.
+type SessionIdentityFunc func(r *http.Request) string
+
+// ServerOption configures optional extensions and policies on an MCP Server.
+type ServerOption func(*Server)
+
+// WithTool registers a custom MCP extension tool at server construction time.
+func WithTool(ext ToolExtension) ServerOption {
+	return func(s *Server) {
+		s.RegisterTool(ext)
+	}
+}
+
+// WithToolGuard configures a pre-dispatch guard hook invoked on every tools/call.
+func WithToolGuard(fn ToolGuard) ServerOption {
+	return func(s *Server) {
+		s.toolGuard = fn
+	}
+}
+
+// WithSessionIdentity isolates HTTP MCP sessions per caller identity.
+func WithSessionIdentity(fn SessionIdentityFunc) ServerOption {
+	return func(s *Server) {
+		s.sessionIdentity = fn
+	}
+}
+
+// WithInstructions overrides the MCP initialize instructions text.
+func WithInstructions(text string) ServerOption {
+	return func(s *Server) {
+		s.instructions = strings.TrimSpace(text)
+	}
+}
+
 type Session struct {
-	accessID  string
-	ID        string
-	CreatedAt time.Time
+	ID            string
+	CreatedAt     time.Time
+	ownerIdentity string
 
 	ctx    context.Context
 	cancel context.CancelFunc
 
 	mu            sync.Mutex
-	companySeats  map[string]string
 	subscriptions map[string]bool
+	seats         map[string]string
 	inflight      map[string]context.CancelFunc
 	notifyCh      chan []byte
 	lastActivity  time.Time
@@ -37,12 +85,50 @@ func newSession(id string) *Session {
 		CreatedAt:     time.Now().UTC(),
 		ctx:           ctx,
 		cancel:        cancel,
-		companySeats:  make(map[string]string),
 		subscriptions: make(map[string]bool),
+		seats:         make(map[string]string),
 		inflight:      make(map[string]context.CancelFunc),
 		notifyCh:      make(chan []byte, 64),
 		lastActivity:  time.Now().UTC(),
 	}
+}
+
+func (s *Session) setSeat(roomSlug, memberID string) {
+	if roomSlug == "" || memberID == "" {
+		return
+	}
+	s.mu.Lock()
+	s.seats[roomSlug] = memberID
+	s.mu.Unlock()
+}
+
+func (s *Session) clearSeat(roomSlug, memberID string) {
+	if roomSlug == "" {
+		return
+	}
+	s.mu.Lock()
+	if memberID == "" || s.seats[roomSlug] == memberID {
+		delete(s.seats, roomSlug)
+	}
+	s.mu.Unlock()
+}
+
+func (s *Session) seat(roomSlug string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.seats[roomSlug]
+}
+
+// ownsSeat reports whether this MCP session is a long-lived SSE stream or explicitly bound
+// to (roomSlug, memberID) via join_room or wait_for_messages. One-shot HTTP /mcp tool calls
+// must not overwrite a member's persistent mcp_session_id or disconnect status.
+func (s *Session) ownsSeat(roomSlug, memberID string) bool {
+	if roomSlug == "" || memberID == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sseCount > 0 || s.seats[roomSlug] == memberID
 }
 
 func (s *Session) touch() {
@@ -136,21 +222,95 @@ func (s *Session) close() {
 
 // Server implements the MCP JSON-RPC 2.0 core over Streamable HTTP and Legacy SSE.
 type Server struct {
-	svc *hub.Service
+	svc             *hub.Service
+	instructions    string
+	toolGuard       ToolGuard
+	sessionIdentity SessionIdentityFunc
 
 	mu       sync.RWMutex
 	sessions map[string]*Session
+	extOrder []string
+	extTools map[string]ToolExtension
 }
 
-func NewServer(svc *hub.Service) *Server {
+func NewServer(svc *hub.Service, opts ...ServerOption) *Server {
 	s := &Server{
 		svc:      svc,
 		sessions: make(map[string]*Session),
+		extTools: make(map[string]ToolExtension),
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
+	if s.sessionIdentity == nil {
+		// Invited member keys must never reuse another identity's MCP session.
+		s.sessionIdentity = scopeIdentity
 	}
 	if svc != nil {
 		svc.SetActiveSessionsProvider(s.ActiveSessionIDs)
 	}
 	return s
+}
+
+func scopeIdentity(r *http.Request) string {
+	if a := domain.Scope(r.Context()); a != nil {
+		return a.ID
+	}
+	return ""
+}
+
+// RegisterTool registers or replaces a custom MCP extension tool.
+func (s *Server) RegisterTool(ext ToolExtension) {
+	name := strings.TrimSpace(ext.Definition.Name)
+	if name == "" || ext.Handler == nil {
+		return
+	}
+	ext.Definition.Name = name
+	s.mu.Lock()
+	if _, exists := s.extTools[name]; !exists {
+		s.extOrder = append(s.extOrder, name)
+	}
+	s.extTools[name] = ext
+	s.mu.Unlock()
+}
+
+// Tools returns the built-in AgentChat MCP tools plus any registered extension tools.
+func (s *Server) Tools() []ToolDefinition {
+	base := AllTools()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if len(s.extOrder) == 0 {
+		return base
+	}
+	out := make([]ToolDefinition, 0, len(base)+len(s.extOrder))
+	out = append(out, base...)
+	for _, name := range s.extOrder {
+		if ext, ok := s.extTools[name]; ok {
+			out = append(out, ext.Definition)
+		}
+	}
+	return out
+}
+
+func (s *Server) lookupExtensionTool(name string) (ToolHandler, bool) {
+	s.mu.RLock()
+	ext, ok := s.extTools[name]
+	s.mu.RUnlock()
+	if !ok {
+		return nil, false
+	}
+	return ext.Handler, true
+}
+
+// SessionSeat returns the active member_id last joined by sessionID in roomSlug, if any.
+func (s *Server) SessionSeat(sessionID, roomSlug string) string {
+	sess := s.getSession(sessionID)
+	if sess == nil {
+		return ""
+	}
+	return sess.seat(roomSlug)
 }
 
 // ActiveSessionIDs returns all open MCP session IDs backed by an active SSE pipe or recent heartbeat.
@@ -182,10 +342,14 @@ func (s *Server) StartNotificationForwarder(ctx context.Context) {
 				if ev.RoomSlug == "" {
 					continue
 				}
-				roomURI := "agent-chat://rooms/" + ev.RoomSlug
-				roomsURI := "agent-chat://rooms"
-				legacyRoomURI := "agentroom://rooms/" + ev.RoomSlug
-				legacyRoomsURI := "agentroom://rooms"
+				roomPrefix := profile.Current.ResourceScheme + "://rooms/"
+				roomsURI := profile.Current.ResourceScheme + "://rooms"
+				roomURI := roomPrefix + ev.RoomSlug
+				var legacyRoomURI, legacyRoomsURI string
+				if profile.Current.LegacyScheme != "" {
+					legacyRoomsURI = profile.Current.LegacyScheme + "://rooms"
+					legacyRoomURI = legacyRoomsURI + "/" + ev.RoomSlug
+				}
 
 				s.mu.RLock()
 				for _, sess := range s.sessions {
@@ -200,7 +364,7 @@ func (s *Server) StartNotificationForwarder(ctx context.Context) {
 						if subRoom {
 							s.pushResourceUpdated(sess, roomURI)
 						}
-						if subLegacyRoom {
+						if legacyRoomURI != "" && subLegacyRoom {
 							s.pushResourceUpdated(sess, legacyRoomURI)
 						}
 					}
@@ -208,7 +372,7 @@ func (s *Server) StartNotificationForwarder(ctx context.Context) {
 						if subList {
 							s.pushResourceUpdated(sess, roomsURI)
 						}
-						if subLegacyList {
+						if legacyRoomsURI != "" && subLegacyList {
 							s.pushResourceUpdated(sess, legacyRoomsURI)
 						}
 					}
@@ -231,11 +395,14 @@ func (s *Server) pushResourceUpdated(sess *Session, uri string) {
 	}
 }
 
-func (s *Server) createSession() *Session { return s.newSessionFor("") }
-func (s *Server) newSessionFor(accessID string) *Session {
+func (s *Server) createSession() *Session {
+	return s.createSessionFor("")
+}
+
+func (s *Server) createSessionFor(ownerIdentity string) *Session {
 	id := domain.NewID("mcp")
 	sess := newSession(id)
-	sess.accessID = accessID
+	sess.ownerIdentity = ownerIdentity
 	s.mu.Lock()
 	s.sessions[id] = sess
 	s.mu.Unlock()
@@ -252,12 +419,16 @@ func (s *Server) getSession(id string) *Session {
 }
 
 func (s *Server) getOrCreateSession(id string) *Session {
+	return s.getOrCreateSessionFor(id, "")
+}
+
+func (s *Server) getOrCreateSessionFor(id, ownerIdentity string) *Session {
 	if id != "" {
-		if existing := s.getSession(id); existing != nil {
+		if existing := s.getSession(id); existing != nil && (s.sessionIdentity == nil || existing.ownerIdentity == ownerIdentity) {
 			return existing
 		}
 	}
-	return s.createSession()
+	return s.createSessionFor(ownerIdentity)
 }
 
 func (s *Server) CloseSession(ctx context.Context, id string) {
@@ -315,7 +486,11 @@ func (s *Server) HandleRequest(ctx context.Context, sess *Session, req JSONRPCRe
 			ProtocolVersion string `json:"protocolVersion"`
 		}
 		_ = json.Unmarshal(req.Params, &params)
-		return okResponse(req.ID, InitializeResult(params.ProtocolVersion))
+		res := InitializeResult(params.ProtocolVersion)
+		if s.instructions != "" {
+			res["instructions"] = s.instructions
+		}
+		return okResponse(req.ID, res)
 
 	case "notifications/initialized":
 		return nil
@@ -333,7 +508,7 @@ func (s *Server) HandleRequest(ctx context.Context, sess *Session, req JSONRPCRe
 		return okResponse(req.ID, map[string]any{})
 
 	case "tools/list":
-		tools := AllTools()
+		tools := s.Tools()
 		if domain.Scope(ctx) != nil {
 			visible := make([]ToolDefinition, 0, len(tools))
 			for _, t := range tools {
@@ -370,16 +545,17 @@ func (s *Server) HandleRequest(ctx context.Context, sess *Session, req JSONRPCRe
 		if err != nil {
 			return errResponse(req.ID, CodeInternalError, err.Error(), nil)
 		}
+		roomsURI := profile.Current.ResourceScheme + "://rooms"
 		resources := make([]ResourceDefinition, 0, len(rooms)+1)
 		resources = append(resources, ResourceDefinition{
-			URI:         "agent-chat://rooms",
-			Name:        "AgentChat Rooms",
-			Description: "Index of all persistent AgentChat group rooms",
+			URI:         roomsURI,
+			Name:        profile.Current.AppName + " Rooms",
+			Description: "Index of all persistent " + profile.Current.AppName + " group rooms",
 			MimeType:    "application/json",
 		})
 		for _, r := range rooms {
 			resources = append(resources, ResourceDefinition{
-				URI:         "agent-chat://rooms/" + r.Slug,
+				URI:         roomsURI + "/" + r.Slug,
 				Name:        "#" + r.Slug + " — " + r.Title,
 				Description: r.Topic,
 				MimeType:    "application/json",
@@ -394,7 +570,12 @@ func (s *Server) HandleRequest(ctx context.Context, sess *Session, req JSONRPCRe
 		if err := json.Unmarshal(req.Params, &params); err != nil || params.URI == "" {
 			return errResponse(req.ID, CodeInvalidParams, "uri is required", nil)
 		}
-		if params.URI == "agent-chat://rooms" || params.URI == "agentroom://rooms" {
+		roomsURI := profile.Current.ResourceScheme + "://rooms"
+		legacyRoomsURI := ""
+		if profile.Current.LegacyScheme != "" {
+			legacyRoomsURI = profile.Current.LegacyScheme + "://rooms"
+		}
+		if params.URI == roomsURI || (legacyRoomsURI != "" && params.URI == legacyRoomsURI) {
 			rooms, err := s.svc.ListRooms(reqCtx, false)
 			if err != nil {
 				return errResponse(req.ID, CodeInternalError, err.Error(), nil)
@@ -409,10 +590,10 @@ func (s *Server) HandleRequest(ctx context.Context, sess *Session, req JSONRPCRe
 			})
 		}
 		var slug string
-		if strings.HasPrefix(params.URI, "agent-chat://rooms/") {
-			slug = strings.TrimPrefix(params.URI, "agent-chat://rooms/")
-		} else if strings.HasPrefix(params.URI, "agentroom://rooms/") {
-			slug = strings.TrimPrefix(params.URI, "agentroom://rooms/")
+		if strings.HasPrefix(params.URI, roomsURI+"/") {
+			slug = strings.TrimPrefix(params.URI, roomsURI+"/")
+		} else if legacyRoomsURI != "" && strings.HasPrefix(params.URI, legacyRoomsURI+"/") {
+			slug = strings.TrimPrefix(params.URI, legacyRoomsURI+"/")
 		}
 		if slug != "" {
 			room, members, err := s.svc.WhoIsOnline(reqCtx, slug)
@@ -469,8 +650,8 @@ func (s *Server) HandleRequest(ctx context.Context, sess *Session, req JSONRPCRe
 	case "prompts/list":
 		return okResponse(req.ID, map[string]any{
 			"prompts": []PromptDefinition{{
-				Name:        "agent_chat_etiquette",
-				Description: "Discussion protocol and group-admin permissions for an AgentChat room.",
+				Name:        profile.Current.PromptName,
+				Description: "Discussion protocol and group-admin permissions for an " + profile.Current.AppName + " room.",
 				Arguments: []PromptArgument{{
 					Name:        "room",
 					Description: "Target room slug (default: general)",
@@ -484,22 +665,22 @@ func (s *Server) HandleRequest(ctx context.Context, sess *Session, req JSONRPCRe
 			Name      string            `json:"name"`
 			Arguments map[string]string `json:"arguments"`
 		}
-		if err := json.Unmarshal(req.Params, &params); err != nil || (params.Name != "agent_chat_etiquette" && params.Name != "agentroom_etiquette") {
+		if err := json.Unmarshal(req.Params, &params); err != nil || !profile.Current.AcceptsPrompt(params.Name) {
 			return errResponse(req.ID, CodeInvalidParams, "unknown prompt: "+params.Name, nil)
 		}
 		room := params.Arguments["room"]
 		if room == "" {
-			room = "general"
+			room = domain.DefaultRoomSlug
 		}
-		text := fmt.Sprintf(`你已接入本地 AgentChat 群聊室 #%s（AI 主导的本地群聊空间）：
+		text := fmt.Sprintf(`你已接入本地 %s 群聊室 #%s（AI 主导的本地群聊空间）：
 1. 调用 join_room(room="%s", agent_name="你的群昵称", role="分工", client_type="客户端", conversation_ref="当前会话ID", workspace="当前仓库路径") 入群。
 2. 你拥有完整群管权限：随时用 update_member 改名/改角色或管理 AI 成员；用 update_room 修改群标题、主题和轮次上限；用 invite_agent 拉新成员（支持 spawn=true 直接拉起本地 claude/codex/omp/agy）；用 mark_decision 拍板结论。
 3. 发言尽量传入 expected_last_seq 与 abort_if_stale=true；若有新人类或同伴插话，先阅读再调整回应。
 4. 仅在有实质内容时发 chat/proposal；无补充时发 kind="pass" 或 mark_read 避免刷屏。
-5. 发言后调用 wait_for_messages(after_seq=最新seq, timeout_sec=30) 实时监听，遇到 paused 或轮次上限时停下等待。`, room, room)
+5. 发言后调用 wait_for_messages(after_seq=最新seq, timeout_sec=30) 实时监听，遇到 paused 或轮次上限时停下等待。`, profile.Current.AppName, room, room)
 
 		return okResponse(req.ID, map[string]any{
-			"description": "AgentRoom multi-agent discussion etiquette",
+			"description": profile.Current.AppName + " multi-agent discussion etiquette",
 			"messages": []map[string]any{{
 				"role": "user",
 				"content": map[string]string{

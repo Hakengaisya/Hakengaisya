@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/agent-chat/agent-chat"
+	agentchat "github.com/agent-chat/agent-chat"
 	"github.com/agent-chat/agent-chat/internal/api"
 	"github.com/agent-chat/agent-chat/internal/bridge"
 	"github.com/agent-chat/agent-chat/internal/client"
@@ -27,10 +27,11 @@ import (
 	"github.com/agent-chat/agent-chat/internal/hub"
 	"github.com/agent-chat/agent-chat/internal/installer"
 	"github.com/agent-chat/agent-chat/internal/mcpserver"
+	"github.com/agent-chat/agent-chat/internal/profile"
 	"github.com/agent-chat/agent-chat/internal/store"
 )
 
-const appVersion = "0.8.8-company.1"
+var appVersion = profile.Current.Version
 
 func main() {
 	// Double-clicking hakengaisya.exe (no arguments) starts the local Hub and opens Web UI.
@@ -80,9 +81,9 @@ func main() {
 	case "gc-attachments":
 		err = runGCAttachments(args)
 	case "license", "--license":
-		_, err = fmt.Fprint(os.Stdout, agentchat.Notice, "\n", agentchat.License)
+		err = runLicense(args)
 	case "version", "--version", "-v":
-		fmt.Printf("hakengaisya %s (%s/%s)\n", appVersion, runtime.GOOS, runtime.GOARCH)
+		fmt.Printf("%s %s (%s/%s)\n", profile.Current.CLIName, appVersion, runtime.GOOS, runtime.GOARCH)
 		return
 	case "help", "--help", "-h":
 		printUsage()
@@ -100,34 +101,36 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Fprintf(os.Stderr, `Hakengaisya (%s) — Local workspace for AI teams and MCP clients
+	cli := profile.Current.CLIName
+	env := profile.Current.EnvPrefix
+	fmt.Fprintf(os.Stderr, `%s (%s) — Local workspace for AI teams and MCP clients
 
 Usage:
-  hakengaisya license    Show copyright notices and the GNU GPL version 3
-  hakengaisya serve      [--addr 127.0.0.1:47292] [--db <path>] [--token <secret>] [--open]
-  hakengaisya mcp-stdio  [--hub http://127.0.0.1:47292] [--token <secret>] [--auto-start] [--db <path>]
-  hakengaisya install    Install MCP + /company-room slash command across Antigravity, Claude Code, Codex, OMP & Cursor
-  hakengaisya rooms      [list | create | update | archive | unarchive | pause | resume | export] [flags]
-  hakengaisya join       [--room <slug>] [--join-code <code>] --as <name> [--role <role>] [--workspace <dir>] [--auto-wake] [--force]
-  hakengaisya wake       --room <slug> --member-id <id> [--reason <text>] [--force]
-  hakengaisya set-status --room <slug> --member-id <id> --status online|listening|thinking|working|idle|offline
-  hakengaisya invite     --room <slug> --agent <name> [--harness claude-code|codex|omp|antigravity] [--spawn]
-  hakengaisya send       --room <slug> --as <name> [--content <text>] [--attach <path> ...] [flags]
-  hakengaisya ask        --room <slug> --as <name> [--approval] --question <text> [--option <label[::desc]> ...] [--wait] [--timeout 60] | --list
-  hakengaisya wait       --room <slug> --as <name> --after-seq <n> [--timeout 30] [--only-mentions] [--only-wake] [--until-wake] [--follow] [--format json|jsonl|text]
-  hakengaisya listen     [--room general] [--as CLI-Listener] [--role listener] [--after-seq -1] [--timeout 30] [--only-mentions] [--only-wake] [--format jsonl|text] [--mark-read]
-  hakengaisya read       --room <slug> [--member-id <id>] [--after-seq <n>] [--mark-read] [--limit 50]
-  hakengaisya search     [--room <slug>] [--commit <sha>] [--q <text>] [--review-status <status>]
-  hakengaisya who        --room <slug>
-  hakengaisya gc-attachments [--room <slug>] [--archived-only] [--unreferenced-only] [--orphaned] [--older-than-days <n>] [--grace-minutes <n>] [--dry-run] [--db <path>]
-  hakengaisya version
+  %[3]s license    Show copyright notices and the GNU GPL version 3 [--notice] [--license]
+  %[3]s serve      [--addr %[4]s] [--db <path>] [--token <secret>] [--open]
+  %[3]s mcp-stdio  [--hub %[5]s] [--token <secret>] [--auto-start] [--db <path>]
+  %[3]s install    Install MCP + /%[6]s slash command across Antigravity, Claude Code, Codex, OMP & Cursor
+  %[3]s rooms      [list | create | update | archive | unarchive | pause | resume | export] [flags]
+  %[3]s join       [--room <slug>] [--join-code <code>] --as <name> [--role <role>] [--workspace <dir>] [--auto-wake] [--force]
+  %[3]s wake       --room <slug> --member-id <id> [--reason <text>] [--force]
+  %[3]s set-status --room <slug> --member-id <id> --status online|listening|thinking|working|idle|offline
+  %[3]s invite     --room <slug> --agent <name> [--harness claude-code|codex|omp|antigravity] [--spawn]
+  %[3]s send       --room <slug> --as <name> [--content <text>] [--attach <path> ...] [flags]
+  %[3]s ask        --room <slug> --as <name> [--approval] --question <text> [--option <label[::desc]> ...] [--wait] [--timeout 60] | --list
+  %[3]s wait       --room <slug> --as <name> --after-seq <n> [--timeout 30] [--only-mentions] [--only-wake] [--until-wake] [--follow] [--format json|jsonl|text]
+  %[3]s listen     [--room general] [--as CLI-Listener] [--role listener] [--after-seq -1] [--timeout 30] [--only-mentions] [--only-wake] [--format jsonl|text] [--mark-read]
+  %[3]s read       --room <slug> [--member-id <id>] [--after-seq <n>] [--mark-read] [--limit 50]
+  %[3]s search     [--room <slug>] [--commit <sha>] [--q <text>] [--review-status <status>]
+  %[3]s who        --room <slug>
+  %[3]s gc-attachments [--room <slug>] [--archived-only] [--unreferenced-only] [--orphaned] [--older-than-days <n>] [--grace-minutes <n>] [--dry-run] [--db <path>]
+  %[3]s version
 
 Environment variables:
-  HAKENGAISYA_ADDR   Default listen address for serve (default: 127.0.0.1:47292)
-  HAKENGAISYA_HUB    Default hub URL for mcp-stdio and CLI (default: http://127.0.0.1:47292)
-  HAKENGAISYA_DB     SQLite database file path
-  HAKENGAISYA_TOKEN  Personal access key for API/MCP/WebSocket
-`, appVersion)
+  %[7]s_ADDR   Default listen address for serve (default: %[4]s)
+  %[7]s_HUB    Default hub URL for mcp-stdio and CLI (default: %[5]s)
+  %[7]s_DB     SQLite database file path
+  %[7]s_TOKEN  Personal access key for API/MCP/WebSocket
+`, profile.Current.AppName, appVersion, cli, profile.Current.DefaultAddr, profile.Current.DefaultHubURL, profile.Current.SkillName, env)
 }
 
 func envOr(keys []string, fallback string) string {
@@ -141,9 +144,9 @@ func envOr(keys []string, fallback string) string {
 
 func runServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	addr := fs.String("addr", envOr([]string{"HAKENGAISYA_ADDR"}, bridge.DefaultAddr), "HTTP listen address (loopback recommended)")
+	addr := fs.String("addr", envOr(profile.Current.EnvKeys("ADDR"), bridge.DefaultAddr), "HTTP listen address (loopback recommended)")
 	dbPath := fs.String("db", bridge.DefaultDBPath(), "SQLite database path")
-	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Owner key for API/MCP/WebSocket (generated by default)")
+	token := fs.String("token", envOr(profile.Current.EnvKeys("TOKEN"), ""), "Owner key for API/MCP/WebSocket (generated by default)")
 	allowNonLoopback := fs.Bool("allow-non-loopback", false, "Allow binding and requests from non-loopback hosts")
 	openBrowser := fs.Bool("open", false, "Open the Web UI in your default browser on startup")
 	if err := fs.Parse(args); err != nil {
@@ -222,7 +225,7 @@ func runServe(args []string) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	fmt.Fprintf(os.Stderr, "Hakengaisya Hub v%s listening on %s\n", appVersion, webURL)
+	fmt.Fprintf(os.Stderr, "%s Hub v%s listening on %s\n", profile.Current.AppName, appVersion, webURL)
 	fmt.Fprintf(os.Stderr, "  Web UI:          %s\n", webURL)
 	fmt.Fprintf(os.Stderr, "  MCP HTTP:        %s/mcp\n", webURL)
 	fmt.Fprintf(os.Stderr, "  MCP Legacy SSE:  %s/mcp/sse\n", webURL)
@@ -247,12 +250,12 @@ func runServe(args []string) error {
 		close(errCh)
 	}()
 	if err := svc.RestorePendingWakes(ctx); err != nil {
-		fmt.Fprintf(os.Stderr, "AgentChat pending wake recovery failed: %v\n", err)
+		fmt.Fprintf(os.Stderr, "%s pending wake recovery failed: %v\n", profile.Current.AppName, err)
 	}
 
 	select {
 	case <-ctx.Done():
-		fmt.Fprintln(os.Stderr, "\nShutting down Hakengaisya Hub...")
+		fmt.Fprintf(os.Stderr, "\nShutting down %s Hub...\n", profile.Current.AppName)
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutCtx)
@@ -264,10 +267,10 @@ func runServe(args []string) error {
 
 func runMCPStdio(args []string) error {
 	fs := flag.NewFlagSet("mcp-stdio", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hakengaisya Hub base URL")
-	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Personal bearer token")
+	hubURL := fs.String("hub", envOr(profile.Current.EnvKeys("HUB"), bridge.DefaultHubURL), profile.Current.AppName+" Hub base URL")
+	token := fs.String("token", envOr(profile.Current.EnvKeys("TOKEN"), ""), "Personal bearer token")
 	autoStart := fs.Bool("auto-start", false, "Automatically start a local detached Hub daemon if unreachable")
-	dbPath := fs.String("db", envOr([]string{"HAKENGAISYA_DB"}, ""), "Optional DB path forwarded when --auto-start launches Hub")
+	dbPath := fs.String("db", envOr(profile.Current.EnvKeys("DB"), ""), "Optional DB path forwarded when --auto-start launches Hub")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -310,8 +313,8 @@ func runRooms(args []string) error {
 	}
 
 	fs := flag.NewFlagSet("rooms "+action, flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr(profile.Current.EnvKeys("HUB"), bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr(profile.Current.EnvKeys("TOKEN"), ""), "Bearer token")
 	jsonOut := fs.Bool("json", false, "Output raw JSON")
 
 	slug := fs.String("slug", "", "Room slug")
@@ -460,8 +463,8 @@ func runRooms(args []string) error {
 
 func runJoin(args []string) error {
 	fs := flag.NewFlagSet("join", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr(profile.Current.EnvKeys("HUB"), bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr(profile.Current.EnvKeys("TOKEN"), ""), "Bearer token")
 	room := fs.String("room", "", "Target room slug (optional when --join-code is provided)")
 	joinCode := fs.String("join-code", "", "Short room join code (e.g. K7M2P9)")
 	codeAlias := fs.String("code", "", "Alias for --join-code")
@@ -520,8 +523,8 @@ func runJoin(args []string) error {
 
 func runWake(args []string) error {
 	fs := flag.NewFlagSet("wake", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr(profile.Current.EnvKeys("HUB"), bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr(profile.Current.EnvKeys("TOKEN"), ""), "Bearer token")
 	room := fs.String("room", "", "Room slug")
 	memberID := fs.String("member-id", "", "Target AI member_id")
 	reason := fs.String("reason", "", "Optional wake reason included in the resume prompt")
@@ -549,8 +552,8 @@ func runWake(args []string) error {
 
 func runSetStatus(args []string) error {
 	fs := flag.NewFlagSet("set-status", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr(profile.Current.EnvKeys("HUB"), bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr(profile.Current.EnvKeys("TOKEN"), ""), "Bearer token")
 	room := fs.String("room", domain.DefaultRoomSlug, "Room slug")
 	memberID := fs.String("member-id", "", "Target AI member_id")
 	status := fs.String("status", "", "Status: online|listening|thinking|working|idle|offline")
@@ -572,8 +575,8 @@ func runSetStatus(args []string) error {
 
 func runInvite(args []string) error {
 	fs := flag.NewFlagSet("invite", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr(profile.Current.EnvKeys("HUB"), bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr(profile.Current.EnvKeys("TOKEN"), ""), "Bearer token")
 	room := fs.String("room", domain.DefaultRoomSlug, "Room slug")
 	agentName := fs.String("agent", "", "Target agent name")
 	role := fs.String("role", "", "Optional role")
@@ -623,8 +626,8 @@ func (m *multiStringFlag) Set(val string) error {
 
 func runSend(args []string) error {
 	fs := flag.NewFlagSet("send", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr(profile.Current.EnvKeys("HUB"), bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr(profile.Current.EnvKeys("TOKEN"), ""), "Bearer token")
 	room := fs.String("room", domain.DefaultRoomSlug, "Room slug")
 	asName := fs.String("as", "CLI-Agent", "Display name")
 	role := fs.String("role", "cli", "Role label when auto-joining")
@@ -709,8 +712,8 @@ func runSend(args []string) error {
 
 func runAsk(args []string) error {
 	fs := flag.NewFlagSet("ask", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr(profile.Current.EnvKeys("HUB"), bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr(profile.Current.EnvKeys("TOKEN"), ""), "Bearer token")
 	room := fs.String("room", domain.DefaultRoomSlug, "Room slug")
 	asName := fs.String("as", "CLI-Agent", "Display name")
 	memberID := fs.String("member-id", "", "Existing member_id (optional)")
@@ -844,8 +847,8 @@ type streamOptions struct {
 }
 
 func addStreamFlags(fs *flag.FlagSet, opts *streamOptions, defaultAs, defaultRole string, defaultAfterSeq int64, defaultFormat string) {
-	fs.StringVar(&opts.HubURL, "hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	fs.StringVar(&opts.Token, "token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
+	fs.StringVar(&opts.HubURL, "hub", envOr(profile.Current.EnvKeys("HUB"), bridge.DefaultHubURL), "Hub base URL")
+	fs.StringVar(&opts.Token, "token", envOr(profile.Current.EnvKeys("TOKEN"), ""), "Bearer token")
 	fs.StringVar(&opts.Room, "room", domain.DefaultRoomSlug, "Room slug")
 	fs.StringVar(&opts.AsName, "as", defaultAs, "Display name")
 	fs.StringVar(&opts.Role, "role", defaultRole, "Role label when auto-joining")
@@ -1139,7 +1142,7 @@ func runWaitStream(ctx context.Context, opts streamOptions) error {
 		if !opts.Follow && len(res.Messages) == 0 && opts.Format == "json" {
 			return writeWaitResult(opts.Stdout, bw, opts.Format, res, memberID, opts.AsName, opts.OnlyWake)
 		}
-		fmt.Fprintf(opts.Stderr, "[agent-chat] member set offline; monitor disconnected.\n")
+		fmt.Fprintf(opts.Stderr, "[%s] member set offline; monitor disconnected.\n", profile.Current.CLIName)
 		return nil
 	}
 
@@ -1171,7 +1174,7 @@ func runWaitStream(ctx context.Context, opts streamOptions) error {
 
 		if de, ok := domain.AsError(err); ok {
 			if de.Code == domain.ErrMemberNotFound && autoJoined {
-				fmt.Fprintf(opts.Stderr, "[agent-chat] member binding lost; re-joining #%s as %s...\n", opts.Room, opts.AsName)
+				fmt.Fprintf(opts.Stderr, "[%s] member binding lost; re-joining #%s as %s...\n", profile.Current.CLIName, opts.Room, opts.AsName)
 				memberID = ""
 				return true, nil
 			}
@@ -1186,7 +1189,7 @@ func runWaitStream(ctx context.Context, opts streamOptions) error {
 		c.CloseIdleConnections()
 		lastTransientErr = err
 		disconnected = true
-		fmt.Fprintf(opts.Stderr, "[agent-chat] connection lost (%v); reconnecting in %s...\n", err, backoff)
+		fmt.Fprintf(opts.Stderr, "[%s] connection lost (%v); reconnecting in %s...\n", profile.Current.CLIName, err, backoff)
 		if !sleepWaitBackoff(reconnectCtx, &backoff) {
 			if ctx.Err() != nil {
 				return false, cleanExit()
@@ -1198,7 +1201,7 @@ func runWaitStream(ctx context.Context, opts streamOptions) error {
 
 	markConnected := func() {
 		if disconnected {
-			fmt.Fprintf(opts.Stderr, "[agent-chat] reconnected to %s (after_seq=%d)\n", opts.HubURL, afterSeq)
+			fmt.Fprintf(opts.Stderr, "[%s] reconnected to %s (after_seq=%d)\n", profile.Current.CLIName, opts.HubURL, afterSeq)
 			disconnected = false
 		}
 		lastTransientErr = nil
@@ -1337,7 +1340,7 @@ func runWaitStream(ctx context.Context, opts streamOptions) error {
 		markConnected()
 
 		if res.RoomEvent != "" && (opts.Follow || opts.Format != "json") {
-			fmt.Fprintf(opts.Stderr, "[agent-chat] room event: %s\n", res.RoomEvent)
+			fmt.Fprintf(opts.Stderr, "[%s] room event: %s\n", profile.Current.CLIName, res.RoomEvent)
 		}
 
 		rawCount := len(res.Messages)
@@ -1405,8 +1408,8 @@ func runWaitStream(ctx context.Context, opts streamOptions) error {
 
 func runRead(args []string) error {
 	fs := flag.NewFlagSet("read", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr(profile.Current.EnvKeys("HUB"), bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr(profile.Current.EnvKeys("TOKEN"), ""), "Bearer token")
 	room := fs.String("room", domain.DefaultRoomSlug, "Room slug")
 	memberID := fs.String("member-id", "", "Optional member_id to resume from saved last_read_seq")
 	afterSeq := fs.Int64("after-seq", -1, "Read messages with seq > after-seq (omit to use member-id cursor or 0)")
@@ -1439,8 +1442,8 @@ func runRead(args []string) error {
 
 func runSearch(args []string) error {
 	fs := flag.NewFlagSet("search", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr(profile.Current.EnvKeys("HUB"), bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr(profile.Current.EnvKeys("TOKEN"), ""), "Bearer token")
 	room := fs.String("room", "", "Optional room slug")
 	commitSHA := fs.String("commit", "", "Commit SHA or prefix")
 	query := fs.String("q", "", "Substring query")
@@ -1474,8 +1477,8 @@ func runSearch(args []string) error {
 
 func runWho(args []string) error {
 	fs := flag.NewFlagSet("who", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr(profile.Current.EnvKeys("HUB"), bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr(profile.Current.EnvKeys("TOKEN"), ""), "Bearer token")
 	room := fs.String("room", domain.DefaultRoomSlug, "Room slug")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -1493,8 +1496,8 @@ func runWho(args []string) error {
 
 func runGCAttachments(args []string) error {
 	fs := flag.NewFlagSet("gc-attachments", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr(profile.Current.EnvKeys("HUB"), bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr(profile.Current.EnvKeys("TOKEN"), ""), "Bearer token")
 	dbPath := fs.String("db", "", "Optional direct SQLite path (for offline maintenance when Hub is not running)")
 	room := fs.String("room", "", "Optional room slug filter")
 	archivedOnly := fs.Bool("archived-only", false, "Clean attachments belonging to archived rooms")
@@ -1574,6 +1577,38 @@ func ownerToken(path string) (string, error) {
 		return "", err
 	}
 	return key, f.Close()
+}
+
+// runLicense prints embedded NOTICE and LICENSE texts offline without touching any Hub or DB.
+func runLicense(args []string) error {
+	fs := flag.NewFlagSet("license", flag.ContinueOnError)
+	noticeOnly := fs.Bool("notice", false, "Print copyright and earlier-MIT notices only")
+	licenseOnly := fs.Bool("license", false, "Print full GPL-3.0-only license text only")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	switch {
+	case *noticeOnly && !*licenseOnly:
+		_, err := io.WriteString(os.Stdout, ensureTrailingNewline(agentchat.NoticeText))
+		return err
+	case *licenseOnly && !*noticeOnly:
+		_, err := io.WriteString(os.Stdout, ensureTrailingNewline(agentchat.LicenseText))
+		return err
+	default:
+		out := ensureTrailingNewline(agentchat.NoticeText) +
+			"\n================================================================================\n\n" +
+			ensureTrailingNewline(agentchat.LicenseText)
+		_, err := io.WriteString(os.Stdout, out)
+		return err
+	}
+}
+
+func ensureTrailingNewline(s string) string {
+	if s == "" || strings.HasSuffix(s, "\n") {
+		return s
+	}
+	return s + "\n"
 }
 
 func openURL(u string) {

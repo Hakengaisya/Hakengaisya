@@ -4,7 +4,7 @@ package agentchat
 import _ "embed"
 
 //go:embed LICENSE
-var License string
+var LicenseText string
 
 //go:embed NOTICE
-var Notice string
+var NoticeText string

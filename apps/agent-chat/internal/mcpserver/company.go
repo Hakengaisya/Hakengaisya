@@ -46,10 +46,7 @@ func (s *Server) companyToolCall(ctx context.Context, sessionID, name string, ar
 	if sess == nil {
 		return domain.CompanyView{}, domain.NewError(domain.ErrInvalidArgument, "Join the room from the acting session first.", "")
 	}
-	sess.mu.Lock()
-	id := sess.companySeats[input.Room]
-	sess.mu.Unlock()
-	if id == "" || id != input.Member {
+	if id := sess.seat(input.Room); id == "" || id != input.Member {
 		return domain.CompanyView{}, domain.NewError(domain.ErrInvalidArgument, "Join the room from the acting session first.", "")
 	}
 	return s.svc.CompanyAction(ctx, input.Room, input.Member, sessionID, false, input.Change)

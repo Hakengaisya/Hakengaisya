@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -444,6 +445,80 @@ func isASCIIIdentRune(r rune) bool {
 		r == '_' || r == '-' || r == '.'
 }
 
+func isValidMentionBoundary(after string) bool {
+	if after == "" {
+		return true
+	}
+	r, size := utf8.DecodeRuneInString(after)
+	if r == '.' {
+		// Sentence-ending dot is a valid boundary, while dotted handles like "@Bot.v2" are not.
+		rest := after[size:]
+		if rest == "" {
+			return true
+		}
+		next, _ := utf8.DecodeRuneInString(rest)
+		return !isASCIIIdentRune(next)
+	}
+	return !isASCIIIdentRune(r)
+}
+
+// matchMentionPrefix reports whether rest begins with candidate (case-insensitive per rune)
+// immediately followed by a valid mention boundary, returning candidate's rune length.
+func matchMentionPrefix(rest, candidate string) (int, bool) {
+	cand := strings.TrimSpace(candidate)
+	if cand == "" {
+		return 0, false
+	}
+	pos := 0
+	candRunes := 0
+	for _, want := range cand {
+		if pos >= len(rest) {
+			return 0, false
+		}
+		got, size := utf8.DecodeRuneInString(rest[pos:])
+		if unicode.ToLower(got) != unicode.ToLower(want) {
+			return 0, false
+		}
+		pos += size
+		candRunes++
+	}
+	if !isValidMentionBoundary(rest[pos:]) {
+		return 0, false
+	}
+	return candRunes, true
+}
+
+func matchMembersAtPrefix(rest string, members []Member) []string {
+	bestLen := 0
+	var bestIDs []string
+	seenBest := make(map[string]struct{})
+	for _, m := range members {
+		if m.Removed {
+			continue
+		}
+		memberBest := 0
+		for _, cand := range []string{m.DisplayName, m.AgentID, m.MemberID} {
+			if n, ok := matchMentionPrefix(rest, cand); ok && n > memberBest {
+				memberBest = n
+			}
+		}
+		if memberBest == 0 {
+			continue
+		}
+		if memberBest > bestLen {
+			bestLen = memberBest
+			bestIDs = []string{m.MemberID}
+			seenBest = map[string]struct{}{m.MemberID: {}}
+		} else if memberBest == bestLen {
+			if _, ok := seenBest[m.MemberID]; !ok {
+				seenBest[m.MemberID] = struct{}{}
+				bestIDs = append(bestIDs, m.MemberID)
+			}
+		}
+	}
+	return bestIDs
+}
+
 func hasNonASCIIBoundaryPrefix(tok, candidate string) bool {
 	candRunes := []rune(strings.ToLower(candidate))
 	tokRunes := []rune(strings.ToLower(tok))
@@ -492,20 +567,14 @@ func ExtractMentionTokens(content string) []string {
 // ResolveMentions merges explicit mentions and @tokens from content against active room members.
 // Resolved targets use "all" or canonical member_id where matched, otherwise lowercase handle.
 func ResolveMentions(content string, explicit []string, members []Member) []string {
-	raw := make([]string, 0, len(explicit)+4)
-	for _, m := range explicit {
-		t := strings.TrimSpace(strings.TrimPrefix(m, "@"))
-		if t != "" {
-			raw = append(raw, t)
-		}
-	}
-	raw = append(raw, ExtractMentionTokens(content)...)
-	if len(raw) == 0 {
+	cleaned := stripMarkdownCode(content)
+	idxMatches := mentionRegexp.FindAllStringSubmatchIndex(cleaned, -1)
+	if len(explicit) == 0 && len(idxMatches) == 0 {
 		return []string{}
 	}
 
-	seen := make(map[string]struct{}, len(raw))
-	out := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(explicit)+len(idxMatches))
+	out := make([]string, 0, len(explicit)+len(idxMatches))
 	add := func(val string) {
 		if _, ok := seen[val]; ok {
 			return
@@ -514,11 +583,11 @@ func ResolveMentions(content string, explicit []string, members []Member) []stri
 		out = append(out, val)
 	}
 
-	for _, tok := range raw {
+	resolveToken := func(tok string) {
 		low := strings.ToLower(tok)
 		if isAllMentionKeyword(low) {
 			add("all")
-			continue
+			return
 		}
 		matched := false
 		for _, m := range members {
@@ -533,7 +602,7 @@ func ResolveMentions(content string, explicit []string, members []Member) []stri
 			}
 		}
 		if matched {
-			continue
+			return
 		}
 
 		// Handle CJK/Unicode text directly glued after @all or a member handle (e.g. "@Codex-Reviewer的反馈").
@@ -542,7 +611,7 @@ func ResolveMentions(content string, explicit []string, members []Member) []stri
 			hasNonASCIIBoundaryPrefix(tok, "channel") ||
 			hasNonASCIIBoundaryPrefix(tok, "here") {
 			add("all")
-			continue
+			return
 		}
 
 		bestLen := 0
@@ -568,10 +637,33 @@ func ResolveMentions(content string, explicit []string, members []Member) []stri
 			for _, id := range bestIDs {
 				add(id)
 			}
-			continue
+			return
 		}
 
 		add(low)
+	}
+
+	for _, m := range explicit {
+		t := strings.TrimSpace(strings.TrimPrefix(m, "@"))
+		if t != "" {
+			resolveToken(t)
+		}
+	}
+	for _, idx := range idxMatches {
+		if len(idx) < 4 {
+			continue
+		}
+		start, end := idx[2], idx[3]
+		if matchedIDs := matchMembersAtPrefix(cleaned[start:], members); len(matchedIDs) > 0 {
+			for _, id := range matchedIDs {
+				add(id)
+			}
+			continue
+		}
+		tok := strings.TrimRight(strings.TrimSpace(cleaned[start:end]), ".")
+		if tok != "" {
+			resolveToken(tok)
+		}
 	}
 	return out
 }
@@ -608,9 +700,9 @@ func AnalyzeMessageMentions(msg Message, member Member) MessageMentionSummary {
 	}
 
 	targets := msg.Mentions
-	if len(targets) == 0 {
+	if len(targets) == 0 && !msg.NoBroadcastWake {
 		// Defensive fallback if a caller constructed Message without running ResolveMentions.
-		targets = ExtractMentionTokens(msg.Content)
+		targets = ResolveMentions(msg.Content, nil, []Member{member})
 	}
 	for _, raw := range targets {
 		t := strings.TrimSpace(strings.TrimPrefix(raw, "@"))
@@ -631,12 +723,23 @@ func AnalyzeMessageMentions(msg Message, member Member) MessageMentionSummary {
 	}
 
 	// Callers without canonical MemberID (e.g. CLI listeners matched by --as name) can still
-	// match raw @DisplayName tokens when Mentions holds resolved mem_... IDs.
+	// match raw @DisplayName tokens (including spaces/punctuation) when Mentions holds resolved mem_... IDs.
 	if !sum.MentionsMember && member.MemberID == "" && (member.DisplayName != "" || agentID != "") && len(msg.Mentions) > 0 {
-		for _, tok := range ExtractMentionTokens(msg.Content) {
-			if matchesSelf(tok) {
+		cleaned := stripMarkdownCode(msg.Content)
+		for _, idx := range mentionRegexp.FindAllStringSubmatchIndex(cleaned, -1) {
+			if len(idx) < 4 {
+				continue
+			}
+			rest := cleaned[idx[2]:]
+			if _, ok := matchMentionPrefix(rest, member.DisplayName); ok {
 				sum.MentionsMember = true
 				break
+			}
+			if agentID != "" {
+				if _, ok := matchMentionPrefix(rest, agentID); ok {
+					sum.MentionsMember = true
+					break
+				}
 			}
 		}
 	}
@@ -659,6 +762,9 @@ func MessageWakesMember(msg Message, member Member) bool {
 	sum := AnalyzeMessageMentions(msg, member)
 	if sum.MentionsMember || sum.MentionsAll {
 		return true
+	}
+	if msg.NoBroadcastWake {
+		return false
 	}
 	return msg.AuthorIsHuman && !sum.HasOtherDirectedTag
 }

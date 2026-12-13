@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { X } from "lucide-react";
+import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
 
 interface CreateRoomModalProps {
   onClose: () => void;
@@ -13,6 +14,7 @@ interface CreateRoomModalProps {
 }
 
 export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({ onClose, onCreate }) => {
+  const backdropDismiss = useBackdropDismiss(onClose);
   const [slug, setSlug] = useState("");
   const [title, setTitle] = useState("");
   const [topic, setTopic] = useState("");
@@ -42,7 +44,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({ onClose, onCre
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" {...backdropDismiss}>
       <div className="modal-card narrow" role="dialog" aria-modal="true" aria-label="Create Room" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <h2>Create New Room</h2>

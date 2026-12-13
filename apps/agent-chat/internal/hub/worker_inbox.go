@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
+	"github.com/agent-chat/agent-chat/internal/profile"
 )
 
 // The worker receives only wake-eligible text. The Hub controls the destination,
@@ -45,7 +46,7 @@ func (s *Service) workerInbox(ctx context.Context, m domain.Member, seq int64) (
 					return "", err
 				}
 				if b.Len()+len(payload) > 256*1024 {
-					return "", errors.New("pending wake messages exceed 256 KiB; review them in AgentChat")
+					return "", fmt.Errorf("pending wake messages exceed 256 KiB; review them in %s", profile.Current.AppName)
 				}
 				b.Write(payload)
 				b.WriteByte('\n')

@@ -383,6 +383,16 @@ func scopedTool(name string) bool {
 	}
 	return false
 }
+
+func (s *Server) sessionBindingID(sessionID, roomSlug, memberID string) string {
+	if sessionID == "" || memberID == "" {
+		return ""
+	}
+	if sess := s.getSession(sessionID); sess != nil && sess.ownsSeat(roomSlug, memberID) {
+		return sessionID
+	}
+	return ""
+}
 func (s *Server) callTool(ctx context.Context, sessionID, name string, args json.RawMessage) (CallToolResult, *JSONRPCError) {
 	wrapDomainErr := func(err error) CallToolResult {
 		if de, ok := domain.AsError(err); ok {
@@ -409,6 +419,11 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			(name == "post_message" || name == "company_action" || name == "ask_user") && !a.Writable[p.Room] ||
 			name == "post_message" && strings.EqualFold(strings.TrimSpace(p.Kind), "decision") && a.Role != "lead") {
 			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "Channel, identity or action outside this invitation.", "")), nil
+		}
+	}
+	if s.toolGuard != nil {
+		if err := s.toolGuard(ctx, sessionID, name, args); err != nil {
+			return wrapDomainErr(err), nil
 		}
 	}
 	switch name {
@@ -532,9 +547,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			return wrapDomainErr(err), nil
 		}
 		if sess := s.getSession(sessionID); sess != nil {
-			sess.mu.Lock()
-			sess.companySeats[res.Room.Slug] = res.Member.MemberID
-			sess.mu.Unlock()
+			sess.setSeat(res.Room.Slug, res.Member.MemberID)
 		}
 		return toolJSONResult(res, false), nil
 
@@ -549,6 +562,9 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		m, err := s.svc.LeaveRoom(ctx, p.Room, p.MemberID)
 		if err != nil {
 			return wrapDomainErr(err), nil
+		}
+		if sess := s.getSession(sessionID); sess != nil {
+			sess.clearSeat(m.RoomSlug, m.MemberID)
 		}
 		return toolJSONResult(map[string]any{"ok": true, "member_id": m.MemberID, "status": m.Status}, false), nil
 
@@ -680,8 +696,8 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		if err != nil {
 			return wrapDomainErr(err), nil
 		}
-		if sessionID != "" && p.MemberID != "" {
-			s.svc.TouchMember(ctx, p.Room, p.MemberID, sessionID)
+		if p.MemberID != "" {
+			s.svc.TouchMember(ctx, p.Room, p.MemberID, s.sessionBindingID(sessionID, p.Room, p.MemberID))
 		}
 		return toolJSONResult(res, false), nil
 
@@ -749,8 +765,8 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		if err != nil {
 			return wrapDomainErr(err), nil
 		}
-		if sessionID != "" && p.MemberID != "" {
-			s.svc.BindMCPSessionIfOnline(ctx, p.Room, p.MemberID, sessionID)
+		if bindSID := s.sessionBindingID(sessionID, p.Room, p.MemberID); bindSID != "" {
+			s.svc.BindMCPSessionIfOnline(ctx, p.Room, p.MemberID, bindSID)
 		}
 		return toolJSONResult(res, false), nil
 
@@ -768,6 +784,9 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		if p.AfterSeq == nil {
 			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "after_seq is required", "Pass the latest seq you have already read (or 0).")), nil
 		}
+		if sess := s.getSession(sessionID); sess != nil && p.MemberID != "" {
+			sess.setSeat(p.Room, p.MemberID)
+		}
 		res, err := s.svc.WaitForMessages(ctx, domain.WaitForMessagesInput{
 			Room:         p.Room,
 			MemberID:     p.MemberID,
@@ -780,6 +799,9 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			return wrapDomainErr(domain.NewError(domain.ErrMemberRemoved, "Access changed.", "")), nil
 		}
 		if err != nil {
+			if sess := s.getSession(sessionID); sess != nil && p.MemberID != "" {
+				sess.clearSeat(p.Room, p.MemberID)
+			}
 			return wrapDomainErr(err), nil
 		}
 		return toolJSONResult(res, false), nil
@@ -797,8 +819,8 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		if err != nil {
 			return wrapDomainErr(err), nil
 		}
-		if sessionID != "" && p.MemberID != "" && m.Status != domain.StatusOffline {
-			s.svc.TouchMember(ctx, p.Room, p.MemberID, sessionID)
+		if p.MemberID != "" && m.Status != domain.StatusOffline {
+			s.svc.TouchMember(ctx, p.Room, p.MemberID, s.sessionBindingID(sessionID, p.Room, p.MemberID))
 		}
 		return toolJSONResult(map[string]any{"member": m}, false), nil
 
@@ -818,8 +840,8 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		if err != nil {
 			return wrapDomainErr(err), nil
 		}
-		if sessionID != "" && p.MemberID != "" {
-			s.svc.BindMCPSessionIfOnline(ctx, p.Room, p.MemberID, sessionID)
+		if bindSID := s.sessionBindingID(sessionID, p.Room, p.MemberID); bindSID != "" {
+			s.svc.BindMCPSessionIfOnline(ctx, p.Room, p.MemberID, bindSID)
 		}
 		return toolJSONResult(map[string]any{"ok": true, "member_id": m.MemberID, "last_read_seq": m.LastReadSeq}, false), nil
 
@@ -857,8 +879,8 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		if err := decodeStrict(args, &p); err != nil {
 			return wrapDomainErr(err), nil
 		}
-		if sessionID != "" && p.MemberID != "" {
-			s.svc.BindMCPSessionIfOnline(ctx, p.Room, p.MemberID, sessionID)
+		if bindSID := s.sessionBindingID(sessionID, p.Room, p.MemberID); bindSID != "" {
+			s.svc.BindMCPSessionIfOnline(ctx, p.Room, p.MemberID, bindSID)
 		}
 		res, err := s.svc.AskUser(ctx, p)
 		if err == nil && !s.svc.StillAllowed(ctx, p.Room) {
@@ -889,6 +911,13 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		return toolJSONResult(map[string]any{"questions": items}, false), nil
 
 	default:
+		if handler, ok := s.lookupExtensionTool(name); ok {
+			res, err := handler(ctx, sessionID, args)
+			if err != nil {
+				return wrapDomainErr(err), nil
+			}
+			return toolJSONResult(res, false), nil
+		}
 		return CallToolResult{}, &JSONRPCError{
 			Code:    CodeMethodNotFound,
 			Message: fmt.Sprintf("unknown tool: %s", name),

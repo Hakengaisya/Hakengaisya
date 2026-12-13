@@ -3,6 +3,7 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,8 +16,11 @@ import (
 	"testing"
 	"time"
 
+	_ "modernc.org/sqlite"
+
 	"github.com/coder/websocket"
 
+	agentchat "github.com/agent-chat/agent-chat"
 	"github.com/agent-chat/agent-chat/internal/api"
 	"github.com/agent-chat/agent-chat/internal/domain"
 	"github.com/agent-chat/agent-chat/internal/hub"
@@ -250,8 +254,8 @@ func TestMCPStreamableHTTPAndWebSocketLivePush(t *testing.T) {
 	_ = delResp.Body.Close()
 
 	_, members, err := svc.WhoIsOnline(ctx, "general")
-	if err != nil || len(members) != 1 || members[0].Status != domain.StatusOffline {
-		t.Fatalf("expected member offline after DELETE /mcp, got %+v err=%v", members, err)
+	if err != nil || len(members) != 1 || members[0].Status != domain.StatusOffline || members[0].StatusReason != domain.StatusReasonMCPDisconnected {
+		t.Fatalf("expected member offline (mcp_disconnected) after DELETE /mcp, got %+v err=%v", members, err)
 	}
 }
 
@@ -718,7 +722,7 @@ func TestQuestionAPIFlowAnswerAndCancel(t *testing.T) {
 	var ansRes domain.AnswerQuestionResult
 	_ = json.NewDecoder(rAns.Body).Decode(&ansRes)
 	_ = rAns.Body.Close()
-	if ansRes.Question.Status != domain.QuestionAnswered || ansRes.ReplyMessage.Seq != 2 {
+	if ansRes.Question.Status != domain.QuestionAnswered || ansRes.ReplyMessage.Seq != 2 || !ansRes.ReplyMessage.TimelineHidden || ansRes.ReplyMessage.QuestionID != askRes.Question.ID || len(ansRes.Question.Responses) != 1 {
 		t.Fatalf("unexpected ansRes: %+v", ansRes)
 	}
 
@@ -968,5 +972,490 @@ func TestAPIAutoWakeAndToolsListChangedCapability(t *testing.T) {
 	_ = wakeResp.Body.Close()
 	if wakeOut.Woken || wakeOut.Status != "already_active" {
 		t.Fatalf("expected woken=false already_active while working, got %+v", wakeOut)
+	}
+}
+
+func TestLicenseAndNoticeRoutes(t *testing.T) {
+	ts, _ := newTestServer(t, "secret-token")
+
+	// Protected API must still reject unauthenticated requests.
+	metaResp, err := http.Get(ts.URL + "/api/v1/meta")
+	if err != nil {
+		t.Fatalf("GET /api/v1/meta: %v", err)
+	}
+	_ = metaResp.Body.Close()
+	if metaResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on /api/v1/meta without token, got %d", metaResp.StatusCode)
+	}
+
+	// Authenticated /api/v1/meta exposes profile branding alongside runtime fields.
+	metaReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/meta", nil)
+	metaReq.Header.Set("Authorization", "Bearer secret-token")
+	authMetaResp, err := http.DefaultClient.Do(metaReq)
+	if err != nil {
+		t.Fatalf("authenticated GET /api/v1/meta: %v", err)
+	}
+	var metaBody map[string]any
+	if err := json.NewDecoder(authMetaResp.Body).Decode(&metaBody); err != nil {
+		_ = authMetaResp.Body.Close()
+		t.Fatalf("decode /api/v1/meta: %v", err)
+	}
+	_ = authMetaResp.Body.Close()
+	if authMetaResp.StatusCode != http.StatusOK {
+		t.Fatalf("authenticated /api/v1/meta status = %d, want 200", authMetaResp.StatusCode)
+	}
+	expectedMeta := map[string]string{
+		"service":       "hakengaisya-room",
+		"app_name":      "Hakengaisya",
+		"page_title":    "Hakengaisya · Company rooms",
+		"cli_name":      "hakengaisya-room",
+		"skill_name":    "company-room",
+		"token_env_var": "HAKENGAISYA_TOKEN",
+	}
+	for k, want := range expectedMeta {
+		if got, _ := metaBody[k].(string); got != want {
+			t.Fatalf("meta[%q] = %#v, want %q", k, metaBody[k], want)
+		}
+	}
+
+	cases := []struct {
+		path string
+		want string
+	}{
+		{path: "/license.txt", want: agentchat.LicenseText},
+		{path: "/notice.txt", want: agentchat.NoticeText},
+	}
+	for _, tc := range cases {
+		resp, err := http.Get(ts.URL + tc.path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", tc.path, err)
+		}
+		body, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if readErr != nil {
+			t.Fatalf("read %s body: %v", tc.path, readErr)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", tc.path, resp.StatusCode)
+		}
+		if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+			t.Fatalf("GET %s content-type = %q, want text/plain", tc.path, ct)
+		}
+		if string(body) != tc.want {
+			t.Fatalf("GET %s body mismatch (got %d bytes, want %d bytes)", tc.path, len(body), len(tc.want))
+		}
+	}
+}
+
+func TestSeatInUseHTTPEndpointAndMCPError(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "seat-api.db")
+	st, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		_ = st.Close()
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	if _, err := rawDB.ExecContext(ctx, `
+		CREATE TABLE guarded_seats (member_id TEXT PRIMARY KEY);
+		CREATE TRIGGER test_api_seat_guard
+		BEFORE UPDATE OF removed, client_type, workspace, conversation_ref ON members
+		WHEN (NEW.removed <> OLD.removed OR NEW.client_type <> OLD.client_type OR NEW.workspace <> OLD.workspace OR NEW.conversation_ref <> OLD.conversation_ref)
+		     AND EXISTS (SELECT 1 FROM guarded_seats g WHERE g.member_id = OLD.member_id)
+		BEGIN
+			SELECT RAISE(ABORT, 'seat locked by extension');
+		END;
+	`); err != nil {
+		_ = rawDB.Close()
+		_ = st.Close()
+		t.Fatalf("install test trigger: %v", err)
+	}
+	st.RegisterErrorTranslator(func(err error) error {
+		if strings.Contains(err.Error(), "seat locked by extension") {
+			return domain.NewError(domain.ErrSeatInUse, "Release this employee seat before changing session bindings.", "")
+		}
+		return nil
+	})
+
+	svc := hub.NewService(st)
+	mcp := mcpserver.NewServer(svc)
+	router := api.NewRouter(svc, mcp, api.ServerMeta{
+		Version: "test",
+		Addr:    "127.0.0.1:0",
+		DBPath:  dbPath,
+	}, api.SecurityConfig{})
+	ts := httptest.NewServer(router)
+	t.Cleanup(func() {
+		ts.Close()
+		_ = rawDB.Close()
+		_ = st.Close()
+	})
+
+	joined, err := svc.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:            "general",
+		AgentName:       "Locked-Worker",
+		ClientType:      "codex",
+		ConversationRef: "conv-locked",
+		Workspace:       `C:\repo\a`,
+	})
+	if err != nil {
+		t.Fatalf("join room: %v", err)
+	}
+	if _, err := rawDB.ExecContext(ctx, `INSERT INTO guarded_seats(member_id) VALUES (?)`, joined.Member.MemberID); err != nil {
+		t.Fatalf("insert guarded seat: %v", err)
+	}
+
+	// 1. HTTP PATCH /members/{id} -> 409 Conflict + error.code == SEAT_IN_USE.
+	patchReq, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/v1/rooms/general/members/"+joined.Member.MemberID, bytes.NewBufferString(`{"workspace":"C:\\repo\\b"}`))
+	patchReq.Header.Set("Content-Type", "application/json")
+	patchResp, err := http.DefaultClient.Do(patchReq)
+	if err != nil {
+		t.Fatalf("PATCH member failed: %v", err)
+	}
+	var errBody struct {
+		Error domain.Error `json:"error"`
+	}
+	_ = json.NewDecoder(patchResp.Body).Decode(&errBody)
+	_ = patchResp.Body.Close()
+	if patchResp.StatusCode != http.StatusConflict || errBody.Error.Code != domain.ErrSeatInUse {
+		t.Fatalf("expected HTTP 409 SEAT_IN_USE, got status=%d err=%+v", patchResp.StatusCode, errBody.Error)
+	}
+
+	// 2. MCP tools/call update_member -> isError: true + error.code == SEAT_IN_USE (not INTERNAL_ERROR).
+	initResp, _ := mcpCall(t, ts.URL, "", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "initialize",
+		"params":  map[string]any{"protocolVersion": "2025-03-26"},
+	})
+	sid := initResp.Header.Get(mcpserver.SessionHeader)
+	_, mcpOut := mcpCall(t, ts.URL, sid, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "update_member",
+			"arguments": map[string]any{
+				"room":      "general",
+				"member_id": joined.Member.MemberID,
+				"workspace": `C:\repo\b`,
+			},
+		},
+	})
+	resultMap, ok := mcpOut["result"].(map[string]any)
+	if !ok || resultMap["isError"] != true {
+		t.Fatalf("expected MCP isError=true result, got %#v", mcpOut)
+	}
+	text := resultMap["content"].([]any)[0].(map[string]any)["text"].(string)
+	var mcpErr struct {
+		Error domain.Error `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(text), &mcpErr); err != nil || mcpErr.Error.Code != domain.ErrSeatInUse {
+		t.Fatalf("expected MCP SEAT_IN_USE, got %s err=%v", text, err)
+	}
+}
+
+func TestExtensionHooksAccessPolicyRoutesAndMCP(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	dbPath := filepath.Join(t.TempDir(), "ext-hooks.db")
+	st, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	svc := hub.NewService(st)
+
+	type ctxKey string
+	const actorCtxKey ctxKey = "ext_actor"
+
+	mcp := mcpserver.NewServer(
+		svc,
+		mcpserver.WithInstructions("Custom extension instructions."),
+		mcpserver.WithSessionIdentity(func(r *http.Request) string {
+			v, _ := r.Context().Value(actorCtxKey).(string)
+			return v
+		}),
+		mcpserver.WithToolGuard(func(ctx context.Context, sessionID, toolName string, args json.RawMessage) error {
+			if toolName == "who_is_online" {
+				if actor, _ := ctx.Value(actorCtxKey).(string); actor == "scoped-user-a" {
+					return domain.NewError(domain.ErrInvalidArgument, "tool blocked by guard", "")
+				}
+			}
+			return nil
+		}),
+		mcpserver.WithTool(mcpserver.ToolExtension{
+			Definition: mcpserver.ToolDefinition{
+				Name:        "ext_echo",
+				Description: "Echo test extension tool.",
+				InputSchema: map[string]any{
+					"type":       "object",
+					"properties": map[string]any{"msg": map[string]string{"type": "string"}},
+				},
+			},
+			Handler: func(ctx context.Context, sessionID string, args json.RawMessage) (any, error) {
+				var p struct {
+					Msg string `json:"msg"`
+				}
+				_ = json.Unmarshal(args, &p)
+				actor, _ := ctx.Value(actorCtxKey).(string)
+				return map[string]any{"echo": p.Msg, "actor": actor, "session": sessionID}, nil
+			},
+		}),
+	)
+
+	policy := api.AccessPolicyFunc(func(r *http.Request, token string) api.AccessResult {
+		if token != "scoped-user-a" && token != "scoped-user-b" {
+			return api.AccessResult{Decision: api.AuthUnauthorized, Message: "invalid scoped credential"}
+		}
+		allowed := r.URL.Path == "/api/v1/ext/ping" || strings.HasPrefix(r.URL.Path, "/mcp")
+		if !allowed {
+			return api.AccessResult{Decision: api.AuthForbidden, Message: "route denied by policy"}
+		}
+		enriched := r.WithContext(context.WithValue(r.Context(), actorCtxKey, token))
+		return api.AccessResult{Decision: api.AuthAllowed, Request: enriched}
+	})
+
+	router := api.NewRouter(
+		svc,
+		mcp,
+		api.ServerMeta{Version: "test", Addr: "127.0.0.1:0", DBPath: dbPath},
+		api.SecurityConfig{Token: "owner-secret", AccessPolicy: policy},
+		api.WithRoutes(func(mux *http.ServeMux) {
+			mux.HandleFunc("GET /api/v1/ext/ping", func(w http.ResponseWriter, r *http.Request) {
+				actor, _ := r.Context().Value(actorCtxKey).(string)
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "actor": actor})
+			})
+		}),
+	)
+	ts := httptest.NewServer(router)
+	t.Cleanup(ts.Close)
+
+	doReq := func(method, path, token string, body any) *http.Response {
+		var rdr io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		}
+		req, _ := http.NewRequest(method, ts.URL+path, rdr)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s failed: %v", method, path, err)
+		}
+		return resp
+	}
+
+	// 1. AccessPolicy HTTP decisions: 401 bad token, 403 out-of-scope, 200 allowed custom route + owner bypass.
+	r401 := doReq(http.MethodGet, "/api/v1/ext/ping", "bad-token", nil)
+	_ = r401.Body.Close()
+	if r401.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for bad token, got %d", r401.StatusCode)
+	}
+
+	r403 := doReq(http.MethodGet, "/api/v1/rooms", "scoped-user-a", nil)
+	_ = r403.Body.Close()
+	if r403.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for out-of-scope route, got %d", r403.StatusCode)
+	}
+
+	r200 := doReq(http.MethodGet, "/api/v1/ext/ping", "scoped-user-a", nil)
+	var pingBody map[string]any
+	_ = json.NewDecoder(r200.Body).Decode(&pingBody)
+	_ = r200.Body.Close()
+	if r200.StatusCode != http.StatusOK || pingBody["actor"] != "scoped-user-a" {
+		t.Fatalf("expected 200 with actor=scoped-user-a, got %d %+v", r200.StatusCode, pingBody)
+	}
+
+	// 2. MCP initialize (custom instructions), tools/list (ext_echo), tools/call ext_echo, and ToolGuard.
+	mcpPost := func(token, sessionID string, payload any) (*http.Response, map[string]any) {
+		b, _ := json.Marshal(payload)
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		if sessionID != "" {
+			req.Header.Set(mcpserver.SessionHeader, sessionID)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("mcp POST: %v", err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		var out map[string]any
+		if json.Valid(raw) {
+			_ = json.Unmarshal(raw, &out)
+		}
+		return resp, out
+	}
+
+	initResp, initOut := mcpPost("scoped-user-a", "", map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": "2025-03-26"},
+	})
+	sidA := initResp.Header.Get(mcpserver.SessionHeader)
+	if gotInstr, _ := initOut["result"].(map[string]any)["instructions"].(string); gotInstr != "Custom extension instructions." {
+		t.Fatalf("expected custom instructions, got %q", gotInstr)
+	}
+
+	_, listOut := mcpPost("scoped-user-a", sidA, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+	tools := listOut["result"].(map[string]any)["tools"].([]any)
+	foundExt := false
+	for _, rawTool := range tools {
+		if rawTool.(map[string]any)["name"] == "ext_echo" {
+			foundExt = true
+			break
+		}
+	}
+	if !foundExt {
+		t.Fatalf("expected ext_echo in tools/list")
+	}
+
+	_, echoOut := mcpPost("scoped-user-a", sidA, map[string]any{
+		"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+		"params": map[string]any{"name": "ext_echo", "arguments": map[string]any{"msg": "hello"}},
+	})
+	echoText := echoOut["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(echoText, `"actor": "scoped-user-a"`) || !strings.Contains(echoText, `"echo": "hello"`) {
+		t.Fatalf("unexpected ext_echo output: %s", echoText)
+	}
+
+	// ToolGuard blocks who_is_online cleanly with INVALID_ARGUMENT.
+	_, guardedOut := mcpPost("scoped-user-a", sidA, map[string]any{
+		"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+		"params": map[string]any{"name": "who_is_online", "arguments": map[string]any{"room": "general"}},
+	})
+	guardedRes := guardedOut["result"].(map[string]any)
+	if guardedRes["isError"] != true || !strings.Contains(guardedRes["content"].([]any)[0].(map[string]any)["text"].(string), "tool blocked by guard") {
+		t.Fatalf("expected ToolGuard error, got %#v", guardedOut)
+	}
+
+	// 3. SessionSeat tracked on join_room and cleared on leave_room.
+	_, joinOut := mcpPost("scoped-user-a", sidA, map[string]any{
+		"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+		"params": map[string]any{"name": "join_room", "arguments": map[string]any{"room": "general", "agent_name": "SeatTracker"}},
+	})
+	joinText := joinOut["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var joinRes domain.JoinRoomResult
+	if err := json.Unmarshal([]byte(joinText), &joinRes); err != nil {
+		t.Fatalf("decode join_room: %v", err)
+	}
+	if got := mcp.SessionSeat(sidA, "general"); got != joinRes.Member.MemberID {
+		t.Fatalf("SessionSeat after join = %q, want %q", got, joinRes.Member.MemberID)
+	}
+	_, _ = mcpPost("scoped-user-a", sidA, map[string]any{
+		"jsonrpc": "2.0", "id": 6, "method": "tools/call",
+		"params": map[string]any{"name": "leave_room", "arguments": map[string]any{"room": "general", "member_id": joinRes.Member.MemberID}},
+	})
+	if got := mcp.SessionSeat(sidA, "general"); got != "" {
+		t.Fatalf("expected empty SessionSeat after leave_room, got %q", got)
+	}
+
+	// 4. Cross-identity reuse of sidA is rejected with HTTP 403 Forbidden.
+	crossResp, _ := mcpPost("scoped-user-b", sidA, map[string]any{"jsonrpc": "2.0", "id": 7, "method": "ping"})
+	if crossResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-identity MCP session reuse, got %d", crossResp.StatusCode)
+	}
+
+	// 5. EmitEvent pushes custom event over /ws using owner token.
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws?token=owner-secret"
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial ws: %v", err)
+	}
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+	if _, _, err := conn.Read(ctx); err != nil {
+		t.Fatalf("read ws snapshot: %v", err)
+	}
+	svc.EmitEvent("custom.updated", "general", map[string]any{"revision": 7})
+	_, evBytes, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read ws custom event: %v", err)
+	}
+	var ev domain.WSEvent
+	if err := json.Unmarshal(evBytes, &ev); err != nil || ev.Type != "custom.updated" || ev.RoomSlug != "general" {
+		t.Fatalf("unexpected custom WS event: %s err=%v", string(evBytes), err)
+	}
+}
+
+func TestEphemeralMCPDoesNotOverrideSeatAndSetsStatusReason(t *testing.T) {
+	ts, svc := newTestServer(t, "")
+	ctx := context.Background()
+
+	// 1. Agent joins via REST (non-auto_wake), so it does not belong to an ephemeral HTTP MCP session.
+	joined, err := svc.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:       "general",
+		AgentName:  "REST-Agent",
+		ClientType: "invited",
+		AutoWake:   false,
+	})
+	if err != nil {
+		t.Fatalf("JoinRoom failed: %v", err)
+	}
+
+	// 2. Temporary /mcp session calls ask_user for REST-Agent without join_room/wait_for_messages, then DELETE /mcp.
+	ephemResp, initOut := mcpCall(t, ts.URL, "", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "initialize",
+		"params": map[string]any{
+			"protocolVersion": "2025-03-26",
+			"capabilities":    map[string]any{},
+			"clientInfo":      map[string]any{"name": "ephem", "version": "1.0.0"},
+		},
+	})
+	ephemSID := ephemResp.Header.Get(mcpserver.SessionHeader)
+	if ephemSID == "" || initOut["error"] != nil {
+		t.Fatalf("init ephemeral mcp failed: sid=%q out=%v", ephemSID, initOut)
+	}
+	_, askOut := mcpCall(t, ts.URL, ephemSID, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "ask_user",
+			"arguments": map[string]any{
+				"room":      "general",
+				"member_id": joined.Member.MemberID,
+				"kind":      "approval",
+				"title":     "Proceed?",
+				"wait":      false,
+				"questions": []map[string]any{
+					{"id": "q1", "prompt": "Ship it?"},
+				},
+			},
+		},
+	})
+	if askOut["error"] != nil {
+		t.Fatalf("ephemeral ask_user failed: %v", askOut)
+	}
+
+	delReq, _ := http.NewRequest(http.MethodDelete, ts.URL+"/mcp", nil)
+	delReq.Header.Set(mcpserver.SessionHeader, ephemSID)
+	delResp, err := http.DefaultClient.Do(delReq)
+	if err != nil || delResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE /mcp failed: resp=%v err=%v", delResp, err)
+	}
+	_ = delResp.Body.Close()
+
+	// REST-Agent must remain online with empty status_reason!
+	_, members, err := svc.WhoIsOnline(ctx, "general")
+	if err != nil || len(members) != 1 || members[0].Status != domain.StatusOnline || members[0].StatusReason != "" {
+		t.Fatalf("expected ephemeral HTTP /mcp close to leave REST-Agent online, got %+v err=%v", members, err)
+	}
+
+	// Explicit offline sets explicit_offline status_reason.
+	offMember, err := svc.SetStatus(ctx, "general", joined.Member.MemberID, domain.StatusOffline)
+	if err != nil || offMember.Status != domain.StatusOffline || offMember.StatusReason != domain.StatusReasonExplicitOffline {
+		t.Fatalf("expected explicit_offline reason, got %+v err=%v", offMember, err)
 	}
 }

@@ -1,10 +1,14 @@
 package mcpserver
 
-import "encoding/json"
+import (
+	"encoding/json"
 
-const (
-	ServerName    = "hakengaisya-room"
-	ServerVersion = "0.8.8-company.1"
+	"github.com/agent-chat/agent-chat/internal/profile"
+)
+
+var (
+	ServerName    = profile.Current.ServiceName
+	ServerVersion = profile.Current.Version
 )
 
 var supportedProtocolVersions = map[string]bool{

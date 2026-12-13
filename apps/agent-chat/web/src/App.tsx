@@ -66,6 +66,7 @@ function upsertMember(members: Member[], updated: Member): Member[] {
       existing.role === updated.role &&
       existing.client_type === updated.client_type &&
       existing.status === updated.status &&
+      (existing.status_reason ?? "") === (updated.status_reason ?? "") &&
       existing.muted === updated.muted &&
       existing.auto_wake === updated.auto_wake &&
       existing.conversation_ref === updated.conversation_ref &&
@@ -790,7 +791,10 @@ export const App: React.FC = () => {
     );
   }, [rooms, activeSlug]);
 
-  const decisionCount = useMemo(() => messages.filter((m) => m.is_decision).length, [messages]);
+  const decisionCount = useMemo(
+    () => messages.filter((m) => !m.timeline_hidden && m.is_decision).length,
+    [messages],
+  );
 
   const { humanMemberIds, humanNamesLower } = useMemo(() => {
     const ids = new Set<string>([`human_${activeRoom.slug}`]);
@@ -811,7 +815,10 @@ export const App: React.FC = () => {
   }, [activeRoom.slug, humanNickname, members]);
 
   const humanMentions = useMemo(
-    () => messages.filter((m) => isMessageMentioningHuman(m, humanMemberIds, humanNamesLower)),
+    () =>
+      messages.filter(
+        (m) => !m.timeline_hidden && isMessageMentioningHuman(m, humanMemberIds, humanNamesLower),
+      ),
     [messages, humanMemberIds, humanNamesLower],
   );
 
@@ -838,15 +845,16 @@ export const App: React.FC = () => {
     () => rooms.reduce((sum, r) => sum + (r.archived ? 0 : (r.open_question_count ?? 0)), 0),
     [rooms],
   );
+  const baseTitle = meta?.page_title || "Hakengaisya · Company rooms";
   useEffect(() => {
     const badges: string[] = [];
     if (totalOpenQuestions > 0) badges.push(`?${totalOpenQuestions}`);
     if (unreadMentions.length > 0) badges.push(`@${unreadMentions.length}`);
     document.title =
       badges.length > 0
-        ? `(${badges.join(" ")}) Hakengaisya · Company rooms`
-        : "Hakengaisya · Company rooms";
-  }, [totalOpenQuestions, unreadMentions.length]);
+        ? `(${badges.join(" ")}) ${baseTitle}`
+        : baseTitle;
+  }, [baseTitle, totalOpenQuestions, unreadMentions.length]);
 
   const handleAnswerQuestion = useCallback(
     async (questionId: string, answers: QuestionItemAnswer[], note: string) => {
@@ -1176,7 +1184,7 @@ export const App: React.FC = () => {
   }, []);
 
   const displayedMessages = (searchResults ?? messages).filter((m) => m.room_slug === activeSlug);
-  if (needsToken) return <TokenGateModal onSubmit={handleTokenSubmit} />;
+  if (needsToken) return <TokenGateModal appName={meta?.app_name} onSubmit={handleTokenSubmit} />;
   if (!directory || !activeSlug || !rooms.some((r) => r.slug === activeSlug))
     return (
       <div className="gate">

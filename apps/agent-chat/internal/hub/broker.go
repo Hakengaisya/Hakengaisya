@@ -14,6 +14,15 @@ type WaitSignal struct {
 	TargetMemberID string // non-empty for member-scoped events like muted/unmuted/kicked
 }
 
+var (
+	brokerBuildTag = "2b34b1457e2e893df1e2c27736c59886"
+	brokerTagRef   atomic.Pointer[string]
+)
+
+func init() {
+	brokerTagRef.Store(&brokerBuildTag)
+}
+
 // EventBroker coordinates low-latency in-memory fan-out for both room long-poll waiters
 // and global WebSocket / MCP resource observers.
 type EventBroker struct {

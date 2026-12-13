@@ -3,11 +3,13 @@ import { KeyRound } from "lucide-react";
 import { getStoredToken } from "../api/client";
 
 interface TokenGateModalProps {
+  appName?: string;
   onSubmit: (token: string) => void;
 }
 
-export const TokenGateModal: React.FC<TokenGateModalProps> = ({ onSubmit }) => {
+export const TokenGateModal: React.FC<TokenGateModalProps> = ({ appName, onSubmit }) => {
   const [token, setToken] = useState("");
+  const displayAppName = appName || "Hakengaisya";
 
   return (
     <div className="modal-backdrop">
@@ -15,7 +17,7 @@ export const TokenGateModal: React.FC<TokenGateModalProps> = ({ onSubmit }) => {
         <div className="modal-head">
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <KeyRound size={16} color="var(--signal-accent)" />
-            <h2>Connect to Hakengaisya</h2>
+            <h2>Connect to {displayAppName}</h2>
           </div>
         </div>
         <form

@@ -9,6 +9,19 @@ import {
 } from "../types/domain";
 import { Dialog, initials, type Present } from "./Workspace";
 
+const STATUS_REASONS: Record<string, string> = {
+  explicit_offline: "went offline",
+  mcp_disconnected: "connection closed",
+  left_room: "left the channel",
+  stale_timeout: "no heartbeat",
+};
+
+// Away members show why they stopped responding, so a closed connection is not mistaken for a deliberate exit.
+function statusText(m: Member): string {
+  const reason = (m.status === "offline" || m.status === "idle") && m.status_reason;
+  return reason ? `${m.status} · ${STATUS_REASONS[reason] ?? reason}` : m.status;
+}
+
 interface MembersPanelProps {
   directory: Directory;
   present: Present;
@@ -106,7 +119,7 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
                         {m.member_id === directory.self?.seats[room.slug] && <small>You</small>}
                       </strong>
                       <small>
-                        {info(m)} · {m.muted ? "Muted" : m.status}
+                        {info(m)} · {m.muted ? "Muted" : statusText(m)}
                       </small>
                     </span>
                     {owner && <ChevronRight size={14} />}
@@ -156,8 +169,8 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
             }}
           >
             <p>
-              {active.status} · {active.client_type} · Read #{active.last_read_seq} · Delivered #
-              {active.last_delivered_seq}
+              {statusText(active)} · {active.client_type} · Read #{active.last_read_seq} · Delivered
+              #{active.last_delivered_seq} · Last seen {active.last_seen_at}
             </p>
             {profile(active) ? (
               <button

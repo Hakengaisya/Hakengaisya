@@ -8,6 +8,7 @@ import {
   Pause,
   PlugZap,
   Plus,
+  Settings,
   Sun,
 } from "lucide-react";
 import {
@@ -17,6 +18,7 @@ import {
 } from "../types/domain";
 
 interface SidebarProps {
+  appName?: string;
   rooms: Room[];
   activeSlug: string;
   connectionState: ConnectionState;
@@ -24,10 +26,12 @@ interface SidebarProps {
   onSelectRoom: (slug: string) => void;
   onOpenCreateRoom: () => void;
   onOpenConnect: () => void;
+  onOpenChannelSettings: () => void;
   onToggleTheme: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = React.memo(({
+  appName,
   rooms,
   activeSlug,
   connectionState,
@@ -35,6 +39,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   onSelectRoom,
   onOpenCreateRoom,
   onOpenConnect,
+  onOpenChannelSettings,
   onToggleTheme,
 }) => {
   const [showArchived, setShowArchived] = useState(false);
@@ -124,7 +129,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
             <MessageSquareCode size={15} />
           </div>
           <div style={{ minWidth: 0 }}>
-            <div className="brand-name">Hakengaisya</div>
+            <div className="brand-name">{appName || "Hakengaisya"}</div>
             <div className="brand-sub">
               <span className={`conn-dot ${connectionState}`} />
               <span>{connLabel}</span>
@@ -141,6 +146,15 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
             onClick={onOpenConnect}
           >
             <PlugZap size={15} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            title="Channel and turn-limit settings"
+            aria-label="Open channel settings"
+            onClick={onOpenChannelSettings}
+          >
+            <Settings size={15} />
           </button>
           <button
             type="button"
@@ -192,6 +206,16 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
           )}
         </div>
       </section>
+
+      <footer className="sidebar-footer legal-links" aria-label="License and copyright notices">
+        <a href="/license.txt" target="_blank" rel="noopener noreferrer">
+          GPL-3.0-only
+        </a>
+        <span aria-hidden="true">·</span>
+        <a href="/notice.txt" target="_blank" rel="noopener noreferrer">
+          Notices
+        </a>
+      </footer>
     </aside>
   );
 });

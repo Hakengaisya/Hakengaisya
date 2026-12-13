@@ -3,29 +3,36 @@ package api
 import (
 	"net/http"
 
-	"github.com/agent-chat/agent-chat"
 	"github.com/agent-chat/agent-chat/internal/hub"
 	"github.com/agent-chat/agent-chat/internal/mcpserver"
 	"github.com/agent-chat/agent-chat/internal/webui"
 )
 
-func NewRouter(svc *hub.Service, mcp *mcpserver.Server, meta ServerMeta, sec SecurityConfig) http.Handler {
+// RouterOption registers additional HTTP handlers before the Web UI fallback route.
+type RouterOption func(mux *http.ServeMux)
+
+// WithRoutes invokes fn to mount custom routes on the Hub HTTP mux.
+func WithRoutes(fn func(mux *http.ServeMux)) RouterOption {
+	return func(mux *http.ServeMux) {
+		if fn != nil {
+			fn(mux)
+		}
+	}
+}
+
+func NewRouter(svc *hub.Service, mcp *mcpserver.Server, meta ServerMeta, sec SecurityConfig, opts ...RouterOption) http.Handler {
 	meta.TokenRequired = sec.Token != ""
 	h := NewHandlers(svc, meta)
-	sec.resolve = svc.ResolveAccess
+	if sec.AccessPolicy == nil {
+		sec.AccessPolicy = memberKeyPolicy(svc.ResolveAccess)
+	}
 	mux := http.NewServeMux()
 
-	for route, text := range map[string]string{"GET /license.txt": agentchat.License, "GET /notice.txt": agentchat.Notice} {
-		mux.HandleFunc(route, func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.Header().Set("X-Content-Type-Options", "nosniff")
-			_, _ = w.Write([]byte(text))
-		})
-	}
-
-	// Health & Meta
+	// Health, Meta & Embedded Legal Notices
 	mux.HandleFunc("GET /healthz", h.Healthz)
 	mux.HandleFunc("GET /api/v1/meta", h.Meta)
+	mux.HandleFunc("GET /license.txt", h.LicenseText)
+	mux.HandleFunc("GET /notice.txt", h.NoticeText)
 
 	mux.HandleFunc("GET /api/v1/directory", h.Directory)
 	mux.HandleFunc("POST /api/v1/servers", h.SaveServer)
@@ -82,6 +89,12 @@ func NewRouter(svc *hub.Service, mcp *mcpserver.Server, meta ServerMeta, sec Sec
 	mux.HandleFunc("/mcp", mcp.ServeStreamableHTTP)
 	mux.HandleFunc("/mcp/sse", mcp.ServeLegacySSE)
 	mux.HandleFunc("/mcp/messages", mcp.ServeLegacyMessages)
+
+	for _, opt := range opts {
+		if opt != nil {
+			opt(mux)
+		}
+	}
 
 	// Embedded Web UI SPA
 	mux.Handle("/", webui.Handler())

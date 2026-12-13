@@ -14,6 +14,7 @@ import {
   Play,
   RotateCcw,
   Search,
+  Settings,
   UserPlus,
   Users,
   X,
@@ -40,6 +41,7 @@ interface RoomHeaderProps {
   onUpdateWorkspace: (workspace: string) => Promise<void>;
   onExportMarkdown: () => Promise<void>;
   onOpenConnect: () => void;
+  onOpenChannelSettings: () => void;
   onOpenMobileMembers: () => void;
   onNotify: (msg: string) => void;
 }
@@ -64,6 +66,7 @@ export const RoomHeader: React.FC<RoomHeaderProps> = React.memo(({
   onUpdateWorkspace,
   onExportMarkdown,
   onOpenConnect,
+  onOpenChannelSettings,
   onOpenMobileMembers,
   onNotify,
 }) => {
@@ -337,6 +340,16 @@ export const RoomHeader: React.FC<RoomHeaderProps> = React.memo(({
                 <RotateCcw size={11} />
               </button>
             )}
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 20, height: 20 }}
+              title="Open channel and turn-limit settings"
+              aria-label="Open channel settings"
+              onClick={onOpenChannelSettings}
+            >
+              <Settings size={11} />
+            </button>
           </div>
 
           {mentionCount > 0 && (

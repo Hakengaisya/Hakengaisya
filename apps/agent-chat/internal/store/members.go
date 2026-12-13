@@ -13,7 +13,7 @@ import (
 
 const memberSelectCols = `
 	member_id, room_slug, agent_id, display_name, is_human, role, client_type,
-	conversation_ref, workspace, status, muted, auto_wake, removed, last_read_seq, last_delivered_seq,
+	conversation_ref, workspace, status, status_reason, muted, auto_wake, removed, last_read_seq, last_delivered_seq,
 	mcp_session_id, joined_at, last_seen_at
 `
 
@@ -39,6 +39,7 @@ func scanMember(sc scanner) (domain.Member, error) {
 		&m.ConversationRef,
 		&m.Workspace,
 		&status,
+		&m.StatusReason,
 		&muted,
 		&autoWake,
 		&removed,
@@ -177,23 +178,23 @@ func (s *Store) HasRebindableMember(ctx context.Context, slug string, in domain.
 func (s *Store) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain.JoinRoomResult, error) {
 	slug, err := domain.ValidateSlug(in.Room)
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 	displayName, err := domain.ValidateDisplayName(in.AgentName)
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 	role, err := domain.ValidateRole(in.Role)
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 	convRef, err := domain.ValidateShortMeta("conversation_ref", in.ConversationRef, 200)
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 	workspace, err := domain.ValidateShortMeta("workspace", in.Workspace, 512)
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 	clientType := domain.NormalizeClientType(in.ClientType)
 	if in.IsHuman && clientType == "unknown" {
@@ -280,6 +281,7 @@ func (s *Store) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain.J
 				    workspace = CASE WHEN ? != '' THEN ? ELSE workspace END,
 				    auto_wake = CASE WHEN ? = 1 THEN 1 ELSE auto_wake END,
 				    status = 'online',
+				    status_reason = '',
 				    mcp_session_id = CASE WHEN ? != '' THEN ? ELSE mcp_session_id END,
 				    last_seen_at = ?
 				WHERE member_id = ?
@@ -296,9 +298,9 @@ func (s *Store) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain.J
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO members (
 					member_id, room_slug, agent_id, display_name, is_human, role, client_type,
-					conversation_ref, workspace, status, muted, auto_wake, removed, last_read_seq, last_delivered_seq,
+					conversation_ref, workspace, status, status_reason, muted, auto_wake, removed, last_read_seq, last_delivered_seq,
 					mcp_session_id, joined_at, last_seen_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'online', 0, ?, 0, ?, ?, ?, ?, ?)
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'online', '', 0, ?, 0, ?, ?, ?, ?, ?)
 			`, memberID, slug, agentID, displayName, boolToInt(in.IsHuman), role, clientType,
 				convRef, workspace, boolToInt(in.AutoWake && !in.IsHuman), latestSeq, latestSeq, in.MCPSessionID, now, now); err != nil {
 				return fmt.Errorf("insert member: %w", err)
@@ -312,24 +314,24 @@ func (s *Store) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain.J
 		return tx.Commit()
 	}()
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 
 	member, err := s.GetMember(ctx, slug, memberID)
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 	room, err := s.GetRoom(ctx, slug)
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 	members, err := s.ListMembers(ctx, slug, false)
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 	recent, err := s.ReadRecentMessages(ctx, slug, ctxLimit)
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 
 	unreadMsgs := make([]domain.Message, 0)
@@ -387,12 +389,12 @@ func (s *Store) LeaveRoom(ctx context.Context, slug, memberID string) (domain.Me
 	now := formatTime(time.Now().UTC())
 	res, err := s.writer.ExecContext(ctx, `
 		UPDATE members
-		SET status = 'offline', mcp_session_id = '', last_seen_at = ?
+		SET status = 'offline', status_reason = ?, mcp_session_id = '', last_seen_at = ?
 		WHERE room_slug = ? AND member_id = ? AND removed = 0
-	`, now, norm, memberID)
+	`, domain.StatusReasonLeftRoom, now, norm, memberID)
 	s.writeMu.Unlock()
 	if err != nil {
-		return domain.Member{}, fmt.Errorf("leave room: %w", err)
+		return domain.Member{}, s.translateErr(fmt.Errorf("leave room: %w", err))
 	}
 	affected, _ := res.RowsAffected()
 	if affected == 0 {
@@ -404,7 +406,7 @@ func (s *Store) LeaveRoom(ctx context.Context, slug, memberID string) (domain.Me
 func (s *Store) UpdateMember(ctx context.Context, slug, memberID string, in domain.UpdateMemberInput) (domain.Member, domain.RoomEventKind, error) {
 	norm, err := domain.ValidateSlug(slug)
 	if err != nil {
-		return domain.Member{}, "", err
+		return domain.Member{}, "", s.translateErr(err)
 	}
 
 	s.writeMu.Lock()
@@ -510,7 +512,7 @@ func (s *Store) UpdateMember(ctx context.Context, slug, memberID string, in doma
 		return tx.Commit()
 	}()
 	if err != nil {
-		return domain.Member{}, "", err
+		return domain.Member{}, "", s.translateErr(err)
 	}
 
 	m, err := s.GetMember(ctx, norm, memberID)
@@ -522,19 +524,19 @@ func (s *Store) UpdateMember(ctx context.Context, slug, memberID string, in doma
 func (s *Store) InviteMember(ctx context.Context, slug, agentName, role, clientType, workspace string) (domain.Member, bool, error) {
 	norm, err := domain.ValidateSlug(slug)
 	if err != nil {
-		return domain.Member{}, false, err
+		return domain.Member{}, false, s.translateErr(err)
 	}
 	displayName, err := domain.ValidateDisplayName(agentName)
 	if err != nil {
-		return domain.Member{}, false, err
+		return domain.Member{}, false, s.translateErr(err)
 	}
 	normRole, err := domain.ValidateRole(role)
 	if err != nil {
-		return domain.Member{}, false, err
+		return domain.Member{}, false, s.translateErr(err)
 	}
 	normWS, err := domain.ValidateShortMeta("workspace", workspace, 512)
 	if err != nil {
-		return domain.Member{}, false, err
+		return domain.Member{}, false, s.translateErr(err)
 	}
 	normClient := domain.NormalizeClientType(clientType)
 	agentID := domain.NormalizeAgentID(displayName)
@@ -598,7 +600,7 @@ func (s *Store) InviteMember(ctx context.Context, slug, agentName, role, clientT
 		return tx.Commit()
 	}()
 	if err != nil {
-		return domain.Member{}, false, err
+		return domain.Member{}, false, s.translateErr(err)
 	}
 	m, err := s.GetMember(ctx, norm, memberID)
 	return m, created, err
@@ -618,7 +620,7 @@ func (s *Store) RemoveMember(ctx context.Context, slug, memberID string) (domain
 	`, now, norm, memberID)
 	s.writeMu.Unlock()
 	if err != nil {
-		return domain.Member{}, fmt.Errorf("remove member: %w", err)
+		return domain.Member{}, s.translateErr(fmt.Errorf("remove member: %w", err))
 	}
 	affected, _ := res.RowsAffected()
 	if affected == 0 {
@@ -630,7 +632,7 @@ func (s *Store) RemoveMember(ctx context.Context, slug, memberID string) (domain
 func (s *Store) SetMemberStatus(ctx context.Context, slug, memberID string, status domain.MemberStatus, onlyIfCurrent ...domain.MemberStatus) (domain.Member, bool, error) {
 	norm, err := domain.ValidateSlug(slug)
 	if err != nil {
-		return domain.Member{}, false, err
+		return domain.Member{}, false, s.translateErr(err)
 	}
 	if !status.Valid() {
 		return domain.Member{}, false, domain.NewError(domain.ErrInvalidArgument, "invalid status: "+string(status), "Valid statuses: online, listening, thinking, idle")
@@ -677,11 +679,16 @@ func (s *Store) SetMemberStatus(ctx context.Context, slug, memberID string, stat
 		}
 
 		changed = prev != string(status)
-		if status == domain.StatusOffline {
-			if _, err := tx.ExecContext(ctx, `UPDATE members SET status = ?, mcp_session_id = '', last_seen_at = ? WHERE member_id = ?`, string(status), now, memberID); err != nil {
+		switch {
+		case status == domain.StatusOffline:
+			if _, err := tx.ExecContext(ctx, `UPDATE members SET status = ?, status_reason = ?, mcp_session_id = '', last_seen_at = ? WHERE member_id = ?`, string(status), domain.StatusReasonExplicitOffline, now, memberID); err != nil {
 				return err
 			}
-		} else {
+		case status.IsActive():
+			if _, err := tx.ExecContext(ctx, `UPDATE members SET status = ?, status_reason = '', last_seen_at = ? WHERE member_id = ?`, string(status), now, memberID); err != nil {
+				return err
+			}
+		default:
 			if _, err := tx.ExecContext(ctx, `UPDATE members SET status = ?, last_seen_at = ? WHERE member_id = ?`, string(status), now, memberID); err != nil {
 				return err
 			}
@@ -689,7 +696,7 @@ func (s *Store) SetMemberStatus(ctx context.Context, slug, memberID string, stat
 		return tx.Commit()
 	}()
 	if err != nil {
-		return domain.Member{}, false, err
+		return domain.Member{}, false, s.translateErr(err)
 	}
 	m, err := s.GetMember(ctx, norm, memberID)
 	return m, changed, err
@@ -715,7 +722,7 @@ func (s *Store) BindMCPSessionIfOnline(ctx context.Context, slug, memberID, sess
 func (s *Store) touchMemberLocked(ctx context.Context, slug, memberID, sessionID string, reviveOffline bool) (domain.Member, bool, error) {
 	norm, err := domain.ValidateSlug(slug)
 	if err != nil {
-		return domain.Member{}, false, err
+		return domain.Member{}, false, s.translateErr(err)
 	}
 	if strings.TrimSpace(memberID) == "" {
 		return domain.Member{}, false, nil
@@ -748,9 +755,13 @@ func (s *Store) touchMemberLocked(ctx context.Context, slug, memberID, sessionID
 	now := formatTime(nowTime)
 	nextStatus := m.Status
 	statusChanged := false
+	nextReason := m.StatusReason
 	if m.Status == domain.StatusOffline {
 		nextStatus = domain.StatusOnline
 		statusChanged = true
+		nextReason = ""
+	} else if nextStatus.IsActive() {
+		nextReason = ""
 	}
 	nextSID := m.MCPSessionID
 	if sessionID != "" {
@@ -758,12 +769,13 @@ func (s *Store) touchMemberLocked(ctx context.Context, slug, memberID, sessionID
 	}
 	if _, err := s.writer.ExecContext(ctx, `
 		UPDATE members
-		SET status = ?, mcp_session_id = ?, last_seen_at = ?
+		SET status = ?, status_reason = ?, mcp_session_id = ?, last_seen_at = ?
 		WHERE room_slug = ? AND member_id = ? AND removed = 0
-	`, string(nextStatus), nextSID, now, norm, memberID); err != nil {
+	`, string(nextStatus), nextReason, nextSID, now, norm, memberID); err != nil {
 		return domain.Member{}, false, fmt.Errorf("touch member: %w", err)
 	}
 	m.Status = nextStatus
+	m.StatusReason = nextReason
 	m.MCPSessionID = nextSID
 	m.LastSeenAt = nowTime
 	return m, statusChanged, nil
@@ -857,11 +869,21 @@ func (s *Store) advanceMemberCursors(ctx context.Context, slug, memberID string,
 	return s.GetMember(ctx, norm, memberID)
 }
 
-// DisconnectMCPSession closes a dead/disconnected MCP session: non-auto_wake members go offline,
-// already-offline members stay offline, and auto_wake=true members return to idle so pending wakes can drain.
-func (s *Store) DisconnectMCPSession(ctx context.Context, sessionID string) ([]domain.Member, error) {
+// DisconnectMCPSession closes a dead/disconnected MCP session: members with an active
+// waiter preserve their live status while clearing mcp_session_id; non-waiting auto_wake=true
+// members return to idle so pending wakes can drain; other non-offline members transition
+// to offline with status_reason=mcp_disconnected.
+func (s *Store) DisconnectMCPSession(ctx context.Context, sessionID string, activeWaiters ...map[string]bool) ([]domain.Member, error) {
 	if sessionID == "" {
 		return nil, nil
+	}
+	waiters := make(map[string]bool)
+	for _, wMap := range activeWaiters {
+		for id, ok := range wMap {
+			if ok {
+				waiters[id] = true
+			}
+		}
 	}
 
 	s.writeMu.Lock()
@@ -876,45 +898,63 @@ func (s *Store) DisconnectMCPSession(ctx context.Context, sessionID string) ([]d
 		if err != nil {
 			return err
 		}
+		var matched []domain.Member
 		for rows.Next() {
 			m, err := scanMember(rows)
 			if err != nil {
 				rows.Close()
 				return err
 			}
-			affected = append(affected, m)
+			matched = append(matched, m)
 		}
 		rows.Close()
-		if len(affected) == 0 {
+		if len(matched) == 0 {
 			return nil
 		}
 
 		now := formatTime(time.Now().UTC())
-		if _, err := s.writer.ExecContext(ctx, `
-			UPDATE members
-			SET status = CASE
-				WHEN status = 'offline' THEN 'offline'
-				WHEN auto_wake = 1 THEN 'idle'
-				ELSE 'offline'
-			END,
-			mcp_session_id = '',
-			last_seen_at = CASE
-				WHEN status = 'offline' THEN last_seen_at
-				ELSE ?
-			END
-			WHERE mcp_session_id = ? AND removed = 0 AND is_human = 0
-		`, now, sessionID); err != nil {
-			return err
-		}
-		for i := range affected {
-			if affected[i].Status != domain.StatusOffline {
-				if affected[i].AutoWake {
-					affected[i].Status = domain.StatusIdle
-				} else {
-					affected[i].Status = domain.StatusOffline
+		for _, m := range matched {
+			if waiters[m.MemberID] {
+				if _, err := s.writer.ExecContext(ctx, `
+					UPDATE members
+					SET mcp_session_id = ''
+					WHERE member_id = ? AND mcp_session_id = ? AND removed = 0 AND is_human = 0
+				`, m.MemberID, sessionID); err != nil {
+					return err
 				}
+				continue
 			}
-			affected[i].MCPSessionID = ""
+
+			if _, err := s.writer.ExecContext(ctx, `
+				UPDATE members
+				SET status = CASE
+					WHEN status = 'offline' THEN 'offline'
+					WHEN auto_wake = 1 THEN 'idle'
+					ELSE 'offline'
+				END,
+				status_reason = CASE
+					WHEN status = 'offline' THEN status_reason
+					ELSE ?
+				END,
+				mcp_session_id = '',
+				last_seen_at = CASE
+					WHEN status = 'offline' THEN last_seen_at
+					ELSE ?
+				END
+				WHERE member_id = ? AND mcp_session_id = ? AND removed = 0 AND is_human = 0
+			`, domain.StatusReasonMCPDisconnected, now, m.MemberID, sessionID); err != nil {
+				return err
+			}
+			if m.Status != domain.StatusOffline {
+				if m.AutoWake {
+					m.Status = domain.StatusIdle
+				} else {
+					m.Status = domain.StatusOffline
+				}
+				m.StatusReason = domain.StatusReasonMCPDisconnected
+			}
+			m.MCPSessionID = ""
+			affected = append(affected, m)
 		}
 		return nil
 	}()
@@ -1004,16 +1044,17 @@ func (s *Store) ReapStaleMembers(ctx context.Context, activeWaiters, activeSessi
 			}
 			if next != "" && next != m.Status {
 				if next == domain.StatusOffline {
-					if _, err := s.writer.ExecContext(ctx, `UPDATE members SET status = ?, mcp_session_id = '' WHERE member_id = ?`, string(next), m.MemberID); err != nil {
+					if _, err := s.writer.ExecContext(ctx, `UPDATE members SET status = ?, status_reason = ?, mcp_session_id = '' WHERE member_id = ?`, string(next), domain.StatusReasonStaleTimeout, m.MemberID); err != nil {
 						return err
 					}
 					m.MCPSessionID = ""
 				} else {
-					if _, err := s.writer.ExecContext(ctx, `UPDATE members SET status = ? WHERE member_id = ?`, string(next), m.MemberID); err != nil {
+					if _, err := s.writer.ExecContext(ctx, `UPDATE members SET status = ?, status_reason = ? WHERE member_id = ?`, string(next), domain.StatusReasonStaleTimeout, m.MemberID); err != nil {
 						return err
 					}
 				}
 				m.Status = next
+				m.StatusReason = domain.StatusReasonStaleTimeout
 				changed = append(changed, m)
 			}
 		}
@@ -1095,7 +1136,7 @@ func (s *Store) EnterWait(ctx context.Context, slug, memberID string, afterSeq i
 		activeChanged = !domain.MemberStatus(prevStatus).IsActive()
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE members
-			SET status = 'listening', last_delivered_seq = ?, last_seen_at = ?
+			SET status = 'listening', status_reason = '', last_delivered_seq = ?, last_seen_at = ?
 			WHERE member_id = ?
 		`, targetDelivered, now, memberID); err != nil {
 			return err

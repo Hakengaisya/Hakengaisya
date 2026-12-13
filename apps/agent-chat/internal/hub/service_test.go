@@ -974,3 +974,134 @@ func TestAutoWakeLifecycleAndGuardrails(t *testing.T) {
 		t.Fatalf("expected ROOM_PAUSED on WakeMember in paused room")
 	}
 }
+
+func TestPostControlWakeSuppression(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "hub-control-wake.db")
+	st, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	calls := make(chan string, 4)
+	svc := hub.NewService(
+		st,
+		hub.WithWakeTimings(30*time.Millisecond, 10*time.Millisecond),
+		hub.WithResumeRunner(func(rCtx context.Context, harness string, room domain.Room, member domain.Member, prompt string) (int, func() error, error) {
+			calls <- member.MemberID
+			return 2001, func() error { return nil }, nil
+		}),
+	)
+
+	waiter, err := svc.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:            "general",
+		AgentName:       "Waiter-Bot",
+		ClientType:      "cli",
+		ConversationRef: "waiter-1",
+	})
+	if err != nil {
+		t.Fatalf("join waiter: %v", err)
+	}
+	autoMember, err := svc.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:            "general",
+		AgentName:       "Codex-Idle",
+		ClientType:      "codex",
+		ConversationRef: "01999999-aaaa-7bbb-8ccc-111111111111",
+		AutoWake:        true,
+	})
+	if err != nil {
+		t.Fatalf("join autoMember: %v", err)
+	}
+	if _, err := svc.SetStatus(ctx, "general", autoMember.Member.MemberID, domain.StatusIdle); err != nil {
+		t.Fatalf("set autoMember idle: %v", err)
+	}
+	human, err := st.EnsureHumanMember(ctx, "general", "Owner")
+	if err != nil {
+		t.Fatalf("ensure human: %v", err)
+	}
+
+	// 1. SuppressBroadcastWake with OverrideMentions=[] on a human post must not wake WaitForMessages or resumeRunner.
+	waitCtx1, cancel1 := context.WithCancel(ctx)
+	waitResCh1 := make(chan domain.WaitForMessagesResult, 1)
+	go func() {
+		res, _ := svc.WaitForMessages(waitCtx1, domain.WaitForMessagesInput{
+			Room:       "general",
+			MemberID:   waiter.Member.MemberID,
+			AfterSeq:   0,
+			TimeoutSec: 5,
+		})
+		waitResCh1 <- res
+	}()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) && svc.Broker().ActiveWaiterCount() == 0 {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if _, err := svc.PostMessage(ctx, domain.PostMessageInput{
+		Room:     "general",
+		MemberID: human.MemberID,
+		Content:  "Silent board announcement",
+		Control: &domain.PostControlOptions{
+			SuppressBroadcastWake: true,
+			OverrideMentions:      []string{},
+		},
+	}); err != nil {
+		t.Fatalf("post SuppressBroadcastWake: %v", err)
+	}
+	select {
+	case r := <-waitResCh1:
+		t.Fatalf("expected WaitForMessages NOT to wake on SuppressBroadcastWake post, got %+v", r)
+	case c := <-calls:
+		t.Fatalf("expected resumeRunner NOT to fire on SuppressBroadcastWake post, got %s", c)
+	case <-time.After(140 * time.Millisecond):
+	}
+	cancel1()
+	<-waitResCh1
+
+	// 2. SuppressWakeWhenPaused in a paused room must not wake WaitForMessages or resumeRunner even when @mentioned.
+	paused := true
+	if _, err := svc.UpdateRoom(ctx, "general", domain.UpdateRoomInput{Paused: &paused}); err != nil {
+		t.Fatalf("pause room: %v", err)
+	}
+	latestRoom, _, err := svc.WhoIsOnline(ctx, "general")
+	if err != nil {
+		t.Fatalf("who is online: %v", err)
+	}
+
+	waitCtx2, cancel2 := context.WithCancel(ctx)
+	waitResCh2 := make(chan domain.WaitForMessagesResult, 1)
+	go func() {
+		res, _ := svc.WaitForMessages(waitCtx2, domain.WaitForMessagesInput{
+			Room:       "general",
+			MemberID:   waiter.Member.MemberID,
+			AfterSeq:   latestRoom.LatestSeq,
+			TimeoutSec: 5,
+		})
+		waitResCh2 <- res
+	}()
+	deadline = time.Now().Add(time.Second)
+	for time.Now().Before(deadline) && svc.Broker().ActiveWaiterCount() == 0 {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if _, err := svc.PostMessage(ctx, domain.PostMessageInput{
+		Room:     "general",
+		MemberID: human.MemberID,
+		Content:  "@Waiter-Bot @Codex-Idle paused replacement task should stay dormant",
+		Control: &domain.PostControlOptions{
+			SuppressWakeWhenPaused: true,
+		},
+	}); err != nil {
+		t.Fatalf("post SuppressWakeWhenPaused: %v", err)
+	}
+	select {
+	case r := <-waitResCh2:
+		t.Fatalf("expected WaitForMessages NOT to wake when SuppressWakeWhenPaused=true in paused room, got %+v", r)
+	case c := <-calls:
+		t.Fatalf("expected resumeRunner NOT to fire when SuppressWakeWhenPaused=true in paused room, got %s", c)
+	case <-time.After(140 * time.Millisecond):
+	}
+	cancel2()
+	<-waitResCh2
+}

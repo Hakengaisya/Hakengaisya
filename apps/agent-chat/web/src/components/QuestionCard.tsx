@@ -4,9 +4,10 @@ import {
   Check,
   CheckCheck,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   ClipboardList,
   Clock,
-  CornerDownRight,
   Send,
   Sparkles,
   X,
@@ -16,6 +17,7 @@ import {
   type QuestionItemAnswer,
   type QuestionOption,
   type QuestionOptionTone,
+  type QuestionResponse,
 } from "../types/domain";
 
 interface QuestionCardProps {
@@ -26,19 +28,18 @@ interface QuestionCardProps {
     note: string,
   ) => Promise<void>;
   onCancelQuestion: (questionId: string) => Promise<void>;
-  onJumpToSeq: (seq: number) => void;
 }
 
 export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
   question,
   onSubmitAnswer,
   onCancelQuestion,
-  onJumpToSeq,
 }) => {
   const [selectedByQ, setSelectedByQ] = useState<Record<string, string[]>>({});
   const [customByQ, setCustomByQ] = useState<Record<string, string>>({});
   const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
 
   const isOpen = question.status === "open";
   const isAnswered = question.status === "answered";
@@ -127,6 +128,55 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
     }
     return map;
   }, [question.answers]);
+
+  const effectiveResponses: QuestionResponse[] = useMemo(() => {
+    if (question.responses && question.responses.length > 0) {
+      return question.responses;
+    }
+    if (isAnswered && question.answers && question.answers.length > 0) {
+      return [
+        {
+          respondent: question.answered_by || "Owner",
+          answers: question.answers,
+          note: question.answer_note,
+          answered_at: question.answered_at || question.created_at,
+        },
+      ];
+    }
+    return [];
+  }, [
+    question.responses,
+    question.answers,
+    question.answered_by,
+    question.answer_note,
+    question.answered_at,
+    question.created_at,
+    isAnswered,
+  ]);
+
+  const isMultiRespondent = effectiveResponses.length > 1;
+
+  const talliesByItem = useMemo(() => {
+    const map = new Map<string, { counts: Map<string, number>; customs: string[] }>();
+    if (!isMultiRespondent) return map;
+    for (const item of question.items) {
+      map.set(item.id, { counts: new Map<string, number>(), customs: [] });
+    }
+    for (const resp of effectiveResponses) {
+      for (const ans of resp.answers) {
+        const entry = map.get(ans.question_id);
+        if (!entry) continue;
+        for (const optID of ans.selected_option_ids ?? []) {
+          entry.counts.set(optID, (entry.counts.get(optID) ?? 0) + 1);
+        }
+        const cText = (ans.custom_text ?? "").trim();
+        if (cText) {
+          entry.customs.push(cText);
+        }
+      }
+    }
+    return map;
+  }, [isMultiRespondent, question.items, effectiveResponses]);
 
   return (
     <div
@@ -340,6 +390,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
               optByLabel.set(o.label, o);
             }
             const custom = ans?.custom_text ?? "";
+            const itemTally = isMultiRespondent ? talliesByItem.get(item.id) : undefined;
             return (
               <div key={item.id} className="q-summary-row">
                 <div className="q-summary-prompt">
@@ -347,25 +398,57 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
                 </div>
                 {isAnswered && (
                   <div className="q-summary-choices">
-                    {labels.map((lbl, i) => {
-                      const opt = (selIds[i] ? optByID.get(selIds[i]!) : undefined) ?? optByLabel.get(lbl);
-                      const tone = opt?.tone;
-                      return (
-                        <span
-                          key={`${item.id}-${i}`}
-                          className={["q-choice-chip", tone ? `tone-${tone}` : ""]
-                            .filter(Boolean)
-                            .join(" ")}
-                        >
-                          {renderToneIcon(tone, 12)}
-                          <span>{lbl}</span>
-                        </span>
-                      );
-                    })}
-                    {custom && (
-                      <span className="q-choice-chip custom">
-                        <span>自定义：{custom}</span>
-                      </span>
+                    {isMultiRespondent && itemTally ? (
+                      <>
+                        {item.options
+                          .filter((o) => (itemTally.counts.get(o.id) ?? 0) > 0)
+                          .map((opt) => {
+                            const votes = itemTally.counts.get(opt.id) ?? 0;
+                            const tone = opt.tone;
+                            return (
+                              <span
+                                key={`${item.id}-${opt.id}`}
+                                className={["q-choice-chip", tone ? `tone-${tone}` : ""]
+                                  .filter(Boolean)
+                                  .join(" ")}
+                              >
+                                {renderToneIcon(tone, 12)}
+                                <span>{opt.label}</span>
+                                <span className="q-vote-count mono tabular">
+                                  {votes} {votes === 1 ? "vote" : "votes"}
+                                </span>
+                              </span>
+                            );
+                          })}
+                        {itemTally.customs.map((cText, ci) => (
+                          <span key={`${item.id}-c-${ci}`} className="q-choice-chip custom">
+                            <span>Custom: {cText}</span>
+                          </span>
+                        ))}
+                      </>
+                    ) : (
+                      <>
+                        {labels.map((lbl, i) => {
+                          const opt = (selIds[i] ? optByID.get(selIds[i]!) : undefined) ?? optByLabel.get(lbl);
+                          const tone = opt?.tone;
+                          return (
+                            <span
+                              key={`${item.id}-${i}`}
+                              className={["q-choice-chip", tone ? `tone-${tone}` : ""]
+                                .filter(Boolean)
+                                .join(" ")}
+                            >
+                              {renderToneIcon(tone, 12)}
+                              <span>{lbl}</span>
+                            </span>
+                          );
+                        })}
+                        {custom && (
+                          <span className="q-choice-chip custom">
+                            <span>自定义：{custom}</span>
+                          </span>
+                        )}
+                      </>
                     )}
                   </div>
                 )}
@@ -378,15 +461,38 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
               {question.answer_note}
             </div>
           )}
-          {question.answer_seq !== undefined && (
-            <button
-              type="button"
-              className="q-jump-reply"
-              onClick={() => onJumpToSeq(question.answer_seq!)}
-            >
-              <CornerDownRight size={12} />
-              <span>查看回复消息 #{question.answer_seq}</span>
-            </button>
+          {isAnswered && isMultiRespondent && (
+            <div>
+              <button
+                type="button"
+                className="q-details-toggle"
+                aria-expanded={showDetails}
+                onClick={() => setShowDetails((prev) => !prev)}
+              >
+                {showDetails ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                <span>Show responses ({effectiveResponses.length})</span>
+              </button>
+              {showDetails && (
+                <div className="q-details-list">
+                  {effectiveResponses.map((resp, ri) => (
+                    <div key={`${resp.respondent}-${ri}`} className="q-details-row">
+                      <strong>{resp.respondent || "Member"}: </strong>
+                      <span>
+                        {resp.answers
+                          .map((a) => {
+                            const parts = [...(a.selected_labels ?? [])];
+                            if (a.custom_text) parts.push(`Custom: ${a.custom_text}`);
+                            return parts.join("、");
+                          })
+                          .filter(Boolean)
+                          .join(" / ")}
+                      </span>
+                      {resp.note && <span className="q-details-note">（{resp.note}）</span>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
         </div>
       )}

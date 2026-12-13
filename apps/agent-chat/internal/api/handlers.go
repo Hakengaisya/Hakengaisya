@@ -10,9 +10,10 @@ import (
 	"strconv"
 	"strings"
 
+	agentchat "github.com/agent-chat/agent-chat"
 	"github.com/agent-chat/agent-chat/internal/domain"
 	"github.com/agent-chat/agent-chat/internal/hub"
-	"github.com/agent-chat/agent-chat/internal/mcpserver"
+	"github.com/agent-chat/agent-chat/internal/profile"
 )
 
 type ServerMeta struct {
@@ -58,7 +59,7 @@ func writeDomainError(w http.ResponseWriter, err error) {
 		switch de.Code {
 		case domain.ErrRoomNotFound, domain.ErrMemberNotFound, domain.ErrReplyTargetNotFound, domain.ErrQuestionNotFound:
 			status = http.StatusNotFound
-		case domain.ErrRoomAlreadyExists, domain.ErrQuestionClosed, domain.ErrRoomMismatch:
+		case domain.ErrRoomAlreadyExists, domain.ErrQuestionClosed, domain.ErrRoomMismatch, domain.ErrSeatInUse:
 			status = http.StatusConflict
 		case domain.ErrRoomPaused, domain.ErrMemberMuted, domain.ErrMemberOffline, domain.ErrMemberRemoved, domain.ErrAutoTurnLimitReached:
 			status = http.StatusConflict
@@ -87,7 +88,7 @@ func (h *Handlers) Healthz(w http.ResponseWriter, r *http.Request) {
 	exe, _ := os.Executable()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":         "ok",
-		"service":        mcpserver.ServerName,
+		"service":        profile.Current.ServiceName,
 		"version":        h.meta.Version,
 		"pid":            os.Getpid(),
 		"addr":           h.meta.Addr,
@@ -98,7 +99,13 @@ func (h *Handlers) Healthz(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handlers) Meta(w http.ResponseWriter, r *http.Request) {
 	if domain.Scope(r.Context()) != nil {
-		writeJSON(w, 200, map[string]any{"service": mcpserver.ServerName, "version": h.meta.Version, "token_required": true})
+		writeJSON(w, 200, map[string]any{
+			"service":        profile.Current.ServiceName,
+			"app_name":       profile.Current.AppName,
+			"page_title":     profile.Current.PageTitle,
+			"version":        h.meta.Version,
+			"token_required": true,
+		})
 		return
 	}
 	exe, _ := os.Executable()
@@ -107,7 +114,12 @@ func (h *Handlers) Meta(w http.ResponseWriter, r *http.Request) {
 		baseURL = "http://" + h.meta.Addr
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"service":        mcpserver.ServerName,
+		"service":        profile.Current.ServiceName,
+		"app_name":       profile.Current.AppName,
+		"page_title":     profile.Current.PageTitle,
+		"cli_name":       profile.Current.CLIName,
+		"skill_name":     profile.Current.SkillName,
+		"token_env_var":  profile.Current.TokenEnvVar(),
 		"version":        h.meta.Version,
 		"addr":           h.meta.Addr,
 		"base_url":       baseURL,
@@ -118,6 +130,24 @@ func (h *Handlers) Meta(w http.ResponseWriter, r *http.Request) {
 		"token_required": h.meta.TokenRequired,
 		"pid":            os.Getpid(),
 	})
+}
+
+// LicenseText serves the embedded GPL-3.0-only LICENSE text offline.
+func (h *Handlers) LicenseText(w http.ResponseWriter, r *http.Request) {
+	writePlainText(w, agentchat.LicenseText)
+}
+
+// NoticeText serves the embedded NOTICE and earlier MIT grant text offline.
+func (h *Handlers) NoticeText(w http.ResponseWriter, r *http.Request) {
+	writePlainText(w, agentchat.NoticeText)
+}
+
+func writePlainText(w http.ResponseWriter, body string) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(body))
 }
 
 func (h *Handlers) ListRooms(w http.ResponseWriter, r *http.Request) {

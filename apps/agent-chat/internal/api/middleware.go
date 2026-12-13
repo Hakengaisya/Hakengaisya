@@ -1,20 +1,48 @@
 package api
 
 import (
-	"context"
 	"crypto/subtle"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 
-	"github.com/agent-chat/agent-chat/internal/domain"
+	"github.com/agent-chat/agent-chat/internal/profile"
 )
 
+// AuthDecision represents the outcome of evaluating a non-owner request against AccessPolicy.
+type AuthDecision int
+
+const (
+	AuthUnauthorized AuthDecision = iota
+	AuthForbidden
+	AuthAllowed
+)
+
+// AccessResult carries the authorization decision and optional enriched request or error message.
+type AccessResult struct {
+	Decision AuthDecision
+	Request  *http.Request // Optional replacement request carrying auth scope context when Decision == AuthAllowed.
+	Message  string        // Optional error message for 401/403 responses.
+}
+
+// AccessPolicy authorizes non-owner credentials on protected HTTP, WebSocket, and MCP routes.
+type AccessPolicy interface {
+	Authorize(r *http.Request, token string) AccessResult
+}
+
+// AccessPolicyFunc adapts an authorization function to AccessPolicy.
+type AccessPolicyFunc func(r *http.Request, token string) AccessResult
+
+func (f AccessPolicyFunc) Authorize(r *http.Request, token string) AccessResult {
+	return f(r, token)
+}
+
 type SecurityConfig struct {
-	resolve          func(context.Context, string) (*domain.Access, error)
 	Token            string
 	AllowNonLoopback bool
+	AccessPolicy     AccessPolicy
 }
 
 func isLoopbackHost(host string) bool {
@@ -54,18 +82,24 @@ func extractToken(r *http.Request) string {
 	if q := r.URL.Query().Get("token"); q != "" {
 		return q
 	}
-	if h := r.Header.Get("X-AgentChat-Token"); h != "" {
-		return h
-	}
-	if h := r.Header.Get("X-AgentRoom-Token"); h != "" {
-		return h
+	for _, hdr := range profile.Current.TokenHeaders() {
+		if h := r.Header.Get(hdr); h != "" {
+			return h
+		}
 	}
 	return ""
+}
+
+func allowHeadersValue() string {
+	parts := append([]string{"Authorization", "Content-Type", "Mcp-Session-Id"}, profile.Current.TokenHeaders()...)
+	return strings.Join(parts, ", ")
 }
 
 // SecurityMiddleware enforces DNS-rebinding Host checks, browser Origin checks,
 // CORS for local loopback origins, and optional Bearer token authentication.
 func SecurityMiddleware(cfg SecurityConfig, next http.Handler) http.Handler {
+	allowHeaders := allowHeadersValue()
+	authRealm := fmt.Sprintf("Bearer realm=%q", profile.Current.AppName)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !cfg.AllowNonLoopback {
 			if r.Host != "" && !isLoopbackHost(r.Host) {
@@ -79,14 +113,14 @@ func SecurityMiddleware(cfg SecurityConfig, next http.Handler) http.Handler {
 				}
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 				w.Header().Set("Vary", "Origin")
-				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Session-Id, X-AgentChat-Token, X-AgentRoom-Token")
+				w.Header().Set("Access-Control-Allow-Headers", allowHeaders)
 				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
 				w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id")
 			}
 		} else if origin := r.Header.Get("Origin"); origin != "" {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Session-Id, X-AgentChat-Token, X-AgentRoom-Token")
+			w.Header().Set("Access-Control-Allow-Headers", allowHeaders)
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id")
 		}
@@ -100,20 +134,34 @@ func SecurityMiddleware(cfg SecurityConfig, next http.Handler) http.Handler {
 			got := extractToken(r)
 			w.Header().Set("Cache-Control", "private, no-store")
 			if subtle.ConstantTimeCompare([]byte(got), []byte(cfg.Token)) != 1 {
-				var a *domain.Access
-				if cfg.resolve != nil && strings.HasPrefix(got, "hkw_") {
-					a, _ = cfg.resolve(r.Context(), domain.KeyHash(got))
-				}
-				if a == nil {
-					w.Header().Set("WWW-Authenticate", `Bearer realm="Hakengaisya"`)
-					writeAPIError(w, http.StatusUnauthorized, "UNAUTHORIZED", "A valid access key is required.", "")
+				if cfg.AccessPolicy != nil {
+					res := cfg.AccessPolicy.Authorize(r, got)
+					switch res.Decision {
+					case AuthAllowed:
+						if res.Request != nil {
+							r = res.Request
+						}
+					case AuthForbidden:
+						msg := strings.TrimSpace(res.Message)
+						if msg == "" {
+							msg = "You do not have access to this action."
+						}
+						writeAPIError(w, http.StatusForbidden, "FORBIDDEN", msg, "")
+						return
+					default:
+						msg := strings.TrimSpace(res.Message)
+						if msg == "" {
+							msg = "valid bearer token required"
+						}
+						w.Header().Set("WWW-Authenticate", authRealm)
+						writeAPIError(w, http.StatusUnauthorized, "UNAUTHORIZED", msg, "")
+						return
+					}
+				} else {
+					w.Header().Set("WWW-Authenticate", authRealm)
+					writeAPIError(w, http.StatusUnauthorized, "UNAUTHORIZED", "valid bearer token required", "")
 					return
 				}
-				if !granted(r, a) {
-					denied(w)
-					return
-				}
-				r = r.WithContext(domain.WithAccess(r.Context(), a))
 			}
 		}
 

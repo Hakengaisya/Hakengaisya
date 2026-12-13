@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
+	"github.com/agent-chat/agent-chat/internal/profile"
 	"github.com/agent-chat/agent-chat/internal/store"
 )
 
@@ -48,8 +49,10 @@ type Service struct {
 	sessionMu              sync.RWMutex
 	activeSessionsProvider func() map[string]bool
 
-	idleAfter    time.Duration
-	offlineAfter time.Duration
+	idleAfter           time.Duration
+	offlineAfter        time.Duration
+	spawnApprovalPolicy SpawnApprovalPolicy
+	spawnEnv            func() []string
 }
 
 func (s *Service) SetActiveSessionsProvider(fn func() map[string]bool) {
@@ -106,6 +109,9 @@ func NewService(st *store.Store, opts ...Option) *Service {
 		typing:                 make(map[string]map[string]domain.TypingEvent),
 		idleAfter:              3 * time.Minute,
 		offlineAfter:           20 * time.Minute,
+		// Company rooms never grant spawned clients more permission than their host configuration.
+		spawnApprovalPolicy: SpawnApprovalInheritHost,
+		spawnEnv:            memberEnvironment,
 	}
 	for _, o := range opts {
 		o(svc)
@@ -207,6 +213,11 @@ func (s *Service) emit(evType, roomSlug string, payload any) {
 	})
 }
 
+// EmitEvent broadcasts an extension WebSocket event through the Hub's event broker.
+func (s *Service) EmitEvent(eventType, roomSlug string, payload any) {
+	s.emit(eventType, roomSlug, payload)
+}
+
 // --- Rooms ---
 
 func (s *Service) ListRooms(ctx context.Context, includeArchived bool) ([]domain.Room, error) {
@@ -245,7 +256,7 @@ func (s *Service) UpdateRoom(ctx context.Context, slug string, in domain.UpdateR
 	}
 	if !r.Archived && !r.Paused && (in.Paused != nil || in.Archived != nil || in.MaxAutoTurns != nil || in.ResetAutoTurns) {
 		if err := s.restoreWakes(ctx, r.Slug); err != nil {
-			fmt.Fprintf(os.Stderr, "AgentChat wake recovery on room update: %v\n", err)
+			fmt.Fprintf(os.Stderr, "%s wake recovery on room update: %v\n", profile.Current.AppName, err)
 		}
 	}
 	if ev != "" {
@@ -714,7 +725,7 @@ func (s *Service) MarkRead(ctx context.Context, slug, memberID string, lastReadS
 }
 
 func (s *Service) DisconnectMCPSession(ctx context.Context, sessionID string) {
-	affected, err := s.store.DisconnectMCPSession(ctx, sessionID)
+	affected, err := s.store.DisconnectMCPSession(ctx, sessionID, s.snapshotActiveWaiters())
 	if err != nil || len(affected) == 0 {
 		return
 	}
@@ -762,7 +773,11 @@ func (s *Service) SearchMessages(ctx context.Context, in domain.SearchMessagesIn
 }
 
 func (s *Service) PostMessage(ctx context.Context, in domain.PostMessageInput) (domain.PostMessageResult, error) {
-	res, room, member, err := s.store.PostMessage(ctx, in)
+	return s.PostMessageWithHook(ctx, in, nil)
+}
+
+func (s *Service) PostMessageWithHook(ctx context.Context, in domain.PostMessageInput, hook store.PostMessageHook) (domain.PostMessageResult, error) {
+	res, room, member, err := s.store.PostMessageWithHook(ctx, in, hook)
 	if err != nil {
 		return domain.PostMessageResult{}, err
 	}
@@ -779,7 +794,12 @@ func (s *Service) PostMessage(ctx context.Context, in domain.PostMessageInput) (
 	s.emit("member.updated", room.Slug, member)
 
 	// CRITICAL anti-loop rule: kind="pass" notifies Web UI only and NEVER wakes AI waiters.
-	if res.Message.Kind != domain.KindPass {
+	// Control-plane posts can also suppress wakeups when paused or when undirected broadcast wake is disabled.
+	ctrl := in.Control
+	suppressWake := res.Message.Kind == domain.KindPass ||
+		(ctrl != nil && ctrl.SuppressWakeWhenPaused && room.Paused) ||
+		(ctrl != nil && ctrl.SuppressBroadcastWake && len(res.Message.Mentions) == 0)
+	if !suppressWake {
 		s.broker.NotifyRoom(room.Slug, WaitSignal{IsControl: false})
 		s.scheduleAutoWakeForMessage(room, *res.Message)
 	}

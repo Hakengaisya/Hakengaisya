@@ -16,14 +16,47 @@ import (
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
+// ErrorTranslator converts low-level SQLite/driver errors into structured *domain.Error values.
+type ErrorTranslator func(error) error
+
 // Store owns the SQLite WAL database using a dedicated single-connection writer
 // and a concurrent read-only reader pool.
 type Store struct {
-	path    string
-	writer  *sql.DB
-	reader  *sql.DB
-	writeMu sync.Mutex
-	shared  bool
+	path             string
+	writer           *sql.DB
+	reader           *sql.DB
+	writeMu          sync.Mutex
+	shared           bool
+	translatorsMu    sync.RWMutex
+	errorTranslators []ErrorTranslator
+}
+
+// RegisterErrorTranslator registers a custom error translator evaluated on store write errors.
+func (s *Store) RegisterErrorTranslator(fn ErrorTranslator) {
+	if fn == nil {
+		return
+	}
+	s.translatorsMu.Lock()
+	s.errorTranslators = append(s.errorTranslators, fn)
+	s.translatorsMu.Unlock()
+}
+
+func (s *Store) translateErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := domain.AsError(err); ok {
+		return err
+	}
+	s.translatorsMu.RLock()
+	translators := append([]ErrorTranslator(nil), s.errorTranslators...)
+	s.translatorsMu.RUnlock()
+	for _, fn := range translators {
+		if translated := fn(err); translated != nil && translated != err {
+			return translated
+		}
+	}
+	return err
 }
 
 const schemaDDL = `
@@ -55,6 +88,7 @@ CREATE TABLE IF NOT EXISTS members (
     workspace        TEXT NOT NULL DEFAULT '',
     status           TEXT NOT NULL DEFAULT 'online'
                      CHECK (status IN ('online', 'listening', 'thinking', 'working', 'idle', 'offline')),
+    status_reason    TEXT NOT NULL DEFAULT '',
     muted              INTEGER NOT NULL DEFAULT 0 CHECK (muted IN (0, 1)),
     auto_wake          INTEGER NOT NULL DEFAULT 0 CHECK (auto_wake IN (0, 1)),
     removed            INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1)),
@@ -89,6 +123,8 @@ CREATE TABLE IF NOT EXISTS messages (
     review_status    TEXT NOT NULL DEFAULT '',
     attachments_json TEXT NOT NULL DEFAULT '[]',
     question_id      TEXT NOT NULL DEFAULT '',
+    no_broadcast_wake INTEGER NOT NULL DEFAULT 0 CHECK (no_broadcast_wake IN (0, 1)),
+    timeline_hidden  INTEGER NOT NULL DEFAULT 0 CHECK (timeline_hidden IN (0, 1)),
     created_at       TEXT NOT NULL,
     UNIQUE(room_slug, seq)
 );
@@ -126,6 +162,7 @@ CREATE TABLE IF NOT EXISTS questions (
     answers_json TEXT NOT NULL DEFAULT '[]',
     answer_note  TEXT NOT NULL DEFAULT '',
     answered_by  TEXT NOT NULL DEFAULT '',
+    responses_json TEXT NOT NULL DEFAULT '[]',
     answer_seq   INTEGER NULL,
     created_at   TEXT NOT NULL,
     answered_at  TEXT NOT NULL DEFAULT ''
@@ -188,8 +225,28 @@ func migrateColumns(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("add question_id column: %w", err)
 		}
 	}
+	if !existing["no_broadcast_wake"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN no_broadcast_wake INTEGER NOT NULL DEFAULT 0 CHECK (no_broadcast_wake IN (0, 1))`); err != nil {
+			return fmt.Errorf("add no_broadcast_wake column: %w", err)
+		}
+	}
+	if !existing["timeline_hidden"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN timeline_hidden INTEGER NOT NULL DEFAULT 0 CHECK (timeline_hidden IN (0, 1))`); err != nil {
+			return fmt.Errorf("add timeline_hidden column: %w", err)
+		}
+	}
 	if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_messages_commit ON messages(commit_sha) WHERE commit_sha != ''`); err != nil {
 		return fmt.Errorf("create commit index: %w", err)
+	}
+
+	questionCols, err := tableColumns(ctx, db, "questions")
+	if err != nil {
+		return fmt.Errorf("inspect questions columns: %w", err)
+	}
+	if !questionCols["responses_json"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE questions ADD COLUMN responses_json TEXT NOT NULL DEFAULT '[]'`); err != nil {
+			return fmt.Errorf("add responses_json column: %w", err)
+		}
 	}
 
 	roomCols, err := tableColumns(ctx, db, "rooms")
@@ -254,6 +311,11 @@ func migrateColumns(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("add auto_wake column: %w", err)
 		}
 	}
+	if !memberCols["status_reason"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE members ADD COLUMN status_reason TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("add status_reason column: %w", err)
+		}
+	}
 
 	// Ensure existing databases allow status='working' in members.status CHECK constraint.
 	var membersDDL sql.NullString
@@ -301,6 +363,7 @@ func migrateMembersWorkingStatus(ctx context.Context, db *sql.DB) error {
 			workspace          TEXT NOT NULL DEFAULT '',
 			status             TEXT NOT NULL DEFAULT 'online'
 			                   CHECK (status IN ('online', 'listening', 'thinking', 'working', 'idle', 'offline')),
+			status_reason      TEXT NOT NULL DEFAULT '',
 			muted              INTEGER NOT NULL DEFAULT 0 CHECK (muted IN (0, 1)),
 			auto_wake          INTEGER NOT NULL DEFAULT 0 CHECK (auto_wake IN (0, 1)),
 			removed            INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1)),
@@ -316,12 +379,12 @@ func migrateMembersWorkingStatus(ctx context.Context, db *sql.DB) error {
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO members_new (
 			member_id, room_slug, agent_id, display_name, is_human, role, client_type,
-			conversation_ref, workspace, status, muted, auto_wake, removed, last_read_seq, last_delivered_seq,
+			conversation_ref, workspace, status, status_reason, muted, auto_wake, removed, last_read_seq, last_delivered_seq,
 			mcp_session_id, joined_at, last_seen_at
 		)
 		SELECT
 			member_id, room_slug, agent_id, display_name, is_human, role, client_type,
-			conversation_ref, workspace, status, muted, auto_wake, removed, last_read_seq, last_delivered_seq,
+			conversation_ref, workspace, status, status_reason, muted, auto_wake, removed, last_read_seq, last_delivered_seq,
 			mcp_session_id, joined_at, last_seen_at
 		FROM members
 	`); err != nil {
@@ -368,18 +431,52 @@ func buildSQLiteDSN(dbPath string, readOnly bool) string {
 	return u.String()
 }
 
-// Open initializes the SQLite WAL database, runs schema migrations, resets stale
-// live presence from any prior process run, and ensures the default #general room exists.
-func Open(ctx context.Context, dbPath string) (*Store, error) { return openStore(ctx, dbPath, false) }
-
-// OpenWorkspace adds starter channels only when initializing an empty Hub.
-func OpenWorkspace(ctx context.Context, dbPath string) (*Store, error) {
-	return openStore(ctx, dbPath, true)
+type openConfig struct {
+	extraSchemas []string
+	translators  []ErrorTranslator
 }
 
-func openStore(ctx context.Context, dbPath string, starter bool) (*Store, error) {
+// OpenOption configures optional schema extensions and error translators when opening a Store.
+type OpenOption func(*openConfig)
+
+// WithSchemaExtension executes additional idempotent SQLite DDL after core schema migrations.
+func WithSchemaExtension(ddl string) OpenOption {
+	return func(c *openConfig) {
+		if strings.TrimSpace(ddl) != "" {
+			c.extraSchemas = append(c.extraSchemas, ddl)
+		}
+	}
+}
+
+// WithErrorTranslator registers a custom SQLite error translator on the opened Store.
+func WithErrorTranslator(fn ErrorTranslator) OpenOption {
+	return func(c *openConfig) {
+		if fn != nil {
+			c.translators = append(c.translators, fn)
+		}
+	}
+}
+
+// Open initializes the SQLite WAL database, runs schema migrations, resets stale
+// live presence from any prior process run, and ensures the default #general room exists.
+func Open(ctx context.Context, dbPath string, opts ...OpenOption) (*Store, error) {
+	return openStore(ctx, dbPath, false, opts...)
+}
+
+// OpenWorkspace adds starter channels only when initializing an empty Hub.
+func OpenWorkspace(ctx context.Context, dbPath string, opts ...OpenOption) (*Store, error) {
+	return openStore(ctx, dbPath, true, opts...)
+}
+
+func openStore(ctx context.Context, dbPath string, starter bool, opts ...OpenOption) (*Store, error) {
 	if dbPath == "" {
 		return nil, domain.NewError(domain.ErrInvalidArgument, "database path must not be empty", "")
+	}
+	var cfg openConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
 	}
 	isMem := dbPath == ":memory:"
 	if !isMem {
@@ -425,6 +522,12 @@ func openStore(ctx context.Context, dbPath string, starter bool) (*Store, error)
 		_ = writer.Close()
 		return nil, fmt.Errorf("migrate wake state: %w", err)
 	}
+	for _, ddl := range cfg.extraSchemas {
+		if _, err := writer.ExecContext(ctx, ddl); err != nil {
+			_ = writer.Close()
+			return nil, fmt.Errorf("migrate extension schema: %w", err)
+		}
+	}
 
 	var reader *sql.DB
 	if isMem {
@@ -449,6 +552,9 @@ func openStore(ctx context.Context, dbPath string, starter bool) (*Store, error)
 		writer: writer,
 		reader: reader,
 		shared: isMem,
+	}
+	for _, fn := range cfg.translators {
+		s.RegisterErrorTranslator(fn)
 	}
 
 	if err := s.bootstrap(ctx, starter); err != nil {

@@ -23,6 +23,7 @@ const (
 	ErrQuestionNotFound     ErrorCode = "QUESTION_NOT_FOUND"
 	ErrQuestionClosed       ErrorCode = "QUESTION_CLOSED"
 	ErrRoomMismatch         ErrorCode = "ROOM_MISMATCH"
+	ErrSeatInUse            ErrorCode = "SEAT_IN_USE"
 	ErrInternal             ErrorCode = "INTERNAL_ERROR"
 )
 
@@ -87,6 +88,13 @@ func (s MemberStatus) ValidForExplicitSet() bool {
 func (s MemberStatus) IsActive() bool {
 	return s == StatusOnline || s == StatusListening || s == StatusThinking || s == StatusWorking
 }
+
+const (
+	StatusReasonExplicitOffline = "explicit_offline"
+	StatusReasonMCPDisconnected = "mcp_disconnected"
+	StatusReasonLeftRoom        = "left_room"
+	StatusReasonStaleTimeout    = "stale_timeout"
+)
 
 // MessageKind classifies the semantic intent of a message.
 type MessageKind string
@@ -229,6 +237,7 @@ type Member struct {
 	ConversationRef  string       `json:"conversation_ref"`
 	Workspace        string       `json:"workspace"`
 	Status           MemberStatus `json:"status"`
+	StatusReason     string       `json:"status_reason,omitempty"`
 	Muted            bool         `json:"muted"`
 	AutoWake         bool         `json:"auto_wake"`
 	Removed          bool         `json:"removed"`
@@ -325,6 +334,15 @@ type QuestionItemAnswer struct {
 	CustomText        string   `json:"custom_text,omitempty"`
 }
 
+// QuestionResponse stores a single respondent's submission for a Question card,
+// supporting both single-approver workflows and future multi-respondent aggregation.
+type QuestionResponse struct {
+	Respondent string               `json:"respondent"`
+	Answers    []QuestionItemAnswer `json:"answers"`
+	Note       string               `json:"note,omitempty"`
+	AnsweredAt time.Time            `json:"answered_at"`
+}
+
 // Question is a persistent interactive questionnaire card linked to a room message.
 type Question struct {
 	ID          string               `json:"id"`
@@ -340,6 +358,7 @@ type Question struct {
 	Answers     []QuestionItemAnswer `json:"answers,omitempty"`
 	AnswerNote  string               `json:"answer_note,omitempty"`
 	AnsweredBy  string               `json:"answered_by,omitempty"`
+	Responses   []QuestionResponse   `json:"responses,omitempty"`
 	AnswerSeq   *int64               `json:"answer_seq,omitempty"`
 	CreatedAt   time.Time            `json:"created_at"`
 	AnsweredAt  *time.Time           `json:"answered_at,omitempty"`
@@ -347,23 +366,25 @@ type Question struct {
 
 // Message is an immutable, strictly sequenced room message.
 type Message struct {
-	ID            int64        `json:"id"`
-	RoomSlug      string       `json:"room_slug"`
-	Seq           int64        `json:"seq"`
-	MemberID      string       `json:"member_id"`
-	AuthorName    string       `json:"author_name"`
-	AuthorIsHuman bool         `json:"author_is_human"`
-	Kind          MessageKind  `json:"kind"`
-	Content       string       `json:"content"`
-	ReplyToSeq    *int64       `json:"reply_to_seq,omitempty"`
-	Mentions      []string     `json:"mentions"`
-	IsDecision    bool         `json:"is_decision"`
-	CommitSHA     string       `json:"commit_sha,omitempty"`
-	ReviewStatus  ReviewStatus `json:"review_status,omitempty"`
-	Attachments   []Attachment `json:"attachments,omitempty"`
-	QuestionID    string       `json:"question_id,omitempty"`
-	Question      *Question    `json:"question,omitempty"`
-	CreatedAt     time.Time    `json:"created_at"`
+	ID              int64        `json:"id"`
+	RoomSlug        string       `json:"room_slug"`
+	Seq             int64        `json:"seq"`
+	MemberID        string       `json:"member_id"`
+	AuthorName      string       `json:"author_name"`
+	AuthorIsHuman   bool         `json:"author_is_human"`
+	Kind            MessageKind  `json:"kind"`
+	Content         string       `json:"content"`
+	ReplyToSeq      *int64       `json:"reply_to_seq,omitempty"`
+	Mentions        []string     `json:"mentions"`
+	IsDecision      bool         `json:"is_decision"`
+	CommitSHA       string       `json:"commit_sha,omitempty"`
+	ReviewStatus    ReviewStatus `json:"review_status,omitempty"`
+	Attachments     []Attachment `json:"attachments,omitempty"`
+	QuestionID      string       `json:"question_id,omitempty"`
+	Question        *Question    `json:"question,omitempty"`
+	NoBroadcastWake bool         `json:"no_broadcast_wake,omitempty"`
+	TimelineHidden  bool         `json:"timeline_hidden,omitempty"`
+	CreatedAt       time.Time    `json:"created_at"`
 }
 
 // Request / Result payloads across Hub, Store, MCP, and REST layers.
@@ -512,21 +533,39 @@ type SearchMessagesResult struct {
 	HasMore  bool      `json:"has_more"`
 }
 
+// PostControlOptions carries server-internal overrides for control-plane posts.
+// Excluded from JSON decoding so external HTTP/MCP clients can never set it.
+type PostControlOptions struct {
+	// BypassChatGuards skips room pause and max_auto_turns rejection (for server-verified
+	// control receipts such as task stop acknowledgements). Removed and muted checks still apply.
+	BypassChatGuards bool
+	// SkipAutoTurnCount keeps room.auto_turns_used unchanged instead of incrementing or resetting it.
+	SkipAutoTurnCount bool
+	// SuppressBroadcastWake persists no_broadcast_wake=1 so undirected human/control posts
+	// never broadcast-wake unmentioned members (explicit mentions still wake their targets).
+	SuppressBroadcastWake bool
+	// SuppressWakeWhenPaused suppresses wait-broker wakeups and auto-wake scheduling while room.Paused is true.
+	SuppressWakeWhenPaused bool
+	// OverrideMentions, when non-nil, replaces parsed @mentions with exact target IDs (empty slice clears mentions).
+	OverrideMentions []string
+}
+
 type PostMessageInput struct {
-	Room            string         `json:"room"`
-	MemberID        string         `json:"member_id"`
-	Content         string         `json:"content"`
-	Kind            MessageKind    `json:"kind,omitempty"`
-	ReplyToSeq      *int64         `json:"reply_to_seq,omitempty"`
-	Mentions        []string       `json:"mentions,omitempty"`
-	CommitSHA       string         `json:"commit_sha,omitempty"`
-	ReviewStatus    ReviewStatus   `json:"review_status,omitempty"`
-	AttachmentIDs   []string       `json:"attachment_ids,omitempty"`
-	ExpectedLastSeq *int64         `json:"expected_last_seq,omitempty"`
-	AbortIfStale    bool           `json:"abort_if_stale,omitempty"`
-	AbortIfHuman    bool           `json:"abort_if_human,omitempty"`
-	Company         *CompanyCommit `json:"-"`
-	WorkerBinding   *Member        `json:"-"` // Internal commit guard for asynchronous worker replies.
+	Room            string              `json:"room"`
+	MemberID        string              `json:"member_id"`
+	Content         string              `json:"content"`
+	Kind            MessageKind         `json:"kind,omitempty"`
+	ReplyToSeq      *int64              `json:"reply_to_seq,omitempty"`
+	Mentions        []string            `json:"mentions,omitempty"`
+	CommitSHA       string              `json:"commit_sha,omitempty"`
+	ReviewStatus    ReviewStatus        `json:"review_status,omitempty"`
+	AttachmentIDs   []string            `json:"attachment_ids,omitempty"`
+	ExpectedLastSeq *int64              `json:"expected_last_seq,omitempty"`
+	AbortIfStale    bool                `json:"abort_if_stale,omitempty"`
+	AbortIfHuman    bool                `json:"abort_if_human,omitempty"`
+	Company         *CompanyCommit      `json:"-"`
+	WorkerBinding   *Member             `json:"-"` // Internal commit guard for asynchronous worker replies.
+	Control         *PostControlOptions `json:"-"` // Server-only control-plane overrides.
 }
 
 type PostMessageResult struct {

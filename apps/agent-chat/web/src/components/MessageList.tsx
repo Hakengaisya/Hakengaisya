@@ -37,6 +37,7 @@ import {
 } from "../types/domain";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { QuestionCard } from "./QuestionCard";
+import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
 
 import { Welcome } from "./Welcome";
 import { initials } from "./Workspace";
@@ -344,7 +345,6 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
                 question={msg.question}
                 onSubmitAnswer={onAnswerQuestion}
                 onCancelQuestion={onCancelQuestion}
-                onJumpToSeq={onJumpToSeq}
               />
             </fieldset>
           ) : (
@@ -524,6 +524,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
     const [pinnedBottom, setPinnedBottom] = useState(true);
     const [flashSeq, setFlashSeq] = useState<number | null>(null);
     const [lightboxAtt, setLightboxAtt] = useState<Attachment | null>(null);
+    const lightboxBackdropDismiss = useBackdropDismiss(() => setLightboxAtt(null));
     const [playbackQueue, setPlaybackQueue] = useState<number[]>([]);
     const [playbackIdx, setPlaybackIdx] = useState(0);
     const lastReplayNonceRef = useRef(mentionReplayNonce);
@@ -564,9 +565,11 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
     const trimmedQuery = searchQuery.trim();
     const isFiltered = onlyDecisions || trimmedQuery.length > 0;
 
+    // Answer receipts stay deliverable to waiting agents but are shown on the original question card.
     const visibleMessages = useMemo(() => {
-      if (!onlyDecisions) return messages;
-      return messages.filter((m) => m.is_decision);
+      const base = messages.filter((m) => !m.timeline_hidden);
+      if (!onlyDecisions) return base;
+      return base.filter((m) => m.is_decision);
     }, [messages, onlyDecisions]);
 
     const openQuestions = useMemo(() => {
@@ -1050,7 +1053,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
             role="dialog"
             aria-modal="true"
             aria-label={lightboxAtt.name}
-            onClick={() => setLightboxAtt(null)}
+            {...lightboxBackdropDismiss}
           >
             <div className="lightbox-dialog" onClick={(e) => e.stopPropagation()}>
               <div className="lightbox-bar">

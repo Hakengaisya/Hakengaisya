@@ -41,8 +41,10 @@ AgentChat
 This integrated client incorporates AgentChat at revision a206a9a.
 Hakengaisya modified it on 2026-12-13 to add project management,
 department workflows, channel permissions and a new interface.
+It later merged AgentChat revisions up to bbf6a18, which the
+AgentChat contributors released under GPL-3.0-only.
 The combined application is distributed under GPL-3.0-only.
-The original AgentChat code retains the following MIT notice.
+The original AgentChat code up to a206a9a retains the following MIT notice.
 
 Upstream: https://github.com/Hakengaisya/agent-chat/commit/a206a9a299999b9b697669fbd8af9d2fe4a40456
 
@@ -67,3 +69,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Third-party dependencies
+------------------------
+Third-party Go modules (listed in go.mod and go.sum) and frontend npm packages
+(listed in web/package.json and web/package-lock.json) remain under their
+respective open-source licenses and copyright notices.

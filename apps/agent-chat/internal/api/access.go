@@ -1,11 +1,31 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
+
+const memberKeyRequired = "A valid access key is required."
+
+// memberKeyPolicy authorizes invited member keys against their explicit channel grants.
+func memberKeyPolicy(resolve func(context.Context, string) (*domain.Access, error)) AccessPolicy {
+	return AccessPolicyFunc(func(r *http.Request, token string) AccessResult {
+		if !strings.HasPrefix(token, "hkw_") {
+			return AccessResult{Decision: AuthUnauthorized, Message: memberKeyRequired}
+		}
+		a, _ := resolve(r.Context(), domain.KeyHash(token))
+		if a == nil {
+			return AccessResult{Decision: AuthUnauthorized, Message: memberKeyRequired}
+		}
+		if !granted(r, a) {
+			return AccessResult{Decision: AuthForbidden}
+		}
+		return AccessResult{Decision: AuthAllowed, Request: r.WithContext(domain.WithAccess(r.Context(), a))}
+	})
+}
 
 func (h *Handlers) Directory(w http.ResponseWriter, r *http.Request) {
 	d, err := h.svc.Directory(r.Context())
