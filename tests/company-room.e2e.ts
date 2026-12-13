@@ -16,7 +16,17 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 
+type WorkDispatch = {
+  run_id: string;
+  packet_id: string;
+  actor_context: string;
+  writes: string[];
+  acceptance: string[];
+  inputs: { id: string; external: unknown }[];
+  supervision: { acceptance_authority: string };
+};
 type Board = {
+  dispatch?: WorkDispatch;
   revision: number;
   receipt?: { id: string; seq: number; revision: number; reused: boolean };
   board: {
@@ -127,7 +137,8 @@ async function launch(db: string, installed?: { binary: string; env: NodeJS.Proc
     ).member.member_id as string;
     const act = async (change: object): Promise<Board> =>
       tool('company_action', { member_id: member, change });
-    return { member, tool, act };
+    const inbox = () => tool('company_inbox', { member_id: member });
+    return { member, tool, act, inbox };
   };
   const request = async <T>(
     route: string,
@@ -677,6 +688,147 @@ test('queued work shared by parent and Lead has one receipt and supports self-as
   );
 });
 
+test('a real file crosses joined seats through dispatch, independent review, restart and handoff', {
+  timeout: 30000,
+}, async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'company-handoff-'));
+  const db = path.join(dir, 'room.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const director = await hub.invite('Project director');
+  const lead = await hub.invite('Billing lead');
+  const producer = await hub.invite('Invoice exporter', 'worker');
+  const next = await hub.invite('Analysis');
+  assert.deepEqual((await producer.inbox()).items, []);
+  await director.act({ op: 'open', title: 'Reconcile the ledger' });
+  const makeTeam = async (title: string, member: string) =>
+    (await director.act({ op: 'department', title, member, capacity: 1 })).board.departments.at(-1)
+      ?.id;
+  const billing = await makeTeam('Billing', lead.member);
+  const audit = await makeTeam('Audit', next.member);
+  assert.ok(billing && audit);
+  await lead.act({ op: 'staff', department: billing, member: producer.member });
+  const work = {
+    op: 'create',
+    department: billing,
+    title: 'Export invoice amounts',
+    writes: ['invoice.json'],
+    acceptance: 'Total equals 24',
+    worker: producer.member,
+  };
+  const task = (await lead.act(work)).board.jobs[0];
+  await assert.rejects(
+    next.tool('company_inbox', { member_id: producer.member }),
+    /outside this invitation/,
+  );
+  assert.deepEqual((await next.inbox()).items, []);
+  const unjoined = await hub.session(producer.token);
+  await assert.rejects(unjoined('company_inbox', { member_id: producer.member }), /acting session/);
+  const before = await hub.owner();
+  const startItem = (await producer.inbox()).items[0];
+  assert.equal(startItem.action, 'start');
+  assert.deepEqual(startItem.writes, []);
+  assert.equal((await hub.owner()).revision, before.revision);
+  const started = await producer.act({ op: 'start', id: startItem.id, version: startItem.version });
+  assert.ok(started.dispatch);
+  assert.equal(started.dispatch.actor_context, producer.member);
+  assert.equal(started.dispatch.supervision.acceptance_authority, lead.member);
+  assert.deepEqual(started.dispatch.writes, ['invoice.json']);
+  assert.deepEqual(started.dispatch.acceptance, [work.acceptance]);
+  assert.equal(JSON.stringify((await hub.owner()).board).includes('"dispatch"'), false);
+  await hub.stop();
+  hub = await launch(db);
+  const worker = await hub.join('Invoice exporter', producer.token);
+  const reviewer = await hub.join('Billing lead', lead.token);
+  const analyst = await hub.join('Analysis', next.token);
+  const resume = (await worker.inbox()).items[0];
+  assert.equal(resume.action, 'submit');
+  assert.deepEqual(resume.dispatch, started.dispatch);
+  assert.equal(resume.version, 2);
+  const [file] = started.dispatch.writes;
+  await writeFile(path.join(dir, file), JSON.stringify([7, 8, 9]));
+  const verify = async (reference: string) => {
+    assert.equal(reference, 'invoice.json');
+    const items = JSON.parse(await readFile(path.join(dir, reference), 'utf8')) as number[];
+    return items.reduce((a, b) => a + b, 0);
+  };
+  assert.equal(await verify(file), 24);
+  await worker.act({
+    op: 'submit',
+    id: resume.id,
+    version: resume.version,
+    result: file,
+    evidence: '7 + 8 + 9 = 24',
+  });
+  assert.deepEqual((await worker.inbox()).items, []);
+  const check = (await reviewer.inbox()).items[0];
+  assert.equal(check.action, 'review');
+  assert.equal(check.review.actor_context, reviewer.member);
+  assert.deepEqual(check.review.writes, []);
+  assert.equal(await verify(check.review.result.outputs[0].reference), 24);
+  await reviewer.act({
+    op: 'accept',
+    id: check.id,
+    version: check.version,
+    note: 'Confirmed',
+    evidence: 'Read invoice.json and recomputed 24',
+  });
+  await reviewer.act({
+    op: 'handoff',
+    department: audit,
+    id: task.id,
+    version: 4,
+    title: 'Audit accepted invoice',
+    acceptance: 'No duplicate lines',
+    writes: [],
+  });
+  const queued = (await analyst.inbox()).items[0];
+  assert.equal(queued.action, 'assign');
+  assert.equal(queued.source, file);
+  await analyst.act({
+    op: 'assign',
+    id: queued.id,
+    version: queued.version,
+    worker: analyst.member,
+  });
+  const dispatch = (await analyst.act({ op: 'start', id: queued.id, version: 2 })).dispatch;
+  assert.ok(dispatch);
+  assert.equal(dispatch.supervision.acceptance_authority, director.member);
+  assert.deepEqual(dispatch.writes, []);
+  const source = dispatch.inputs.find((v) => v.id === 'accepted_handoff');
+  assert.deepEqual(source?.external, {
+    task: task.id,
+    department: billing,
+    reference: file,
+    evidence: '7 + 8 + 9 = 24',
+    review: 'Confirmed',
+  });
+  const accepted = source?.external as { reference: string };
+  assert.equal(await verify(accepted.reference), 24);
+  await analyst.act({
+    op: 'submit',
+    id: queued.id,
+    version: 3,
+    result: file,
+    evidence: 'Three unique entries',
+  });
+  const finalReviewer = await hub.join('Project director', director.token);
+  const finalCheck = (await finalReviewer.inbox()).items[0];
+  assert.equal(finalCheck.action, 'review');
+  await finalReviewer.act({
+    op: 'accept',
+    id: finalCheck.id,
+    version: finalCheck.version,
+    note: 'Audit complete',
+    evidence: 'All three values distinct',
+  });
+  assert.deepEqual(
+    (await hub.owner()).board.jobs.map((j) => j.state),
+    ['accepted', 'accepted'],
+  );
+  assert.deepEqual((await finalReviewer.inbox()).items, []);
+});
+
 for (const blocked of ['paused', 'full']) {
   test(`company events preserve the chat budget and only verified stops pass while ${blocked}`, async (t) => {
     const hub = await launch(':memory:');
@@ -730,12 +882,20 @@ for (const blocked of ['paused', 'full']) {
       }),
       guard,
     );
+    const stopItem = (await a.inbox()).items[0];
+    assert.equal(stopItem.action, 'stopped');
+    assert.deepEqual(stopItem.writes, []);
+    assert.equal(stopItem.dispatch, undefined);
     const result = await a.act(stopped);
     const next = result.board.jobs[1];
     assert.equal(result.revision, 5);
     assert.equal(result.board.jobs[0].state, 'cancelled');
     assert.equal(next.worker, b.member);
     assert.equal(next.state, 'assigned');
+    const onHold = await b.inbox();
+    assert.equal(onHold.held, true);
+    assert.equal(onHold.items[0].action, 'wait');
+    assert.equal(onHold.items[0].dispatch, undefined);
     const last = (
       await hub.request<{
         messages: { seq: number; mentions: string[]; no_broadcast_wake?: boolean }[];

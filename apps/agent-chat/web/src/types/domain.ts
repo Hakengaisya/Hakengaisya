@@ -1,3 +1,5 @@
+export const DEFAULT_TURN_LIMIT = 50;
+
 export type MemberStatus = "online" | "listening" | "thinking" | "working" | "idle" | "offline";
 
 export type MessageKind = "chat" | "proposal" | "decision" | "pass" | "system";

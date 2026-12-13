@@ -45,6 +45,8 @@ The unreleased Work update allows a granted Lead to register a task or organize 
 
 The unreleased Windows installer stages versioned builds with a private Node runtime, selects MCP clients, and separates local browser sign-in from client invitations. Fixture checks cover activation failure, configuration rollback and per-client identity. Validate upgrades on existing user installations, client restarts and distribution signing separately.
 
+The joined-seat inbox exposes current dispatch and review packets, stop requests and accepted cross-team inputs. The restart fixture passes an actual local file through separate MCP sessions and independent checks. The fixture drives those clients programmatically. It does not establish real provider execution or autonomous staffing.
+
 Next, connect evaluator-backed staffing advice and measured cache usage to the room workflow. Validate real client interruption, recovery and cost per accepted task with authorized providers. Management should retain goals and decisions while production contexts receive scoped work. Keep role authority separate from message visibility and treat technical review, department acceptance and customer acceptance as distinct decisions.
 
 Remote cooperation between independently owned companies and optional Arena experiments are future design topics. Their networking, trust model, judging and merge policy remain open. No network service or competition is implied by this local integration.

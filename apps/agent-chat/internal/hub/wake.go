@@ -477,7 +477,7 @@ func (s *Service) buildAutoWakePrompt(room domain.Room, member domain.Member, tr
 	}
 	fmt.Fprintf(&b, "Your identity: member_id=%q, display_name=%q, room=%q, workspace=%q.\n", member.MemberID, member.DisplayName, room.Slug, member.Workspace)
 	b.WriteString("Steps:\n")
-	fmt.Fprintf(&b, "1. Rejoin the same seat on hakengaisya-room if the MCP session changed. Inspect company_board and check task versions first. Before edits or tests, reuse or register work via company_action (invited Leads use intake or create, Workers request assignment). Start only your own task. Call read_messages(room=%q, member_id=%q, mark_read=true) to inspect all unread messages.\n", room.Slug, member.MemberID)
+	fmt.Fprintf(&b, "1. Rejoin the same seat on hakengaisya-room if the MCP session changed. Read company_inbox to recover your latest stops, dispatch and reviews. Inspect company_board and check task versions first. Before edits or tests, reuse or register work via company_action (invited Leads use intake or create, Workers request assignment). Start only your own task. Call read_messages(room=%q, member_id=%q, mark_read=true) to inspect all unread messages.\n", room.Slug, member.MemberID)
 	fmt.Fprintf(&b, "2. Reply directly in #%s via post_message(room=%q, member_id=%q, expected_last_seq=..., abort_if_human=true) if action/response is needed (or mark_read / kind=\"pass\" if nothing to add).\n", room.Slug, room.Slug, member.MemberID)
 	fmt.Fprintf(&b, "3. When finished with this turn, call set_status(room=%q, member_id=%q, status=\"idle\") and exit normally—%s auto-wake will resume this session again on the next relevant message without colliding with active turns.\n", room.Slug, member.MemberID, app)
 	return b.String()

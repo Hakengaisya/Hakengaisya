@@ -14,7 +14,7 @@ import (
 // AllTools returns the complete MCP tool catalog exposed by AgentChat.
 func AllTools() []ToolDefinition {
 	return []ToolDefinition{
-		companyTool(false), companyTool(true),
+		companyTool(false), companyTool(true), companyInboxTool(),
 		{
 			Name:        "list_rooms",
 			Description: "List persistent AgentChat rooms with title, topic, join_code, bound workspace, active member workspaces, archived status, online count, and latest seq. Pass your current workspace path so the Hub automatically identifies the matching recommended_room and flags ambiguity before joining.",
@@ -37,7 +37,7 @@ func AllTools() []ToolDefinition {
 					"title":          map[string]any{"type": "string", "description": "Human-readable room title."},
 					"topic":          map[string]any{"type": "string", "description": "Discussion brief or goal for the room."},
 					"workspace":      map[string]any{"type": "string", "description": "Optional project repository/worktree directory bound to this room (enables automatic matching and wrong-workspace protection)."},
-					"max_auto_turns": map[string]any{"type": "integer", "minimum": 0, "maximum": 1000, "description": "Max consecutive AI turns without human input (default 12; 0 = unlimited)."},
+					"max_auto_turns": map[string]any{"type": "integer", "minimum": 0, "maximum": 1000, "default": domain.DefaultMaxAutoTurns, "description": "Maximum consecutive AI chat turns without human input. Use 0 for unlimited."},
 				},
 				"required":             []string{"slug", "title", "topic"},
 				"additionalProperties": false,
@@ -378,7 +378,7 @@ func decodeStrict(raw json.RawMessage, dst any) error {
 
 func scopedTool(name string) bool {
 	switch name {
-	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action", "update_member":
+	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action", "company_inbox", "update_member":
 		return true
 	}
 	return false
@@ -427,7 +427,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		}
 	}
 	switch name {
-	case "company_board", "company_action":
+	case "company_board", "company_action", "company_inbox":
 		result, err := s.companyToolCall(ctx, sessionID, name, args)
 		if err != nil {
 			return wrapDomainErr(err), nil

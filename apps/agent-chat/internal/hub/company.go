@@ -20,6 +20,8 @@ import (
 var roomPolicy embed.FS
 
 type companyChange struct {
+	Inbox       json.RawMessage `json:"inbox"`
+	Dispatch    json.RawMessage `json:"dispatch"`
 	ID          string          `json:"id"`
 	Reused      bool            `json:"reused"`
 	StopReceipt bool            `json:"stopReceipt"`
@@ -71,7 +73,7 @@ func applyCompanyPolicy(ctx context.Context, input any) (companyChange, error) {
 	if result.Error != "" {
 		return result, domain.NewError(domain.ErrInvalidArgument, result.Error, "Refresh company_board before retrying.")
 	}
-	if result.Revision <= 0 || len(result.Board) == 0 || (!result.Reused && result.Message == "") {
+	if len(result.Inbox) == 0 && (result.Revision <= 0 || len(result.Board) == 0 || (!result.Reused && result.Message == "")) {
 		return result, fmt.Errorf("invalid controller output")
 	}
 	return result, nil
@@ -92,6 +94,7 @@ func publicCompany(view domain.CompanyView) (domain.CompanyView, error) {
 	}
 	for _, job := range jobs {
 		delete(job, "run")
+		delete(job, "dispatch")
 		delete(job, "binding")
 	}
 	delete(board, "sessions")
@@ -110,6 +113,64 @@ func (s *Service) CompanyBoard(ctx context.Context, slug string) (domain.Company
 		return domain.CompanyView{}, err
 	}
 	return publicCompany(view)
+}
+
+// CompanyInbox returns only the next steps for the requesting MCP conversation.
+func (s *Service) CompanyInbox(ctx context.Context, slug, id, session string) (json.RawMessage, error) {
+	room, err := s.store.GetRoom(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	access := domain.Scope(ctx)
+	if room.Archived || session == "" || (access != nil && (!access.CanWrite(room) || access.Seats[room.Slug] != id)) {
+		return nil, domain.NewError(domain.ErrInvalidArgument, "Join using your own writable room seat.", "")
+	}
+	view, err := s.store.Company(ctx, room.Slug)
+	if err != nil {
+		return nil, err
+	}
+	actor, err := s.store.GetMember(ctx, room.Slug, id)
+	if err != nil {
+		return nil, err
+	}
+	if actor.MCPSessionID != session || actor.IsHuman || actor.Removed || actor.Muted || actor.Status == domain.StatusOffline {
+		return nil, domain.NewError(domain.ErrInvalidArgument, "Rejoin the room from the current work session.", "")
+	}
+	held := room.Paused || room.MaxAutoTurns > 0 && room.AutoTurnsUsed >= room.MaxAutoTurns
+	result, err := applyCompanyPolicy(ctx, map[string]any{
+		"inbox": true, "board": view.Board, "actor": id, "room": room.Slug,
+		"workerOnly": access != nil && access.Role != "lead", "held": held, "roster": []domain.Member{actor},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(result.Inbox) == 0 {
+		return nil, fmt.Errorf("missing company inbox")
+	}
+	if access != nil {
+		fresh, err := s.ResolveAccess(ctx, access.Digest)
+		if err != nil || fresh.Seats[room.Slug] != id || fresh.Role != access.Role || !fresh.Writable[room.Slug] {
+			return nil, domain.NewError(domain.ErrMemberRemoved, "Access changed.", "")
+		}
+	}
+	snapshot, err := s.store.Company(ctx, room.Slug)
+	if err != nil {
+		return nil, err
+	}
+	current, err := s.store.GetMember(ctx, room.Slug, id)
+	if err != nil {
+		return nil, err
+	}
+	latest, err := s.store.GetRoom(ctx, room.Slug)
+	if err != nil {
+		return nil, err
+	}
+	nowHeld := latest.Paused || latest.MaxAutoTurns > 0 && latest.AutoTurnsUsed >= latest.MaxAutoTurns
+	if current.MCPSessionID != session || current.Removed || current.Muted || current.Status == domain.StatusOffline ||
+		latest.Archived || snapshot.Revision != view.Revision || held != nowHeld {
+		return nil, domain.NewError(domain.ErrRoomMismatch, "Channel changed. Read company_inbox again.", "")
+	}
+	return result.Inbox, nil
 }
 
 func (s *Service) CompanyAction(ctx context.Context, slug, memberID, session string, owner bool, change json.RawMessage) (domain.CompanyView, error) {
@@ -218,7 +279,7 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 			return empty, fmt.Errorf("company event was not committed")
 		}
 		receipt.Seq = posted.Message.Seq
-		return publicCompany(domain.CompanyView{Revision: result.Revision, Board: result.Board, Receipt: receipt, LeadSeats: view.LeadSeats, InvitedSeats: view.InvitedSeats})
+		return publicCompany(domain.CompanyView{Revision: result.Revision, Board: result.Board, Receipt: receipt, Dispatch: result.Dispatch, LeadSeats: view.LeadSeats, InvitedSeats: view.InvitedSeats})
 	}
 	return empty, domain.NewError(domain.ErrRoomMismatch, "Concurrent change, refresh the project.", "")
 }
