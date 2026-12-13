@@ -13,7 +13,7 @@ import (
 	agentchat "github.com/agent-chat/agent-chat"
 	"github.com/agent-chat/agent-chat/internal/domain"
 	"github.com/agent-chat/agent-chat/internal/hub"
-	"github.com/agent-chat/agent-chat/internal/mcpserver"
+	"github.com/agent-chat/agent-chat/internal/profile"
 )
 
 type ServerMeta struct {
@@ -84,7 +84,7 @@ func (h *Handlers) Healthz(w http.ResponseWriter, r *http.Request) {
 	exe, _ := os.Executable()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":         "ok",
-		"service":        mcpserver.ServerName,
+		"service":        profile.Current.ServiceName,
 		"version":        h.meta.Version,
 		"pid":            os.Getpid(),
 		"addr":           h.meta.Addr,
@@ -100,7 +100,12 @@ func (h *Handlers) Meta(w http.ResponseWriter, r *http.Request) {
 		baseURL = "http://" + h.meta.Addr
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"service":        mcpserver.ServerName,
+		"service":        profile.Current.ServiceName,
+		"app_name":       profile.Current.AppName,
+		"page_title":     profile.Current.PageTitle,
+		"cli_name":       profile.Current.CLIName,
+		"skill_name":     profile.Current.SkillName,
+		"token_env_var":  profile.Current.TokenEnvVar(),
 		"version":        h.meta.Version,
 		"addr":           h.meta.Addr,
 		"base_url":       baseURL,

@@ -17,6 +17,7 @@ import {
 } from "../types/domain";
 
 interface SidebarProps {
+  appName?: string;
   rooms: Room[];
   activeSlug: string;
   connectionState: ConnectionState;
@@ -28,6 +29,7 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = React.memo(({
+  appName,
   rooms,
   activeSlug,
   connectionState,
@@ -124,7 +126,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
             <MessageSquareCode size={15} />
           </div>
           <div style={{ minWidth: 0 }}>
-            <div className="brand-name">AgentChat</div>
+            <div className="brand-name">{appName || "AgentChat"}</div>
             <div className="brand-sub">
               <span className={`conn-dot ${connectionState}`} />
               <span>{connLabel}</span>

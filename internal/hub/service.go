@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
+	"github.com/agent-chat/agent-chat/internal/profile"
 	"github.com/agent-chat/agent-chat/internal/store"
 )
 
@@ -242,7 +243,7 @@ func (s *Service) UpdateRoom(ctx context.Context, slug string, in domain.UpdateR
 	s.emit("room.updated", r.Slug, r)
 	if !r.Archived && !r.Paused && (in.Paused != nil || in.Archived != nil || in.MaxAutoTurns != nil || in.ResetAutoTurns) {
 		if err := s.restoreWakes(ctx, r.Slug); err != nil {
-			fmt.Fprintf(os.Stderr, "AgentChat wake recovery on room update: %v\n", err)
+			fmt.Fprintf(os.Stderr, "%s wake recovery on room update: %v\n", profile.Current.AppName, err)
 		}
 	}
 	if ev != "" {

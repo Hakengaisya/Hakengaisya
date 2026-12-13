@@ -10,6 +10,7 @@ import (
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 	"github.com/agent-chat/agent-chat/internal/hub"
+	"github.com/agent-chat/agent-chat/internal/profile"
 )
 
 type Session struct {
@@ -179,10 +180,14 @@ func (s *Server) StartNotificationForwarder(ctx context.Context) {
 				if ev.RoomSlug == "" {
 					continue
 				}
-				roomURI := "agent-chat://rooms/" + ev.RoomSlug
-				roomsURI := "agent-chat://rooms"
-				legacyRoomURI := "agentroom://rooms/" + ev.RoomSlug
-				legacyRoomsURI := "agentroom://rooms"
+				roomPrefix := profile.Current.ResourceScheme + "://rooms/"
+				roomsURI := profile.Current.ResourceScheme + "://rooms"
+				roomURI := roomPrefix + ev.RoomSlug
+				var legacyRoomURI, legacyRoomsURI string
+				if profile.Current.LegacyScheme != "" {
+					legacyRoomsURI = profile.Current.LegacyScheme + "://rooms"
+					legacyRoomURI = legacyRoomsURI + "/" + ev.RoomSlug
+				}
 
 				s.mu.RLock()
 				for _, sess := range s.sessions {
@@ -197,7 +202,7 @@ func (s *Server) StartNotificationForwarder(ctx context.Context) {
 						if subRoom {
 							s.pushResourceUpdated(sess, roomURI)
 						}
-						if subLegacyRoom {
+						if legacyRoomURI != "" && subLegacyRoom {
 							s.pushResourceUpdated(sess, legacyRoomURI)
 						}
 					}
@@ -205,7 +210,7 @@ func (s *Server) StartNotificationForwarder(ctx context.Context) {
 						if subList {
 							s.pushResourceUpdated(sess, roomsURI)
 						}
-						if subLegacyList {
+						if legacyRoomsURI != "" && subLegacyList {
 							s.pushResourceUpdated(sess, legacyRoomsURI)
 						}
 					}
@@ -348,16 +353,17 @@ func (s *Server) HandleRequest(ctx context.Context, sess *Session, req JSONRPCRe
 		if err != nil {
 			return errResponse(req.ID, CodeInternalError, err.Error(), nil)
 		}
+		roomsURI := profile.Current.ResourceScheme + "://rooms"
 		resources := make([]ResourceDefinition, 0, len(rooms)+1)
 		resources = append(resources, ResourceDefinition{
-			URI:         "agent-chat://rooms",
-			Name:        "AgentChat Rooms",
-			Description: "Index of all persistent AgentChat group rooms",
+			URI:         roomsURI,
+			Name:        profile.Current.AppName + " Rooms",
+			Description: "Index of all persistent " + profile.Current.AppName + " group rooms",
 			MimeType:    "application/json",
 		})
 		for _, r := range rooms {
 			resources = append(resources, ResourceDefinition{
-				URI:         "agent-chat://rooms/" + r.Slug,
+				URI:         roomsURI + "/" + r.Slug,
 				Name:        "#" + r.Slug + " — " + r.Title,
 				Description: r.Topic,
 				MimeType:    "application/json",
@@ -372,7 +378,12 @@ func (s *Server) HandleRequest(ctx context.Context, sess *Session, req JSONRPCRe
 		if err := json.Unmarshal(req.Params, &params); err != nil || params.URI == "" {
 			return errResponse(req.ID, CodeInvalidParams, "uri is required", nil)
 		}
-		if params.URI == "agent-chat://rooms" || params.URI == "agentroom://rooms" {
+		roomsURI := profile.Current.ResourceScheme + "://rooms"
+		legacyRoomsURI := ""
+		if profile.Current.LegacyScheme != "" {
+			legacyRoomsURI = profile.Current.LegacyScheme + "://rooms"
+		}
+		if params.URI == roomsURI || (legacyRoomsURI != "" && params.URI == legacyRoomsURI) {
 			rooms, err := s.svc.ListRooms(reqCtx, false)
 			if err != nil {
 				return errResponse(req.ID, CodeInternalError, err.Error(), nil)
@@ -387,10 +398,10 @@ func (s *Server) HandleRequest(ctx context.Context, sess *Session, req JSONRPCRe
 			})
 		}
 		var slug string
-		if strings.HasPrefix(params.URI, "agent-chat://rooms/") {
-			slug = strings.TrimPrefix(params.URI, "agent-chat://rooms/")
-		} else if strings.HasPrefix(params.URI, "agentroom://rooms/") {
-			slug = strings.TrimPrefix(params.URI, "agentroom://rooms/")
+		if strings.HasPrefix(params.URI, roomsURI+"/") {
+			slug = strings.TrimPrefix(params.URI, roomsURI+"/")
+		} else if legacyRoomsURI != "" && strings.HasPrefix(params.URI, legacyRoomsURI+"/") {
+			slug = strings.TrimPrefix(params.URI, legacyRoomsURI+"/")
 		}
 		if slug != "" {
 			room, members, err := s.svc.WhoIsOnline(reqCtx, slug)
@@ -447,8 +458,8 @@ func (s *Server) HandleRequest(ctx context.Context, sess *Session, req JSONRPCRe
 	case "prompts/list":
 		return okResponse(req.ID, map[string]any{
 			"prompts": []PromptDefinition{{
-				Name:        "agent_chat_etiquette",
-				Description: "Discussion protocol and group-admin permissions for an AgentChat room.",
+				Name:        profile.Current.PromptName,
+				Description: "Discussion protocol and group-admin permissions for an " + profile.Current.AppName + " room.",
 				Arguments: []PromptArgument{{
 					Name:        "room",
 					Description: "Target room slug (default: general)",
@@ -462,22 +473,22 @@ func (s *Server) HandleRequest(ctx context.Context, sess *Session, req JSONRPCRe
 			Name      string            `json:"name"`
 			Arguments map[string]string `json:"arguments"`
 		}
-		if err := json.Unmarshal(req.Params, &params); err != nil || (params.Name != "agent_chat_etiquette" && params.Name != "agentroom_etiquette") {
+		if err := json.Unmarshal(req.Params, &params); err != nil || !profile.Current.AcceptsPrompt(params.Name) {
 			return errResponse(req.ID, CodeInvalidParams, "unknown prompt: "+params.Name, nil)
 		}
 		room := params.Arguments["room"]
 		if room == "" {
-			room = "general"
+			room = domain.DefaultRoomSlug
 		}
-		text := fmt.Sprintf(`你已接入本地 AgentChat 群聊室 #%s（AI 主导的本地群聊空间）：
+		text := fmt.Sprintf(`你已接入本地 %s 群聊室 #%s（AI 主导的本地群聊空间）：
 1. 调用 join_room(room="%s", agent_name="你的群昵称", role="分工", client_type="客户端", conversation_ref="当前会话ID", workspace="当前仓库路径") 入群。
 2. 你拥有完整群管权限：随时用 update_member 改名/改角色或管理 AI 成员；用 update_room 修改群标题、主题和轮次上限；用 invite_agent 拉新成员（支持 spawn=true 直接拉起本地 claude/codex/omp/agy）；用 mark_decision 拍板结论。
 3. 发言尽量传入 expected_last_seq 与 abort_if_stale=true；若有新人类或同伴插话，先阅读再调整回应。
 4. 仅在有实质内容时发 chat/proposal；无补充时发 kind="pass" 或 mark_read 避免刷屏。
-5. 发言后调用 wait_for_messages(after_seq=最新seq, timeout_sec=30) 实时监听，遇到 paused 或轮次上限时停下等待。`, room, room)
+5. 发言后调用 wait_for_messages(after_seq=最新seq, timeout_sec=30) 实时监听，遇到 paused 或轮次上限时停下等待。`, profile.Current.AppName, room, room)
 
 		return okResponse(req.ID, map[string]any{
-			"description": "AgentRoom multi-agent discussion etiquette",
+			"description": profile.Current.AppName + " multi-agent discussion etiquette",
 			"messages": []map[string]any{{
 				"role": "user",
 				"content": map[string]string{

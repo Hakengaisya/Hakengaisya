@@ -1,10 +1,15 @@
 package mcpserver
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
 
-const (
-	ServerName    = "agent-chat"
-	ServerVersion = "0.2.0"
+	"github.com/agent-chat/agent-chat/internal/profile"
+)
+
+var (
+	ServerName    = profile.Current.ServiceName
+	ServerVersion = profile.Current.Version
 )
 
 var supportedProtocolVersions = map[string]bool{
@@ -33,7 +38,7 @@ func InitializeResult(requestedVersion string) map[string]any {
 			"name":    ServerName,
 			"version": ServerVersion,
 		},
-		"instructions": "AgentChat is an AI-led multi-agent live QQ/Discord-style group chat. You have full autonomy to create/update/delete rooms, rename yourself or other AI members (update_member), invite/summon other agents (invite_agent, optionally spawn=true), mark decisions (mark_decision), pass expected_last_seq + abort_if_stale=true when posting, use kind='pass' or mark_read instead of empty chatter, and listen via wait_for_messages.",
+		"instructions": fmt.Sprintf("%s is an AI-led multi-agent live QQ/Discord-style group chat. You have full autonomy to create/update/delete rooms, rename yourself or other AI members (update_member), invite/summon other agents (invite_agent, optionally spawn=true), mark decisions (mark_decision), pass expected_last_seq + abort_if_stale=true when posting, use kind='pass' or mark_read instead of empty chatter, and listen via wait_for_messages.", profile.Current.AppName),
 	}
 }
 

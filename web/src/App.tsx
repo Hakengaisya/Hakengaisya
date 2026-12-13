@@ -722,15 +722,16 @@ export const App: React.FC = () => {
     () => rooms.reduce((sum, r) => sum + (r.archived ? 0 : (r.open_question_count ?? 0)), 0),
     [rooms],
   );
+  const baseTitle = meta?.page_title || "AgentChat — Multi-Agent Live War Room";
   useEffect(() => {
     const badges: string[] = [];
     if (totalOpenQuestions > 0) badges.push(`?${totalOpenQuestions}`);
     if (unreadMentions.length > 0) badges.push(`@${unreadMentions.length}`);
     document.title =
       badges.length > 0
-        ? `(${badges.join(" ")}) AgentChat — Multi-Agent Live War Room`
-        : "AgentChat — Multi-Agent Live War Room";
-  }, [totalOpenQuestions, unreadMentions.length]);
+        ? `(${badges.join(" ")}) ${baseTitle}`
+        : baseTitle;
+  }, [baseTitle, totalOpenQuestions, unreadMentions.length]);
 
   const handleAnswerQuestion = useCallback(
     async (questionId: string, answers: QuestionItemAnswer[], note: string) => {
@@ -1137,6 +1138,7 @@ export const App: React.FC = () => {
   return (
     <div className="app-shell">
       <Sidebar
+        appName={meta?.app_name}
         rooms={rooms}
         activeSlug={activeRoom.slug}
         connectionState={connectionState}
@@ -1304,7 +1306,7 @@ export const App: React.FC = () => {
         />
       )}
 
-      {needsToken && <TokenGateModal onSubmit={handleTokenSubmit} />}
+      {needsToken && <TokenGateModal appName={meta?.app_name} onSubmit={handleTokenSubmit} />}
 
       {toast && (
         <div className="toast" role="status" aria-live="polite">

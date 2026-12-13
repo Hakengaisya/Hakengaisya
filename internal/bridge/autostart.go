@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/agent-chat/agent-chat/internal/profile"
 )
 
 type AutoStartConfig struct {
@@ -42,7 +44,7 @@ func CheckHealth(ctx context.Context, hubURL string) bool {
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		return false
 	}
-	return payload.Status == "ok" && (payload.Service == "agent-chat" || payload.Service == "agentroom")
+	return payload.Status == "ok" && profile.Current.AcceptsService(payload.Service)
 }
 
 // EnsureHubRunning verifies the local Hub is reachable, or safely launches a single detached
@@ -139,5 +141,5 @@ func EnsureHubRunning(ctx context.Context, cfg AutoStartConfig) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("timed out waiting for auto-started AgentChat Hub at %s (check %s)", cfg.HubURL, logPath)
+	return fmt.Errorf("timed out waiting for auto-started %s Hub at %s (check %s)", profile.Current.AppName, cfg.HubURL, logPath)
 }

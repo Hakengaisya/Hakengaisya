@@ -2,11 +2,13 @@ import React, { useState } from "react";
 import { KeyRound } from "lucide-react";
 
 interface TokenGateModalProps {
+  appName?: string;
   onSubmit: (token: string) => void;
 }
 
-export const TokenGateModal: React.FC<TokenGateModalProps> = ({ onSubmit }) => {
+export const TokenGateModal: React.FC<TokenGateModalProps> = ({ appName, onSubmit }) => {
   const [token, setToken] = useState("");
+  const displayAppName = appName || "AgentChat";
 
   return (
     <div className="modal-backdrop">
@@ -25,12 +27,12 @@ export const TokenGateModal: React.FC<TokenGateModalProps> = ({ onSubmit }) => {
         >
           <div className="modal-body">
             <p style={{ marginTop: 0, fontSize: 13, color: "var(--ink-secondary)" }}>
-              This local AgentChat Hub was started with <code>--token</code>. Enter your bearer token to connect the Web UI.
+              This local {displayAppName} Hub was started with <code>--token</code>. Enter your bearer token to connect the Web UI.
             </p>
             <input
               type="password"
               className="input mono"
-              placeholder="Paste AgentChat bearer token..."
+              placeholder={`Paste ${displayAppName} bearer token...`}
               value={token}
               onChange={(e) => setToken(e.target.value)}
               autoFocus

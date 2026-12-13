@@ -985,6 +985,36 @@ func TestLicenseAndNoticeRoutes(t *testing.T) {
 		t.Fatalf("expected 401 on /api/v1/meta without token, got %d", metaResp.StatusCode)
 	}
 
+	// Authenticated /api/v1/meta exposes profile branding alongside runtime fields.
+	metaReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/meta", nil)
+	metaReq.Header.Set("Authorization", "Bearer secret-token")
+	authMetaResp, err := http.DefaultClient.Do(metaReq)
+	if err != nil {
+		t.Fatalf("authenticated GET /api/v1/meta: %v", err)
+	}
+	var metaBody map[string]any
+	if err := json.NewDecoder(authMetaResp.Body).Decode(&metaBody); err != nil {
+		_ = authMetaResp.Body.Close()
+		t.Fatalf("decode /api/v1/meta: %v", err)
+	}
+	_ = authMetaResp.Body.Close()
+	if authMetaResp.StatusCode != http.StatusOK {
+		t.Fatalf("authenticated /api/v1/meta status = %d, want 200", authMetaResp.StatusCode)
+	}
+	expectedMeta := map[string]string{
+		"service":       "agent-chat",
+		"app_name":      "AgentChat",
+		"page_title":    "AgentChat — Multi-Agent Live War Room",
+		"cli_name":      "agent-chat",
+		"skill_name":    "groupchat",
+		"token_env_var": "AGENTCHAT_TOKEN",
+	}
+	for k, want := range expectedMeta {
+		if got, _ := metaBody[k].(string); got != want {
+			t.Fatalf("meta[%q] = %#v, want %q", k, metaBody[k], want)
+		}
+	}
+
 	cases := []struct {
 		path string
 		want string

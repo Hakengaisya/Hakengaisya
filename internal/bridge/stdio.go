@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/agent-chat/agent-chat/internal/mcpserver"
+	"github.com/agent-chat/agent-chat/internal/profile"
 )
 
 type StdioConfig struct {
@@ -485,7 +486,7 @@ func RunStdioBridge(ctx context.Context, cfg StdioConfig) error {
 						ID:      rpcReq.ID,
 						Error: &mcpserver.JSONRPCError{
 							Code:    mcpserver.CodeInternalError,
-							Message: fmt.Sprintf("failed to start AgentChat Hub at %s: %v", hubURL, err),
+							Message: fmt.Sprintf("failed to start %s Hub at %s: %v", profile.Current.AppName, hubURL, err),
 						},
 					}
 					b, _ := json.Marshal(errResp)
@@ -590,7 +591,7 @@ func RunStdioBridge(ctx context.Context, cfg StdioConfig) error {
 				ID:      rpcReq.ID,
 				Error: &mcpserver.JSONRPCError{
 					Code:    mcpserver.CodeInternalError,
-					Message: fmt.Sprintf("failed to reach AgentChat Hub at %s: %v", hubURL, err),
+					Message: fmt.Sprintf("failed to reach %s Hub at %s: %v", profile.Current.AppName, hubURL, err),
 				},
 			}
 			b, _ := json.Marshal(errResp)

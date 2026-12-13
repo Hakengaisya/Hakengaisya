@@ -2,10 +2,13 @@ package api
 
 import (
 	"crypto/subtle"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/agent-chat/agent-chat/internal/profile"
 )
 
 type SecurityConfig struct {
@@ -50,18 +53,24 @@ func extractToken(r *http.Request) string {
 	if q := r.URL.Query().Get("token"); q != "" {
 		return q
 	}
-	if h := r.Header.Get("X-AgentChat-Token"); h != "" {
-		return h
-	}
-	if h := r.Header.Get("X-AgentRoom-Token"); h != "" {
-		return h
+	for _, hdr := range profile.Current.TokenHeaders() {
+		if h := r.Header.Get(hdr); h != "" {
+			return h
+		}
 	}
 	return ""
+}
+
+func allowHeadersValue() string {
+	parts := append([]string{"Authorization", "Content-Type", "Mcp-Session-Id"}, profile.Current.TokenHeaders()...)
+	return strings.Join(parts, ", ")
 }
 
 // SecurityMiddleware enforces DNS-rebinding Host checks, browser Origin checks,
 // CORS for local loopback origins, and optional Bearer token authentication.
 func SecurityMiddleware(cfg SecurityConfig, next http.Handler) http.Handler {
+	allowHeaders := allowHeadersValue()
+	authRealm := fmt.Sprintf("Bearer realm=%q", profile.Current.AppName)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !cfg.AllowNonLoopback {
 			if r.Host != "" && !isLoopbackHost(r.Host) {
@@ -75,14 +84,14 @@ func SecurityMiddleware(cfg SecurityConfig, next http.Handler) http.Handler {
 				}
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 				w.Header().Set("Vary", "Origin")
-				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Session-Id, X-AgentChat-Token, X-AgentRoom-Token")
+				w.Header().Set("Access-Control-Allow-Headers", allowHeaders)
 				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
 				w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id")
 			}
 		} else if origin := r.Header.Get("Origin"); origin != "" {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Session-Id, X-AgentChat-Token, X-AgentRoom-Token")
+			w.Header().Set("Access-Control-Allow-Headers", allowHeaders)
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id")
 		}
@@ -95,7 +104,7 @@ func SecurityMiddleware(cfg SecurityConfig, next http.Handler) http.Handler {
 		if cfg.Token != "" && requiresAuthPath(r.URL.Path) {
 			got := extractToken(r)
 			if subtle.ConstantTimeCompare([]byte(got), []byte(cfg.Token)) != 1 {
-				w.Header().Set("WWW-Authenticate", `Bearer realm="AgentChat"`)
+				w.Header().Set("WWW-Authenticate", authRealm)
 				writeAPIError(w, http.StatusUnauthorized, "UNAUTHORIZED", "valid bearer token required", "")
 				return
 			}

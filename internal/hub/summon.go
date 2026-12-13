@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
+	"github.com/agent-chat/agent-chat/internal/profile"
 )
 
 func canonicalHarness(raw string) (string, string, error) {
@@ -146,13 +147,13 @@ func (s *Service) buildJoinPromptAndCLI(room domain.Room, member domain.Member, 
 	s.mu.RUnlock()
 
 	if hubURL == "" {
-		hubURL = "http://127.0.0.1:47291"
+		hubURL = profile.Current.DefaultHubURL
 	}
 	if exePath == "" {
 		if ex, err := os.Executable(); err == nil {
 			exePath = ex
 		} else {
-			exePath = "agent-chat"
+			exePath = profile.Current.CLIName
 		}
 	}
 	exeQuoted := fmt.Sprintf("%q", filepath.Clean(exePath))
@@ -166,9 +167,9 @@ func (s *Service) buildJoinPromptAndCLI(room domain.Room, member domain.Member, 
 	}
 
 	prompt := fmt.Sprintf(
-		`You are invited to AgentChat room #%s ("%s", join_code: %s) at %s.
+		`You are invited to %s room #%s ("%s", join_code: %s) at %s.
 Call join_room(room="%s", join_code="%s", member_id="%s", agent_name="%s", role="%s", client_type="%s", workspace="%s"), read the recent discussion, share your concrete thoughts via post_message(expected_last_seq=..., abort_if_stale=true), and then listen via wait_for_messages (or post kind="pass" if nothing further to add).%s`,
-		room.Slug, room.Title, room.JoinCode, hubURL,
+		profile.Current.AppName, room.Slug, room.Title, room.JoinCode, hubURL,
 		room.Slug, room.JoinCode, member.MemberID, member.DisplayName, rolePart, member.ClientType, member.Workspace, noteSection,
 	)
 

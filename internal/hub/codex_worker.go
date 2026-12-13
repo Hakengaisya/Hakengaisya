@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
+	"github.com/agent-chat/agent-chat/internal/profile"
 )
 
 // A worker has an exclusive Codex thread. Its conversation_ref is the logical
@@ -134,7 +135,7 @@ func (w *codexWorker) receive() (rpcMessage, error) {
 			// This is a non-interactive client. A required approval must never
 			// be silently granted or replaced with a less restrictive policy.
 			err := json.NewEncoder(w.stdin).Encode(map[string]any{
-				"id": e.ID, "error": map[string]any{"code": -32601, "message": "AgentChat worker cannot answer interactive requests"},
+				"id": e.ID, "error": map[string]any{"code": -32601, "message": profile.Current.AppName + " worker cannot answer interactive requests"},
 			})
 			if err != nil {
 				return rpcMessage{}, err
@@ -166,7 +167,8 @@ func (w *codexWorker) call(method string, params any) (rpcMessage, error) {
 }
 
 func (w *codexWorker) openThread(saved string) (string, error) {
-	_, err := w.call("initialize", map[string]any{"clientInfo": map[string]string{"name": "agent_chat", "title": "AgentChat", "version": "1"}})
+	clientInfoName := strings.ReplaceAll(profile.Current.ServiceName, "-", "_")
+	_, err := w.call("initialize", map[string]any{"clientInfo": map[string]string{"name": clientInfoName, "title": profile.Current.AppName, "version": "1"}})
 	if err != nil {
 		return "", err
 	}
@@ -209,7 +211,7 @@ func (w *codexWorker) turn(prompt string) error {
 	for _, candidate := range catalog.Result.Data {
 		if candidate.Default && candidate.ID != "" {
 			w.model, w.effort = candidate.ID, candidate.Effort
-			fmt.Fprintf(os.Stderr, "[AgentChat Wake] configured model unavailable, using Codex CLI default %q for this worker\n", w.model)
+			fmt.Fprintf(os.Stderr, "[%s Wake] configured model unavailable, using Codex CLI default %q for this worker\n", profile.Current.AppName, w.model)
 			return w.startTurn(prompt)
 		}
 	}
@@ -300,7 +302,7 @@ func (s *Service) workerFor(m domain.Member) (*codexWorker, error) {
 	s.workerMu.Lock()
 	defer s.workerMu.Unlock()
 	if s.workers == nil {
-		return nil, errors.New("AgentChat is stopping")
+		return nil, errors.New(profile.Current.AppName + " is stopping")
 	}
 	if w := s.workers[m.MemberID]; w != nil {
 		select {
@@ -323,17 +325,18 @@ func (s *Service) workerFor(m domain.Member) (*codexWorker, error) {
 	cmd := wrapBatchCommandIfNeeded(context.Background(), exe, []string{"app-server", "--listen", "stdio://"})
 	cmd.Dir = m.Workspace
 	hideWindowAttr(cmd)
+	hubEnvKey := profile.Current.EnvKey("HUB")
 	// Never reuse the launching desktop client's identity in nested tools.
 	for _, v := range os.Environ() {
 		key, _, _ := strings.Cut(v, "=")
 		switch strings.ToUpper(key) {
-		case "CODEX_THREAD_ID", "CODEX_SESSION_ID", "AGENTCHAT_HUB":
+		case "CODEX_THREAD_ID", "CODEX_SESSION_ID", hubEnvKey:
 			continue
 		}
 		cmd.Env = append(cmd.Env, v)
 	}
 	if hubURL != "" {
-		cmd.Env = append(cmd.Env, "AGENTCHAT_HUB="+hubURL)
+		cmd.Env = append(cmd.Env, hubEnvKey+"="+hubURL)
 	}
 	w, err := startWorker(cmd, m)
 	if err != nil {
