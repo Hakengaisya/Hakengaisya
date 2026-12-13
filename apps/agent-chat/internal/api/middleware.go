@@ -43,6 +43,7 @@ type SecurityConfig struct {
 	Token            string
 	AllowNonLoopback bool
 	AccessPolicy     AccessPolicy
+	desktop          *desktopLogins
 }
 
 func isLoopbackHost(host string) bool {
@@ -133,7 +134,8 @@ func SecurityMiddleware(cfg SecurityConfig, next http.Handler) http.Handler {
 		if cfg.Token != "" && requiresAuthPath(r.URL.Path) {
 			got := extractToken(r)
 			w.Header().Set("Cache-Control", "private, no-store")
-			if subtle.ConstantTimeCompare([]byte(got), []byte(cfg.Token)) != 1 {
+			desktop := (r.URL.Path == "/ws" || strings.HasPrefix(r.URL.Path, "/api/")) && cfg.desktop.valid(got)
+			if !desktop && subtle.ConstantTimeCompare([]byte(got), []byte(cfg.Token)) != 1 {
 				if cfg.AccessPolicy != nil {
 					res := cfg.AccessPolicy.Authorize(r, got)
 					switch res.Decision {

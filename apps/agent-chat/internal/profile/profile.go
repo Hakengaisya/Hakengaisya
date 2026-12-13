@@ -2,6 +2,8 @@ package profile
 
 import (
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -53,6 +55,19 @@ var Current = Profile{
 	PromptName:        "agent_chat_etiquette",
 	LegacyPromptName:  "agentroom_etiquette",
 	Version:           "0.8.8-company.1",
+}
+
+func (p Profile) DataDir() string {
+	if runtime.GOOS == "windows" {
+		if base := os.Getenv("LOCALAPPDATA"); filepath.IsAbs(base) {
+			return filepath.Join(base, p.DataDirName)
+		}
+	}
+	if cfg, err := os.UserConfigDir(); err == nil && cfg != "" {
+		return filepath.Join(cfg, p.DataDirName)
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, p.UnixHiddenDir)
 }
 
 // EnvKey returns the primary environment variable name for suffix (for example, "HUB" -> "AGENTCHAT_HUB").

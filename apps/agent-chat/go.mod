@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	github.com/coder/websocket v1.8.15
+	github.com/pelletier/go-toml/v2 v2.2.2
 	golang.org/x/sys v0.50.0
 	modernc.org/sqlite v1.64.0
 )

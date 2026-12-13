@@ -4,13 +4,16 @@ import ReactDOM from "react-dom/client";
 import "katex/dist/katex.min.css";
 import "./styles/theme.css";
 import { App } from "./App";
+import { connectDesktop } from "./api/client";
 import "./styles/workspace.css";
 
 const rootEl = document.getElementById("root");
 if (rootEl) {
-  ReactDOM.createRoot(rootEl).render(
-    <React.StrictMode>
-      <App />
-    </React.StrictMode>,
-  );
+  void connectDesktop().then(() => {
+    ReactDOM.createRoot(rootEl).render(
+      <React.StrictMode>
+        <App />
+      </React.StrictMode>,
+    );
+  });
 }

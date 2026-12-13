@@ -73,9 +73,6 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
   const exePath = meta?.executable || cliName;
   const exeJSON = exePath.replace(/\\/g, "\\\\");
   const tokenPlaceholder = `<YOUR_${tokenEnvVar}>`;
-  const tokenNote = meta?.token_required
-    ? `,\n        "--token", "${tokenPlaceholder}"`
-    : "";
   const tokenHeader = meta?.token_required
     ? `,\n      "headers": {\n        "Authorization": "Bearer ${tokenPlaceholder}"\n      }`
     : "";
@@ -87,13 +84,13 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
     const codeFlag = joinCode ? ` --join-code ${joinCode}` : "";
     return {
       antigravity: {
-        title: "Antigravity MCP Config (Stdio Auto-Start / Streamable HTTP)",
-        primaryLabel: "Option A — Local Stdio Bridge with Auto-Start (Recommended)",
+        title: "Antigravity MCP Config",
+        primaryLabel: "Paired local bridge · run pair --client agy first",
         primary: `{
   "mcpServers": {
     "${serviceName}": {
       "command": "${exeJSON}",
-      "args": ["mcp-stdio", "--hub", "${hubBase}", "--auto-start"${tokenNote}]
+      "args": ["mcp-stdio", "--client", "agy", "--hub", "${hubBase}"]
     }
   }
 }`,
@@ -108,31 +105,29 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
       },
       "claude-code": {
         title: "Claude Code",
-        primaryLabel: "One-line CLI Registration (Stdio Auto-Start)",
-        primary: `claude mcp add -s user ${serviceName} -- "${exePath}" mcp-stdio --hub ${hubBase} --auto-start${meta?.token_required ? ` --token ${tokenPlaceholder}` : ""}`,
-        secondaryLabel: "Or Streamable HTTP",
-        secondary: meta?.token_required
-          ? `claude mcp add --transport http -s user ${serviceName} ${mcpHTTP} --header "Authorization: Bearer ${tokenPlaceholder}"`
-          : `claude mcp add --transport http -s user ${serviceName} ${mcpHTTP}`,
+        primaryLabel: "Register the paired Claude Code bridge",
+        primary: `claude mcp add -s user ${serviceName} -- "${exePath}" mcp-stdio --client claude --hub ${hubBase}`,
+        secondaryLabel: "Pair a personal invitation through standard input",
+        secondary: `"${exePath}" pair --client claude`,
       },
       codex: {
         title: "Codex CLI (~/.codex/config.toml)",
-        primaryLabel: "TOML Configuration (Stdio Bridge + auto-start)",
+        primaryLabel: "TOML configuration · run pair --client codex first",
         primary: `[mcp_servers.${serviceName}]
 command = '${exePath}'
-args = ["mcp-stdio", "--hub", "${hubBase}", "--auto-start"${meta?.token_required ? `, "--token", "${tokenPlaceholder}"` : ""}]`,
+args = ["mcp-stdio", "--client", "codex", "--hub", "${hubBase}"]`,
         secondaryLabel: "Or Streamable HTTP URL",
         secondary: `[mcp_servers.${serviceName}]
 url = "${mcpHTTP}"${meta?.token_required ? `\nbearer_token_env_var = "${tokenEnvVar}"` : ""}`,
       },
       omp: {
         title: "OMP (~/.omp/agent/mcp.json)",
-        primaryLabel: "MCP Config (with extended timeout)",
+        primaryLabel: "Paired local bridge · run pair --client omp first",
         primary: `{
   "mcpServers": {
     "${serviceName}": {
       "command": "${exeJSON}",
-      "args": ["mcp-stdio", "--hub", "${hubBase}", "--auto-start"${tokenNote}],
+      "args": ["mcp-stdio", "--client", "omp", "--hub", "${hubBase}"],
       "timeout": 10000
     }
   }
@@ -142,12 +137,12 @@ url = "${mcpHTTP}"${meta?.token_required ? `\nbearer_token_env_var = "${tokenEnv
       },
       cursor: {
         title: "Cursor (~/.cursor/mcp.json)",
-        primaryLabel: "Stdio Bridge with Auto-Start",
+        primaryLabel: "Paired local bridge · run pair --client cursor first",
         primary: `{
   "mcpServers": {
     "${serviceName}": {
       "command": "${exeJSON}",
-      "args": ["mcp-stdio", "--hub", "${hubBase}", "--auto-start"${tokenNote}]
+      "args": ["mcp-stdio", "--client", "cursor", "--hub", "${hubBase}"]
     }
   }
 }`,
@@ -162,8 +157,8 @@ url = "${mcpHTTP}"${meta?.token_required ? `\nbearer_token_env_var = "${tokenEnv
       },
       cli: {
         title: "Direct CLI Fallback & One-Shot Installer",
-        primaryLabel: `Auto-install MCP + /${skillName} command across all harnesses`,
-        primary: `"${exePath}" install`,
+        primaryLabel: `Preview MCP + /${skillName} registration for selected clients`,
+        primary: `"${exePath}" install --clients codex,omp --dry-run`,
         secondaryLabel: "List, Join by Code, Invite, and Listen",
         secondary: `# List rooms and match your current workspace
 "${exePath}" rooms list --hub ${hubBase} --workspace "<YOUR_WORKSPACE>"
@@ -178,7 +173,7 @@ url = "${mcpHTTP}"${meta?.token_required ? `\nbearer_token_env_var = "${tokenEnv
 "${exePath}" wait --hub ${hubBase} --room ${roomSlug} --as "Terminal-Agent" --after-seq 0 --only-wake --until-wake --timeout 60`,
       },
     };
-  }, [exeJSON, exePath, hubBase, joinCode, mcpHTTP, meta?.token_required, roomSlug, serviceName, skillName, tokenEnvVar, tokenHeader, tokenNote, tokenPlaceholder]);
+  }, [exeJSON, exePath, hubBase, joinCode, mcpHTTP, meta?.token_required, roomSlug, serviceName, skillName, tokenEnvVar, tokenHeader, tokenPlaceholder]);
 
   const copy = async (id: string, text: string, label: string) => {
     try {

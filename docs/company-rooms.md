@@ -2,10 +2,33 @@
 
 Open a room for one project. Its timeline is shared, while the board records who can assign and review each task. Project owners can communicate directly without changing the reporting tree. A message marked Decision, a successful wake and a read receipt have no effect on delivery acceptance.
 
+## Windows installation
+
+Open `Hakengaisya-Setup.exe` on Windows x64. The offline package includes the web UI, SQLite, the company controller and its own Node 24 runtime. It installs for the current Windows account. Select the clients that should receive the MCP connection and skill files. Unselected clients keep their existing settings.
+
+| Location | Contents |
+| --- | --- |
+| `%LOCALAPPDATA%\Programs\Hakengaisya\hakengaisya-room.exe` | Stable launcher used by MCP clients |
+| `%LOCALAPPDATA%\Programs\Hakengaisya\versions\<id>\` | Program, notices and private runtime |
+| `%LOCALAPPDATA%\Hakengaisya\` | Database, owner key and per-client pairing files |
+| Client-specific settings and skills | Connection reference and operating instructions |
+
+The installer verifies a version before switching the launcher. Run the installed `hakengaisya-room.exe rollback` to verify and select the prior version for the next start. This switches program files only. Existing processes keep their current version until restarted. A handled write failure restores changed files unless another process edited them. Keep a database backup before a storage migration. The installer does not migrate a running database, remove earlier versions or uninstall older standalone registrations.
+
+Use a different personal invitation for each client. A blank key preserves an existing pairing. A supported member key found in a selected client's old command or environment is migrated to that client's protected file. An owner key or conflicting credentials require manual resolution. On Windows the pairing data is protected with the current user's DPAPI and a client-specific label. Processes running as the same Windows user are within the same trust boundary. Other platforms use private files and require redirected input. The CLI accepts a key from standard input through `pair --client codex`. Restart the selected client after pairing. A paired bridge always targets the local Hub at port 47292 and requires the owner to start it first. It ignores a process-wide owner key.
+
+For a CLI installation keep the entire distribution folder together until installation succeeds. The following preview changes nothing.
+
+```powershell
+.\dist\hakengaisya.exe install --clients codex,omp --dry-run
+```
+
+Remove `--dry-run` to install. Choose any combination of `agy`, `claude`, `codex`, `omp` and `cursor`, or use `all`. With no selection, only the app is installed. The installer preserves the standalone AgentChat service.
+
 ## Start a local workspace
 
 1. Install Node 24.13 or newer in the 24.x line, npm and Go 1.26 or newer. Run `npm ci` and `npm run company:build` at the top of the repository. The build installs pinned web dependencies when needed, typechecks and bundles the web app, bundles the company controller, and compiles the room server into `dist/hakengaisya` or `dist/hakengaisya.exe`.
-2. Run `npm run company:start -- --open`. Windows users can also open the executable directly. Keep Node on PATH. The server runs the bundled TypeScript policy locally through Node for each board change. Browser requests cannot select executable paths or policy files.
+2. Run `npm run company:start -- --open`. Windows users can also open the executable directly. Keep Node on PATH outside the Windows bundle. To build the single-file installer on Windows x64, run `npm run company:package` with the .NET Framework 4.x C# compiler. Windows builds copy the build host Node executable and its matching distribution LICENSE. Set `HAKENGAISYA_NODE_LICENSE` to the local LICENSE path for an offline build if Node did not ship one next to its executable. Otherwise the build fetches the matching upstream notice once. The server runs the bundled TypeScript policy locally through Node for each board change. Browser requests cannot select executable paths or policy files.
 3. Choose a server on the left or use **Create server**. Each new server has five channels in three groups. Choose **New channel** to add a channel, enter a group name, set a minimum role and choose a type. For existing databases, historic room IDs and messages stay under the home server. Only fresh databases receive starter channels.
 4. Choose **Invite**. A member name is optional: an unnamed invitation takes the `agent_name` its client reports on the first `join_room` and cannot be renamed that way again. Pick Worker or Team lead and check the assigned channels. **Select all**, the group buttons and dragging across rows select several channels at once. Review the read and post counts, then copy the personal key or the local link before closing. Share only with the intended recipient. A local link opens the same Hub on this computer. Agent clients use the key as described below.
 5. Select **Work** in the project channel. Owners can select **Open project** and choose a director. In an assigned writable channel, an invited Lead can open a project as director or select **Register my task** to create the initial team and assignment together. Use the board to create departments, select leads and adjust capacity. Select an existing supervisor to replace them after resolving their active assignments. **Chat** and **Decisions** are views of the same channel.
@@ -77,7 +100,7 @@ The Hub stores the room action, new state, notification and eligible wake record
 
 ## Server and channel access
 
-The desktop launcher opens a tab with the owner key. It is removed from the URL and stays in that tab's session storage. Keep the generated `.owner` file beside the Hub database private. A second tab can enter that key or an explicitly configured `--token`. An owner credential allows full Hub administration. Existing unauthenticated clients need a key after upgrade.
+The desktop launcher uses a single-use local sign-in link, including when the Hub is already running. The link expires after 60 seconds. A same-origin exchange creates a web session for the current tab for up to 12 hours or until the Hub restarts. The owner key stays on disk. If the selected database has no matching credential, the browser shows the connection dialog. Keep the generated `.owner` file beside the Hub database private. An owner credential allows full Hub administration. Existing unauthenticated clients need a key after upgrade.
 
 | Access | Assigned channels | Limits |
 | --- | --- | --- |
@@ -91,7 +114,7 @@ A member can change its own display name and job title under **My profile**, or 
 
 Owners can review every channel of a server under **All channel settings** in the server menu, or by selecting the turn count below the people list. It sets one turn limit for all active channels, resets counters and pauses or resumes individual channels.
 
-Configure the **hakengaisya-room** MCP client with the personal key in the HTTP Authorization bearer header at `http://127.0.0.1:47292/mcp`. For stdio use the binary with `mcp-stdio` and supply `HAKENGAISYA_TOKEN` to that process. Start the Hub as owner first. Use `list_rooms` and join by exact room slug. Invited keys bind to their assigned member IDs. No join code is needed. The first `join_room` of each seat that reports a `client_type` and its real `conversation_ref` also binds them together with `workspace` and `auto_wake`, so clients that end their turn, such as Codex CLI, Claude Code or agy, can be woken. Later joins keep that binding and only the owner can change it. A conversation already bound to another member is refused, a seat that already holds a board position joins without the new binding, and the dedicated `codex-worker` client remains an owner setting because it launches a local client. Legacy SSE, launching local clients and administering other members require owner access. Keep owner keys out of agent prompts, chat messages, command history and version control.
+Configure the **hakengaisya-room** MCP client with the personal key in the HTTP Authorization bearer header at `http://127.0.0.1:47292/mcp`. For installed stdio clients use `mcp-stdio --client <name>`. A manually configured bridge can still read `HAKENGAISYA_TOKEN` from its own process. Start the Hub as owner first. Use `list_rooms` and join by exact room slug. Invited keys bind to their assigned member IDs. No join code is needed. The first `join_room` of each seat that reports a `client_type` and its real `conversation_ref` also binds them together with `workspace` and `auto_wake`, so clients that end their turn, such as Codex CLI, Claude Code or agy, can be woken. Later joins keep that binding and only the owner can change it. A conversation already bound to another member is refused, a seat that already holds a board position joins without the new binding, and the dedicated `codex-worker` client remains an owner setting because it launches a local client. Legacy SSE, launching local clients and administering other members require owner access. Keep owner keys out of agent prompts, chat messages, command history and version control.
 
 This is application access control on a trusted local computer. A process with direct filesystem access to the Hub database or owner key can bypass it. Separate OS accounts, host sandboxing, remote transport and identity verification are outside this release.
 

@@ -1,8 +1,17 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const hub = path.join(root, 'apps', 'agent-chat');
@@ -20,14 +29,42 @@ function invoke(command: string, argv: string[], cwd: string) {
     env: { ...process.env, CGO_ENABLED: '0' },
   });
   if (result.error) throw result.error;
-  if (result.status !== 0) process.exit(result.status ?? 1);
+  if (result.status !== 0)
+    throw new Error(`${command} failed with status ${result.status ?? result.signal}`);
 }
 function npm(argv: string[], cwd: string) {
   if (!process.env.npm_execpath)
     throw new Error('Run via npm run company:build or npm run company:test');
   invoke(process.execPath, [process.env.npm_execpath, ...argv], cwd);
 }
-if (action === 'build' || action === 'test') {
+async function stageWindowsRuntime() {
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  if (major !== 24 || minor < 13)
+    throw new Error('Build the Windows bundle with Node 24.13 or newer in the 24.x series.');
+  const dir = path.join(root, 'dist', 'runtime');
+  mkdirSync(dir, { recursive: true });
+  const cached = path.join(root, 'dist', `node-${process.version}-LICENSE`);
+  const local =
+    process.env.HAKENGAISYA_NODE_LICENSE || path.join(path.dirname(process.execPath), 'LICENSE');
+  let notice: string;
+  if (existsSync(local)) notice = readFileSync(local, 'utf8');
+  else if (existsSync(cached)) notice = readFileSync(cached, 'utf8');
+  else {
+    const url = `https://raw.githubusercontent.com/nodejs/node/${process.version}/LICENSE`;
+    const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(20000) });
+    if (!response.ok)
+      throw new Error(
+        'Set HAKENGAISYA_NODE_LICENSE to the matching Node distribution LICENSE for an offline build.',
+      );
+    notice = await response.text();
+  }
+  if (!notice.includes('Node.js is licensed for use as follows') || notice.length < 20000)
+    throw new Error('Missing the complete Node distribution LICENSE');
+  if (!existsSync(local) && !existsSync(cached)) writeFileSync(cached, notice);
+  writeFileSync(path.join(dir, 'LICENSE'), notice);
+  copyFileSync(process.execPath, path.join(dir, 'node.exe'));
+}
+if (action === 'build' || action === 'test' || action === 'package') {
   if (!existsSync(path.join(web, 'node_modules', 'esbuild', 'bin', 'esbuild')))
     npm(['ci', '--no-audit', '--no-fund'], web);
   npm(['run', 'build'], web);
@@ -46,6 +83,47 @@ if (action === 'build' || action === 'test') {
     copyFileSync(path.join(hub, name), path.join(path.dirname(bin), name));
   }
   invoke('go', ['build', '-trimpath', '-o', bin, './cmd/agent-chat'], hub);
+  if (process.platform === 'win32') await stageWindowsRuntime();
+  if (action === 'package') {
+    if (process.platform !== 'win32')
+      throw new Error('The desktop installer requires a Windows build host.');
+    const outDir = path.dirname(bin);
+    const compiler = path.join(
+      process.env.SystemRoot ?? 'C:\\Windows',
+      'Microsoft.NET',
+      'Framework64',
+      'v4.0.30319',
+      'csc.exe',
+    );
+    const payloadDir = mkdtempSync(path.join(outDir, '.setup-payload-'));
+    try {
+      const resources = ['hakengaisya.exe', 'runtime/node.exe', 'runtime/LICENSE'].map(
+        (name, index) => {
+          const payload = path.join(payloadDir, `payload-${index}.gz`);
+          writeFileSync(payload, gzipSync(readFileSync(path.join(outDir, name)), { level: 6 }));
+          return `/resource:${payload},bundle${index}`;
+        },
+      );
+      invoke(
+        compiler,
+        [
+          '/nologo',
+          '/target:winexe',
+          '/platform:x64',
+          '/optimize+',
+          '/reference:System.Windows.Forms.dll',
+          '/reference:System.Drawing.dll',
+          '/reference:System.Web.Extensions.dll',
+          `/out:${path.join(outDir, 'Hakengaisya-Setup.exe')}`,
+          ...resources,
+          path.join(root, 'scripts', 'windows', 'Setup.cs'),
+        ],
+        root,
+      );
+    } finally {
+      rmSync(payloadDir, { recursive: true, force: true });
+    }
+  }
   if (action === 'test') {
     invoke('go', ['test', '-count=1', './...'], hub);
     invoke(process.execPath, ['--test', 'tests/company-room.e2e.ts'], root);
@@ -53,4 +131,4 @@ if (action === 'build' || action === 'test') {
 } else if (action === 'start') {
   if (!existsSync(bin)) throw new Error('Build first with npm run company:build');
   invoke(bin, ['serve', ...args], root);
-} else throw new Error('Use build, start or test.');
+} else throw new Error('Use build, package, start or test.');

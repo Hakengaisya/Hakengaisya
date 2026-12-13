@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -28,13 +37,14 @@ type Board = {
   };
 };
 
-async function launch(db: string) {
+async function launch(db: string, installed?: { binary: string; env: NodeJS.ProcessEnv }) {
   const cmd = spawn(
-    path.resolve('dist', process.platform === 'win32' ? 'hakengaisya.exe' : 'hakengaisya'),
+    installed?.binary ??
+      path.resolve('dist', process.platform === 'win32' ? 'hakengaisya.exe' : 'hakengaisya'),
     ['serve', '--addr', '127.0.0.1:0', '--db', db],
     {
       windowsHide: true,
-      env: { ...process.env, HAKENGAISYA_TOKEN: 'local-company-owner' },
+      env: { ...(installed?.env ?? process.env), HAKENGAISYA_TOKEN: 'local-company-owner' },
       stdio: ['ignore', 'ignore', 'pipe'],
     },
   );
@@ -374,6 +384,102 @@ test('invited MCP members retain board roles until the owner revokes channel acc
   assert.equal(res.status, 401);
   assert.deepEqual((await hub.owner()).board.departments[0].staff, [staff.member]);
   await lead.act({ op: 'release', department, member: staff.member });
+});
+
+test('Windows install survives moving the source and rejects broken updates without losing its runtime', {
+  skip: process.platform !== 'win32',
+  timeout: 40000,
+}, async (t) => {
+  const fixture = await mkdtemp(path.join(tmpdir(), 'hkg-install-'));
+  t.after(() => rm(fixture, { recursive: true, force: true, maxRetries: 4 }));
+  const source = path.join(fixture, 'New package');
+  const app = path.join(source, 'hakengaisya.exe');
+  const active = path.join(fixture, 'Local', 'Programs', 'Hakengaisya', 'active-version');
+  const secrets = path.join(fixture, 'Local', 'Hakengaisya', 'clients');
+  const codex = path.join(fixture, '.codex', 'config.toml');
+  const env: NodeJS.ProcessEnv = {
+    SystemRoot: process.env.SystemRoot,
+    PATH: path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32'),
+    USERPROFILE: fixture,
+    HOME: fixture,
+    LOCALAPPDATA: path.join(fixture, 'Local'),
+    APPDATA: path.join(fixture, 'Roaming'),
+    CODEX_HOME: path.dirname(codex),
+    TEMP: fixture,
+    TMP: fixture,
+  };
+  await mkdir(path.join(source, 'runtime'), { recursive: true });
+  for (const name of ['hakengaisya.exe', 'runtime/node.exe', 'runtime/LICENSE']) {
+    await copyFile(path.resolve('dist', name), path.join(source, name));
+  }
+  const run = (exe: string, args: string[], input = '') =>
+    execFileSync(exe, args, { env, input, encoding: 'utf8', windowsHide: true, stdio: 'pipe' });
+  const dry = JSON.parse(run(app, ['install', '--clients', 'codex,omp', '--dry-run']));
+  await assert.rejects(readFile(active), /ENOENT/);
+  await assert.rejects(readFile(codex), /ENOENT/);
+  const key = `hkw_${'a'.repeat(64)}`;
+  const installed = JSON.parse(
+    run(app, ['install', '--clients', 'codex,omp', '--pair-stdin'], JSON.stringify({ codex: key })),
+  );
+  const entry = installed.binary_path;
+  assert.equal(entry, dry.binary_path);
+  assert.equal(entry, path.join(path.dirname(active), 'hakengaisya-room.exe'));
+  const first = await readFile(active, 'utf8');
+  const before = await readFile(codex, 'utf8');
+  assert.ok(
+    before.includes('hakengaisya-room.exe') &&
+      !before.includes('New package') &&
+      !before.includes('hkw_'),
+  );
+  assert.ok(!(await readFile(path.join(secrets, 'codex.key'))).includes(key));
+  await assert.rejects(readFile(path.join(fixture, '.cursor', 'mcp.json')), /ENOENT/);
+  const versions = path.join(path.dirname(active), 'versions');
+  const node = path.join(versions, installed.version_id, 'runtime', 'node.exe');
+  await rm(node);
+  assert.equal(JSON.parse(run(app, ['install'])).version_id, installed.version_id);
+  assert.match(run(node, ['--version']), /^v24\./);
+  await writeFile(active, 'invalid-active-pointer');
+  assert.equal(JSON.parse(run(app, ['install'])).version_id, installed.version_id);
+  assert.equal(await readFile(active, 'utf8'), first);
+  const badCommand = spawnSync(entry, ['unknown-subcommand'], {
+    env,
+    windowsHide: true,
+    encoding: 'utf8',
+  });
+  assert.equal(badCommand.status, 2);
+  assert.doesNotMatch(badCommand.stderr, /launch: exit status/);
+  const notice = path.join(source, 'runtime', 'LICENSE');
+  const previousNotice = await readFile(notice);
+  await writeFile(notice, Buffer.concat([previousNotice, Buffer.from('\n')]));
+  const updated = JSON.parse(run(app, ['install']));
+  assert.notEqual(updated.version_id, installed.version_id);
+  assert.equal(updated.binary_path, entry);
+  assert.equal(JSON.parse(run(entry, ['rollback'])).version_id, installed.version_id);
+  assert.equal(await readFile(active, 'utf8'), first);
+  const known = await readdir(versions);
+  await writeFile(path.join(source, 'runtime', 'node.exe'), 'broken runtime');
+  assert.throws(() => run(app, ['install', '--clients', 'cursor']), /private runtime/);
+  assert.deepEqual(await readdir(versions), known);
+  assert.equal(await readFile(active, 'utf8'), first);
+  assert.equal(await readFile(codex, 'utf8'), before);
+  await assert.rejects(readFile(path.join(fixture, '.cursor', 'mcp.json')), /ENOENT/);
+  await rename(source, path.join(fixture, 'Moved download'));
+  assert.match(run(entry, ['version']), /hakengaisya-room/);
+  const binary = path.join(path.dirname(active), 'versions', first.trim(), 'hakengaisya-room.exe');
+  const hub = await launch(':memory:', { binary, env });
+  try {
+    const meta = await hub.request<{ executable: string }>('meta');
+    assert.equal(meta.executable, entry);
+    const lead = await hub.invite('Local lead');
+    const board = await lead.act(intake);
+    assert.equal(board.board.jobs[0].worker, lead.member);
+    assert.equal(
+      (await lead.act({ op: 'start', id: 'T1', version: 1 })).board.jobs[0].state,
+      'working',
+    );
+  } finally {
+    await hub.stop();
+  }
 });
 
 const intake = {
