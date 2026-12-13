@@ -16,14 +16,47 @@ import (
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
+// ErrorTranslator converts low-level SQLite/driver errors into structured *domain.Error values.
+type ErrorTranslator func(error) error
+
 // Store owns the SQLite WAL database using a dedicated single-connection writer
 // and a concurrent read-only reader pool.
 type Store struct {
-	path    string
-	writer  *sql.DB
-	reader  *sql.DB
-	writeMu sync.Mutex
-	shared  bool
+	path             string
+	writer           *sql.DB
+	reader           *sql.DB
+	writeMu          sync.Mutex
+	shared           bool
+	translatorsMu    sync.RWMutex
+	errorTranslators []ErrorTranslator
+}
+
+// RegisterErrorTranslator registers a custom error translator evaluated on store write errors.
+func (s *Store) RegisterErrorTranslator(fn ErrorTranslator) {
+	if fn == nil {
+		return
+	}
+	s.translatorsMu.Lock()
+	s.errorTranslators = append(s.errorTranslators, fn)
+	s.translatorsMu.Unlock()
+}
+
+func (s *Store) translateErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := domain.AsError(err); ok {
+		return err
+	}
+	s.translatorsMu.RLock()
+	translators := append([]ErrorTranslator(nil), s.errorTranslators...)
+	s.translatorsMu.RUnlock()
+	for _, fn := range translators {
+		if translated := fn(err); translated != nil && translated != err {
+			return translated
+		}
+	}
+	return err
 }
 
 const schemaDDL = `

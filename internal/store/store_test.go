@@ -1534,3 +1534,83 @@ func TestPostControlOptionsAndTxHook(t *testing.T) {
 		t.Fatalf("expected atomic hook row for seq=%d actor=%s, got %q err=%v", okRes.CurrentSeq, human.MemberID, committedActor, err)
 	}
 }
+
+func TestSeatInUseErrorTranslator(t *testing.T) {
+	ctx := context.Background()
+	s, dbPath := openTestStore(t)
+
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = rawDB.Close() })
+
+	if _, err := rawDB.ExecContext(ctx, `
+		CREATE TABLE guarded_seats (member_id TEXT PRIMARY KEY);
+		CREATE TRIGGER test_seat_guard
+		BEFORE UPDATE OF removed, client_type, workspace, conversation_ref ON members
+		WHEN (NEW.removed <> OLD.removed OR NEW.client_type <> OLD.client_type OR NEW.workspace <> OLD.workspace OR NEW.conversation_ref <> OLD.conversation_ref)
+		     AND EXISTS (SELECT 1 FROM guarded_seats g WHERE g.member_id = OLD.member_id)
+		BEGIN
+			SELECT RAISE(ABORT, 'test seat in use');
+		END;
+	`); err != nil {
+		t.Fatalf("install test trigger: %v", err)
+	}
+
+	s.RegisterErrorTranslator(func(err error) error {
+		if strings.Contains(err.Error(), "test seat in use") {
+			return domain.NewError(domain.ErrSeatInUse, "Release the active seat before modifying session bindings.", "")
+		}
+		return nil
+	})
+
+	joined, err := s.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:            "general",
+		AgentName:       "Seated-Worker",
+		ClientType:      "codex",
+		ConversationRef: "seat-conv-1",
+		Workspace:       `C:\repo\one`,
+	})
+	if err != nil {
+		t.Fatalf("join room: %v", err)
+	}
+	if _, err := rawDB.ExecContext(ctx, `INSERT INTO guarded_seats(member_id) VALUES (?)`, joined.Member.MemberID); err != nil {
+		t.Fatalf("guard seat: %v", err)
+	}
+
+	// Non-guarded column update still succeeds.
+	newRole := "lead"
+	if _, _, err := s.UpdateMember(ctx, "general", joined.Member.MemberID, domain.UpdateMemberInput{Role: &newRole}); err != nil {
+		t.Fatalf("role update should succeed with seat guard: %v", err)
+	}
+
+	// UpdateMember changing client_type triggers test_seat_guard -> ErrSeatInUse.
+	newClient := "claude-code"
+	if _, _, err := s.UpdateMember(ctx, "general", joined.Member.MemberID, domain.UpdateMemberInput{ClientType: &newClient}); err == nil {
+		t.Fatalf("expected SEAT_IN_USE from UpdateMember")
+	} else if de, ok := domain.AsError(err); !ok || de.Code != domain.ErrSeatInUse {
+		t.Fatalf("expected ErrSeatInUse from UpdateMember, got %v", err)
+	}
+
+	// RemoveMember triggers test_seat_guard -> ErrSeatInUse.
+	if _, err := s.RemoveMember(ctx, "general", joined.Member.MemberID); err == nil {
+		t.Fatalf("expected SEAT_IN_USE from RemoveMember")
+	} else if de, ok := domain.AsError(err); !ok || de.Code != domain.ErrSeatInUse {
+		t.Fatalf("expected ErrSeatInUse from RemoveMember, got %v", err)
+	}
+
+	// JoinRoom rebind modifying workspace triggers test_seat_guard -> ErrSeatInUse.
+	if _, err := s.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:            "general",
+		MemberID:        joined.Member.MemberID,
+		AgentName:       "Seated-Worker",
+		ClientType:      "codex",
+		ConversationRef: "seat-conv-1",
+		Workspace:       `C:\repo\two`,
+	}); err == nil {
+		t.Fatalf("expected SEAT_IN_USE from JoinRoom rebind")
+	} else if de, ok := domain.AsError(err); !ok || de.Code != domain.ErrSeatInUse {
+		t.Fatalf("expected ErrSeatInUse from JoinRoom rebind, got %v", err)
+	}
+}

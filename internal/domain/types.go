@@ -23,6 +23,7 @@ const (
 	ErrQuestionNotFound     ErrorCode = "QUESTION_NOT_FOUND"
 	ErrQuestionClosed       ErrorCode = "QUESTION_CLOSED"
 	ErrRoomMismatch         ErrorCode = "ROOM_MISMATCH"
+	ErrSeatInUse            ErrorCode = "SEAT_IN_USE"
 	ErrInternal             ErrorCode = "INTERNAL_ERROR"
 )
 

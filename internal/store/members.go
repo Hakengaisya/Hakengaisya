@@ -177,23 +177,23 @@ func (s *Store) HasRebindableMember(ctx context.Context, slug string, in domain.
 func (s *Store) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain.JoinRoomResult, error) {
 	slug, err := domain.ValidateSlug(in.Room)
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 	displayName, err := domain.ValidateDisplayName(in.AgentName)
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 	role, err := domain.ValidateRole(in.Role)
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 	convRef, err := domain.ValidateShortMeta("conversation_ref", in.ConversationRef, 200)
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 	workspace, err := domain.ValidateShortMeta("workspace", in.Workspace, 512)
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 	clientType := domain.NormalizeClientType(in.ClientType)
 	if in.IsHuman && clientType == "unknown" {
@@ -309,24 +309,24 @@ func (s *Store) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain.J
 		return tx.Commit()
 	}()
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 
 	member, err := s.GetMember(ctx, slug, memberID)
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 	room, err := s.GetRoom(ctx, slug)
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 	members, err := s.ListMembers(ctx, slug, false)
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 	recent, err := s.ReadRecentMessages(ctx, slug, ctxLimit)
 	if err != nil {
-		return domain.JoinRoomResult{}, err
+		return domain.JoinRoomResult{}, s.translateErr(err)
 	}
 
 	unreadMsgs := make([]domain.Message, 0)
@@ -389,7 +389,7 @@ func (s *Store) LeaveRoom(ctx context.Context, slug, memberID string) (domain.Me
 	`, now, norm, memberID)
 	s.writeMu.Unlock()
 	if err != nil {
-		return domain.Member{}, fmt.Errorf("leave room: %w", err)
+		return domain.Member{}, s.translateErr(fmt.Errorf("leave room: %w", err))
 	}
 	affected, _ := res.RowsAffected()
 	if affected == 0 {
@@ -401,7 +401,7 @@ func (s *Store) LeaveRoom(ctx context.Context, slug, memberID string) (domain.Me
 func (s *Store) UpdateMember(ctx context.Context, slug, memberID string, in domain.UpdateMemberInput) (domain.Member, domain.RoomEventKind, error) {
 	norm, err := domain.ValidateSlug(slug)
 	if err != nil {
-		return domain.Member{}, "", err
+		return domain.Member{}, "", s.translateErr(err)
 	}
 
 	s.writeMu.Lock()
@@ -507,7 +507,7 @@ func (s *Store) UpdateMember(ctx context.Context, slug, memberID string, in doma
 		return tx.Commit()
 	}()
 	if err != nil {
-		return domain.Member{}, "", err
+		return domain.Member{}, "", s.translateErr(err)
 	}
 
 	m, err := s.GetMember(ctx, norm, memberID)
@@ -519,19 +519,19 @@ func (s *Store) UpdateMember(ctx context.Context, slug, memberID string, in doma
 func (s *Store) InviteMember(ctx context.Context, slug, agentName, role, clientType, workspace string) (domain.Member, bool, error) {
 	norm, err := domain.ValidateSlug(slug)
 	if err != nil {
-		return domain.Member{}, false, err
+		return domain.Member{}, false, s.translateErr(err)
 	}
 	displayName, err := domain.ValidateDisplayName(agentName)
 	if err != nil {
-		return domain.Member{}, false, err
+		return domain.Member{}, false, s.translateErr(err)
 	}
 	normRole, err := domain.ValidateRole(role)
 	if err != nil {
-		return domain.Member{}, false, err
+		return domain.Member{}, false, s.translateErr(err)
 	}
 	normWS, err := domain.ValidateShortMeta("workspace", workspace, 512)
 	if err != nil {
-		return domain.Member{}, false, err
+		return domain.Member{}, false, s.translateErr(err)
 	}
 	normClient := domain.NormalizeClientType(clientType)
 	agentID := domain.NormalizeAgentID(displayName)
@@ -595,7 +595,7 @@ func (s *Store) InviteMember(ctx context.Context, slug, agentName, role, clientT
 		return tx.Commit()
 	}()
 	if err != nil {
-		return domain.Member{}, false, err
+		return domain.Member{}, false, s.translateErr(err)
 	}
 	m, err := s.GetMember(ctx, norm, memberID)
 	return m, created, err
@@ -615,7 +615,7 @@ func (s *Store) RemoveMember(ctx context.Context, slug, memberID string) (domain
 	`, now, norm, memberID)
 	s.writeMu.Unlock()
 	if err != nil {
-		return domain.Member{}, fmt.Errorf("remove member: %w", err)
+		return domain.Member{}, s.translateErr(fmt.Errorf("remove member: %w", err))
 	}
 	affected, _ := res.RowsAffected()
 	if affected == 0 {
@@ -627,7 +627,7 @@ func (s *Store) RemoveMember(ctx context.Context, slug, memberID string) (domain
 func (s *Store) SetMemberStatus(ctx context.Context, slug, memberID string, status domain.MemberStatus, onlyIfCurrent ...domain.MemberStatus) (domain.Member, bool, error) {
 	norm, err := domain.ValidateSlug(slug)
 	if err != nil {
-		return domain.Member{}, false, err
+		return domain.Member{}, false, s.translateErr(err)
 	}
 	if !status.Valid() {
 		return domain.Member{}, false, domain.NewError(domain.ErrInvalidArgument, "invalid status: "+string(status), "Valid statuses: online, listening, thinking, idle")
@@ -686,7 +686,7 @@ func (s *Store) SetMemberStatus(ctx context.Context, slug, memberID string, stat
 		return tx.Commit()
 	}()
 	if err != nil {
-		return domain.Member{}, false, err
+		return domain.Member{}, false, s.translateErr(err)
 	}
 	m, err := s.GetMember(ctx, norm, memberID)
 	return m, changed, err
@@ -712,7 +712,7 @@ func (s *Store) BindMCPSessionIfOnline(ctx context.Context, slug, memberID, sess
 func (s *Store) touchMemberLocked(ctx context.Context, slug, memberID, sessionID string, reviveOffline bool) (domain.Member, bool, error) {
 	norm, err := domain.ValidateSlug(slug)
 	if err != nil {
-		return domain.Member{}, false, err
+		return domain.Member{}, false, s.translateErr(err)
 	}
 	if strings.TrimSpace(memberID) == "" {
 		return domain.Member{}, false, nil

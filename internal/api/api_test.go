@@ -3,6 +3,7 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 
 	"github.com/coder/websocket"
 
@@ -1041,5 +1044,116 @@ func TestLicenseAndNoticeRoutes(t *testing.T) {
 		if string(body) != tc.want {
 			t.Fatalf("GET %s body mismatch (got %d bytes, want %d bytes)", tc.path, len(body), len(tc.want))
 		}
+	}
+}
+
+func TestSeatInUseHTTPEndpointAndMCPError(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "seat-api.db")
+	st, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		_ = st.Close()
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	if _, err := rawDB.ExecContext(ctx, `
+		CREATE TABLE guarded_seats (member_id TEXT PRIMARY KEY);
+		CREATE TRIGGER test_api_seat_guard
+		BEFORE UPDATE OF removed, client_type, workspace, conversation_ref ON members
+		WHEN (NEW.removed <> OLD.removed OR NEW.client_type <> OLD.client_type OR NEW.workspace <> OLD.workspace OR NEW.conversation_ref <> OLD.conversation_ref)
+		     AND EXISTS (SELECT 1 FROM guarded_seats g WHERE g.member_id = OLD.member_id)
+		BEGIN
+			SELECT RAISE(ABORT, 'seat locked by extension');
+		END;
+	`); err != nil {
+		_ = rawDB.Close()
+		_ = st.Close()
+		t.Fatalf("install test trigger: %v", err)
+	}
+	st.RegisterErrorTranslator(func(err error) error {
+		if strings.Contains(err.Error(), "seat locked by extension") {
+			return domain.NewError(domain.ErrSeatInUse, "Release this employee seat before changing session bindings.", "")
+		}
+		return nil
+	})
+
+	svc := hub.NewService(st)
+	mcp := mcpserver.NewServer(svc)
+	router := api.NewRouter(svc, mcp, api.ServerMeta{
+		Version: "test",
+		Addr:    "127.0.0.1:0",
+		DBPath:  dbPath,
+	}, api.SecurityConfig{})
+	ts := httptest.NewServer(router)
+	t.Cleanup(func() {
+		ts.Close()
+		_ = rawDB.Close()
+		_ = st.Close()
+	})
+
+	joined, err := svc.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:            "general",
+		AgentName:       "Locked-Worker",
+		ClientType:      "codex",
+		ConversationRef: "conv-locked",
+		Workspace:       `C:\repo\a`,
+	})
+	if err != nil {
+		t.Fatalf("join room: %v", err)
+	}
+	if _, err := rawDB.ExecContext(ctx, `INSERT INTO guarded_seats(member_id) VALUES (?)`, joined.Member.MemberID); err != nil {
+		t.Fatalf("insert guarded seat: %v", err)
+	}
+
+	// 1. HTTP PATCH /members/{id} -> 409 Conflict + error.code == SEAT_IN_USE.
+	patchReq, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/v1/rooms/general/members/"+joined.Member.MemberID, bytes.NewBufferString(`{"workspace":"C:\\repo\\b"}`))
+	patchReq.Header.Set("Content-Type", "application/json")
+	patchResp, err := http.DefaultClient.Do(patchReq)
+	if err != nil {
+		t.Fatalf("PATCH member failed: %v", err)
+	}
+	var errBody struct {
+		Error domain.Error `json:"error"`
+	}
+	_ = json.NewDecoder(patchResp.Body).Decode(&errBody)
+	_ = patchResp.Body.Close()
+	if patchResp.StatusCode != http.StatusConflict || errBody.Error.Code != domain.ErrSeatInUse {
+		t.Fatalf("expected HTTP 409 SEAT_IN_USE, got status=%d err=%+v", patchResp.StatusCode, errBody.Error)
+	}
+
+	// 2. MCP tools/call update_member -> isError: true + error.code == SEAT_IN_USE (not INTERNAL_ERROR).
+	initResp, _ := mcpCall(t, ts.URL, "", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "initialize",
+		"params":  map[string]any{"protocolVersion": "2025-03-26"},
+	})
+	sid := initResp.Header.Get(mcpserver.SessionHeader)
+	_, mcpOut := mcpCall(t, ts.URL, sid, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "update_member",
+			"arguments": map[string]any{
+				"room":      "general",
+				"member_id": joined.Member.MemberID,
+				"workspace": `C:\repo\b`,
+			},
+		},
+	})
+	resultMap, ok := mcpOut["result"].(map[string]any)
+	if !ok || resultMap["isError"] != true {
+		t.Fatalf("expected MCP isError=true result, got %#v", mcpOut)
+	}
+	text := resultMap["content"].([]any)[0].(map[string]any)["text"].(string)
+	var mcpErr struct {
+		Error domain.Error `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(text), &mcpErr); err != nil || mcpErr.Error.Code != domain.ErrSeatInUse {
+		t.Fatalf("expected MCP SEAT_IN_USE, got %s err=%v", text, err)
 	}
 }

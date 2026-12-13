@@ -259,7 +259,7 @@ func (s *Store) CreateRoom(ctx context.Context, in domain.CreateRoomInput) (doma
 		if strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(strings.ToLower(err.Error()), "primary key") {
 			return domain.Room{}, domain.NewError(domain.ErrRoomAlreadyExists, "room already exists: "+slug, "Use join_room to enter the existing room.")
 		}
-		return domain.Room{}, fmt.Errorf("create room: %w", err)
+		return domain.Room{}, s.translateErr(fmt.Errorf("create room: %w", err))
 	}
 
 	return s.GetRoom(ctx, slug)
@@ -379,11 +379,11 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 		SET title = ?, topic = ?, workspace = ?, join_code = ?, paused = ?, archived = ?, max_auto_turns = ?, auto_turns_used = ?, human_last_read_seq = ?, updated_at = ?
 		WHERE slug = ?
 	`, title, topic, workspace, joinCode, boolToInt(newPaused), boolToInt(newArchived), maxAutoTurns, autoTurnsUsed, humanLastReadSeq, now, norm); err != nil {
-		return domain.Room{}, "", fmt.Errorf("update room: %w", err)
+		return domain.Room{}, "", s.translateErr(fmt.Errorf("update room: %w", err))
 	}
 
 	if err := tx.Commit(); err != nil {
-		return domain.Room{}, "", fmt.Errorf("commit update room: %w", err)
+		return domain.Room{}, "", s.translateErr(fmt.Errorf("commit update room: %w", err))
 	}
 
 	updated, err := s.GetRoom(ctx, norm)
@@ -407,7 +407,7 @@ func (s *Store) DeleteRoom(ctx context.Context, slug string) error {
 
 	res, err := s.writer.ExecContext(ctx, `DELETE FROM rooms WHERE slug = ?`, norm)
 	if err != nil {
-		return fmt.Errorf("delete room: %w", err)
+		return s.translateErr(fmt.Errorf("delete room: %w", err))
 	}
 	affected, _ := res.RowsAffected()
 	if affected == 0 {

@@ -380,7 +380,7 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 
 	slug, err := domain.ValidateSlug(in.Room)
 	if err != nil {
-		return domain.PostMessageResult{}, domain.Room{}, domain.Member{}, err
+		return domain.PostMessageResult{}, domain.Room{}, domain.Member{}, s.translateErr(err)
 	}
 	kind := in.Kind
 	if kind == "" {
@@ -395,11 +395,11 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 	}
 	content, err := domain.ValidateContentWithAttachments(in.Content, kind, len(in.AttachmentIDs) > 0)
 	if err != nil {
-		return domain.PostMessageResult{}, domain.Room{}, domain.Member{}, err
+		return domain.PostMessageResult{}, domain.Room{}, domain.Member{}, s.translateErr(err)
 	}
 	commitSHA, err := domain.ValidateCommitSHA(in.CommitSHA)
 	if err != nil {
-		return domain.PostMessageResult{}, domain.Room{}, domain.Member{}, err
+		return domain.PostMessageResult{}, domain.Room{}, domain.Member{}, s.translateErr(err)
 	}
 	if !in.ReviewStatus.Valid() {
 		return domain.PostMessageResult{}, domain.Room{}, domain.Member{}, domain.NewError(
@@ -730,7 +730,7 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 		return nil
 	}()
 	if err != nil {
-		return domain.PostMessageResult{}, domain.Room{}, domain.Member{}, err
+		return domain.PostMessageResult{}, domain.Room{}, domain.Member{}, s.translateErr(err)
 	}
 	if len(result.MissedMessages) > 0 {
 		s.hydrateMessageQuestions(ctx, result.MissedMessages)
@@ -790,7 +790,7 @@ func (s *Store) SetMessageDecision(ctx context.Context, slug string, seq int64, 
 		WHERE room_slug = ? AND seq = ?
 	`, args...)
 	if err != nil {
-		return domain.Message{}, fmt.Errorf("set message decision: %w", err)
+		return domain.Message{}, s.translateErr(fmt.Errorf("set message decision: %w", err))
 	}
 	affected, _ := res.RowsAffected()
 	if affected == 0 {
