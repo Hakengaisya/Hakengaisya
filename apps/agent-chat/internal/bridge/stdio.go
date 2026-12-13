@@ -122,6 +122,7 @@ func RunStdioBridge(ctx context.Context, cfg StdioConfig) error {
 	}
 
 	httpClient := &http.Client{
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 		// No global timeout because wait_for_messages can legitimately block up to 120s.
 		Transport: &http.Transport{
 			MaxIdleConns:        16,

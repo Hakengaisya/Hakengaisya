@@ -51,10 +51,34 @@ export function setStoredToken(token: string): void {
   }
 }
 
-const access = new URLSearchParams(window.location.hash.slice(1)).get("access");
+const params = new URLSearchParams(window.location.hash.slice(1));
+const access = params.get("access");
+const launch = params.get("launch");
 if (access) {
   setStoredToken(access);
   history.replaceState(null, "", window.location.pathname + window.location.search);
+}
+
+export async function connectDesktop(): Promise<void> {
+  if (!launch || access) return;
+  history.replaceState(null, "", window.location.pathname + window.location.search);
+  setStoredToken("");
+  try {
+    const response = await fetch("/desktop-session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ proof: launch }),
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (response.ok) {
+      const session: unknown = await response.json();
+      if (isRecord(session) && typeof session.token === "string" && session.token.startsWith("hkd_"))
+        setStoredToken(session.token);
+    }
+  } catch {
+    // Fall through to the normal connection dialog.
+  }
 }
 
 export function getStoredNickname(): string {

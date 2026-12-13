@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
+	"github.com/agent-chat/agent-chat/internal/installer"
 )
 
 //go:embed policy
@@ -42,7 +43,11 @@ func applyCompanyPolicy(ctx context.Context, input any) (companyChange, error) {
 	}
 	child, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(child, "node", "--input-type=commonjs", "-")
+	node, err := installer.PolicyRuntime()
+	if err != nil {
+		return result, fmt.Errorf("locate company runtime: %w", err)
+	}
+	cmd := exec.CommandContext(child, node, "--input-type=commonjs", "-")
 	hideWindowAttr(cmd)
 	cmd.Env = []string{}
 	for _, k := range []string{"PATH", "SystemRoot", "TEMP", "TMP", "LANG", "HOME", "USERPROFILE"} {

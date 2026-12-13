@@ -20,9 +20,9 @@ The project room combines AgentChat messaging with the Hakengaisya department co
 
 ## Build from the suite root
 
-Run `npm ci`, `npm run company:build`, then `npm run company:start -- --open`. The integrated entry point bundles the TypeScript controller alongside the web UI and Go hub. Node 24 must remain on PATH. The local endpoint is http://127.0.0.1:47292. The separate Windows data file is `%LOCALAPPDATA%\Hakengaisya\company.db`.
+Run `npm ci`, `npm run company:build`, then `npm run company:start -- --open`. The integrated entry point bundles the TypeScript controller alongside the web UI and Go hub. Windows builds include a private Node 24 runtime. Keep Node 24 on PATH for other platforms. The local endpoint is http://127.0.0.1:47292. The separate Windows data file is `%LOCALAPPDATA%\Hakengaisya\company.db`.
 
-The optional `dist/hakengaisya.exe install` command registers the `hakengaisya-room` MCP server and `/company-room` command. Building and opening the local UI do not invoke this installer. Examples below use the installed command.
+On Windows x64, run `npm run company:package` and open `dist/Hakengaisya-Setup.exe` to install for the current user. Choose the clients to register and enter optional personal invitation keys. The app and private runtime live under `%LOCALAPPDATA%\Programs\Hakengaisya`. The CLI equivalent is `dist/hakengaisya.exe install --clients codex,omp`. Omit `--clients` for the app alone or add `--dry-run` for a preview. See the [operator guide](../../docs/company-rooms.md) for client pairing and update behavior. Examples below use the installed command.
 
 ## Wake Codex while Desktop stays open
 

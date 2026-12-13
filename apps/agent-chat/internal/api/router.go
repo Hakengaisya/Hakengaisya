@@ -27,6 +27,10 @@ func NewRouter(svc *hub.Service, mcp *mcpserver.Server, meta ServerMeta, sec Sec
 		sec.AccessPolicy = memberKeyPolicy(svc.ResolveAccess)
 	}
 	mux := http.NewServeMux()
+	if sec.Token != "" && !sec.AllowNonLoopback {
+		sec.desktop = &desktopLogins{}
+		mux.HandleFunc("POST /desktop-session", sec.desktop.handler(sec.Token))
+	}
 
 	// Health, Meta & Embedded Legal Notices
 	mux.HandleFunc("GET /healthz", h.Healthz)

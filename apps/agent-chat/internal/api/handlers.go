@@ -13,6 +13,7 @@ import (
 	agentchat "github.com/agent-chat/agent-chat"
 	"github.com/agent-chat/agent-chat/internal/domain"
 	"github.com/agent-chat/agent-chat/internal/hub"
+	"github.com/agent-chat/agent-chat/internal/installer"
 	"github.com/agent-chat/agent-chat/internal/profile"
 )
 
@@ -125,7 +126,7 @@ func (h *Handlers) Meta(w http.ResponseWriter, r *http.Request) {
 		"base_url":       baseURL,
 		"mcp_http_url":   baseURL + "/mcp",
 		"mcp_sse_url":    baseURL + "/mcp/sse",
-		"executable":     exe,
+		"executable":     installer.StableEntry(exe),
 		"db_path":        h.meta.DBPath,
 		"token_required": h.meta.TokenRequired,
 		"pid":            os.Getpid(),

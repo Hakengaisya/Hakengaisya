@@ -12,7 +12,7 @@ npm run company:build
 npm run company:start -- --open
 ```
 
-The launcher opens [the local workspace](http://127.0.0.1:47292) as owner. Choose a server and channel, use **Invite** to give a client its own key and channel selection, then select **Work** and **Open project**. Existing clients need credentials after this upgrade. See [the operator guide](docs/company-rooms.md) for changing capacity, changing a running assignment, collecting evidence and handing off results. The Web UI and room MCP share one local database. Node 24 remains a runtime requirement for company actions.
+The launcher opens [the local workspace](http://127.0.0.1:47292) as owner. Choose a server and channel, use **Invite** to give a client its own key and channel selection, then select **Work** and **Open project**. Existing clients need credentials after this upgrade. See [the operator guide](docs/company-rooms.md) for changing capacity, changing a running assignment, collecting evidence and handing off results. The Web UI and room MCP share one local database. Windows builds include Node 24 for company actions. Run `npm run company:package` on Windows x64 to create the offline `dist/Hakengaisya-Setup.exe` installer. On other platforms keep Node 24 on PATH.
 
 This is an early integration in the 0.8 series. It uses a separate port, database, executable and MCP registration. The [standalone AgentChat app](https://github.com/Hakengaisya/agent-chat) remains available. The pre-integration workflow is preserved at [legacy-0.8.8](https://github.com/Hakengaisya/Hakengaisya/tree/legacy-0.8.8). No room history is imported automatically. No remote workers or Arena service are included.
 

@@ -10,7 +10,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -34,6 +33,12 @@ import (
 var appVersion = profile.Current.Version
 
 func main() {
+	if dispatched, err := installer.DispatchInstalled(); err != nil {
+		fmt.Fprintf(os.Stderr, "launch: %v\n", err)
+		os.Exit(1)
+	} else if dispatched {
+		return
+	}
 	// Double-clicking hakengaisya.exe (no arguments) starts the local Hub and opens Web UI.
 	if len(os.Args) < 2 {
 		if err := runServe([]string{"--open"}); err != nil {
@@ -52,6 +57,18 @@ func main() {
 		err = runServe(args)
 	case "mcp-stdio":
 		err = runMCPStdio(args)
+	case "rollback":
+		if len(args) > 0 {
+			err = errors.New("rollback takes no arguments")
+			break
+		}
+		var result installer.InstallResult
+		result, err = installer.Rollback()
+		if err == nil {
+			err = printJSON(result)
+		}
+	case "pair":
+		err = runPair(args)
 	case "install":
 		err = runInstall(args)
 	case "rooms":
@@ -108,8 +125,10 @@ func printUsage() {
 Usage:
   %[3]s license    Show copyright notices and the GNU GPL version 3 [--notice] [--license]
   %[3]s serve      [--addr %[4]s] [--db <path>] [--token <secret>] [--open]
-  %[3]s mcp-stdio  [--hub %[5]s] [--token <secret>] [--auto-start] [--db <path>]
-  %[3]s install    Install MCP + /%[6]s slash command across Antigravity, Claude Code, Codex, OMP & Cursor
+  %[3]s mcp-stdio  [--hub %[5]s] [--client <name> | --token <secret>] [--auto-start] [--db <path>]
+  %[3]s install    [--clients agy,claude,codex,omp,cursor|all|none] [--dry-run]   Install app and selected /%[6]s integrations
+  %[3]s rollback   Activate the previous verified Windows build on the next launch
+  %[3]s pair       --client <name>     Read the client's personal invitation from stdin
   %[3]s rooms      [list | create | update | archive | unarchive | pause | resume | export] [flags]
   %[3]s join       [--room <slug>] [--join-code <code>] --as <name> [--role <role>] [--workspace <dir>] [--auto-wake] [--force]
   %[3]s wake       --room <slug> --member-id <id> [--reason <text>] [--force]
@@ -142,7 +161,9 @@ func envOr(keys []string, fallback string) string {
 	return fallback
 }
 
-func runServe(args []string) error {
+func runServe(args []string) error { return serveWithBrowser(args, openURL) }
+
+func serveWithBrowser(args []string, openBrowserURL func(string)) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	addr := fs.String("addr", envOr(profile.Current.EnvKeys("ADDR"), bridge.DefaultAddr), "HTTP listen address (loopback recommended)")
 	dbPath := fs.String("db", bridge.DefaultDBPath(), "SQLite database path")
@@ -179,7 +200,19 @@ func runServe(args []string) error {
 		existingURL := "http://" + *addr
 		if *openBrowser && bridge.CheckHealth(ctx, existingURL) {
 			fmt.Fprintf(os.Stderr, "Hakengaisya Hub is already running at %s. Opening Web UI.\n", existingURL)
-			openURL(existingURL)
+			if !*allowNonLoopback {
+				key := *token
+				if key == "" && *dbPath != ":memory:" {
+					if b, readErr := os.ReadFile(*dbPath + ".owner"); readErr == nil {
+						saved := strings.TrimSpace(string(b))
+						if len(saved) == 68 && strings.HasPrefix(saved, "hko_") {
+							key = saved
+						}
+					}
+				}
+				existingURL = api.DesktopURL(existingURL, key)
+			}
+			openBrowserURL(existingURL)
 			return nil
 		}
 		return fmt.Errorf("listen %s: %w", *addr, err)
@@ -236,9 +269,9 @@ func runServe(args []string) error {
 
 	if *openBrowser {
 		if !*allowNonLoopback {
-			go openURL(webURL + "#access=" + url.QueryEscape(*token))
+			go openBrowserURL(api.DesktopURL(webURL, *token))
 		} else {
-			go openURL(webURL)
+			go openBrowserURL(webURL)
 		}
 	}
 
@@ -265,10 +298,13 @@ func runServe(args []string) error {
 	}
 }
 
-func runMCPStdio(args []string) error {
+func runMCPStdio(args []string) error { return runClientBridge(args, os.Stdin, os.Stdout, os.Stderr) }
+
+func runClientBridge(args []string, input io.Reader, output, diagnostics io.Writer) error {
 	fs := flag.NewFlagSet("mcp-stdio", flag.ContinueOnError)
 	hubURL := fs.String("hub", envOr(profile.Current.EnvKeys("HUB"), bridge.DefaultHubURL), profile.Current.AppName+" Hub base URL")
 	token := fs.String("token", envOr(profile.Current.EnvKeys("TOKEN"), ""), "Personal bearer token")
+	clientName := fs.String("client", "", "Use the stored personal key for this client")
 	autoStart := fs.Bool("auto-start", false, "Automatically start a local detached Hub daemon if unreachable")
 	dbPath := fs.String("db", envOr(profile.Current.EnvKeys("DB"), ""), "Optional DB path forwarded when --auto-start launches Hub")
 	if err := fs.Parse(args); err != nil {
@@ -278,19 +314,48 @@ func runMCPStdio(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if *clientName != "" {
+		var err error
+		*token, err = installer.ClientToken(*clientName)
+		if err != nil {
+			return err
+		}
+		if *hubURL != bridge.DefaultHubURL {
+			return errors.New("paired clients require the default local Hub")
+		}
+		*autoStart = false
+	}
 	return bridge.RunStdioBridge(ctx, bridge.StdioConfig{
 		HubURL:    *hubURL,
 		Token:     *token,
 		AutoStart: *autoStart,
 		DBPath:    *dbPath,
-		Stdin:     os.Stdin,
-		Stdout:    os.Stdout,
-		Stderr:    os.Stderr,
+		Stdin:     input,
+		Stdout:    output,
+		Stderr:    diagnostics,
 	})
+}
+
+func runPair(args []string) error {
+	fs := flag.NewFlagSet("pair", flag.ContinueOnError)
+	name := fs.String("client", "", "Client to pair")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("supply the invitation using standard input")
+	}
+	if err := installer.Pair(*name, os.Stdin); err != nil {
+		return err
+	}
+	return printJSON(map[string]any{"paired": *name})
 }
 
 func runInstall(args []string) error {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
+	selected := fs.String("clients", "none", "Comma-separated MCP clients, all or none")
+	preview := fs.Bool("dry-run", false, "Preview selected clients and destination without writing")
+	readKeys := fs.Bool("pair-stdin", false, "Accept a client-to-member-key JSON object through a private pipe")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -298,7 +363,22 @@ func runInstall(args []string) error {
 	if err != nil {
 		return err
 	}
-	res, err := installer.InstallAll(exe)
+	if fs.NArg() != 0 {
+		return errors.New("use --clients to select integrations")
+	}
+	var keys map[string]string
+	if *readKeys {
+		fi, err := os.Stdin.Stat()
+		if err != nil || fi.Mode()&os.ModeCharDevice != 0 {
+			return errors.New("pair-stdin requires redirected input")
+		}
+		raw, err := io.ReadAll(io.LimitReader(os.Stdin, 4097))
+		if err != nil || len(raw) > 4096 || json.Unmarshal(raw, &keys) != nil {
+			return errors.New("invalid pairing input")
+		}
+		clear(raw)
+	}
+	res, err := installer.Install(exe, *selected, *preview, keys)
 	if err != nil {
 		return err
 	}

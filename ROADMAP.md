@@ -43,6 +43,8 @@ The first [local company room](docs/company-rooms.md) embeds the existing superv
 
 The unreleased Work update allows a granted Lead to register a task or organize a project. Repeated intake returns the original event receipt. A producing lead escalates review to the parent or owner. Board events preserve chat turns, and verified stop receipts can release a write scope during a pause or exhausted budget. Isolated Hub tests cover concurrent registration, seat authorization, review and stop handling. A local browser exercise used separate Lead, Worker and owner sessions. Live adoption by model clients and existing production rooms remains unverified.
 
+The unreleased Windows installer stages versioned builds with a private Node runtime, selects MCP clients, and separates local browser sign-in from client invitations. Fixture checks cover activation failure, configuration rollback and per-client identity. Validate upgrades on existing user installations, client restarts and distribution signing separately.
+
 Next, connect evaluator-backed staffing advice and measured cache usage to the room workflow. Validate real client interruption, recovery and cost per accepted task with authorized providers. Management should retain goals and decisions while production contexts receive scoped work. Keep role authority separate from message visibility and treat technical review, department acceptance and customer acceptance as distinct decisions.
 
 Remote cooperation between independently owned companies and optional Arena experiments are future design topics. Their networking, trust model, judging and merge policy remain open. No network service or competition is implied by this local integration.
