@@ -315,15 +315,28 @@ func (s *Store) SaveAccess(ctx context.Context, id string, in domain.Access, rev
 	return token, tx.Commit()
 }
 
-// ConversationBoundElsewhere reports whether a live seat outside the invitation already uses ref.
-func (s *Store) ConversationBoundElsewhere(ctx context.Context, ref, accessID string) (bool, error) {
-	var found int
-	err := s.reader.QueryRowContext(ctx, `SELECT 1 FROM members WHERE conversation_ref=? AND removed=0
- AND member_id NOT IN (SELECT member_id FROM workspace_seats WHERE access_id=?) LIMIT 1`, ref, accessID).Scan(&found)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+// bindOnce runs inside the join transaction. It keeps a reported client binding only while the
+// seat still has the invited placeholder, and refuses a conversation that a live member outside
+// the invitation already uses (compared case-insensitively, as conversation lookups are).
+func bindOnce(ctx context.Context, tx *sql.Tx, memberID, accessID string, clientType, convRef, workspace *string, autoWake *bool) error {
+	var current string
+	if err := tx.QueryRowContext(ctx, "SELECT client_type FROM members WHERE member_id=?", memberID).Scan(&current); err != nil {
+		return err
 	}
-	return err == nil, err
+	if current != "invited" {
+		*clientType, *convRef, *workspace, *autoWake = "unknown", "", "", false
+		return nil
+	}
+	var taken int
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM members WHERE removed=0 AND is_human=0 AND LOWER(conversation_ref)=LOWER(?)
+ AND member_id NOT IN (SELECT member_id FROM workspace_seats WHERE access_id=?) LIMIT 1`, *convRef, accessID).Scan(&taken)
+	if err == nil {
+		return domain.NewError(domain.ErrInvalidArgument, "This conversation is already bound to another member.", "Join with your own conversation_ref.")
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	return err
 }
 
 // seatInUse reports the company_seat_guard trigger as a domain error instead of an internal one.

@@ -617,7 +617,8 @@ func (s *Service) validateAutoWakeConfig(clientType, conversationRef string) err
 			"Supported harnesses for post-turn auto-resume: codex, claude-code, antigravity.",
 		)
 	}
-	if strings.TrimSpace(conversationRef) == "" {
+	// An unbound invited seat carries its invitation ID as a placeholder, not a session to resume.
+	if ref := strings.TrimSpace(conversationRef); ref == "" || strings.HasPrefix(ref, "access_") {
 		return domain.NewError(
 			domain.ErrInvalidArgument,
 			"auto_wake requires a non-empty conversation_ref session ID",

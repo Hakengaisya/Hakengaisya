@@ -321,10 +321,7 @@ func (s *Service) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain
 			}
 			name = claimed
 		}
-		var err error
-		if in, unbound, err = s.scopedJoin(ctx, a, id, name, in); err != nil {
-			return domain.JoinRoomResult{}, err
-		}
+		in, unbound = scopedJoin(a, id, name, in)
 	}
 	verifiedByCode := false
 	if strings.TrimSpace(in.JoinCode) != "" {

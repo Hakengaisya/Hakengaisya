@@ -3,9 +3,11 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -187,6 +189,54 @@ func TestInvitedSeatBindsClientOnFirstJoinOnly(t *testing.T) {
 	call(owner, "PATCH", "/api/v1/rooms/general/members/"+coderSeat, `{"conversation_ref":"thread-c","auto_wake":false}`, 200)
 	if m := seat(coderSeat); m.ConversationRef != "thread-c" || m.AutoWake {
 		t.Fatalf("owner could not change the binding: %+v", m)
+	}
+
+	// Concurrent first joins of one seat keep a single binding.
+	racer, racerSeat := issue("Racer")
+	refs := make(chan string, 6)
+	var wg sync.WaitGroup
+	for i := range 6 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res := join(racer, fmt.Sprintf(`{"room":"general","agent_name":"Racer","client_type":"codex","conversation_ref":"race-%d"}`, i))
+			var out struct {
+				Result struct{ Content []struct{ Text string } }
+			}
+			var joined struct{ Member domain.Member }
+			if json.Unmarshal([]byte(res), &out) != nil || len(out.Result.Content) == 0 || json.Unmarshal([]byte(out.Result.Content[0].Text), &joined) != nil {
+				refs <- "error: " + res
+				return
+			}
+			refs <- joined.Member.ConversationRef
+		}()
+	}
+	wg.Wait()
+	close(refs)
+	final := seat(racerSeat).ConversationRef
+	for ref := range refs {
+		if ref != final {
+			t.Fatalf("concurrent first joins produced %q, stored binding is %q", ref, final)
+		}
+	}
+
+	// Two invitations racing for one conversation: exactly one binds it.
+	first, _ := issue("First")
+	second, _ := issue("Second")
+	results := make(chan string, 2)
+	for _, key := range []string{first, second} {
+		go func() {
+			results <- join(key, `{"room":"general","agent_name":"Racer","client_type":"codex","conversation_ref":"Shared-Thread"}`)
+		}()
+	}
+	refused := 0
+	for range 2 {
+		if strings.Contains(<-results, `"isError":true`) {
+			refused++
+		}
+	}
+	if refused != 1 {
+		t.Fatalf("expected exactly one invitation to be refused the shared conversation, got %d", refused)
 	}
 }
 func TestWorkspaceInvitationEnforcedAcrossTransports(t *testing.T) {

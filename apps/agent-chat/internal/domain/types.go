@@ -427,6 +427,8 @@ type JoinRoomInput struct {
 	IsHuman         bool   `json:"is_human,omitempty"`
 	MCPSessionID    string `json:"-"`
 	ContextLimit    int    `json:"context_limit,omitempty"`
+	// BindAccess makes the client fields a first binding for that invitation's unbound seat.
+	BindAccess string `json:"-"`
 }
 
 type JoinRoomResult struct {

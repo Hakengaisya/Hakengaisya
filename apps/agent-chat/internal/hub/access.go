@@ -59,36 +59,27 @@ func (s *Service) claimName(ctx context.Context, a *domain.Access, reported stri
 
 // scopedJoin builds the join for an invited key. A seat that was never bound takes the client
 // type, conversation, workspace and auto-wake setting its client reports on the first join
-// (owner decision, 2026-12-14); afterwards the stored binding is kept and only the owner
+// (owner decision, 2026-12-14); the store applies it inside the join transaction only while the
+// seat is still unbound, so later or concurrent joins keep the first binding and only the owner
 // changes it. Role stays empty so a position the member chose survives rejoining. The second
 // result is the same join without the binding, used when a board position pins the seat.
-func (s *Service) scopedJoin(ctx context.Context, a *domain.Access, memberID, name string, in domain.JoinRoomInput) (domain.JoinRoomInput, *domain.JoinRoomInput, error) {
+func scopedJoin(a *domain.Access, memberID, name string, in domain.JoinRoomInput) (domain.JoinRoomInput, *domain.JoinRoomInput) {
 	base := domain.JoinRoomInput{Room: in.Room, MemberID: memberID, AgentName: name, MCPSessionID: in.MCPSessionID, ContextLimit: in.ContextLimit, Force: true}
-	cur, err := s.store.GetMember(ctx, in.Room, memberID)
-	if err != nil {
-		return base, nil, err
-	}
-	if cur.ClientType != invitedClient {
-		return base, nil, nil
-	}
-	unbound := base
-	unbound.ClientType, unbound.ConversationRef = invitedClient, a.ID
 	client := domain.NormalizeClientType(in.ClientType)
-	switch client {
-	case "unknown", invitedClient, "web", "human":
-		return unbound, nil, nil
-	}
 	ref := strings.TrimSpace(in.ConversationRef)
+	// The binding needs the client's real session. A dedicated codex-worker launches a local
+	// client, which stays an owner action.
+	switch client {
+	case "unknown", invitedClient, "web", "human", codexWorkerClient:
+		return base, nil
+	}
 	if ref == "" {
-		ref = a.ID
-	} else if taken, err := s.store.ConversationBoundElsewhere(ctx, ref, a.ID); err != nil {
-		return base, nil, err
-	} else if taken {
-		return base, nil, domain.NewError(domain.ErrInvalidArgument, "This conversation is already bound to another member.", "Join with your own conversation_ref.")
+		return base, nil
 	}
 	bound := base
 	bound.ClientType, bound.ConversationRef, bound.Workspace, bound.AutoWake = client, ref, in.Workspace, in.AutoWake
-	return bound, &unbound, nil
+	bound.BindAccess = a.ID
+	return bound, &base
 }
 
 // renameSelf changes an invited member's own name and position on every seat it holds.
