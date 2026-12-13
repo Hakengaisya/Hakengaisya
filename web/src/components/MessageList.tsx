@@ -39,8 +39,11 @@ import {
   getClientVisual,
 } from "../types/domain";
 import { MarkdownRenderer } from "./MarkdownRenderer";
+import { mentionIndex, type MentionIndex, type MentionMemberLike } from "../mentions";
 import { QuestionCard } from "./QuestionCard";
 import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
+
+const EMPTY_RECIPIENTS: readonly string[] = [];
 
 interface MessageListProps {
   room: Room;
@@ -189,6 +192,7 @@ const AttachmentFileCard: React.FC<{
 };
 
 interface MessageRowProps {
+  names: MentionIndex;
   msg: Message;
   displayName: string;
   clientType: string;
@@ -213,6 +217,7 @@ interface MessageRowProps {
 }
 
 const MessageRow: React.FC<MessageRowProps> = React.memo(({
+  names,
   msg,
   displayName,
   clientType,
@@ -339,7 +344,14 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(({
             onCancelQuestion={onCancelQuestion}
           />
         ) : (
-          msg.content.trim().length > 0 && <MarkdownRenderer content={msg.content} theme={theme} />
+          msg.content.trim().length > 0 && (
+            <MarkdownRenderer
+              content={msg.content}
+              theme={theme}
+              names={names}
+              recipients={msg.mentions ?? EMPTY_RECIPIENTS}
+            />
+          )
         )}
 
         {msg.attachments && msg.attachments.length > 0 && (
@@ -499,6 +511,26 @@ export const MessageList: React.FC<MessageListProps> = React.memo(({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [lightboxAtt]);
+
+  const activeMentionSignature = useMemo(
+    () =>
+      members
+        .filter((m) => !m.removed)
+        .map((m) => `${m.member_id}\u0000${m.display_name}\u0000${m.agent_id}`)
+        .join("\u0001"),
+    [members],
+  );
+
+  const names = useMemo(() => {
+    const entries: MentionMemberLike[] = [];
+    if (activeMentionSignature) {
+      for (const row of activeMentionSignature.split("\u0001")) {
+        const [member_id = "", display_name = "", agent_id = ""] = row.split("\u0000");
+        entries.push({ member_id, display_name, agent_id });
+      }
+    }
+    return mentionIndex(entries);
+  }, [activeMentionSignature]);
 
   const memberMetaById = useMemo(() => {
     const map = new Map<string, { displayName: string; clientType: string; role: string }>();
@@ -920,6 +952,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(({
             return (
               <MessageRow
                 key={m.seq}
+                names={names}
                 msg={m}
                 displayName={displayName}
                 clientType={meta?.clientType ?? ""}

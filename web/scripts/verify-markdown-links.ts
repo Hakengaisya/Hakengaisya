@@ -17,13 +17,23 @@ const server = await createServer({
 
 try {
   const mod = await server.ssrLoadModule("/src/components/MarkdownRenderer.tsx");
+  const mentionsMod = await server.ssrLoadModule("/src/mentions.ts");
   const MarkdownRenderer = mod.MarkdownRenderer as React.ComponentType<{
     content: string;
     theme: "light" | "dark";
+    names?: unknown;
+    recipients?: readonly string[];
   }>;
-
   const renderHtml = (markdown: string): string =>
     renderToStaticMarkup(React.createElement(MarkdownRenderer, { content: markdown, theme: "dark" }));
+  const renderWithMentions = (
+    markdown: string,
+    names: unknown,
+    recipients: readonly string[],
+  ): string =>
+    renderToStaticMarkup(
+      React.createElement(MarkdownRenderer, { content: markdown, theme: "dark", names, recipients }),
+    );
 
   const cases: TestCase[] = [
     {
@@ -241,6 +251,31 @@ try {
     tc.check(html);
     console.log(`PASS: ${tc.name}`);
   }
+
+  const testMentionIndex = mentionsMod.mentionIndex([
+    { member_id: "m0", display_name: "Bug", agent_id: "bug" },
+    { member_id: "m1", display_name: "Bug Reporter", agent_id: "bug-reporter" },
+    { member_id: "m2", display_name: "Claude-Opus (omp)", agent_id: "claude-opus" },
+  ]);
+  const resolvedHtml = renderWithMentions(
+    "Hello **@Bug Reporter** and @Claude-Opus (omp)的意见, plus @all and @unknown and `@Bug Reporter`\n\n```\n@Bug Reporter\n```",
+    testMentionIndex,
+    ["m1", "m2", "all"],
+  );
+  assert.match(
+    resolvedHtml,
+    /<strong><span class="mention-pill">@Bug Reporter<\/span><\/strong>/,
+  );
+  assert.match(
+    resolvedHtml,
+    /<span class="mention-pill">@Claude-Opus \(omp\)<\/span>的意见/,
+  );
+  assert.match(resolvedHtml, /<span class="mention-pill all">@all<\/span>/);
+  assert.doesNotMatch(resolvedHtml, /@unknown<\/span>/);
+  assert.match(resolvedHtml, /<code[^>]*>@Bug Reporter<\/code>/);
+  const unresolvedHtml = renderWithMentions("@Bug Reporter @all", testMentionIndex, []);
+  assert.doesNotMatch(unresolvedHtml, /class="mention-pill/);
+  console.log("PASS: resolved MentionIndex SSR highlighting & gating");
   const domainMod = await server.ssrLoadModule("/src/types/domain.ts");
   const parsedTyping = domainMod.parseWSEvent({
     type: "member.typing",
@@ -304,7 +339,7 @@ try {
     false,
   );
   console.log("PASS: isMessageMentioningHuman matches human_id, @all, and renamed nickname prefixes");
-  console.log(`All ${cases.length + 3} Web UI verification cases passed.`);
+  console.log(`All ${cases.length + 4} Web UI verification cases passed.`);
 } finally {
   await server.close();
 }

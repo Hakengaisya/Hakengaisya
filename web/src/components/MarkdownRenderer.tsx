@@ -6,6 +6,7 @@ import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
 import type { Components } from "react-markdown";
 import type { ThemeMode } from "../types/domain";
+import { mentionsIn, type MentionIndex } from "../mentions";
 
 interface MermaidBlockProps {
   chart: string;
@@ -379,9 +380,35 @@ export function remarkTrimCjkAutolinks() {
   };
 }
 
-function highlightMentionsInNode(node: React.ReactNode, keyPrefix: string): React.ReactNode {
+function highlightMentionsInNode(
+  node: React.ReactNode,
+  keyPrefix: string,
+  names?: MentionIndex,
+  recipients?: readonly string[],
+): React.ReactNode {
   if (typeof node === "string") {
     if (!node.includes("@")) return node;
+    if (names !== undefined && recipients !== undefined) {
+      const matches = mentionsIn(node, names, recipients);
+      if (matches.length === 0) return node;
+      const out: React.ReactNode[] = [];
+      let last = 0;
+      for (const { start, end, all } of matches) {
+        if (start > last) {
+          out.push(node.slice(last, start));
+        }
+        out.push(
+          <span key={`${keyPrefix}-${start}`} className={all ? "mention-pill all" : "mention-pill"}>
+            {node.slice(start, end)}
+          </span>,
+        );
+        last = end;
+      }
+      if (last < node.length) {
+        out.push(node.slice(last));
+      }
+      return out;
+    }
     const parts = node.split(MENTION_SPLIT_RE);
     return parts.map((part, idx) => {
       if (part.startsWith("@") && part.length > 1) {
@@ -398,7 +425,7 @@ function highlightMentionsInNode(node: React.ReactNode, keyPrefix: string): Reac
   if (Array.isArray(node)) {
     return node.map((child, idx) => (
       <React.Fragment key={`${keyPrefix}-arr-${idx}`}>
-        {highlightMentionsInNode(child, `${keyPrefix}-${idx}`)}
+        {highlightMentionsInNode(child, `${keyPrefix}-${idx}`, names, recipients)}
       </React.Fragment>
     ));
   }
@@ -408,67 +435,77 @@ function highlightMentionsInNode(node: React.ReactNode, keyPrefix: string): Reac
 interface MarkdownRendererProps {
   content: string;
   theme: ThemeMode;
+  names?: MentionIndex;
+  recipients?: readonly string[];
 }
 
-export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({ content, theme }) => {
-  const components: Components = useMemo(
-    () => ({
-      p({ children }) {
-        return <p>{highlightMentionsInNode(children, "p")}</p>;
-      },
-      li({ children }) {
-        return <li>{highlightMentionsInNode(children, "li")}</li>;
-      },
-      blockquote({ children }) {
-        return <blockquote>{highlightMentionsInNode(children, "bq")}</blockquote>;
-      },
-      a({ href, children }) {
-        return (
-          <a href={href} target="_blank" rel="noopener noreferrer">
-            {children}
-          </a>
-        );
-      },
-      code({ className, children, ...rest }) {
-        const match = /language-([a-zA-Z0-9_-]+)/.exec(className ?? "");
-        const lang = match?.[1]?.toLowerCase() ?? "";
-        const rawText = String(children ?? "").replace(/\n$/, "");
-        if (lang === "mermaid") {
-          return <MermaidBlock chart={rawText} theme={theme} />;
-        }
-        return (
-          <code className={className} {...rest}>
-            {children}
-          </code>
-        );
-      },
-      pre({ children }) {
-        // Avoid wrapping MermaidBlock in an extra <pre>.
-        if (
-          React.isValidElement(children) &&
-          typeof children.props === "object" &&
-          children.props !== null &&
-          "className" in children.props &&
-          typeof children.props.className === "string" &&
-          children.props.className.includes("language-mermaid")
-        ) {
-          return <>{children}</>;
-        }
-        return <pre>{children}</pre>;
-      },
-    }),
-    [theme],
-  );
+export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(
+  ({ content, theme, names, recipients }) => {
+    const components: Components = useMemo(
+      () => ({
+        p({ children }) {
+          return <p>{highlightMentionsInNode(children, "p", names, recipients)}</p>;
+        },
+        li({ children }) {
+          return <li>{highlightMentionsInNode(children, "li", names, recipients)}</li>;
+        },
+        blockquote({ children }) {
+          return <blockquote>{highlightMentionsInNode(children, "bq", names, recipients)}</blockquote>;
+        },
+        strong({ children }) {
+          return <strong>{highlightMentionsInNode(children, "strong", names, recipients)}</strong>;
+        },
+        em({ children }) {
+          return <em>{highlightMentionsInNode(children, "em", names, recipients)}</em>;
+        },
+        a({ href, children }) {
+          return (
+            <a href={href} target="_blank" rel="noopener noreferrer">
+              {children}
+            </a>
+          );
+        },
+        code({ className, children, ...rest }) {
+          const match = /language-([a-zA-Z0-9_-]+)/.exec(className ?? "");
+          const lang = match?.[1]?.toLowerCase() ?? "";
+          const rawText = String(children ?? "").replace(/\n$/, "");
+          if (lang === "mermaid") {
+            return <MermaidBlock chart={rawText} theme={theme} />;
+          }
+          return (
+            <code className={className} {...rest}>
+              {children}
+            </code>
+          );
+        },
+        pre({ children }) {
+          // Avoid wrapping MermaidBlock in an extra <pre>.
+          if (
+            React.isValidElement(children) &&
+            typeof children.props === "object" &&
+            children.props !== null &&
+            "className" in children.props &&
+            typeof children.props.className === "string" &&
+            children.props.className.includes("language-mermaid")
+          ) {
+            return <>{children}</>;
+          }
+          return <pre>{children}</pre>;
+        },
+      }),
+      [theme, names, recipients],
+    );
 
-  return (
-    <div className="md-content">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkTrimCjkAutolinks, remarkMath]}
-        rehypePlugins={[rehypeKatex, [rehypeHighlight, { detect: false, ignoreMissing: true }]]}
-        components={components}
-      >
-        {content}
-      </ReactMarkdown>
-    </div>
-  );
-});
+    return (
+      <div className="md-content">
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm, remarkTrimCjkAutolinks, remarkMath]}
+          rehypePlugins={[rehypeKatex, [rehypeHighlight, { detect: false, ignoreMissing: true }]]}
+          components={components}
+        >
+          {content}
+        </ReactMarkdown>
+      </div>
+    );
+  },
+);
