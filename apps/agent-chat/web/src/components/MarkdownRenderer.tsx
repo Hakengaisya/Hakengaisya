@@ -6,6 +6,7 @@ import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
 import type { Components } from "react-markdown";
 import type { ThemeMode } from "../types/domain";
+import { mentionsIn, type MentionIndex } from "../mentions";
 
 interface MermaidBlockProps {
   chart: string;
@@ -173,8 +174,6 @@ const MermaidBlock: React.FC<MermaidBlockProps> = ({ chart, theme }) => {
 
   return <div ref={containerRef} className="mermaid-box" />;
 };
-
-const MENTION_SPLIT_RE = /(?<![a-zA-Z0-9._-])(@[\p{L}\p{N}](?:[\p{L}\p{N}._-]{0,62}[\p{L}\p{N}_-])?)/gu;
 
 interface MdastPosition {
   start?: { offset?: number };
@@ -379,28 +378,30 @@ export function remarkTrimCjkAutolinks() {
   };
 }
 
-function highlightMentionsInNode(node: React.ReactNode, keyPrefix: string): React.ReactNode {
+function highlightMentionsInNode(
+  node: React.ReactNode,
+  names: MentionIndex,
+  recipients: readonly string[],
+): React.ReactNode {
   if (typeof node === "string") {
-    if (!node.includes("@")) return node;
-    const parts = node.split(MENTION_SPLIT_RE);
-    return parts.map((part, idx) => {
-      if (part.startsWith("@") && part.length > 1) {
-        const isAll = part.toLowerCase() === "@all" || part.toLowerCase() === "@everyone";
-        return (
-          <span key={`${keyPrefix}-${idx}`} className={isAll ? "mention-pill all" : "mention-pill"}>
-            {part}
-          </span>
-        );
-      }
-      return <React.Fragment key={`${keyPrefix}-${idx}`}>{part}</React.Fragment>;
-    });
+    const matches = mentionsIn(node, names, recipients);
+    if (!matches.length) return node;
+    const result: React.ReactNode[] = [];
+    let last = 0;
+    for (const { start, end, all } of matches) {
+      result.push(node.slice(last, start));
+      result.push(
+        <span key={start} className={all ? "mention-pill all" : "mention-pill"}>
+          {node.slice(start, end)}
+        </span>,
+      );
+      last = end;
+    }
+    result.push(node.slice(last));
+    return result;
   }
   if (Array.isArray(node)) {
-    return node.map((child, idx) => (
-      <React.Fragment key={`${keyPrefix}-arr-${idx}`}>
-        {highlightMentionsInNode(child, `${keyPrefix}-${idx}`)}
-      </React.Fragment>
-    ));
+    return React.Children.map(node, (child) => highlightMentionsInNode(child, names, recipients));
   }
   return node;
 }
@@ -408,19 +409,28 @@ function highlightMentionsInNode(node: React.ReactNode, keyPrefix: string): Reac
 interface MarkdownRendererProps {
   content: string;
   theme: ThemeMode;
+  names: MentionIndex;
+  recipients: string[];
 }
 
-export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({ content, theme }) => {
+export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo((props) => {
+  const { content, theme, names, recipients } = props;
   const components: Components = useMemo(
     () => ({
       p({ children }) {
-        return <p>{highlightMentionsInNode(children, "p")}</p>;
+        return <p>{highlightMentionsInNode(children, names, recipients)}</p>;
       },
       li({ children }) {
-        return <li>{highlightMentionsInNode(children, "li")}</li>;
+        return <li>{highlightMentionsInNode(children, names, recipients)}</li>;
       },
       blockquote({ children }) {
-        return <blockquote>{highlightMentionsInNode(children, "bq")}</blockquote>;
+        return <blockquote>{highlightMentionsInNode(children, names, recipients)}</blockquote>;
+      },
+      strong({ children }) {
+        return <strong>{highlightMentionsInNode(children, names, recipients)}</strong>;
+      },
+      em({ children }) {
+        return <em>{highlightMentionsInNode(children, names, recipients)}</em>;
       },
       a({ href, children }) {
         return (
@@ -457,7 +467,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({ c
         return <pre>{children}</pre>;
       },
     }),
-    [theme],
+    [theme, names, recipients],
   );
 
   return (

@@ -21,6 +21,7 @@ import {
   formatBytes,
   getClientVisual,
 } from "../types/domain";
+import { queryBeforeCursor } from "../mentions";
 
 import { FileSource } from "./FileSource";
 interface ComposerProps {
@@ -165,7 +166,7 @@ export const Composer: React.FC<ComposerProps> = React.memo(
         { handle: "all", label: "@all", sub: "Notify all agents in this room" },
       ];
       for (const m of members) {
-        if (m.is_human) continue;
+        if (m.is_human || m.removed) continue;
         const vis = getClientVisual(m.client_type, false);
         list.push({
           handle: m.display_name,
@@ -181,11 +182,10 @@ export const Composer: React.FC<ComposerProps> = React.memo(
 
     const detectMention = (value: string, cursorPos: number) => {
       const before = value.slice(0, cursorPos);
-      const match = /(?:^|\s)@([\p{L}\p{N}._-]*)$/u.exec(before);
-      if (match && match[1] !== undefined) {
-        const atIdx = before.lastIndexOf("@");
-        setMentionStart(atIdx);
-        setMentionQuery(match[1]);
+      const match = queryBeforeCursor(before, members);
+      if (match) {
+        setMentionStart(match.start);
+        setMentionQuery(match.query);
         setSelectedIdx(0);
       } else {
         setMentionStart(-1);
@@ -205,6 +205,7 @@ export const Composer: React.FC<ComposerProps> = React.memo(
       setMentionQuery(null);
       setMentionStart(-1);
       window.requestAnimationFrame(() => {
+        if (!el.isConnected || el.value !== next) return;
         const pos = prefix.length + inserted.length;
         el.focus();
         el.setSelectionRange(pos, pos);
