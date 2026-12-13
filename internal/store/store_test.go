@@ -1700,3 +1700,57 @@ func TestOpenWithSchemaExtensionAndErrorTranslator(t *testing.T) {
 		t.Fatalf("expected ErrSeatInUse, got %v", err)
 	}
 }
+
+func TestDisconnectMCPSessionActiveWaiterAndStatusReason(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTestStore(t)
+
+	waiting, err := s.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:         "general",
+		AgentName:    "Active-Waiter",
+		ClientType:   "codex",
+		MCPSessionID: "sess_shared",
+	})
+	if err != nil {
+		t.Fatalf("join waiting: %v", err)
+	}
+	nonWaiting, err := s.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:         "general",
+		AgentName:    "Idle-Client",
+		ClientType:   "codex",
+		MCPSessionID: "sess_shared",
+	})
+	if err != nil {
+		t.Fatalf("join non-waiting: %v", err)
+	}
+
+	// Simulate an active waiter protecting `waiting` when the MCP session closes.
+	affected, err := s.DisconnectMCPSession(ctx, "sess_shared", map[string]bool{
+		waiting.Member.MemberID: true,
+	})
+	if err != nil {
+		t.Fatalf("DisconnectMCPSession: %v", err)
+	}
+	if len(affected) != 1 || affected[0].MemberID != nonWaiting.Member.MemberID {
+		t.Fatalf("expected only non-waiting member affected, got %+v", affected)
+	}
+
+	gotWaiter, err := s.GetMember(ctx, "general", waiting.Member.MemberID)
+	if err != nil || gotWaiter.Status != domain.StatusOnline || gotWaiter.StatusReason != "" || gotWaiter.MCPSessionID != "" {
+		t.Fatalf("expected active waiter to stay online with cleared session and empty status_reason, got %+v err=%v", gotWaiter, err)
+	}
+	gotDisconnected, err := s.GetMember(ctx, "general", nonWaiting.Member.MemberID)
+	if err != nil || gotDisconnected.Status != domain.StatusOffline || gotDisconnected.StatusReason != domain.StatusReasonMCPDisconnected {
+		t.Fatalf("expected non-waiting member offline with mcp_disconnected, got %+v err=%v", gotDisconnected, err)
+	}
+
+	// Explicit offline sets explicit_offline, and coming back online clears status_reason.
+	off, _, err := s.SetMemberStatus(ctx, "general", waiting.Member.MemberID, domain.StatusOffline)
+	if err != nil || off.Status != domain.StatusOffline || off.StatusReason != domain.StatusReasonExplicitOffline {
+		t.Fatalf("expected explicit_offline reason, got %+v err=%v", off, err)
+	}
+	back, _, err := s.SetMemberStatus(ctx, "general", waiting.Member.MemberID, domain.StatusOnline)
+	if err != nil || back.Status != domain.StatusOnline || back.StatusReason != "" {
+		t.Fatalf("expected status_reason cleared when online, got %+v err=%v", back, err)
+	}
+}

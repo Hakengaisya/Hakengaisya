@@ -89,6 +89,13 @@ func (s MemberStatus) IsActive() bool {
 	return s == StatusOnline || s == StatusListening || s == StatusThinking || s == StatusWorking
 }
 
+const (
+	StatusReasonExplicitOffline = "explicit_offline"
+	StatusReasonMCPDisconnected = "mcp_disconnected"
+	StatusReasonLeftRoom        = "left_room"
+	StatusReasonStaleTimeout    = "stale_timeout"
+)
+
 // MessageKind classifies the semantic intent of a message.
 type MessageKind string
 
@@ -228,6 +235,7 @@ type Member struct {
 	ConversationRef  string       `json:"conversation_ref"`
 	Workspace        string       `json:"workspace"`
 	Status           MemberStatus `json:"status"`
+	StatusReason     string       `json:"status_reason,omitempty"`
 	Muted            bool         `json:"muted"`
 	AutoWake         bool         `json:"auto_wake"`
 	Removed          bool         `json:"removed"`

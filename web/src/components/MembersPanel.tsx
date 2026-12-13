@@ -32,6 +32,13 @@ const STATUS_LABELS: Record<Member["status"], string> = {
   offline: "离线",
 };
 
+const STATUS_REASON_LABELS: Record<string, string> = {
+  explicit_offline: "主动下线",
+  mcp_disconnected: "连接断开",
+  left_room: "已离开",
+  stale_timeout: "超时失联",
+};
+
 interface MembersPanelProps {
   room: Room;
   members: Member[];
@@ -248,6 +255,11 @@ export const MembersPanel: React.FC<MembersPanelProps> = React.memo(({
                 const isEditing = editingId === m.member_id;
                 const deliveredSeq = m.last_delivered_seq ?? m.last_read_seq;
                 const cursorSummary = `read #${m.last_read_seq} · delivered #${deliveredSeq}`;
+                const statusReasonLabel =
+                  (m.status === "offline" || m.status === "idle") && m.status_reason
+                    ? STATUS_REASON_LABELS[m.status_reason] ?? m.status_reason
+                    : "";
+                const statusTooltip = `${STATUS_LABELS[m.status] ?? m.status}${statusReasonLabel ? ` · ${statusReasonLabel}` : ""} (${m.status}) · ${cursorSummary}${m.last_seen_at ? ` · last_seen ${m.last_seen_at}` : ""}`;
 
                 return (
                   <div
@@ -316,8 +328,11 @@ export const MembersPanel: React.FC<MembersPanelProps> = React.memo(({
                         </div>
 
                         <div className="member-sub">
-                          <span className="member-status-wrap" title={`${STATUS_LABELS[m.status] ?? m.status} (${m.status}) · ${cursorSummary}`}>
-                            <span className={`member-status-label ${m.status}`}>{STATUS_LABELS[m.status] ?? m.status}</span>
+                          <span className="member-status-wrap" title={statusTooltip}>
+                            <span className={`member-status-label ${m.status}`}>
+                              {STATUS_LABELS[m.status] ?? m.status}
+                              {statusReasonLabel ? ` · ${statusReasonLabel}` : ""}
+                            </span>
                           </span>
                           <span className="member-sub-sep" aria-hidden="true">·</span>
                           <span className="member-role" title={m.role || vis.label}>

@@ -254,8 +254,8 @@ func TestMCPStreamableHTTPAndWebSocketLivePush(t *testing.T) {
 	_ = delResp.Body.Close()
 
 	_, members, err := svc.WhoIsOnline(ctx, "general")
-	if err != nil || len(members) != 1 || members[0].Status != domain.StatusOffline {
-		t.Fatalf("expected member offline after DELETE /mcp, got %+v err=%v", members, err)
+	if err != nil || len(members) != 1 || members[0].Status != domain.StatusOffline || members[0].StatusReason != domain.StatusReasonMCPDisconnected {
+		t.Fatalf("expected member offline (mcp_disconnected) after DELETE /mcp, got %+v err=%v", members, err)
 	}
 }
 
@@ -1384,5 +1384,78 @@ func TestExtensionHooksAccessPolicyRoutesAndMCP(t *testing.T) {
 	var ev domain.WSEvent
 	if err := json.Unmarshal(evBytes, &ev); err != nil || ev.Type != "custom.updated" || ev.RoomSlug != "general" {
 		t.Fatalf("unexpected custom WS event: %s err=%v", string(evBytes), err)
+	}
+}
+
+func TestEphemeralMCPDoesNotOverrideSeatAndSetsStatusReason(t *testing.T) {
+	ts, svc := newTestServer(t, "")
+	ctx := context.Background()
+
+	// 1. Agent joins via REST (non-auto_wake), so it does not belong to an ephemeral HTTP MCP session.
+	joined, err := svc.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:       "general",
+		AgentName:  "REST-Agent",
+		ClientType: "invited",
+		AutoWake:   false,
+	})
+	if err != nil {
+		t.Fatalf("JoinRoom failed: %v", err)
+	}
+
+	// 2. Temporary /mcp session calls ask_user for REST-Agent without join_room/wait_for_messages, then DELETE /mcp.
+	ephemResp, initOut := mcpCall(t, ts.URL, "", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "initialize",
+		"params": map[string]any{
+			"protocolVersion": "2025-03-26",
+			"capabilities":    map[string]any{},
+			"clientInfo":      map[string]any{"name": "ephem", "version": "1.0.0"},
+		},
+	})
+	ephemSID := ephemResp.Header.Get(mcpserver.SessionHeader)
+	if ephemSID == "" || initOut["error"] != nil {
+		t.Fatalf("init ephemeral mcp failed: sid=%q out=%v", ephemSID, initOut)
+	}
+	_, askOut := mcpCall(t, ts.URL, ephemSID, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "ask_user",
+			"arguments": map[string]any{
+				"room":      "general",
+				"member_id": joined.Member.MemberID,
+				"kind":      "approval",
+				"title":     "Proceed?",
+				"wait":      false,
+				"questions": []map[string]any{
+					{"id": "q1", "prompt": "Ship it?"},
+				},
+			},
+		},
+	})
+	if askOut["error"] != nil {
+		t.Fatalf("ephemeral ask_user failed: %v", askOut)
+	}
+
+	delReq, _ := http.NewRequest(http.MethodDelete, ts.URL+"/mcp", nil)
+	delReq.Header.Set(mcpserver.SessionHeader, ephemSID)
+	delResp, err := http.DefaultClient.Do(delReq)
+	if err != nil || delResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE /mcp failed: resp=%v err=%v", delResp, err)
+	}
+	_ = delResp.Body.Close()
+
+	// REST-Agent must remain online with empty status_reason!
+	_, members, err := svc.WhoIsOnline(ctx, "general")
+	if err != nil || len(members) != 1 || members[0].Status != domain.StatusOnline || members[0].StatusReason != "" {
+		t.Fatalf("expected ephemeral HTTP /mcp close to leave REST-Agent online, got %+v err=%v", members, err)
+	}
+
+	// Explicit offline sets explicit_offline status_reason.
+	offMember, err := svc.SetStatus(ctx, "general", joined.Member.MemberID, domain.StatusOffline)
+	if err != nil || offMember.Status != domain.StatusOffline || offMember.StatusReason != domain.StatusReasonExplicitOffline {
+		t.Fatalf("expected explicit_offline reason, got %+v err=%v", offMember, err)
 	}
 }

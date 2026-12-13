@@ -108,6 +108,7 @@ export interface Member {
   conversation_ref: string;
   workspace: string;
   status: MemberStatus;
+  status_reason?: string;
   muted: boolean;
   auto_wake?: boolean;
   removed: boolean;

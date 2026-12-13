@@ -119,6 +119,18 @@ func (s *Session) seat(roomSlug string) string {
 	return s.seats[roomSlug]
 }
 
+// ownsSeat reports whether this MCP session is a long-lived SSE stream or explicitly bound
+// to (roomSlug, memberID) via join_room or wait_for_messages. One-shot HTTP /mcp tool calls
+// must not overwrite a member's persistent mcp_session_id or disconnect status.
+func (s *Session) ownsSeat(roomSlug, memberID string) bool {
+	if roomSlug == "" || memberID == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sseCount > 0 || s.seats[roomSlug] == memberID
+}
+
 func (s *Session) touch() {
 	s.mu.Lock()
 	s.lastActivity = time.Now().UTC()

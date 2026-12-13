@@ -708,7 +708,7 @@ func (s *Service) MarkRead(ctx context.Context, slug, memberID string, lastReadS
 }
 
 func (s *Service) DisconnectMCPSession(ctx context.Context, sessionID string) {
-	affected, err := s.store.DisconnectMCPSession(ctx, sessionID)
+	affected, err := s.store.DisconnectMCPSession(ctx, sessionID, s.snapshotActiveWaiters())
 	if err != nil || len(affected) == 0 {
 		return
 	}
