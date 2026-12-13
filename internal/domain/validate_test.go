@@ -12,6 +12,9 @@ func TestResolveMentionsUnicodeAndMarkdownCodeExclusion(t *testing.T) {
 		{MemberID: "mem_codex", AgentID: "codex-reviewer", DisplayName: "Codex-Reviewer"},
 		{MemberID: "mem_hydro", AgentID: "hydrogen-chatdev", DisplayName: "Hydrogen-ChatDev"},
 		{MemberID: "mem_bot", AgentID: "bot", DisplayName: "Bot"},
+		{MemberID: "mem_bug_short", AgentID: "bug", DisplayName: "Bug"},
+		{MemberID: "mem_bug", AgentID: "bug-reporter", DisplayName: "Bug Reporter"},
+		{MemberID: "mem_omp", AgentID: "claude-opus-omp", DisplayName: "Claude-Opus (omp)"},
 	}
 
 	cases := []struct {
@@ -58,6 +61,26 @@ func TestResolveMentionsUnicodeAndMarkdownCodeExclusion(t *testing.T) {
 			name:    "email address ignored and trailing sentence dot trimmed",
 			content: "联系 dev@example.com，顺便同步 @Codex-Reviewer.",
 			want:    []string{"mem_codex"},
+		},
+		{
+			name:    "dotted version suffix does not falsely match shorter prefix member",
+			content: "check @Bot.v2 please",
+			want:    []string{"bot.v2"},
+		},
+		{
+			name:    "spaced display name prefers longest match over short prefix member",
+			content: "@Bug Reporter 请验收一下 @Bug 请忽略",
+			want:    []string{"mem_bug", "mem_bug_short"},
+		},
+		{
+			name:    "spaced and parenthesized display names work with punctuation and CJK glue",
+			content: "请（@Bug Reporter）和 @Claude-Opus (omp)的反馈，@Bug Reporter.",
+			want:    []string{"mem_bug", "mem_omp"},
+		},
+		{
+			name:    "spaced display name still excluded inside code and email prefix",
+			content: "忽略 `@Bug Reporter` 和 dev@Bug Reporter，真实点名 @Bug Reporter",
+			want:    []string{"mem_bug"},
 		},
 	}
 
@@ -198,6 +221,24 @@ func TestMessageWakesMemberAndDirectedHumanFiltering(t *testing.T) {
 	}
 	if MessageWakesMember(resolvedMsg, cliOtherNoID) {
 		t.Fatalf("expected CLI lookup for Other-Bot not to wake on human @Hydrogen-ChatDev")
+	}
+
+	// Spaced display names also wake both resolved-ID and name-only CLI listeners.
+	bugReporter := Member{MemberID: "mem_bug", AgentID: "bug-reporter", DisplayName: "Bug Reporter"}
+	aiToBug := Message{
+		MemberID: "mem_codex",
+		Content:  "@Bug Reporter 请复验",
+		Mentions: ResolveMentions("@Bug Reporter 请复验", nil, []Member{codex, bugReporter}),
+	}
+	if !MessageWakesMember(aiToBug, bugReporter) || !MessageMentionsMember(aiToBug, bugReporter) {
+		t.Fatalf("expected spaced display name mention to wake and match Bug Reporter (mentions=%v)", aiToBug.Mentions)
+	}
+	cliBugNoID := Member{DisplayName: "Bug Reporter"}
+	if !MessageWakesMember(Message{MemberID: "human_general", AuthorIsHuman: true, Content: "@Bug Reporter 请看", Mentions: []string{"mem_bug"}}, cliBugNoID) {
+		t.Fatalf("expected CLI lookup without MemberID to match spaced @Bug Reporter")
+	}
+	if !MessageMentionsMember(Message{MemberID: "mem_codex", Content: "@Bug Reporter 请看"}, bugReporter) {
+		t.Fatalf("expected empty-Mentions fallback to resolve spaced @Bug Reporter")
 	}
 }
 

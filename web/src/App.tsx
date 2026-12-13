@@ -62,6 +62,7 @@ function upsertMember(members: Member[], updated: Member): Member[] {
       existing.role === updated.role &&
       existing.client_type === updated.client_type &&
       existing.status === updated.status &&
+      (existing.status_reason ?? "") === (updated.status_reason ?? "") &&
       existing.muted === updated.muted &&
       existing.auto_wake === updated.auto_wake &&
       existing.conversation_ref === updated.conversation_ref &&
