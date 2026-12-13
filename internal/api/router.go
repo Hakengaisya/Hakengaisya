@@ -8,7 +8,19 @@ import (
 	"github.com/agent-chat/agent-chat/internal/webui"
 )
 
-func NewRouter(svc *hub.Service, mcp *mcpserver.Server, meta ServerMeta, sec SecurityConfig) http.Handler {
+// RouterOption registers additional HTTP handlers before the Web UI fallback route.
+type RouterOption func(mux *http.ServeMux)
+
+// WithRoutes invokes fn to mount custom routes on the Hub HTTP mux.
+func WithRoutes(fn func(mux *http.ServeMux)) RouterOption {
+	return func(mux *http.ServeMux) {
+		if fn != nil {
+			fn(mux)
+		}
+	}
+}
+
+func NewRouter(svc *hub.Service, mcp *mcpserver.Server, meta ServerMeta, sec SecurityConfig, opts ...RouterOption) http.Handler {
 	h := NewHandlers(svc, meta)
 	mux := http.NewServeMux()
 
@@ -64,6 +76,12 @@ func NewRouter(svc *hub.Service, mcp *mcpserver.Server, meta ServerMeta, sec Sec
 	mux.HandleFunc("/mcp", mcp.ServeStreamableHTTP)
 	mux.HandleFunc("/mcp/sse", mcp.ServeLegacySSE)
 	mux.HandleFunc("/mcp/messages", mcp.ServeLegacyMessages)
+
+	for _, opt := range opts {
+		if opt != nil {
+			opt(mux)
+		}
+	}
 
 	// Embedded Web UI SPA
 	mux.Handle("/", webui.Handler())

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -13,15 +14,63 @@ import (
 	"github.com/agent-chat/agent-chat/internal/profile"
 )
 
+// ToolHandler executes a registered MCP extension tool and returns a JSON-serializable result or error.
+type ToolHandler func(ctx context.Context, sessionID string, args json.RawMessage) (any, error)
+
+// ToolExtension bundles a custom MCP ToolDefinition and its execution handler.
+type ToolExtension struct {
+	Definition ToolDefinition
+	Handler    ToolHandler
+}
+
+// ToolGuard runs before every tools/call dispatch; returning a non-nil error blocks tool execution.
+type ToolGuard func(ctx context.Context, sessionID, toolName string, args json.RawMessage) error
+
+// SessionIdentityFunc derives an opaque caller identity key from an HTTP request to isolate MCP sessions.
+type SessionIdentityFunc func(r *http.Request) string
+
+// ServerOption configures optional extensions and policies on an MCP Server.
+type ServerOption func(*Server)
+
+// WithTool registers a custom MCP extension tool at server construction time.
+func WithTool(ext ToolExtension) ServerOption {
+	return func(s *Server) {
+		s.RegisterTool(ext)
+	}
+}
+
+// WithToolGuard configures a pre-dispatch guard hook invoked on every tools/call.
+func WithToolGuard(fn ToolGuard) ServerOption {
+	return func(s *Server) {
+		s.toolGuard = fn
+	}
+}
+
+// WithSessionIdentity isolates HTTP MCP sessions per caller identity.
+func WithSessionIdentity(fn SessionIdentityFunc) ServerOption {
+	return func(s *Server) {
+		s.sessionIdentity = fn
+	}
+}
+
+// WithInstructions overrides the MCP initialize instructions text.
+func WithInstructions(text string) ServerOption {
+	return func(s *Server) {
+		s.instructions = strings.TrimSpace(text)
+	}
+}
+
 type Session struct {
-	ID        string
-	CreatedAt time.Time
+	ID            string
+	CreatedAt     time.Time
+	ownerIdentity string
 
 	ctx    context.Context
 	cancel context.CancelFunc
 
 	mu            sync.Mutex
 	subscriptions map[string]bool
+	seats         map[string]string
 	inflight      map[string]context.CancelFunc
 	notifyCh      chan []byte
 	lastActivity  time.Time
@@ -37,10 +86,37 @@ func newSession(id string) *Session {
 		ctx:           ctx,
 		cancel:        cancel,
 		subscriptions: make(map[string]bool),
+		seats:         make(map[string]string),
 		inflight:      make(map[string]context.CancelFunc),
 		notifyCh:      make(chan []byte, 64),
 		lastActivity:  time.Now().UTC(),
 	}
+}
+
+func (s *Session) setSeat(roomSlug, memberID string) {
+	if roomSlug == "" || memberID == "" {
+		return
+	}
+	s.mu.Lock()
+	s.seats[roomSlug] = memberID
+	s.mu.Unlock()
+}
+
+func (s *Session) clearSeat(roomSlug, memberID string) {
+	if roomSlug == "" {
+		return
+	}
+	s.mu.Lock()
+	if memberID == "" || s.seats[roomSlug] == memberID {
+		delete(s.seats, roomSlug)
+	}
+	s.mu.Unlock()
+}
+
+func (s *Session) seat(roomSlug string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.seats[roomSlug]
 }
 
 func (s *Session) touch() {
@@ -134,21 +210,84 @@ func (s *Session) close() {
 
 // Server implements the MCP JSON-RPC 2.0 core over Streamable HTTP and Legacy SSE.
 type Server struct {
-	svc *hub.Service
+	svc             *hub.Service
+	instructions    string
+	toolGuard       ToolGuard
+	sessionIdentity SessionIdentityFunc
 
-	mu       sync.RWMutex
-	sessions map[string]*Session
+	mu         sync.RWMutex
+	sessions   map[string]*Session
+	extOrder   []string
+	extTools   map[string]ToolExtension
 }
 
-func NewServer(svc *hub.Service) *Server {
+func NewServer(svc *hub.Service, opts ...ServerOption) *Server {
 	s := &Server{
 		svc:      svc,
 		sessions: make(map[string]*Session),
+		extTools: make(map[string]ToolExtension),
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
 	}
 	if svc != nil {
 		svc.SetActiveSessionsProvider(s.ActiveSessionIDs)
 	}
 	return s
+}
+
+// RegisterTool registers or replaces a custom MCP extension tool.
+func (s *Server) RegisterTool(ext ToolExtension) {
+	name := strings.TrimSpace(ext.Definition.Name)
+	if name == "" || ext.Handler == nil {
+		return
+	}
+	ext.Definition.Name = name
+	s.mu.Lock()
+	if _, exists := s.extTools[name]; !exists {
+		s.extOrder = append(s.extOrder, name)
+	}
+	s.extTools[name] = ext
+	s.mu.Unlock()
+}
+
+// Tools returns the built-in AgentChat MCP tools plus any registered extension tools.
+func (s *Server) Tools() []ToolDefinition {
+	base := AllTools()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if len(s.extOrder) == 0 {
+		return base
+	}
+	out := make([]ToolDefinition, 0, len(base)+len(s.extOrder))
+	out = append(out, base...)
+	for _, name := range s.extOrder {
+		if ext, ok := s.extTools[name]; ok {
+			out = append(out, ext.Definition)
+		}
+	}
+	return out
+}
+
+func (s *Server) lookupExtensionTool(name string) (ToolHandler, bool) {
+	s.mu.RLock()
+	ext, ok := s.extTools[name]
+	s.mu.RUnlock()
+	if !ok {
+		return nil, false
+	}
+	return ext.Handler, true
+}
+
+// SessionSeat returns the active member_id last joined by sessionID in roomSlug, if any.
+func (s *Server) SessionSeat(sessionID, roomSlug string) string {
+	sess := s.getSession(sessionID)
+	if sess == nil {
+		return ""
+	}
+	return sess.seat(roomSlug)
 }
 
 // ActiveSessionIDs returns all open MCP session IDs backed by an active SSE pipe or recent heartbeat.
@@ -234,8 +373,13 @@ func (s *Server) pushResourceUpdated(sess *Session, uri string) {
 }
 
 func (s *Server) createSession() *Session {
+	return s.createSessionFor("")
+}
+
+func (s *Server) createSessionFor(ownerIdentity string) *Session {
 	id := domain.NewID("mcp")
 	sess := newSession(id)
+	sess.ownerIdentity = ownerIdentity
 	s.mu.Lock()
 	s.sessions[id] = sess
 	s.mu.Unlock()
@@ -252,12 +396,16 @@ func (s *Server) getSession(id string) *Session {
 }
 
 func (s *Server) getOrCreateSession(id string) *Session {
+	return s.getOrCreateSessionFor(id, "")
+}
+
+func (s *Server) getOrCreateSessionFor(id, ownerIdentity string) *Session {
 	if id != "" {
-		if existing := s.getSession(id); existing != nil {
+		if existing := s.getSession(id); existing != nil && (s.sessionIdentity == nil || existing.ownerIdentity == ownerIdentity) {
 			return existing
 		}
 	}
-	return s.createSession()
+	return s.createSessionFor(ownerIdentity)
 }
 
 func (s *Server) CloseSession(ctx context.Context, id string) {
@@ -308,7 +456,11 @@ func (s *Server) HandleRequest(ctx context.Context, sess *Session, req JSONRPCRe
 			ProtocolVersion string `json:"protocolVersion"`
 		}
 		_ = json.Unmarshal(req.Params, &params)
-		return okResponse(req.ID, InitializeResult(params.ProtocolVersion))
+		res := InitializeResult(params.ProtocolVersion)
+		if s.instructions != "" {
+			res["instructions"] = s.instructions
+		}
+		return okResponse(req.ID, res)
 
 	case "notifications/initialized":
 		return nil
@@ -327,7 +479,7 @@ func (s *Server) HandleRequest(ctx context.Context, sess *Session, req JSONRPCRe
 
 	case "tools/list":
 		return okResponse(req.ID, map[string]any{
-			"tools": AllTools(),
+			"tools": s.Tools(),
 		})
 
 	case "tools/call":

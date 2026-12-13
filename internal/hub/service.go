@@ -211,6 +211,11 @@ func (s *Service) emit(evType, roomSlug string, payload any) {
 	})
 }
 
+// EmitEvent broadcasts an extension WebSocket event through the Hub's event broker.
+func (s *Service) EmitEvent(eventType, roomSlug string, payload any) {
+	s.emit(eventType, roomSlug, payload)
+}
+
 // --- Rooms ---
 
 func (s *Service) ListRooms(ctx context.Context, includeArchived bool) ([]domain.Room, error) {

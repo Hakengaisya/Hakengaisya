@@ -398,11 +398,43 @@ func buildSQLiteDSN(dbPath string, readOnly bool) string {
 	return u.String()
 }
 
+type openConfig struct {
+	extraSchemas []string
+	translators  []ErrorTranslator
+}
+
+// OpenOption configures optional schema extensions and error translators when opening a Store.
+type OpenOption func(*openConfig)
+
+// WithSchemaExtension executes additional idempotent SQLite DDL after core schema migrations.
+func WithSchemaExtension(ddl string) OpenOption {
+	return func(c *openConfig) {
+		if strings.TrimSpace(ddl) != "" {
+			c.extraSchemas = append(c.extraSchemas, ddl)
+		}
+	}
+}
+
+// WithErrorTranslator registers a custom SQLite error translator on the opened Store.
+func WithErrorTranslator(fn ErrorTranslator) OpenOption {
+	return func(c *openConfig) {
+		if fn != nil {
+			c.translators = append(c.translators, fn)
+		}
+	}
+}
+
 // Open initializes the SQLite WAL database, runs schema migrations, resets stale
 // live presence from any prior process run, and ensures the default #general room exists.
-func Open(ctx context.Context, dbPath string) (*Store, error) {
+func Open(ctx context.Context, dbPath string, opts ...OpenOption) (*Store, error) {
 	if dbPath == "" {
 		return nil, domain.NewError(domain.ErrInvalidArgument, "database path must not be empty", "")
+	}
+	var cfg openConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
 	}
 	isMem := dbPath == ":memory:"
 	if !isMem {
@@ -448,6 +480,12 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 		_ = writer.Close()
 		return nil, fmt.Errorf("migrate wake state: %w", err)
 	}
+	for _, ddl := range cfg.extraSchemas {
+		if _, err := writer.ExecContext(ctx, ddl); err != nil {
+			_ = writer.Close()
+			return nil, fmt.Errorf("migrate extension schema: %w", err)
+		}
+	}
 
 	var reader *sql.DB
 	if isMem {
@@ -472,6 +510,9 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 		writer: writer,
 		reader: reader,
 		shared: isMem,
+	}
+	for _, fn := range cfg.translators {
+		s.RegisterErrorTranslator(fn)
 	}
 
 	if err := s.bootstrap(ctx); err != nil {

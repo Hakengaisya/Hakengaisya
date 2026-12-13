@@ -1614,3 +1614,62 @@ func TestSeatInUseErrorTranslator(t *testing.T) {
 		t.Fatalf("expected ErrSeatInUse from JoinRoom rebind, got %v", err)
 	}
 }
+
+func TestOpenWithSchemaExtensionAndErrorTranslator(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "ext-open.db")
+
+	const extDDL = `
+	CREATE TABLE IF NOT EXISTS ext_locks (
+		member_id TEXT PRIMARY KEY
+	);
+	CREATE TRIGGER IF NOT EXISTS ext_lock_guard
+	BEFORE UPDATE OF workspace ON members
+	WHEN NEW.workspace <> OLD.workspace AND EXISTS (SELECT 1 FROM ext_locks l WHERE l.member_id = OLD.member_id)
+	BEGIN
+		SELECT RAISE(ABORT, 'ext lock active');
+	END;
+	`
+
+	s, err := store.Open(
+		ctx,
+		dbPath,
+		store.WithSchemaExtension(extDDL),
+		store.WithErrorTranslator(func(err error) error {
+			if strings.Contains(err.Error(), "ext lock active") {
+				return domain.NewError(domain.ErrSeatInUse, "Extension lock active.", "")
+			}
+			return nil
+		}),
+	)
+	if err != nil {
+		t.Fatalf("open store with options: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	joined, err := s.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:            "general",
+		AgentName:       "Ext-Locked",
+		Workspace:       `C:\repo\init`,
+		ConversationRef: "ext-lock-1",
+	})
+	if err != nil {
+		t.Fatalf("join room: %v", err)
+	}
+
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = rawDB.Close() })
+	if _, err := rawDB.ExecContext(ctx, `INSERT INTO ext_locks(member_id) VALUES (?)`, joined.Member.MemberID); err != nil {
+		t.Fatalf("insert ext_locks: %v", err)
+	}
+
+	nextWS := `C:\repo\changed`
+	if _, _, err := s.UpdateMember(ctx, "general", joined.Member.MemberID, domain.UpdateMemberInput{Workspace: &nextWS}); err == nil {
+		t.Fatalf("expected SEAT_IN_USE from extension schema trigger")
+	} else if de, ok := domain.AsError(err); !ok || de.Code != domain.ErrSeatInUse {
+		t.Fatalf("expected ErrSeatInUse, got %v", err)
+	}
+}

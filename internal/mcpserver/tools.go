@@ -388,6 +388,12 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		}, true)
 	}
 
+	if s.toolGuard != nil {
+		if err := s.toolGuard(ctx, sessionID, name, args); err != nil {
+			return wrapDomainErr(err), nil
+		}
+	}
+
 	switch name {
 	case "list_rooms":
 		var p struct {
@@ -502,6 +508,9 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		if err != nil {
 			return wrapDomainErr(err), nil
 		}
+		if sess := s.getSession(sessionID); sess != nil {
+			sess.setSeat(res.Room.Slug, res.Member.MemberID)
+		}
 		return toolJSONResult(res, false), nil
 
 	case "leave_room":
@@ -515,6 +524,9 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		m, err := s.svc.LeaveRoom(ctx, p.Room, p.MemberID)
 		if err != nil {
 			return wrapDomainErr(err), nil
+		}
+		if sess := s.getSession(sessionID); sess != nil {
+			sess.clearSeat(m.RoomSlug, m.MemberID)
 		}
 		return toolJSONResult(map[string]any{"ok": true, "member_id": m.MemberID, "status": m.Status}, false), nil
 
@@ -849,6 +861,13 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		return toolJSONResult(map[string]any{"questions": items}, false), nil
 
 	default:
+		if handler, ok := s.lookupExtensionTool(name); ok {
+			res, err := handler(ctx, sessionID, args)
+			if err != nil {
+				return wrapDomainErr(err), nil
+			}
+			return toolJSONResult(res, false), nil
+		}
 		return CallToolResult{}, &JSONRPCError{
 			Code:    CodeMethodNotFound,
 			Message: fmt.Sprintf("unknown tool: %s", name),

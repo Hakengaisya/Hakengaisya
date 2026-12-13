@@ -11,9 +11,38 @@ import (
 	"github.com/agent-chat/agent-chat/internal/profile"
 )
 
+// AuthDecision represents the outcome of evaluating a non-owner request against AccessPolicy.
+type AuthDecision int
+
+const (
+	AuthUnauthorized AuthDecision = iota
+	AuthForbidden
+	AuthAllowed
+)
+
+// AccessResult carries the authorization decision and optional enriched request or error message.
+type AccessResult struct {
+	Decision AuthDecision
+	Request  *http.Request // Optional replacement request carrying auth scope context when Decision == AuthAllowed.
+	Message  string        // Optional error message for 401/403 responses.
+}
+
+// AccessPolicy authorizes non-owner credentials on protected HTTP, WebSocket, and MCP routes.
+type AccessPolicy interface {
+	Authorize(r *http.Request, token string) AccessResult
+}
+
+// AccessPolicyFunc adapts an authorization function to AccessPolicy.
+type AccessPolicyFunc func(r *http.Request, token string) AccessResult
+
+func (f AccessPolicyFunc) Authorize(r *http.Request, token string) AccessResult {
+	return f(r, token)
+}
+
 type SecurityConfig struct {
 	Token            string
 	AllowNonLoopback bool
+	AccessPolicy     AccessPolicy
 }
 
 func isLoopbackHost(host string) bool {
@@ -103,10 +132,36 @@ func SecurityMiddleware(cfg SecurityConfig, next http.Handler) http.Handler {
 
 		if cfg.Token != "" && requiresAuthPath(r.URL.Path) {
 			got := extractToken(r)
+			w.Header().Set("Cache-Control", "private, no-store")
 			if subtle.ConstantTimeCompare([]byte(got), []byte(cfg.Token)) != 1 {
-				w.Header().Set("WWW-Authenticate", authRealm)
-				writeAPIError(w, http.StatusUnauthorized, "UNAUTHORIZED", "valid bearer token required", "")
-				return
+				if cfg.AccessPolicy != nil {
+					res := cfg.AccessPolicy.Authorize(r, got)
+					switch res.Decision {
+					case AuthAllowed:
+						if res.Request != nil {
+							r = res.Request
+						}
+					case AuthForbidden:
+						msg := strings.TrimSpace(res.Message)
+						if msg == "" {
+							msg = "You do not have access to this action."
+						}
+						writeAPIError(w, http.StatusForbidden, "FORBIDDEN", msg, "")
+						return
+					default:
+						msg := strings.TrimSpace(res.Message)
+						if msg == "" {
+							msg = "valid bearer token required"
+						}
+						w.Header().Set("WWW-Authenticate", authRealm)
+						writeAPIError(w, http.StatusUnauthorized, "UNAUTHORIZED", msg, "")
+						return
+					}
+				} else {
+					w.Header().Set("WWW-Authenticate", authRealm)
+					writeAPIError(w, http.StatusUnauthorized, "UNAUTHORIZED", "valid bearer token required", "")
+					return
+				}
 			}
 		}
 

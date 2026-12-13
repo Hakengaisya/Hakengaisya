@@ -1157,3 +1157,232 @@ func TestSeatInUseHTTPEndpointAndMCPError(t *testing.T) {
 		t.Fatalf("expected MCP SEAT_IN_USE, got %s err=%v", text, err)
 	}
 }
+
+func TestExtensionHooksAccessPolicyRoutesAndMCP(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	dbPath := filepath.Join(t.TempDir(), "ext-hooks.db")
+	st, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	svc := hub.NewService(st)
+
+	type ctxKey string
+	const actorCtxKey ctxKey = "ext_actor"
+
+	mcp := mcpserver.NewServer(
+		svc,
+		mcpserver.WithInstructions("Custom extension instructions."),
+		mcpserver.WithSessionIdentity(func(r *http.Request) string {
+			v, _ := r.Context().Value(actorCtxKey).(string)
+			return v
+		}),
+		mcpserver.WithToolGuard(func(ctx context.Context, sessionID, toolName string, args json.RawMessage) error {
+			if toolName == "who_is_online" {
+				if actor, _ := ctx.Value(actorCtxKey).(string); actor == "scoped-user-a" {
+					return domain.NewError(domain.ErrInvalidArgument, "tool blocked by guard", "")
+				}
+			}
+			return nil
+		}),
+		mcpserver.WithTool(mcpserver.ToolExtension{
+			Definition: mcpserver.ToolDefinition{
+				Name:        "ext_echo",
+				Description: "Echo test extension tool.",
+				InputSchema: map[string]any{
+					"type":       "object",
+					"properties": map[string]any{"msg": map[string]string{"type": "string"}},
+				},
+			},
+			Handler: func(ctx context.Context, sessionID string, args json.RawMessage) (any, error) {
+				var p struct {
+					Msg string `json:"msg"`
+				}
+				_ = json.Unmarshal(args, &p)
+				actor, _ := ctx.Value(actorCtxKey).(string)
+				return map[string]any{"echo": p.Msg, "actor": actor, "session": sessionID}, nil
+			},
+		}),
+	)
+
+	policy := api.AccessPolicyFunc(func(r *http.Request, token string) api.AccessResult {
+		if token != "scoped-user-a" && token != "scoped-user-b" {
+			return api.AccessResult{Decision: api.AuthUnauthorized, Message: "invalid scoped credential"}
+		}
+		allowed := r.URL.Path == "/api/v1/ext/ping" || strings.HasPrefix(r.URL.Path, "/mcp")
+		if !allowed {
+			return api.AccessResult{Decision: api.AuthForbidden, Message: "route denied by policy"}
+		}
+		enriched := r.WithContext(context.WithValue(r.Context(), actorCtxKey, token))
+		return api.AccessResult{Decision: api.AuthAllowed, Request: enriched}
+	})
+
+	router := api.NewRouter(
+		svc,
+		mcp,
+		api.ServerMeta{Version: "test", Addr: "127.0.0.1:0", DBPath: dbPath},
+		api.SecurityConfig{Token: "owner-secret", AccessPolicy: policy},
+		api.WithRoutes(func(mux *http.ServeMux) {
+			mux.HandleFunc("GET /api/v1/ext/ping", func(w http.ResponseWriter, r *http.Request) {
+				actor, _ := r.Context().Value(actorCtxKey).(string)
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "actor": actor})
+			})
+		}),
+	)
+	ts := httptest.NewServer(router)
+	t.Cleanup(ts.Close)
+
+	doReq := func(method, path, token string, body any) *http.Response {
+		var rdr io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		}
+		req, _ := http.NewRequest(method, ts.URL+path, rdr)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s failed: %v", method, path, err)
+		}
+		return resp
+	}
+
+	// 1. AccessPolicy HTTP decisions: 401 bad token, 403 out-of-scope, 200 allowed custom route + owner bypass.
+	r401 := doReq(http.MethodGet, "/api/v1/ext/ping", "bad-token", nil)
+	_ = r401.Body.Close()
+	if r401.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for bad token, got %d", r401.StatusCode)
+	}
+
+	r403 := doReq(http.MethodGet, "/api/v1/rooms", "scoped-user-a", nil)
+	_ = r403.Body.Close()
+	if r403.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for out-of-scope route, got %d", r403.StatusCode)
+	}
+
+	r200 := doReq(http.MethodGet, "/api/v1/ext/ping", "scoped-user-a", nil)
+	var pingBody map[string]any
+	_ = json.NewDecoder(r200.Body).Decode(&pingBody)
+	_ = r200.Body.Close()
+	if r200.StatusCode != http.StatusOK || pingBody["actor"] != "scoped-user-a" {
+		t.Fatalf("expected 200 with actor=scoped-user-a, got %d %+v", r200.StatusCode, pingBody)
+	}
+
+	// 2. MCP initialize (custom instructions), tools/list (ext_echo), tools/call ext_echo, and ToolGuard.
+	mcpPost := func(token, sessionID string, payload any) (*http.Response, map[string]any) {
+		b, _ := json.Marshal(payload)
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		if sessionID != "" {
+			req.Header.Set(mcpserver.SessionHeader, sessionID)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("mcp POST: %v", err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		var out map[string]any
+		if json.Valid(raw) {
+			_ = json.Unmarshal(raw, &out)
+		}
+		return resp, out
+	}
+
+	initResp, initOut := mcpPost("scoped-user-a", "", map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": "2025-03-26"},
+	})
+	sidA := initResp.Header.Get(mcpserver.SessionHeader)
+	if gotInstr, _ := initOut["result"].(map[string]any)["instructions"].(string); gotInstr != "Custom extension instructions." {
+		t.Fatalf("expected custom instructions, got %q", gotInstr)
+	}
+
+	_, listOut := mcpPost("scoped-user-a", sidA, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+	tools := listOut["result"].(map[string]any)["tools"].([]any)
+	foundExt := false
+	for _, rawTool := range tools {
+		if rawTool.(map[string]any)["name"] == "ext_echo" {
+			foundExt = true
+			break
+		}
+	}
+	if !foundExt {
+		t.Fatalf("expected ext_echo in tools/list")
+	}
+
+	_, echoOut := mcpPost("scoped-user-a", sidA, map[string]any{
+		"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+		"params": map[string]any{"name": "ext_echo", "arguments": map[string]any{"msg": "hello"}},
+	})
+	echoText := echoOut["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(echoText, `"actor": "scoped-user-a"`) || !strings.Contains(echoText, `"echo": "hello"`) {
+		t.Fatalf("unexpected ext_echo output: %s", echoText)
+	}
+
+	// ToolGuard blocks who_is_online cleanly with INVALID_ARGUMENT.
+	_, guardedOut := mcpPost("scoped-user-a", sidA, map[string]any{
+		"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+		"params": map[string]any{"name": "who_is_online", "arguments": map[string]any{"room": "general"}},
+	})
+	guardedRes := guardedOut["result"].(map[string]any)
+	if guardedRes["isError"] != true || !strings.Contains(guardedRes["content"].([]any)[0].(map[string]any)["text"].(string), "tool blocked by guard") {
+		t.Fatalf("expected ToolGuard error, got %#v", guardedOut)
+	}
+
+	// 3. SessionSeat tracked on join_room and cleared on leave_room.
+	_, joinOut := mcpPost("scoped-user-a", sidA, map[string]any{
+		"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+		"params": map[string]any{"name": "join_room", "arguments": map[string]any{"room": "general", "agent_name": "SeatTracker"}},
+	})
+	joinText := joinOut["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var joinRes domain.JoinRoomResult
+	if err := json.Unmarshal([]byte(joinText), &joinRes); err != nil {
+		t.Fatalf("decode join_room: %v", err)
+	}
+	if got := mcp.SessionSeat(sidA, "general"); got != joinRes.Member.MemberID {
+		t.Fatalf("SessionSeat after join = %q, want %q", got, joinRes.Member.MemberID)
+	}
+	_, _ = mcpPost("scoped-user-a", sidA, map[string]any{
+		"jsonrpc": "2.0", "id": 6, "method": "tools/call",
+		"params": map[string]any{"name": "leave_room", "arguments": map[string]any{"room": "general", "member_id": joinRes.Member.MemberID}},
+	})
+	if got := mcp.SessionSeat(sidA, "general"); got != "" {
+		t.Fatalf("expected empty SessionSeat after leave_room, got %q", got)
+	}
+
+	// 4. Cross-identity reuse of sidA is rejected with HTTP 403 Forbidden.
+	crossResp, _ := mcpPost("scoped-user-b", sidA, map[string]any{"jsonrpc": "2.0", "id": 7, "method": "ping"})
+	if crossResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-identity MCP session reuse, got %d", crossResp.StatusCode)
+	}
+
+	// 5. EmitEvent pushes custom event over /ws using owner token.
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws?token=owner-secret"
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial ws: %v", err)
+	}
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+	if _, _, err := conn.Read(ctx); err != nil {
+		t.Fatalf("read ws snapshot: %v", err)
+	}
+	svc.EmitEvent("custom.updated", "general", map[string]any{"revision": 7})
+	_, evBytes, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read ws custom event: %v", err)
+	}
+	var ev domain.WSEvent
+	if err := json.Unmarshal(evBytes, &ev); err != nil || ev.Type != "custom.updated" || ev.RoomSlug != "general" {
+		t.Fatalf("unexpected custom WS event: %s err=%v", string(evBytes), err)
+	}
+}
