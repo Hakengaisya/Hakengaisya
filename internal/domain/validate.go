@@ -608,7 +608,7 @@ func AnalyzeMessageMentions(msg Message, member Member) MessageMentionSummary {
 	}
 
 	targets := msg.Mentions
-	if len(targets) == 0 {
+	if len(targets) == 0 && !msg.NoBroadcastWake {
 		// Defensive fallback if a caller constructed Message without running ResolveMentions.
 		targets = ExtractMentionTokens(msg.Content)
 	}
@@ -659,6 +659,9 @@ func MessageWakesMember(msg Message, member Member) bool {
 	sum := AnalyzeMessageMentions(msg, member)
 	if sum.MentionsMember || sum.MentionsAll {
 		return true
+	}
+	if msg.NoBroadcastWake {
+		return false
 	}
 	return msg.AuthorIsHuman && !sum.HasOtherDirectedTag
 }

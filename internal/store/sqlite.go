@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS messages (
     review_status    TEXT NOT NULL DEFAULT '',
     attachments_json TEXT NOT NULL DEFAULT '[]',
     question_id      TEXT NOT NULL DEFAULT '',
+    no_broadcast_wake INTEGER NOT NULL DEFAULT 0 CHECK (no_broadcast_wake IN (0, 1)),
     created_at       TEXT NOT NULL,
     UNIQUE(room_slug, seq)
 );
@@ -186,6 +187,11 @@ func migrateColumns(ctx context.Context, db *sql.DB) error {
 	if !existing["question_id"] {
 		if _, err := db.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN question_id TEXT NOT NULL DEFAULT ''`); err != nil {
 			return fmt.Errorf("add question_id column: %w", err)
+		}
+	}
+	if !existing["no_broadcast_wake"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN no_broadcast_wake INTEGER NOT NULL DEFAULT 0 CHECK (no_broadcast_wake IN (0, 1))`); err != nil {
+			return fmt.Errorf("add no_broadcast_wake column: %w", err)
 		}
 	}
 	if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_messages_commit ON messages(commit_sha) WHERE commit_sha != ''`); err != nil {

@@ -748,7 +748,11 @@ func (s *Service) SearchMessages(ctx context.Context, in domain.SearchMessagesIn
 }
 
 func (s *Service) PostMessage(ctx context.Context, in domain.PostMessageInput) (domain.PostMessageResult, error) {
-	res, room, member, err := s.store.PostMessage(ctx, in)
+	return s.PostMessageWithHook(ctx, in, nil)
+}
+
+func (s *Service) PostMessageWithHook(ctx context.Context, in domain.PostMessageInput, hook store.PostMessageHook) (domain.PostMessageResult, error) {
+	res, room, member, err := s.store.PostMessageWithHook(ctx, in, hook)
 	if err != nil {
 		return domain.PostMessageResult{}, err
 	}
@@ -762,7 +766,12 @@ func (s *Service) PostMessage(ctx context.Context, in domain.PostMessageInput) (
 	s.emit("member.updated", room.Slug, member)
 
 	// CRITICAL anti-loop rule: kind="pass" notifies Web UI only and NEVER wakes AI waiters.
-	if res.Message.Kind != domain.KindPass {
+	// Control-plane posts can also suppress wakeups when paused or when undirected broadcast wake is disabled.
+	ctrl := in.Control
+	suppressWake := res.Message.Kind == domain.KindPass ||
+		(ctrl != nil && ctrl.SuppressWakeWhenPaused && room.Paused) ||
+		(ctrl != nil && ctrl.SuppressBroadcastWake && len(res.Message.Mentions) == 0)
+	if !suppressWake {
 		s.broker.NotifyRoom(room.Slug, WaitSignal{IsControl: false})
 		s.scheduleAutoWakeForMessage(room, *res.Message)
 	}

@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -1299,5 +1300,237 @@ func TestApprovalQuestionRoundTripAndAutoWakeMCPDisconnectLifecycle(t *testing.T
 	autoStillIdle, err := s.GetMember(ctx, "general", asker.Member.MemberID)
 	if err != nil || autoStillIdle.Status != domain.StatusIdle {
 		t.Fatalf("expected auto_wake member to remain idle after reaper, got %+v err=%v", autoStillIdle, err)
+	}
+}
+
+func TestPostControlOptionsAndTxHook(t *testing.T) {
+	ctx := context.Background()
+	s, dbPath := openTestStore(t)
+
+	// 1. External JSON cannot populate PostMessageInput.Control (`json:"-"`).
+	var parsed domain.PostMessageInput
+	rawJSON := `{"room":"general","member_id":"mem_1","content":"hi","Control":{"BypassChatGuards":true,"SkipAutoTurnCount":true,"SuppressBroadcastWake":true,"SuppressWakeWhenPaused":true,"OverrideMentions":["mem_2"]},"control":{"BypassChatGuards":true}}`
+	if err := json.Unmarshal([]byte(rawJSON), &parsed); err != nil {
+		t.Fatalf("unmarshal PostMessageInput: %v", err)
+	}
+	if parsed.Control != nil {
+		t.Fatalf("expected Control to remain nil when unmarshaled from JSON, got %+v", parsed.Control)
+	}
+
+	limit := 1
+	if _, _, err := s.UpdateRoom(ctx, "general", domain.UpdateRoomInput{MaxAutoTurns: &limit}); err != nil {
+		t.Fatalf("set max_auto_turns: %v", err)
+	}
+	a1, _ := s.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:            "general",
+		AgentName:       "Alpha",
+		ClientType:      "codex",
+		ConversationRef: "conv-alpha",
+		AutoWake:        true,
+	})
+	a2, _ := s.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:            "general",
+		AgentName:       "Beta",
+		ClientType:      "codex",
+		ConversationRef: "conv-beta",
+		AutoWake:        true,
+	})
+	human, _ := s.EnsureHumanMember(ctx, "general", "Owner")
+
+	// Hit max_auto_turns cap cleanly.
+	if _, _, _, err := s.PostMessage(ctx, domain.PostMessageInput{
+		Room:     "general",
+		MemberID: a1.Member.MemberID,
+		Content:  "Turn 1",
+	}); err != nil {
+		t.Fatalf("normal turn 1: %v", err)
+	}
+
+	// 2. BypassChatGuards + SkipAutoTurnCount allows posting at cap and under pause without changing auto_turns_used.
+	resCap, roomCap, _, err := s.PostMessage(ctx, domain.PostMessageInput{
+		Room:     "general",
+		MemberID: a1.Member.MemberID,
+		Content:  "Verified stop receipt at cap",
+		Control: &domain.PostControlOptions{
+			BypassChatGuards:  true,
+			SkipAutoTurnCount: true,
+		},
+	})
+	if err != nil || !resCap.Posted || roomCap.AutoTurnsUsed != 1 {
+		t.Fatalf("expected BypassChatGuards + SkipAutoTurnCount at cap to succeed with unchanged auto_turns_used=1, res=%+v room=%+v err=%v", resCap, roomCap, err)
+	}
+
+	paused := true
+	if _, _, err := s.UpdateRoom(ctx, "general", domain.UpdateRoomInput{Paused: &paused}); err != nil {
+		t.Fatalf("pause room: %v", err)
+	}
+	resPaused, roomPaused, _, err := s.PostMessage(ctx, domain.PostMessageInput{
+		Room:     "general",
+		MemberID: a1.Member.MemberID,
+		Content:  "Verified stop receipt while paused",
+		Control: &domain.PostControlOptions{
+			BypassChatGuards:  true,
+			SkipAutoTurnCount: true,
+		},
+	})
+	if err != nil || !resPaused.Posted || !roomPaused.Paused || roomPaused.AutoTurnsUsed != 1 {
+		t.Fatalf("expected BypassChatGuards under pause to succeed with unchanged auto_turns_used=1, res=%+v room=%+v err=%v", resPaused, roomPaused, err)
+	}
+
+	// Muted and removed checks still reject even when BypassChatGuards is set.
+	muted := true
+	if _, _, err := s.UpdateMember(ctx, "general", a2.Member.MemberID, domain.UpdateMemberInput{Muted: &muted}); err != nil {
+		t.Fatalf("mute a2: %v", err)
+	}
+	if _, _, _, err := s.PostMessage(ctx, domain.PostMessageInput{
+		Room:     "general",
+		MemberID: a2.Member.MemberID,
+		Content:  "Muted cannot bypass",
+		Control:  &domain.PostControlOptions{BypassChatGuards: true},
+	}); err == nil {
+		t.Fatalf("expected muted error even with BypassChatGuards")
+	} else if de, ok := domain.AsError(err); !ok || de.Code != domain.ErrMemberMuted {
+		t.Fatalf("expected MEMBER_MUTED, got %v", err)
+	}
+	if _, err := s.RemoveMember(ctx, "general", a2.Member.MemberID); err != nil {
+		t.Fatalf("remove a2: %v", err)
+	}
+	if _, _, _, err := s.PostMessage(ctx, domain.PostMessageInput{
+		Room:     "general",
+		MemberID: a2.Member.MemberID,
+		Content:  "Removed cannot bypass",
+		Control:  &domain.PostControlOptions{BypassChatGuards: true},
+	}); err == nil {
+		t.Fatalf("expected removed error even with BypassChatGuards")
+	} else if de, ok := domain.AsError(err); !ok || de.Code != domain.ErrMemberRemoved {
+		t.Fatalf("expected MEMBER_REMOVED, got %v", err)
+	}
+
+	// Unpause and raise limit for broadcast suppression & tx hook tests.
+	unpaused := false
+	bigLimit := 10
+	if _, _, err := s.UpdateRoom(ctx, "general", domain.UpdateRoomInput{Paused: &unpaused, MaxAutoTurns: &bigLimit}); err != nil {
+		t.Fatalf("unpause & raise limit: %v", err)
+	}
+	b2, _ := s.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:            "general",
+		AgentName:       "Gamma",
+		ClientType:      "codex",
+		ConversationRef: "conv-gamma",
+		AutoWake:        true,
+	})
+	// Clear prior pending wakes by marking read up to latest seq.
+	_, _ = s.MarkRead(ctx, "general", a1.Member.MemberID, resPaused.CurrentSeq)
+	_, _ = s.MarkRead(ctx, "general", b2.Member.MemberID, resPaused.CurrentSeq)
+
+	// 3. SuppressBroadcastWake + OverrideMentions=[] clears mentions cleanly, persists no_broadcast_wake=1,
+	//    keeps domain.MessageWakesMember=false for undirected human post, and queues zero member_wakes.
+	noWakeRes, _, _, err := s.PostMessage(ctx, domain.PostMessageInput{
+		Room:     "general",
+		MemberID: human.MemberID,
+		Content:  "Department created; @Alpha appears in prose but mentions overridden empty",
+		Control: &domain.PostControlOptions{
+			SuppressBroadcastWake: true,
+			SkipAutoTurnCount:     true,
+			OverrideMentions:      []string{},
+		},
+	})
+	if err != nil || !noWakeRes.Posted || noWakeRes.Message == nil {
+		t.Fatalf("post with SuppressBroadcastWake: res=%+v err=%v", noWakeRes, err)
+	}
+	if len(noWakeRes.Message.Mentions) != 0 || !noWakeRes.Message.NoBroadcastWake {
+		t.Fatalf("expected empty Mentions and NoBroadcastWake=true, got %+v", noWakeRes.Message)
+	}
+	readBack, err := s.ReadMessages(ctx, domain.ReadMessagesInput{
+		Room:     "general",
+		AfterSeq: noWakeRes.Message.Seq - 1,
+		Limit:    1,
+	})
+	if err != nil || len(readBack.Messages) != 1 || !readBack.Messages[0].NoBroadcastWake || len(readBack.Messages[0].Mentions) != 0 {
+		t.Fatalf("expected persisted NoBroadcastWake=true and [] mentions on readback, got %+v err=%v", readBack, err)
+	}
+	if domain.MessageWakesMember(readBack.Messages[0], a1.Member) || domain.MessageWakesMember(readBack.Messages[0], b2.Member) {
+		t.Fatalf("expected MessageWakesMember=false for SuppressBroadcastWake undirected human post")
+	}
+	pending, err := s.PendingWakes(ctx)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("expected 0 pending wakes after SuppressBroadcastWake, got %+v err=%v", pending, err)
+	}
+
+	// With OverrideMentions=[a1], ONLY a1 gets woken while b2 stays quiet.
+	targetRes, _, _, err := s.PostMessage(ctx, domain.PostMessageInput{
+		Room:     "general",
+		MemberID: human.MemberID,
+		Content:  "Directed control notice to Alpha only",
+		Control: &domain.PostControlOptions{
+			SuppressBroadcastWake: true,
+			OverrideMentions:      []string{a1.Member.MemberID},
+		},
+	})
+	if err != nil || !targetRes.Posted || len(targetRes.Message.Mentions) != 1 || targetRes.Message.Mentions[0] != a1.Member.MemberID {
+		t.Fatalf("post with OverrideMentions=[a1] failed: res=%+v err=%v", targetRes, err)
+	}
+	if !domain.MessageWakesMember(*targetRes.Message, a1.Member) {
+		t.Fatalf("expected MessageWakesMember=true for explicit OverrideMentions target")
+	}
+	if domain.MessageWakesMember(*targetRes.Message, b2.Member) {
+		t.Fatalf("expected MessageWakesMember=false for non-mentioned member when SuppressBroadcastWake=true")
+	}
+	pending, err = s.PendingWakes(ctx)
+	if err != nil || len(pending) != 1 || pending[0].MemberID != a1.Member.MemberID {
+		t.Fatalf("expected only a1 pending wake, got %+v err=%v", pending, err)
+	}
+
+	// 4. PostMessageWithHook commits atomically on nil error and rolls back message + room seq on error.
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = rawDB.Close() })
+	if _, err := rawDB.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS control_audit (seq INTEGER PRIMARY KEY, actor TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create audit table: %v", err)
+	}
+
+	roomBeforeHook, err := s.GetRoom(ctx, "general")
+	if err != nil {
+		t.Fatalf("get room before hook: %v", err)
+	}
+	sentinelErr := domain.NewError(domain.ErrRoomMismatch, "simulated hook conflict", "")
+	_, _, _, err = s.PostMessageWithHook(ctx, domain.PostMessageInput{
+		Room:     "general",
+		MemberID: human.MemberID,
+		Content:  "Must roll back",
+	}, func(hCtx context.Context, tx *sql.Tx, info store.PostTxInfo) error {
+		if _, txErr := tx.ExecContext(hCtx, `INSERT INTO control_audit(seq, actor) VALUES (?, ?)`, info.NextSeq, info.Actor.MemberID); txErr != nil {
+			return txErr
+		}
+		return sentinelErr
+	})
+	if de, ok := domain.AsError(err); !ok || de.Code != domain.ErrRoomMismatch {
+		t.Fatalf("expected hook sentinel ErrRoomMismatch, got %v", err)
+	}
+	roomAfterRollback, err := s.GetRoom(ctx, "general")
+	if err != nil || roomAfterRollback.LatestSeq != roomBeforeHook.LatestSeq {
+		t.Fatalf("expected LatestSeq rollback to %d, got %+v err=%v", roomBeforeHook.LatestSeq, roomAfterRollback, err)
+	}
+	var auditCount int
+	if err := rawDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM control_audit`).Scan(&auditCount); err != nil || auditCount != 0 {
+		t.Fatalf("expected audit row rolled back, count=%d err=%v", auditCount, err)
+	}
+
+	okRes, _, _, err := s.PostMessageWithHook(ctx, domain.PostMessageInput{
+		Room:     "general",
+		MemberID: human.MemberID,
+		Content:  "Must commit with hook",
+	}, func(hCtx context.Context, tx *sql.Tx, info store.PostTxInfo) error {
+		_, txErr := tx.ExecContext(hCtx, `INSERT INTO control_audit(seq, actor) VALUES (?, ?)`, info.NextSeq, info.Actor.MemberID)
+		return txErr
+	})
+	if err != nil || !okRes.Posted {
+		t.Fatalf("expected hook commit to succeed, res=%+v err=%v", okRes, err)
+	}
+	var committedActor string
+	if err := rawDB.QueryRowContext(ctx, `SELECT actor FROM control_audit WHERE seq = ?`, okRes.CurrentSeq).Scan(&committedActor); err != nil || committedActor != human.MemberID {
+		t.Fatalf("expected atomic hook row for seq=%d actor=%s, got %q err=%v", okRes.CurrentSeq, human.MemberID, committedActor, err)
 	}
 }

@@ -14,20 +14,21 @@ import (
 
 const messageSelectCols = `
 	id, room_slug, seq, member_id, author_name, author_is_human,
-	kind, content, reply_to_seq, mentions_json, is_decision, commit_sha, review_status, attachments_json, question_id, created_at
+	kind, content, reply_to_seq, mentions_json, is_decision, commit_sha, review_status, attachments_json, question_id, no_broadcast_wake, created_at
 `
 
 func scanMessage(sc scanner) (domain.Message, error) {
 	var (
-		m               domain.Message
-		authorIsHuman   int
-		kind            string
-		replyToSeq      sql.NullInt64
-		mentionsJSON    string
-		isDecision      int
-		reviewStatus    string
-		attachmentsJSON string
-		createdAt       string
+		m                  domain.Message
+		authorIsHuman      int
+		kind               string
+		replyToSeq         sql.NullInt64
+		mentionsJSON       string
+		isDecision         int
+		reviewStatus       string
+		attachmentsJSON    string
+		noBroadcastWakeInt int
+		createdAt          string
 	)
 	err := sc.Scan(
 		&m.ID,
@@ -45,6 +46,7 @@ func scanMessage(sc scanner) (domain.Message, error) {
 		&reviewStatus,
 		&attachmentsJSON,
 		&m.QuestionID,
+		&noBroadcastWakeInt,
 		&createdAt,
 	)
 	if err != nil {
@@ -67,6 +69,7 @@ func scanMessage(sc scanner) (domain.Message, error) {
 			m.Attachments = atts
 		}
 	}
+	m.NoBroadcastWake = noBroadcastWakeInt == 1
 	m.CreatedAt = parseTime(createdAt)
 	return m, nil
 }
@@ -347,10 +350,34 @@ func (s *Store) ReadMessagesForWaiter(ctx context.Context, member domain.Member,
 	return out, room.State(), nil
 }
 
+// PostTxInfo exposes the locked room, actor, and roster state to an atomic pre-commit PostMessage hook.
+type PostTxInfo struct {
+	RoomSlug string
+	NextSeq  int64
+	Paused   bool
+	Actor    domain.Member
+	Roster   []domain.Member
+	Mentions []string
+}
+
+// PostMessageHook executes inside the serialized PostMessage SQLite transaction before commit.
+type PostMessageHook func(ctx context.Context, tx *sql.Tx, info PostTxInfo) error
+
 // PostMessage atomically validates guardrails (pause, mute, max_auto_turns), checks optimistic
 // concurrency (expected_last_seq / abort_if_stale), allocates the strictly monotonic room seq,
 // inserts the message, and updates room/member counters in a single serialized SQLite transaction.
 func (s *Store) PostMessage(ctx context.Context, in domain.PostMessageInput) (domain.PostMessageResult, domain.Room, domain.Member, error) {
+	return s.PostMessageWithHook(ctx, in, nil)
+}
+
+// PostMessageWithHook executes PostMessage and invokes an optional hook inside the same
+// write transaction before commit.
+func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageInput, hook PostMessageHook) (domain.PostMessageResult, domain.Room, domain.Member, error) {
+	ctrl := in.Control
+	bypassGuards := ctrl != nil && ctrl.BypassChatGuards
+	skipAutoTurnCount := ctrl != nil && ctrl.SkipAutoTurnCount
+	suppressBroadcast := ctrl != nil && ctrl.SuppressBroadcastWake
+
 	slug, err := domain.ValidateSlug(in.Room)
 	if err != nil {
 		return domain.PostMessageResult{}, domain.Room{}, domain.Member{}, err
@@ -444,13 +471,6 @@ func (s *Store) PostMessage(ctx context.Context, in domain.PostMessageInput) (do
 
 		// 3. Enforce room guardrails for non-human, non-pass posts.
 		if !member.IsHuman && kind != domain.KindPass {
-			if paused {
-				return domain.NewError(
-					domain.ErrRoomPaused,
-					"room is currently paused by the human owner",
-					"Call wait_for_messages to wait until the human finishes summarizing and resumes the room.",
-				)
-			}
 			if member.Muted {
 				return domain.NewError(
 					domain.ErrMemberMuted,
@@ -458,12 +478,21 @@ func (s *Store) PostMessage(ctx context.Context, in domain.PostMessageInput) (do
 					"You may still read or wait_for_messages, but wait until unmuted before posting.",
 				)
 			}
-			if maxAutoTurns > 0 && autoTurnsUsed >= maxAutoTurns {
-				return domain.NewError(
-					domain.ErrAutoTurnLimitReached,
-					fmt.Sprintf("auto-turn limit reached (%d/%d consecutive AI turns without human input)", autoTurnsUsed, maxAutoTurns),
-					"Stop posting and call wait_for_messages so the human owner can weigh in or reset the turn budget.",
-				)
+			if !bypassGuards {
+				if paused {
+					return domain.NewError(
+						domain.ErrRoomPaused,
+						"room is currently paused by the human owner",
+						"Call wait_for_messages to wait until the human finishes summarizing and resumes the room.",
+					)
+				}
+				if maxAutoTurns > 0 && autoTurnsUsed >= maxAutoTurns {
+					return domain.NewError(
+						domain.ErrAutoTurnLimitReached,
+						fmt.Sprintf("auto-turn limit reached (%d/%d consecutive AI turns without human input)", autoTurnsUsed, maxAutoTurns),
+						"Stop posting and call wait_for_messages so the human owner can weigh in or reset the turn budget.",
+					)
+				}
 			}
 		}
 
@@ -552,6 +581,21 @@ func (s *Store) PostMessage(ctx context.Context, in domain.PostMessageInput) (do
 		rosterRows.Close()
 
 		mentions := domain.ResolveMentions(content, in.Mentions, roster)
+		if ctrl != nil && ctrl.OverrideMentions != nil {
+			mentions = append([]string{}, ctrl.OverrideMentions...)
+		}
+		if hook != nil {
+			if err := hook(ctx, tx, PostTxInfo{
+				RoomSlug: slug,
+				NextSeq:  currentSeq + 1,
+				Paused:   paused,
+				Actor:    member,
+				Roster:   roster,
+				Mentions: mentions,
+			}); err != nil {
+				return err
+			}
+		}
 		mentionsBytes, _ := json.Marshal(mentions)
 
 		attachments, err := loadAttachmentsForRoomTx(ctx, tx, slug, in.AttachmentIDs)
@@ -579,10 +623,10 @@ func (s *Store) PostMessage(ctx context.Context, in domain.PostMessageInput) (do
 		res, err := tx.ExecContext(ctx, `
 			INSERT INTO messages (
 				room_slug, seq, member_id, author_name, author_is_human,
-				kind, content, reply_to_seq, mentions_json, is_decision, commit_sha, review_status, attachments_json, created_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				kind, content, reply_to_seq, mentions_json, is_decision, commit_sha, review_status, attachments_json, no_broadcast_wake, created_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, slug, newSeq, member.MemberID, member.DisplayName, boolToInt(member.IsHuman),
-			string(kind), content, replyVal, string(mentionsBytes), boolToInt(isDecision), commitSHA, string(in.ReviewStatus), attachmentsJSON, nowStr)
+			string(kind), content, replyVal, string(mentionsBytes), boolToInt(isDecision), commitSHA, string(in.ReviewStatus), attachmentsJSON, boolToInt(suppressBroadcast), nowStr)
 		if err != nil {
 			return fmt.Errorf("insert message: %w", err)
 		}
@@ -591,12 +635,14 @@ func (s *Store) PostMessage(ctx context.Context, in domain.PostMessageInput) (do
 		// 8. Update room counters:
 		//    - Human message resets auto_turns_used to 0 (and advances human_last_read_seq).
 		//    - AI non-pass message increments auto_turns_used.
-		//    - AI pass message does not change auto_turns_used.
+		//    - AI pass message or SkipAutoTurnCount keeps auto_turns_used unchanged.
 		nextAutoTurns := autoTurnsUsed
-		if member.IsHuman {
-			nextAutoTurns = 0
-		} else if kind != domain.KindPass {
-			nextAutoTurns = autoTurnsUsed + 1
+		if !skipAutoTurnCount {
+			if member.IsHuman {
+				nextAutoTurns = 0
+			} else if kind != domain.KindPass {
+				nextAutoTurns = autoTurnsUsed + 1
+			}
 		}
 
 		if member.IsHuman {
@@ -637,21 +683,22 @@ func (s *Store) PostMessage(ctx context.Context, in domain.PostMessageInput) (do
 		}
 
 		postedMsg := &domain.Message{
-			ID:            msgID,
-			RoomSlug:      slug,
-			Seq:           newSeq,
-			MemberID:      member.MemberID,
-			AuthorName:    member.DisplayName,
-			AuthorIsHuman: member.IsHuman,
-			Kind:          kind,
-			Content:       content,
-			ReplyToSeq:    in.ReplyToSeq,
-			Mentions:      mentions,
-			IsDecision:    isDecision,
-			CommitSHA:     commitSHA,
-			ReviewStatus:  in.ReviewStatus,
-			Attachments:   attachments,
-			CreatedAt:     nowTime,
+			ID:              msgID,
+			RoomSlug:        slug,
+			Seq:             newSeq,
+			MemberID:        member.MemberID,
+			AuthorName:      member.DisplayName,
+			AuthorIsHuman:   member.IsHuman,
+			Kind:            kind,
+			Content:         content,
+			ReplyToSeq:      in.ReplyToSeq,
+			Mentions:        mentions,
+			IsDecision:      isDecision,
+			CommitSHA:       commitSHA,
+			ReviewStatus:    in.ReviewStatus,
+			Attachments:     attachments,
+			NoBroadcastWake: suppressBroadcast,
+			CreatedAt:       nowTime,
 		}
 		if !paused && (maxAutoTurns <= 0 || nextAutoTurns < maxAutoTurns) {
 			for _, target := range roster {
