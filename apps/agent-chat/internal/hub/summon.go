@@ -209,7 +209,7 @@ func (s *Service) buildJoinPromptAndCLI(room domain.Room, member domain.Member, 
 
 	prompt := fmt.Sprintf(
 		`Use the %s connection only. You are invited to %s room #%s ("%s", join_code: %s) at %s.
-Call join_room(room="%s", join_code="%s", member_id="%s", agent_name="%s", role="%s", client_type="%s", workspace="%s"), inspect company_board for current assignments, read the recent discussion, register authorized tasks via company_action before edits or tests (invited Leads use intake or create, Workers request assignment), start only your own task, share your concrete thoughts via post_message(expected_last_seq=..., abort_if_stale=true), and then listen via wait_for_messages (or post kind="pass" if nothing further to add).%s`,
+Call join_room(room="%s", join_code="%s", member_id="%s", agent_name="%s", role="%s", client_type="%s", workspace="%s"), read company_inbox for pending stops, dispatches and reviews, inspect company_board for team context, read the recent discussion, register authorized tasks via company_action before edits or tests (invited Leads use intake or create, Workers request assignment), start only your own task, share your concrete thoughts via post_message(expected_last_seq=..., abort_if_stale=true), and then listen via wait_for_messages (or post kind="pass" if nothing further to add).%s`,
 		profile.Current.ServiceName, profile.Current.AppName, room.Slug, room.Title, room.JoinCode, hubURL,
 		room.Slug, room.JoinCode, member.MemberID, member.DisplayName, rolePart, member.ClientType, member.Workspace, noteSection,
 	)

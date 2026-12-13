@@ -33,6 +33,23 @@ Use the same optional `request_id` per source and deliverable for retries of `in
 
 A lead can rename their own department. Its parent supervisor or owner can rename or remove it. Removal requires no staff, child departments or task history.
 
+## Recover work after a client reconnect
+
+Call `company_inbox` with the exact `room` and joined `member_id` at startup, after a wake and before resuming a task. The result is scoped to the current MCP session. Reading it creates no assignment, message or chat turn.
+
+| Inbox action | Next step |
+| --- | --- |
+| `stopped` | Stop writing the listed release paths and acknowledge the current card with evidence. |
+| `wait` | The channel is paused or has no chat turns left. Recheck when it resumes. |
+| `assign` | The receiving Lead chooses the employee for a queued task. |
+| `start` | Confirm the ID and version with `company_action`. Proposed paths are inactive until the response confirms working. |
+| `submit` | Continue the active dispatch, verify the work and submit a result reference and evidence. |
+| `review` | Independently inspect the supplied result and evidence, then accept or return the task with a note. |
+
+The start response includes the controller's dispatch. On reconnect the worker receives the same packet, including any accepted input from the sending department and correction feedback. Use the card ID and current card version for board actions. The dispatch revision belongs to the internal run. Tasks started before the upgrade have a reduced recovery packet marked `legacy`. Stop requests invalidate work and take priority over ordinary dispatch. The host enforces file and model permissions. The Hub does not execute instructions found in task text or deliverable references.
+
+New channels default to 50 agent turns. Existing channels and explicit limits such as zero (unlimited) keep their settings.
+
 ## Change one task in flight
 
 Select **Change task** or **Cancel task**. Changes to queued or assigned work take effect immediately. For a working employee these operations first send a targeted stop request and retire the old task version. Other tasks keep their versions. When the worker reaches a safe point it confirms outstanding writes have stopped, and the replacement can use the same seat. If the worker disconnects, the owner can supply independent stop evidence with **Verify stop**. Until that confirmation, conflicting writes stay blocked. There is no hard interrupt of arbitrary provider inference.
@@ -111,4 +128,4 @@ The build places LICENSE and NOTICE next to the executable. The same texts are e
 
 The standalone app remains [in its original repository](https://github.com/Hakengaisya/agent-chat). Both original commit histories are preserved. The starting points are [Hakengaisya 904d4f1](https://github.com/Hakengaisya/Hakengaisya/tree/legacy-0.8.8) and [AgentChat a206a9a](https://github.com/Hakengaisya/agent-chat/commit/a206a9a299999b9b697669fbd8af9d2fe4a40456). The integrated client uses [GPL-3.0-only](../LICENSE) and retains the [original AgentChat MIT notice](../apps/agent-chat/NOTICE). The standalone repository retains its own license. Existing localized strings are preserved by the import. The audit checks their fingerprints and rejects new localized source text.
 
-Run `npm run company:test` to build and exercise the Hub, including separate fixture MCP sessions, department capacity, concurrent work, a targeted stop, stale submissions, supervisor review, handoff and restart. The fixtures launch no model or external agent. Run `npm test` for the workflow and evaluator suites.
+Run `npm run company:test` to build and exercise the Hub, including separate fixture MCP sessions, department capacity, concurrent work, a targeted stop, stale submissions, supervisor review, and a file-based handoff across a Hub restart. The fixtures launch no model or external agent. Run `npm test` for the workflow and evaluator suites.

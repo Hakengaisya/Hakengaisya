@@ -1,7 +1,7 @@
 /*! SPDX-License-Identifier: GPL-3.0-only */
 /*! 4da36cb5b10a77d06dbbf8d98a4d4e39 */
 import { sha256Digest } from './canonical.ts';
-import { prepareDispatch } from './dispatch.ts';
+import { prepareDispatch, prepareReview } from './dispatch.ts';
 import { normalizeWrites, scopesConflict } from './planning.ts';
 import { createSupervision, directSupervisor } from './supervision.ts';
 import type { PacketUsage, Run } from './types.ts';
@@ -48,6 +48,7 @@ interface Job extends Scope {
   feedback?: string;
   reuse?: boolean;
   run?: Run;
+  dispatch?: ReturnType<typeof prepareDispatch>;
   usage?: PacketUsage;
 }
 interface Board {
@@ -83,6 +84,7 @@ export interface CompanyRequest {
   human: boolean;
   lead?: boolean;
   workerOnly?: boolean;
+  held?: boolean;
   leadSeats?: string[];
   /** Every invitation seat in the room; its client binding does not decide authority. */
   invitedSeats?: string[];
@@ -146,6 +148,100 @@ function taskKey(scope: Pick<Scope, 'title' | 'acceptance' | 'writes'>) {
     clean(scope.acceptance),
     scope.writes.map((w) => w.toLowerCase()).sort(),
   ]);
+}
+
+export function nextCompanyWork(input: CompanyRequest) {
+  const { room, actor, roster, board, held, workerOnly } = input;
+  const seat = roster.find((m) => m.member_id === actor && !m.is_human);
+  check(
+    seat && !seat.muted && seat.status !== 'offline' && seat.client_type !== 'codex-worker',
+    'Use a connected work seat',
+  );
+  const view = {
+    room,
+    member_id: actor,
+    revision: board?.revision ?? 0,
+    held: !!held,
+    objective: board?.objective ?? null,
+  };
+  if (!board) return { ...view, items: [] };
+  const items = [];
+  for (const j of board.jobs) {
+    if (!live(j)) continue;
+    const d = department(board, j.department);
+    const identity = {
+      id: j.id,
+      version: j.version,
+      department: d.id,
+      state: j.state,
+      title: j.title,
+      acceptance: j.acceptance,
+    };
+    if (j.worker === actor && j.state !== 'review') {
+      check(j.binding === context(seat), 'Use the assigned conversation');
+      if (j.state === 'stopping') {
+        items.unshift({ ...identity, action: 'stopped', writes: [], release: j.writes });
+      } else if (held) {
+        items.push({ ...identity, action: 'wait', writes: [] });
+      } else if (j.state === 'assigned') {
+        items.push({ ...identity, action: 'start', writes: [], proposed_writes: j.writes });
+      } else if (j.state === 'working') {
+        check(
+          j.run && j.run.packets.work_delivery?.status === 'running',
+          'Missing active delivery',
+        );
+        const packet = j.run.packets.work_delivery;
+        check(
+          packet.assignment?.owner_context === actor &&
+            packet.assignment?.reviewer_context === (j.reviewer ?? d.lead),
+          'Current delivery owner or reviewer changed',
+        );
+        items.push({
+          ...identity,
+          action: 'submit',
+          writes: j.writes,
+          reviewer: j.reviewer ?? d.lead,
+          dispatch: j.dispatch ?? {
+            run_id: j.run.run_id,
+            packet_id: packet.id,
+            actor_context: actor,
+            objective: packet.objective,
+            acceptance: packet.checks,
+            writes: j.writes,
+            legacy: true,
+          },
+          source: j.source,
+          feedback: j.feedback,
+        });
+      }
+    } else if (
+      !workerOnly &&
+      j.state === 'review' &&
+      actor === (j.reviewer ?? d.lead) &&
+      actor !== j.worker
+    ) {
+      check(j.run, 'Missing active review');
+      const review = prepareReview(j.run, 'work_delivery');
+      check(review.actor_context === actor, 'Only the current reviewer may inspect this delivery');
+      items.push({
+        ...identity,
+        action: held ? 'wait' : 'review',
+        writes: [],
+        worker: j.worker,
+        review: held ? undefined : review,
+      });
+    } else if (!workerOnly && j.state === 'queued' && actor === d.lead) {
+      items.push({
+        ...identity,
+        action: held ? 'wait' : 'assign',
+        writes: [],
+        proposed_writes: j.writes,
+        source: j.source,
+        feedback: j.feedback,
+      });
+    }
+  }
+  return { ...view, items };
 }
 
 export function changeCompany(input: CompanyRequest) {
@@ -679,6 +775,7 @@ export function changeCompany(input: CompanyRequest) {
       if (human) label(c.evidence, 'evidence that the worker has stopped');
       else asWorker(j);
       const next = j.replacement;
+      delete j.dispatch;
       delete j.replacement;
       j.state = 'cancelled';
       j.version++;
@@ -721,13 +818,29 @@ export function changeCompany(input: CompanyRequest) {
               ...tree.reporting_lines,
             ])
           : tree;
+      const contextInputs: Record<string, unknown> = {};
+      if (j.from) {
+        const source = board.jobs.find((job) => job.id === j.from);
+        check(
+          source?.state === 'accepted' && source.result && source.result === j.source,
+          'Handoff needs the accepted source deliverable',
+        );
+        contextInputs.accepted_handoff = {
+          task: source.id,
+          department: source.department,
+          reference: source.result,
+          evidence: source.evidence,
+          review: source.feedback,
+        };
+      }
+      if (j.feedback) contextInputs.review_feedback = j.feedback;
       const task = {
         id: 'delivery',
         objective: j.title,
         task_type: 'implementation',
         skills: ['implementation'],
         difficulty: 'standard' as const,
-        inputs: ['task_brief'],
+        inputs: ['task_brief', ...Object.keys(contextInputs)],
         outputs: ['delivery'],
         writes: j.writes,
         acceptance: [j.acceptance],
@@ -742,6 +855,7 @@ export function changeCompany(input: CompanyRequest) {
         constraints: [],
         acceptance: [j.acceptance],
         reporting_lines: hierarchy.reporting_lines,
+        external_inputs: contextInputs,
         work_items: [
           task,
           {
@@ -780,6 +894,7 @@ export function changeCompany(input: CompanyRequest) {
           dispatch.supervision?.acceptance_authority === reviewer,
         'Dispatch authority differs from department',
       );
+      j.dispatch = dispatch;
       j.run = applyEvents(assigned, [
         {
           type: 'start',
@@ -816,6 +931,7 @@ export function changeCompany(input: CompanyRequest) {
           usage: c.usage,
         },
       ]);
+      delete j.dispatch;
       j.usage = j.run.packets.work_delivery.result?.usage;
       j.state = 'review';
       j.version++;
@@ -862,6 +978,7 @@ export function changeCompany(input: CompanyRequest) {
       tell(j.worker);
       if (accepted) tell(directSupervisor(reporting(board), d.lead) ?? '');
       else {
+        tell(d.lead);
         j.worker = '';
         delete j.reviewer;
         delete j.usage;
@@ -895,5 +1012,6 @@ export function changeCompany(input: CompanyRequest) {
     id,
     reused: false,
     stopReceipt: c.op === 'stopped',
+    dispatch: c.op === 'start' ? board.jobs.find((j) => j.id === id)?.dispatch : undefined,
   };
 }

@@ -1,9 +1,13 @@
-import { type CompanyRequest, changeCompany } from '../lib/company.ts';
+import { type CompanyRequest, changeCompany, nextCompanyWork } from '../lib/company.ts';
 
 try {
   const request = (globalThis as typeof globalThis & { companyRequest: CompanyRequest })
     .companyRequest;
-  process.stdout.write(JSON.stringify(changeCompany(request)));
+  const response =
+    'inbox' in request && request.inbox === true
+      ? { inbox: nextCompanyWork(request) }
+      : changeCompany(request);
+  process.stdout.write(JSON.stringify(response));
 } catch (error) {
   process.stdout.write(
     JSON.stringify({ error: error instanceof Error ? error.message : 'Invalid request' }),

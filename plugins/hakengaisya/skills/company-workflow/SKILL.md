@@ -9,7 +9,7 @@ Optimize time to a correct result and total execution cost. Start with a short i
 
 ## When participating in a company room
 
-Read `company_board` in the joined room before editing or testing. Discussion alone leaves the board untouched. For actual authorized work, reuse the task or register it without asking the user to fill in a form.
+After joining or reconnecting, read `company_inbox` with your room and member ID. Acknowledge stops first. Resume an active assignment from its dispatch without starting it twice. For a pending review, independently verify the supplied output and evidence. Read `company_board` for team context before editing or testing. Discussion alone leaves the board untouched. For actual authorized work, reuse the task or register it without asking the user to fill in a form.
 
 - For your own work as an invited Lead, use `company_action` with `op: "intake"`, title, acceptance, writes and a stable request_id from the source message and deliverable. Specify department when needed. For a team, reuse the project or call `open`, then organize departments and use `create`. The project director coordinates leads.
 - Without authority, send the proposed objective, paths and completion check to the responsible Lead or owner. A duplicate receipt identifies the existing card. Check the worker and version before calling `start` and wait for `working`.

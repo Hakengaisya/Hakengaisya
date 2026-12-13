@@ -7,6 +7,14 @@ import (
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
+func companyInboxTool() ToolDefinition {
+	return ToolDefinition{
+		Name:        "company_inbox",
+		Description: "Read your actionable work after joining or reconnecting. No side effects. Process stopped first. Start an assignment through company_action and wait for the working state and dispatch. Resume only an active dispatch for your own seat. A review packet requires independent verification. When held, wait except for stop acknowledgements. Recheck before writing or submitting.",
+		InputSchema: map[string]any{"type": "object", "required": []string{"room", "member_id"}, "properties": map[string]any{"room": map[string]string{"type": "string"}, "member_id": map[string]string{"type": "string"}}, "additionalProperties": false},
+	}
+}
+
 func companyTool(write bool) ToolDefinition {
 	props := map[string]any{"room": map[string]string{"type": "string"}}
 	required := []string{"room"}
@@ -18,7 +26,7 @@ func companyTool(write bool) ToolDefinition {
 			"Supply a stable request_id per source and deliverable on intake/create/handoff. Check receipt.id, seq and reused. " +
 			"A director or parent uses department(title,member,capacity,parent?), capacity(department,capacity) or remove_department(department). " +
 			"A Lead can rename_department(department,title), staff/release(department,member), create(department,title,acceptance,writes,worker?), assign(id,version,worker), revise(id,version,title,acceptance,writes,worker?), cancel(id,version) or handoff(id,version,department,title,acceptance,writes). " +
-			"The assigned worker must start(id,version) and confirm working before writes, then submit(id,version,result,evidence,usage?). Confirm stopped(id,version,evidence) only after yielding the write scope. " +
+			"The assigned worker must start(id,version) and confirm working before writes. Follow the returned dispatch or recover it from company_inbox, then submit(id,version,result,evidence,usage?). Confirm stopped(id,version,evidence) only after yielding the write scope. " +
 			"The independent reviewer uses accept/return(id,version,evidence,note). The parent or owner reviews a Lead's own delivery."
 		props["member_id"] = map[string]string{"type": "string"}
 		fields := map[string]any{"op": map[string]any{"type": "string", "enum": []string{"open", "intake", "rename_department", "remove_department", "department", "capacity", "staff", "release", "create", "assign", "revise", "cancel", "start", "submit", "stopped", "accept", "return", "handoff"}}}
@@ -35,7 +43,7 @@ func companyTool(write bool) ToolDefinition {
 	}
 	return ToolDefinition{Name: name, Description: description, InputSchema: map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}}
 }
-func (s *Server) companyToolCall(ctx context.Context, sessionID, name string, args json.RawMessage) (domain.CompanyView, error) {
+func (s *Server) companyToolCall(ctx context.Context, sessionID, name string, args json.RawMessage) (any, error) {
 	var input struct {
 		Room   string          `json:"room"`
 		Member string          `json:"member_id"`
@@ -53,6 +61,9 @@ func (s *Server) companyToolCall(ctx context.Context, sessionID, name string, ar
 	}
 	if id := s.SessionSeat(sessionID, slug); id == "" || id != input.Member {
 		return domain.CompanyView{}, domain.NewError(domain.ErrInvalidArgument, "Join the room from the acting session first.", "")
+	}
+	if name == "company_inbox" {
+		return s.svc.CompanyInbox(ctx, slug, input.Member, sessionID)
 	}
 	return s.svc.CompanyAction(ctx, slug, input.Member, sessionID, false, input.Change)
 }

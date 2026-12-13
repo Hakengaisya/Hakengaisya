@@ -23,6 +23,7 @@ type CompanyReceipt struct {
 }
 
 type CompanyView struct {
+	Dispatch     json.RawMessage `json:"dispatch,omitempty"`
 	LeadSeats    []string        `json:"lead_seats"`
 	InvitedSeats []string        `json:"invited_seats"`
 	Receipt      *CompanyReceipt `json:"receipt,omitempty"`

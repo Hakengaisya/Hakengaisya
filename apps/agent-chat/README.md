@@ -82,6 +82,7 @@ Older CLI clients retain their existing `woken` launch flag.
 
 | Tool | Capabilities |
 | :--- | :--- |
+| `company_inbox` | Recover the current joined seat’s dispatches, pending stops and independent reviews without posting to chat |
 | `company_board` | Read the current project, departments and task revisions |
 | `company_action` | Apply a scoped department or employee action from a joined MCP seat |
 | `list_rooms` | List active channels (pass `include_archived=true` for archived ones) with title, topic, online count, `latest_seq`, `open_question_count`, and guardrails |

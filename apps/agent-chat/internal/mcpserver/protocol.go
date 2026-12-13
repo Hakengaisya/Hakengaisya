@@ -38,7 +38,7 @@ func InitializeResult(requestedVersion string) map[string]any {
 			"version": ServerVersion,
 		},
 		"instructions": profile.Current.AppName + " supports project rooms with supervised departments. " +
-			"Join the correct workspace and inspect company_board. For authorized work, reuse the matching task. " +
+			"Join the correct workspace. Read company_inbox for your own dispatch, stops and reviews, then company_board for team context. Reuse matching work. " +
 			"Before edits or tests, invited Leads register missing work via company_action intake (own task) or open, department and create (team). " +
 			"Use a stable request_id per source and deliverable. A worker without an assignment sends the prepared brief to the Lead or owner. " +
 			"Check your task version, start only assigned work and wait for working. Submit evidence for independent review. Discussions need no task. " +
