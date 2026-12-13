@@ -1,5 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,7 +29,8 @@ function invoke(command: string, argv: string[], cwd: string) {
     env: { ...process.env, CGO_ENABLED: '0' },
   });
   if (result.error) throw result.error;
-  if (result.status !== 0) process.exit(result.status ?? 1);
+  if (result.status !== 0)
+    throw new Error(`${command} failed with status ${result.status ?? result.signal}`);
 }
 function npm(argv: string[], cwd: string) {
   if (!process.env.npm_execpath)
@@ -86,29 +95,34 @@ if (action === 'build' || action === 'test' || action === 'package') {
       'v4.0.30319',
       'csc.exe',
     );
-    const resources = ['hakengaisya.exe', 'runtime/node.exe', 'runtime/LICENSE'].map(
-      (name, index) => {
-        const payload = path.join(outDir, `payload-${index}.gz`);
-        writeFileSync(payload, gzipSync(readFileSync(path.join(outDir, name)), { level: 6 }));
-        return `/resource:${payload},bundle${index}`;
-      },
-    );
-    invoke(
-      compiler,
-      [
-        '/nologo',
-        '/target:winexe',
-        '/platform:x64',
-        '/optimize+',
-        '/reference:System.Windows.Forms.dll',
-        '/reference:System.Drawing.dll',
-        '/reference:System.Web.Extensions.dll',
-        `/out:${path.join(outDir, 'Hakengaisya-Setup.exe')}`,
-        ...resources,
-        path.join(root, 'scripts', 'windows', 'Setup.cs'),
-      ],
-      root,
-    );
+    const payloadDir = mkdtempSync(path.join(outDir, '.setup-payload-'));
+    try {
+      const resources = ['hakengaisya.exe', 'runtime/node.exe', 'runtime/LICENSE'].map(
+        (name, index) => {
+          const payload = path.join(payloadDir, `payload-${index}.gz`);
+          writeFileSync(payload, gzipSync(readFileSync(path.join(outDir, name)), { level: 6 }));
+          return `/resource:${payload},bundle${index}`;
+        },
+      );
+      invoke(
+        compiler,
+        [
+          '/nologo',
+          '/target:winexe',
+          '/platform:x64',
+          '/optimize+',
+          '/reference:System.Windows.Forms.dll',
+          '/reference:System.Drawing.dll',
+          '/reference:System.Web.Extensions.dll',
+          `/out:${path.join(outDir, 'Hakengaisya-Setup.exe')}`,
+          ...resources,
+          path.join(root, 'scripts', 'windows', 'Setup.cs'),
+        ],
+        root,
+      );
+    } finally {
+      rmSync(payloadDir, { recursive: true, force: true });
+    }
   }
   if (action === 'test') {
     invoke('go', ['test', '-count=1', './...'], hub);

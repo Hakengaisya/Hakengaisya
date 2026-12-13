@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -424,6 +433,21 @@ test('Windows install survives moving the source and rejects broken updates with
   );
   assert.ok(!(await readFile(path.join(secrets, 'codex.key'))).includes(key));
   await assert.rejects(readFile(path.join(fixture, '.cursor', 'mcp.json')), /ENOENT/);
+  const versions = path.join(path.dirname(active), 'versions');
+  const node = path.join(versions, installed.version_id, 'runtime', 'node.exe');
+  await rm(node);
+  assert.equal(JSON.parse(run(app, ['install'])).version_id, installed.version_id);
+  assert.match(run(node, ['--version']), /^v24\./);
+  await writeFile(active, 'invalid-active-pointer');
+  assert.equal(JSON.parse(run(app, ['install'])).version_id, installed.version_id);
+  assert.equal(await readFile(active, 'utf8'), first);
+  const badCommand = spawnSync(entry, ['unknown-subcommand'], {
+    env,
+    windowsHide: true,
+    encoding: 'utf8',
+  });
+  assert.equal(badCommand.status, 2);
+  assert.doesNotMatch(badCommand.stderr, /launch: exit status/);
   const notice = path.join(source, 'runtime', 'LICENSE');
   const previousNotice = await readFile(notice);
   await writeFile(notice, Buffer.concat([previousNotice, Buffer.from('\n')]));
@@ -432,8 +456,10 @@ test('Windows install survives moving the source and rejects broken updates with
   assert.equal(updated.binary_path, entry);
   assert.equal(JSON.parse(run(entry, ['rollback'])).version_id, installed.version_id);
   assert.equal(await readFile(active, 'utf8'), first);
+  const known = await readdir(versions);
   await writeFile(path.join(source, 'runtime', 'node.exe'), 'broken runtime');
   assert.throws(() => run(app, ['install', '--clients', 'cursor']), /private runtime/);
+  assert.deepEqual(await readdir(versions), known);
   assert.equal(await readFile(active, 'utf8'), first);
   assert.equal(await readFile(codex, 'utf8'), before);
   await assert.rejects(readFile(path.join(fixture, '.cursor', 'mcp.json')), /ENOENT/);

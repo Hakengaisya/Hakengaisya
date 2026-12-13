@@ -34,6 +34,10 @@ var appVersion = profile.Current.Version
 
 func main() {
 	if dispatched, err := installer.DispatchInstalled(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			os.Exit(exitErr.ExitCode())
+		}
 		fmt.Fprintf(os.Stderr, "launch: %v\n", err)
 		os.Exit(1)
 	} else if dispatched {

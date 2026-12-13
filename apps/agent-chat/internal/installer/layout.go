@@ -102,11 +102,10 @@ func (u *updates) activate(root, id string) error {
 		if old == id {
 			return nil
 		}
-		if _, err = versionDir(root, old); err != nil {
-			return err
-		}
-		if err = u.put(filepath.Join(root, previousFile), current, 0600); err != nil {
-			return err
+		if previous, valid := versionDir(root, old); valid == nil && checkVersion(previous, old) == nil {
+			if err = u.put(filepath.Join(root, previousFile), current, 0600); err != nil {
+				return err
+			}
 		}
 	} else if !os.IsNotExist(err) {
 		return err
@@ -240,34 +239,61 @@ func stageVersion(root, current string) (string, error) {
 	if err = os.MkdirAll(versions, 0700); err != nil {
 		return "", err
 	}
-	if _, err = os.Lstat(dest); os.IsNotExist(err) {
-		dir, err := os.MkdirTemp(versions, ".install-")
+	info, err := os.Lstat(dest)
+	if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	if info != nil {
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return "", errors.New("unexpected installation directory type")
+		}
+		if checkVersion(dest, id) == nil {
+			return id, nil
+		}
+	}
+	dir, err := os.MkdirTemp(versions, ".install-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	if err = os.Mkdir(filepath.Join(dir, "runtime"), 0700); err != nil {
+		return "", err
+	}
+	for _, a := range files {
+		path := filepath.Join(dir, a.name)
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0700)
 		if err != nil {
 			return "", err
 		}
-		defer os.RemoveAll(dir)
-		if err = os.Mkdir(filepath.Join(dir, "runtime"), 0700); err != nil {
+		if err = errors.Join(a.copyTo(f), f.Close()); err != nil {
 			return "", err
 		}
-		for _, a := range files {
-			path := filepath.Join(dir, a.name)
-			f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0700)
-			if err != nil {
-				return "", err
-			}
-			err = errors.Join(a.copyTo(f), f.Close())
-			if err != nil {
-				return "", err
-			}
-		}
+	}
+	if err = checkVersion(dir, id); err != nil {
+		return "", err
+	}
+	if info == nil {
 		if err = os.Rename(dir, dest); err != nil {
 			return "", err
 		}
-	} else if err != nil {
-		return "", err
-	}
-	if err = checkVersion(dest, id); err != nil {
-		return "", err
+	} else {
+		// Repair only damaged files. Keep unrelated files and running binaries in place.
+		var repair updates
+		for _, a := range files {
+			data, err := os.ReadFile(filepath.Join(dir, a.name))
+			if err != nil {
+				return "", err
+			}
+			if err = repair.put(filepath.Join(dest, a.name), data, 0700); err != nil {
+				return "", err
+			}
+		}
+		if err = repair.commit(); err != nil {
+			return "", err
+		}
+		if err = checkVersion(dest, id); err != nil {
+			return "", err
+		}
 	}
 	return id, nil
 }

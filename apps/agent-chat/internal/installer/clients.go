@@ -90,6 +90,9 @@ func (u *updates) updateEntry(entry map[string]any, bin, name string) error {
 				delete(env, k)
 			}
 		}
+		if len(env) == 0 {
+			delete(entry, "env")
+		}
 	}
 	if priorKey != "" {
 		key, err := memberKey(priorKey)
