@@ -213,7 +213,7 @@ export const ChannelsSettingsModal: React.FC<ChannelsSettingsModalProps> = ({
 }) => {
   const backdropDismiss = useBackdropDismiss(onClose);
   const [tab, setTab] = useState<ChannelTab>("active");
-  const [batchTurns, setBatchTurns] = useState("12");
+  const [batchTurns, setBatchTurns] = useState("50");
   const [batchSaving, setBatchSaving] = useState(false);
 
   useEffect(() => {

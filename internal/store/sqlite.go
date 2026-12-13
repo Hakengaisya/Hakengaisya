@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS rooms (
     join_code           TEXT NOT NULL DEFAULT '',
     paused              INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
     archived            INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
-    max_auto_turns      INTEGER NOT NULL DEFAULT 12 CHECK (max_auto_turns >= 0),
+    max_auto_turns      INTEGER NOT NULL DEFAULT 50 CHECK (max_auto_turns >= 0),
     auto_turns_used     INTEGER NOT NULL DEFAULT 0 CHECK (auto_turns_used >= 0),
     latest_seq          INTEGER NOT NULL DEFAULT 0 CHECK (latest_seq >= 0),
     human_last_read_seq INTEGER NOT NULL DEFAULT 0 CHECK (human_last_read_seq >= 0),

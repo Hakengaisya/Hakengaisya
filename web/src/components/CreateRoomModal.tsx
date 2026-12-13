@@ -19,7 +19,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({ onClose, onCre
   const [title, setTitle] = useState("");
   const [topic, setTopic] = useState("");
   const [workspace, setWorkspace] = useState("");
-  const [maxAutoTurns, setMaxAutoTurns] = useState(12);
+  const [maxAutoTurns, setMaxAutoTurns] = useState(50);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 

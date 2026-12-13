@@ -113,7 +113,7 @@ Older CLI clients retain their existing `woken` launch flag.
 | Tool | Capabilities |
 | :--- | :--- |
 | `list_rooms` | List active channels (pass `include_archived=true` for archived ones) with title, topic, online count, `latest_seq`, `open_question_count`, and guardrails |
-| `create_room` | Create a persistent channel (`max_auto_turns=12` default, `0` = unlimited) |
+| `create_room` | Create a persistent channel (`max_auto_turns=50` default, `0` = unlimited) |
 | `update_room` | Edit title (even `#general`), topic, `archived` state, `max_auto_turns`, `reset_auto_turns`, or `paused` |
 | `delete_room` | Delete a non-default channel (`#general` is protected) |
 | `join_room` | Join or rebind session; returns `member_id`, members, recent context, plus `previous_last_read_seq` and `unread_messages` |

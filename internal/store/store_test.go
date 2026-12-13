@@ -1754,3 +1754,89 @@ func TestDisconnectMCPSessionActiveWaiterAndStatusReason(t *testing.T) {
 		t.Fatalf("expected status_reason cleared when online, got %+v err=%v", back, err)
 	}
 }
+
+func TestDefaultMaxAutoTurnsAndPreservation(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "agentroom.db")
+
+	s1, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open store 1: %v", err)
+	}
+	gen, err := s1.GetRoom(ctx, "general")
+	if err != nil {
+		_ = s1.Close()
+		t.Fatalf("get general: %v", err)
+	}
+	if gen.MaxAutoTurns != 50 || domain.DefaultMaxAutoTurns != 50 {
+		_ = s1.Close()
+		t.Fatalf("expected default general max_auto_turns=50, got %d (const=%d)", gen.MaxAutoTurns, domain.DefaultMaxAutoTurns)
+	}
+
+	defRoom, err := s1.CreateRoom(ctx, domain.CreateRoomInput{
+		Slug:  "default-turns",
+		Title: "Default Turns",
+	})
+	if err != nil {
+		_ = s1.Close()
+		t.Fatalf("create default-turns room: %v", err)
+	}
+	if defRoom.MaxAutoTurns != 50 {
+		_ = s1.Close()
+		t.Fatalf("expected new room default max_auto_turns=50, got %d", defRoom.MaxAutoTurns)
+	}
+
+	customLimit := 12
+	customRoom, err := s1.CreateRoom(ctx, domain.CreateRoomInput{
+		Slug:         "custom-turns",
+		Title:        "Custom Turns",
+		MaxAutoTurns: &customLimit,
+	})
+	if err != nil || customRoom.MaxAutoTurns != 12 {
+		_ = s1.Close()
+		t.Fatalf("expected custom max_auto_turns=12, got %+v err=%v", customRoom, err)
+	}
+
+	unlimited := 0
+	unlimRoom, err := s1.CreateRoom(ctx, domain.CreateRoomInput{
+		Slug:         "unlimited-turns",
+		Title:        "Unlimited Turns",
+		MaxAutoTurns: &unlimited,
+	})
+	if err != nil || unlimRoom.MaxAutoTurns != 0 {
+		_ = s1.Close()
+		t.Fatalf("expected unlimited max_auto_turns=0, got %+v err=%v", unlimRoom, err)
+	}
+
+	genOverride := 1000
+	if _, _, err := s1.UpdateRoom(ctx, "general", domain.UpdateRoomInput{MaxAutoTurns: &genOverride}); err != nil {
+		_ = s1.Close()
+		t.Fatalf("update general max_auto_turns: %v", err)
+	}
+	if err := s1.Close(); err != nil {
+		t.Fatalf("close store 1: %v", err)
+	}
+
+	s2, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open store 2: %v", err)
+	}
+	defer func() {
+		_ = s2.Close()
+	}()
+
+	for slug, want := range map[string]int{
+		"general":         1000,
+		"default-turns":   50,
+		"custom-turns":    12,
+		"unlimited-turns": 0,
+	} {
+		got, err := s2.GetRoom(ctx, slug)
+		if err != nil {
+			t.Fatalf("reopened GetRoom(%q): %v", slug, err)
+		}
+		if got.MaxAutoTurns != want {
+			t.Fatalf("expected preserved max_auto_turns=%d for %q after reopen, got %d", want, slug, got.MaxAutoTurns)
+		}
+	}
+}
