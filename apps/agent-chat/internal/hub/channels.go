@@ -237,14 +237,15 @@ func (s *Service) waitChannels(ctx context.Context, in domain.WaitForMessagesInp
 				}
 				continue
 			}
-			cancel(siblingDone{domain.StatusWorking, 250 * time.Millisecond})
 			if n := len(o.res.Messages); n > 0 {
 				if fresh, err := s.store.ResolveAccess(ctx, a.Digest); err != nil || fresh.Seats[o.room] != seatOf(channels, o.room) {
 					// The invitation lost this channel while waiting: withhold its messages.
+					cancel(siblingDone{domain.StatusOnline, 1500 * time.Millisecond})
 					return domain.WaitForMessagesResult{Messages: []domain.Message{}, ChannelsChanged: true, Channels: channels, AfterSeqs: after}, nil
 				}
 				after[o.room] = max(after[o.room], o.res.Messages[n-1].Seq)
 			}
+			cancel(siblingDone{domain.StatusWorking, 250 * time.Millisecond})
 			return withChannels(o, channels, after), nil
 		}
 	}
