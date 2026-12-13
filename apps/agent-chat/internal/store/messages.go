@@ -351,6 +351,25 @@ func (s *Store) ReadMessagesForWaiter(ctx context.Context, member domain.Member,
 	return out, room.State(), nil
 }
 
+// WaiterScanEnd returns the highest seq that ReadMessagesForWaiter after afterSeq covers (it
+// reads at most MaxReadLimit non-pass messages), or afterSeq when nothing follows.
+func (s *Store) WaiterScanEnd(ctx context.Context, slug string, afterSeq int64) (int64, error) {
+	var end sql.NullInt64
+	err := s.reader.QueryRowContext(ctx, `
+		SELECT MAX(seq) FROM (
+			SELECT seq FROM messages WHERE room_slug = ? AND seq > ? AND kind != 'pass'
+			ORDER BY seq ASC LIMIT ?
+		)
+	`, slug, afterSeq, domain.MaxReadLimit).Scan(&end)
+	if err != nil {
+		return afterSeq, fmt.Errorf("waiter scan end: %w", err)
+	}
+	if !end.Valid {
+		return afterSeq, nil
+	}
+	return end.Int64, nil
+}
+
 // PostTxInfo exposes the locked room, actor, and roster state to an atomic pre-commit PostMessage hook.
 type PostTxInfo struct {
 	RoomSlug string
