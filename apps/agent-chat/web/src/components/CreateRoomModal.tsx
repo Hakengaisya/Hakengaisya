@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { X } from "lucide-react";
+import { DEFAULT_TURN_LIMIT } from "../types/domain";
 import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
 
 interface CreateRoomModalProps {
@@ -19,7 +20,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({ onClose, onCre
   const [title, setTitle] = useState("");
   const [topic, setTopic] = useState("");
   const [workspace, setWorkspace] = useState("");
-  const [maxAutoTurns, setMaxAutoTurns] = useState(12);
+  const [maxAutoTurns, setMaxAutoTurns] = useState(DEFAULT_TURN_LIMIT);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 

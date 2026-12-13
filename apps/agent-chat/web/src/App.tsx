@@ -10,6 +10,7 @@ import {
   setStoredToken,
 } from "./api/client";
 import {
+  DEFAULT_TURN_LIMIT,
   type Attachment,
   type Directory,
   type Access,
@@ -780,7 +781,7 @@ export const App: React.FC = () => {
         topic: "",
         paused: false,
         archived: false,
-        max_auto_turns: 12,
+        max_auto_turns: DEFAULT_TURN_LIMIT,
         auto_turns_used: 0,
         latest_seq: 0,
         human_last_read_seq: 0,

@@ -31,6 +31,7 @@ import {
   X,
 } from "lucide-react";
 import { api, request, setStoredToken } from "../api/client";
+import { DEFAULT_TURN_LIMIT } from "../types/domain";
 import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
 import type {
   Access,
@@ -946,7 +947,7 @@ export function Editor({
                     type="number"
                     name="turns"
                     min={0}
-                    defaultValue={edit ? room.max_auto_turns : 12}
+                    defaultValue={edit ? room.max_auto_turns : DEFAULT_TURN_LIMIT}
                     required
                   />
                 </label>
@@ -1178,7 +1179,7 @@ function ChannelBoard({
             type="number"
             min={0}
             value={limit}
-            placeholder="e.g. 12"
+            placeholder={String(DEFAULT_TURN_LIMIT)}
             onChange={(e) => setLimit(e.target.value)}
           />
         </label>

@@ -687,7 +687,7 @@ type WSEvent struct {
 }
 
 const (
-	DefaultMaxAutoTurns      = 12
+	DefaultMaxAutoTurns      = 50
 	DefaultReadLimit         = 50
 	MaxReadLimit             = 200
 	DefaultJoinContext       = 20

@@ -72,8 +72,8 @@ func seedChannels(ctx context.Context, tx *sql.Tx, id, prefix, now string) error
 		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO rooms(slug,title,topic,category,channel_type,min_role,server_id,join_code,created_at,updated_at)
- VALUES(?,?,?,?,?,?,?,?,?,?)`, prefix+c.slug, c.title, c.topic, c.category, c.kind, c.floor, id, code, now, now); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO rooms(slug,title,topic,category,channel_type,min_role,server_id,join_code,max_auto_turns,created_at,updated_at)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?)`, prefix+c.slug, c.title, c.topic, c.category, c.kind, c.floor, id, code, domain.DefaultMaxAutoTurns, now, now); err != nil {
 			return err
 		}
 	}

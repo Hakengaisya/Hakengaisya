@@ -4,10 +4,60 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
+
+func TestNewRoomBudgetPreservesExistingLimits(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "existing.db")
+	previous, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = previous.Exec(strings.Replace(schemaDDL, "DEFAULT 50 CHECK (max_auto_turns", "DEFAULT 12 CHECK (max_auto_turns", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = previous.Exec(`INSERT INTO rooms(slug,title,topic,join_code,created_at,updated_at) VALUES('general','Team','Original','HX4CR9','2026-01-01','2026-01-01')`); err != nil {
+		t.Fatal(err)
+	}
+	if err = previous.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenWorkspace(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err = s.SaveServer(ctx, "", "Support"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.CreateRoom(ctx, domain.CreateRoomInput{Slug: "extra", Title: "Delivery", Topic: "New"}); err != nil {
+		t.Fatal(err)
+	}
+	zero := 0
+	if _, err = s.CreateRoom(ctx, domain.CreateRoomInput{Slug: "custom", Title: "Custom", Topic: "Unlimited", MaxAutoTurns: &zero}); err != nil {
+		t.Fatal(err)
+	}
+	rooms, err := s.ListRooms(ctx, true)
+	if err != nil || len(rooms) != 8 {
+		t.Fatalf("expected 8 rooms: %v, %v", len(rooms), err)
+	}
+	for _, r := range rooms {
+		want := 50
+		if r.Slug == "general" {
+			want = 12
+		}
+		if r.Slug == "custom" {
+			want = 0
+		}
+		if r.MaxAutoTurns != want {
+			t.Fatalf("%s: got %d, want %d", r.Slug, r.MaxAutoTurns, want)
+		}
+	}
+}
 
 func TestWorkspaceUpgradeAndRestart(t *testing.T) {
 	ctx := context.Background()
