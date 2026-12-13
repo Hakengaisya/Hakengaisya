@@ -40,6 +40,7 @@ import {
 } from "../types/domain";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { QuestionCard } from "./QuestionCard";
+import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
 
 interface MessageListProps {
   room: Room;
@@ -486,6 +487,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(({
   const [pinnedBottom, setPinnedBottom] = useState(true);
   const [flashSeq, setFlashSeq] = useState<number | null>(null);
   const [lightboxAtt, setLightboxAtt] = useState<Attachment | null>(null);
+  const lightboxBackdropDismiss = useBackdropDismiss(() => setLightboxAtt(null));
   const [playbackQueue, setPlaybackQueue] = useState<number[]>([]);
   const [playbackIdx, setPlaybackIdx] = useState(0);
   const lastReplayNonceRef = useRef(mentionReplayNonce);
@@ -1042,7 +1044,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(({
           role="dialog"
           aria-modal="true"
           aria-label={lightboxAtt.name}
-          onClick={() => setLightboxAtt(null)}
+          {...lightboxBackdropDismiss}
         >
           <div className="lightbox-dialog" onClick={(e) => e.stopPropagation()}>
             <div className="lightbox-bar">

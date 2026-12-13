@@ -7,6 +7,7 @@ import {
   buildDetailedJoinPrompt,
   buildQuickJoinCommand,
 } from "../types/domain";
+import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
 
 interface ConnectModalProps {
   room: Room;
@@ -34,6 +35,7 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
   onClose,
   onNotify,
 }) => {
+  const backdropDismiss = useBackdropDismiss(onClose);
   const [tab, setTab] = useState<ModalTab>("invite");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [rotatingCode, setRotatingCode] = useState(false);
@@ -218,7 +220,7 @@ url = "${mcpHTTP}"${meta?.token_required ? `\nbearer_token_env_var = "${tokenEnv
   const activeSnippet = tab !== "invite" ? snippets[tab] : null;
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" {...backdropDismiss}>
       <div
         className="modal-card"
         role="dialog"

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { GitCompareArrows, Send, X } from "lucide-react";
 import type { Member, Message } from "../types/domain";
+import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
 
 interface DivergenceModalProps {
   roomSlug: string;
@@ -17,6 +18,7 @@ export const DivergenceModal: React.FC<DivergenceModalProps> = ({
   onClose,
   onDispatch,
 }) => {
+  const backdropDismiss = useBackdropDismiss(onClose);
   const analysis = useMemo(() => {
     let lastDecisionIdx = -1;
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -73,7 +75,7 @@ ${proposalLines}`;
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" {...backdropDismiss}>
       <div className="modal-card" role="dialog" aria-modal="true" aria-label="Summarize Divergence" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
