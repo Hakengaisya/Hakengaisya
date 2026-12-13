@@ -8,6 +8,7 @@ import {
   Pause,
   PlugZap,
   Plus,
+  Settings,
   Sun,
 } from "lucide-react";
 import {
@@ -25,6 +26,7 @@ interface SidebarProps {
   onSelectRoom: (slug: string) => void;
   onOpenCreateRoom: () => void;
   onOpenConnect: () => void;
+  onOpenChannelSettings: () => void;
   onToggleTheme: () => void;
 }
 
@@ -37,6 +39,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   onSelectRoom,
   onOpenCreateRoom,
   onOpenConnect,
+  onOpenChannelSettings,
   onToggleTheme,
 }) => {
   const [showArchived, setShowArchived] = useState(false);
@@ -143,6 +146,15 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
             onClick={onOpenConnect}
           >
             <PlugZap size={15} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            title="频道与自动轮数统一管理"
+            aria-label="Open channel settings"
+            onClick={onOpenChannelSettings}
+          >
+            <Settings size={15} />
           </button>
           <button
             type="button"

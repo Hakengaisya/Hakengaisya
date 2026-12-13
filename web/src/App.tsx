@@ -30,6 +30,7 @@ import { Composer } from "./components/Composer";
 import { ConnectModal } from "./components/ConnectModal";
 import { CreateRoomModal } from "./components/CreateRoomModal";
 import { DivergenceModal } from "./components/DivergenceModal";
+import { ChannelsSettingsModal, type RoomSettingsPatch } from "./components/ChannelsSettingsModal";
 import { TokenGateModal } from "./components/TokenGateModal";
 
 function upsertRoom(rooms: Room[], updated: Room): Room[] {
@@ -166,6 +167,7 @@ export const App: React.FC = () => {
   const [showConnect, setShowConnect] = useState(false);
   const [showCreateRoom, setShowCreateRoom] = useState(false);
   const [showDivergence, setShowDivergence] = useState(false);
+  const [showChannelSettings, setShowChannelSettings] = useState(false);
   const [mobileMembersOpen, setMobileMembersOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -896,6 +898,19 @@ export const App: React.FC = () => {
     [activeRoom.slug, notify],
   );
 
+  const handleUpdateAnyRoom = useCallback(
+    async (slug: string, patch: RoomSettingsPatch) => {
+      try {
+        const updated = await api.updateRoom(slug, patch);
+        setRooms((prev) => upsertRoom(prev, updated));
+      } catch (err: unknown) {
+        notify(err instanceof Error ? err.message : `Failed to update #${slug}`);
+        throw err;
+      }
+    },
+    [notify],
+  );
+
   const handleUpdateTitle = useCallback(
     async (title: string) => {
       try {
@@ -1120,6 +1135,7 @@ export const App: React.FC = () => {
   const openConnect = useCallback(() => setShowConnect(true), []);
   const openCreateRoom = useCallback(() => setShowCreateRoom(true), []);
   const openDivergence = useCallback(() => setShowDivergence(true), []);
+  const openChannelSettings = useCallback(() => setShowChannelSettings(true), []);
   const openMobileMembers = useCallback(() => setMobileMembersOpen(true), []);
   const closeMobileMembers = useCallback(() => setMobileMembersOpen(false), []);
   const toggleTheme = useCallback(() => setTheme((prev) => (prev === "dark" ? "light" : "dark")), []);
@@ -1146,6 +1162,7 @@ export const App: React.FC = () => {
         onSelectRoom={handleSelectRoom}
         onOpenCreateRoom={openCreateRoom}
         onOpenConnect={openConnect}
+        onOpenChannelSettings={openChannelSettings}
         onToggleTheme={toggleTheme}
       />
 
@@ -1207,6 +1224,7 @@ export const App: React.FC = () => {
           onUpdateWorkspace={handleUpdateWorkspace}
           onExportMarkdown={handleExportMarkdown}
           onOpenConnect={openConnect}
+          onOpenChannelSettings={openChannelSettings}
           onOpenMobileMembers={openMobileMembers}
           onNotify={notify}
         />
@@ -1303,6 +1321,17 @@ export const App: React.FC = () => {
             await handleSend(prompt, "chat");
             notify("Dispatched divergence summary prompt");
           }}
+        />
+      )}
+
+      {showChannelSettings && (
+        <ChannelsSettingsModal
+          rooms={rooms}
+          activeSlug={activeRoom.slug}
+          onClose={() => setShowChannelSettings(false)}
+          onSelectRoom={handleSelectRoom}
+          onUpdateRoom={handleUpdateAnyRoom}
+          onNotify={notify}
         />
       )}
 
