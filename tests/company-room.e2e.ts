@@ -150,7 +150,10 @@ function connectFixture(startup: string, stop: () => Promise<void>) {
     };
     await rpc('initialize', { protocolVersion: '2025-03-26' });
     const tool = async (name: string, args: object) => {
-      const res = await rpc('tools/call', { name, arguments: { room: 'general', ...args } });
+      const res = await rpc('tools/call', {
+        name,
+        arguments: 'all_channels' in args ? args : { room: 'general', ...args },
+      });
       if (res.isError) throw new Error(res.content[0].text);
       return JSON.parse(res.content[0].text);
     };
@@ -853,6 +856,86 @@ test('a real file crosses joined seats through dispatch, independent review, res
     ['accepted', 'accepted'],
   );
   assert.deepEqual((await finalReviewer.inbox()).items, []);
+});
+
+test('one invited session can receive work in a second channel without mixing queues or grants', {
+  timeout: 20000,
+}, async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const grant = {
+    server_id: 'home',
+    role: 'lead',
+    name: 'Cross-room lead',
+    channels: ['general', 'delivery'],
+  };
+  const { token } = await hub.request<{ token: string }>('access', 'POST', grant);
+  const { self } = await hub.request<{ self: { id: string; seats: Record<string, string> } }>(
+    'directory',
+    'GET',
+    undefined,
+    token,
+  );
+  const tool = await hub.session(token);
+  const join = async (room: string) =>
+    tool('join_room', {
+      room,
+      agent_name: grant.name,
+      client_type: 'fixture',
+      conversation_ref: 'shared-fixture',
+      auto_wake: false,
+    });
+  const post = async (room: string, content: string) =>
+    hub.request(`rooms/${room}/messages`, 'POST', {
+      as_human: true,
+      author_name: 'Owner',
+      content,
+    });
+  const wait = (after_seqs: Record<string, number>) =>
+    tool('wait_for_messages', { all_channels: true, after_seqs, timeout_sec: 2 });
+  const seats = (await join('general')).channels as { member_id: string; room: string }[];
+  assert.deepEqual(seats.map((s) => s.room).sort(), ['delivery', 'general']);
+  const general = { room: 'general', member_id: self.seats.general };
+  const second = { room: 'delivery', member_id: self.seats.delivery };
+  await assert.rejects(
+    tool('company_inbox', { ...general, member_id: second.member_id }),
+    /outside this invitation/,
+  );
+  assert.deepEqual((await tool('company_inbox', second)).items, []);
+  await post('general', '@all This stays in general');
+  await post('delivery', '@all Reconcile the invoices');
+  const got = await wait({ general: 0, delivery: 0 });
+  const follow = await wait(got.after_seqs);
+  assert.deepEqual([got.room, follow.room].sort(), ['delivery', 'general']);
+  assert.ok(got.messages.every((m: { room_slug: string }) => m.room_slug === got.room));
+  assert.equal(got.after_seqs[follow.room], 0);
+  const action = (change: object) => tool('company_action', { ...second, change });
+  const registered = await action({ ...intake, request_id: 'delivery/1/export' });
+  assert.equal(registered.board.director, second.member_id);
+  const own = (await tool('company_inbox', second)).items[0];
+  const started = await action({ op: 'start', id: own.id, version: own.version });
+  assert.equal(started.dispatch.actor_context, second.member_id);
+  assert.deepEqual((await tool('company_inbox', general)).items, []);
+  assert.equal((await tool('company_board', { room: 'general' })).revision, 0);
+  await post('review', '@all A review requested before access');
+  await hub.request(`access/${self.id}`, 'PATCH', {
+    ...grant,
+    channels: ['general', 'delivery', 'review'],
+  });
+  const update = await wait({ ...follow.after_seqs, delivery: started.receipt.seq });
+  assert.equal(update.room, 'review');
+  assert.ok(update.messages.some((m: { content: string }) => m.content.includes('before access')));
+  const newSeat = update.channels.find((c: { room: string }) => c.room === 'review');
+  await assert.rejects(tool('company_inbox', newSeat), /acting session/);
+  await join('review');
+  assert.deepEqual((await tool('company_inbox', newSeat)).items, []);
+  assert.equal(
+    (await tool('company_inbox', second)).items[0].dispatch.run_id,
+    started.dispatch.run_id,
+  );
+  await hub.request(`access/${self.id}`, 'PATCH', { ...grant, channels: ['general', 'review'] });
+  await assert.rejects(tool('company_inbox', second), /outside this invitation/);
+  assert.deepEqual((await tool('company_inbox', general)).items, []);
 });
 
 for (const blocked of ['paused', 'full']) {

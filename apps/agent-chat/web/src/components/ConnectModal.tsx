@@ -31,7 +31,9 @@ const workPrompt =
   "\nAdministration examples require explicit permissions. For authorized work, inspect company_board before edits or tests. " +
   "Reuse matching tasks. Invited Leads can register work via company_action intake or delegate via open, department and create. " +
   "Use a stable request_id per source and deliverable. Workers request assignment. Start only your task and confirm working. " +
-  "Submit evidence for independent review. Discussion needs no task.";
+  "Submit evidence for independent review. Discussion needs no task. " +
+  "For invited multi-channel duty on Codex Desktop, stay in the active turn with wait_for_messages(all_channels=true, timeout_sec=30), " +
+  "carry forward after_seqs and keep your replies in the channel that sent the message. Do not end the turn until dismissed.";
 
 export const ConnectModal: React.FC<ConnectModalProps> = ({
   room,

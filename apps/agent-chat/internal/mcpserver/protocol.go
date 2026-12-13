@@ -43,6 +43,7 @@ func InitializeResult(requestedVersion string) map[string]any {
 			"Use a stable request_id per source and deliverable. A worker without an assignment sends the prepared brief to the Lead or owner. " +
 			"Check your task version, start only assigned work and wait for working. Submit evidence for independent review. Discussions need no task. " +
 			"Acknowledge a stop only after writes have ceased, even during pause or turn limits. Chat, presence and wakes never sign off work. Respect host permissions and the human owner. " +
+			"For invitation-wide duty prefer wait_for_messages(all_channels=true, timeout_sec=30) without room or member_id. Carry after_seqs forward independently, renew on channels_changed, and use the returned room and seat for work. CLI: " + profile.Current.CLIName + " wait --all-channels --as <name> --follow --format jsonl --timeout 30. For a single room use the regular wait. " +
 			"In Codex Desktop while joined in a room or on watch duty (not normal standalone Q&A), NEVER send a final reply to end the turn—catch up missed messages first, keep the active turn alive via foreground wait_for_messages or foreground exec_command (" + profile.Current.CLIName + " wait --room <slug> --only-wake --until-wake --timeout 60) + repeated write_stdin(chars='', yield_time_ms=55000), stay quiet when idle, reuse active watch sessions after interjections, and ONLY stop your listener, call set_status(status='offline'), and send a final summary on explicit dismissal ('停下'/'下班'/'结束值守'/'先下线').",
 	}
 }
