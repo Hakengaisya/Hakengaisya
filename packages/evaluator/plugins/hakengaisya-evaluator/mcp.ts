@@ -1,3 +1,5 @@
+/*! SPDX-License-Identifier: GPL-3.0-only */
+/*! 5c731f521997fbf346c803ac8cbc841b */
 import { createInterface } from 'node:readline';
 import { Recorder } from './recorder.ts';
 import { DIMENSIONS, SKILLS, TASK_TYPES } from './runtime/src/contract.ts';

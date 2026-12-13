@@ -147,6 +147,8 @@ const (
 
 // Room is a persistent multi-agent discussion channel.
 type Room struct {
+	Channel
+	ServerID          string    `json:"server_id"`
 	Slug              string    `json:"slug"`
 	Title             string    `json:"title"`
 	Topic             string    `json:"topic"`
@@ -367,6 +369,8 @@ type Message struct {
 // Request / Result payloads across Hub, Store, MCP, and REST layers.
 
 type CreateRoomInput struct {
+	Channel
+	ServerID     string `json:"server_id"`
 	Slug         string `json:"slug"`
 	Title        string `json:"title"`
 	Topic        string `json:"topic"`
@@ -375,15 +379,16 @@ type CreateRoomInput struct {
 }
 
 type UpdateRoomInput struct {
-	Title              *string `json:"title,omitempty"`
-	Topic              *string `json:"topic,omitempty"`
-	Workspace          *string `json:"workspace,omitempty"`
-	RegenerateJoinCode bool    `json:"regenerate_join_code,omitempty"`
-	Paused             *bool   `json:"paused,omitempty"`
-	Archived           *bool   `json:"archived,omitempty"`
-	MaxAutoTurns       *int    `json:"max_auto_turns,omitempty"`
-	ResetAutoTurns     bool    `json:"reset_auto_turns,omitempty"`
-	HumanLastReadSeq   *int64  `json:"human_last_read_seq,omitempty"`
+	Channel            *Channel `json:"channel,omitempty"`
+	Title              *string  `json:"title,omitempty"`
+	Topic              *string  `json:"topic,omitempty"`
+	Workspace          *string  `json:"workspace,omitempty"`
+	RegenerateJoinCode bool     `json:"regenerate_join_code,omitempty"`
+	Paused             *bool    `json:"paused,omitempty"`
+	Archived           *bool    `json:"archived,omitempty"`
+	MaxAutoTurns       *int     `json:"max_auto_turns,omitempty"`
+	ResetAutoTurns     bool     `json:"reset_auto_turns,omitempty"`
+	HumanLastReadSeq   *int64   `json:"human_last_read_seq,omitempty"`
 }
 
 type JoinRoomInput struct {

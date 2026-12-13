@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"time"
 
 	"github.com/coder/websocket"
@@ -47,11 +48,27 @@ func (h *Handlers) WebSocket(w http.ResponseWriter, r *http.Request) {
 		return conn.Write(wCtx, websocket.MessageText, b)
 	}
 
+	scope := domain.Scope(readCtx)
+
+	refresh := func() bool {
+		if scope == nil {
+			return true
+		}
+		a, err := h.svc.ResolveAccess(readCtx, scope.Digest)
+		if err != nil || !reflect.DeepEqual(a, scope) {
+			_ = writeEvent(domain.WSEvent{Type: "workspace.changed", TS: time.Now().UTC(), Payload: struct{}{}})
+			return false
+		}
+		return true
+	}
 	// Subscribe BEFORE snapshot so no event is missed between snapshot and stream start.
 	subID, evCh := h.svc.Broker().SubscribeEvents()
 	defer h.svc.Broker().UnsubscribeEvents(subID)
 
 	if rooms, err := h.svc.ListRooms(readCtx, true); err == nil {
+		if !refresh() {
+			return
+		}
 		if err := writeEvent(domain.WSEvent{
 			Type:    "snapshot",
 			TS:      time.Now().UTC(),
@@ -69,13 +86,47 @@ func (h *Handlers) WebSocket(w http.ResponseWriter, r *http.Request) {
 		case <-readCtx.Done():
 			return
 		case <-pingTicker.C:
+			if !refresh() {
+				return
+			}
 			pCtx, pCancel := context.WithTimeout(readCtx, 5*time.Second)
 			err := conn.Ping(pCtx)
 			pCancel()
 			if err != nil {
 				return
 			}
-		case ev := <-evCh:
+		case ev, open := <-evCh:
+			if !open {
+				return
+			}
+			if room, ok := ev.Payload.(domain.Room); scope == nil && ok && room.JoinCode == "" {
+				fresh, err := h.svc.GetRoom(readCtx, room.Slug)
+				if err != nil {
+					continue
+				}
+				ev.Payload = fresh
+			}
+			if scope != nil {
+				if ev.Type != "workspace.changed" && scope.Seats[ev.RoomSlug] == "" {
+					continue
+				}
+				if !refresh() {
+					return
+				}
+				if ev.Type == "workspace.changed" {
+					if ev.Payload != scope.ServerID {
+						continue
+					}
+					ev.Payload = struct{}{}
+				}
+				if _, ok := ev.Payload.(domain.Room); ok {
+					room, err := h.svc.GetRoom(readCtx, ev.RoomSlug)
+					if err != nil {
+						continue
+					}
+					ev.Payload = room
+				}
+			}
 			if err := writeEvent(ev); err != nil {
 				return
 			}

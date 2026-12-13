@@ -8,7 +8,7 @@ Reviewed: 2026-10-23. Suite increment: 0.8.7. Integration status: real upstream 
 - [Harness2 paper](https://arxiv.org/abs/2610.14224), submitted 2026-10-09: task-level Propose-Probe-Compose and persistent improvement experience around fixed model weights.
 - [Upstream setup guide](https://github.com/google-research/harness2/blob/1cfe254e8d25b15f37048c3730134686abe60335/docs/SETUP.md): the complete benchmark runner targets Linux and uses separate model/executor setup.
 
-The adapter calls the upstream core's run_parallel, reflect_adoption and Library.add APIs. It does not copy or reimplement the recursion algorithm, install a benchmark, launch the official executor, or require a Gemini subscription. The imported upstream package retains its Apache license; it is not bundled into the MIT suite or staged plugin runtime.
+The adapter calls the upstream core's run_parallel, reflect_adoption and Library.add APIs. It does not copy or reimplement the recursion algorithm, install a benchmark, launch the official executor, or require a Gemini subscription. The optional upstream package retains its Apache license and stays outside the GPL-3.0-only suite and staged plugin runtime.
 
 Hakengaisya adds its own host transport, call ceiling, fixed work contract and direct-supervisor adoption review. The ordinary employee evaluator continues to describe contextual ability. Harness improvement instead asks which working instructions helped this particular task, and which observed lessons may help later tasks. Model weights and evaluator skill scores do not change.
 

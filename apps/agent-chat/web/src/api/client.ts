@@ -33,7 +33,7 @@ const NICKNAME_STORAGE_KEY = "agent_chat_nickname";
 
 export function getStoredToken(): string {
   try {
-    return window.localStorage.getItem(TOKEN_STORAGE_KEY) ?? "";
+    return window.sessionStorage.getItem(TOKEN_STORAGE_KEY) ?? "";
   } catch {
     return "";
   }
@@ -42,13 +42,19 @@ export function getStoredToken(): string {
 export function setStoredToken(token: string): void {
   try {
     if (token) {
-      window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+      window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
     } else {
-      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+      window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
     }
   } catch {
     // Ignore storage errors in restricted environments.
   }
+}
+
+const access = new URLSearchParams(window.location.hash.slice(1)).get("access");
+if (access) {
+  setStoredToken(access);
+  history.replaceState(null, "", window.location.pathname + window.location.search);
 }
 
 export function getStoredNickname(): string {
@@ -129,13 +135,15 @@ export const api = {
     return res.rooms ?? [];
   },
 
-  async createRoom(input: {
-    slug: string;
-    title: string;
-    topic: string;
-    workspace?: string;
-    max_auto_turns: number;
-  }): Promise<Room> {
+  async createRoom(
+    input: Pick<Room, "server_id" | "category" | "channel_type" | "min_role"> & {
+      slug: string;
+      title: string;
+      topic: string;
+      workspace?: string;
+      max_auto_turns: number;
+    },
+  ): Promise<Room> {
     const res = await request<{ room: Room }>("/api/v1/rooms", {
       method: "POST",
       body: JSON.stringify(input),
@@ -146,6 +154,7 @@ export const api = {
   async updateRoom(
     slug: string,
     patch: {
+      channel?: Pick<Room, "category" | "channel_type" | "min_role">;
       title?: string;
       topic?: string;
       workspace?: string;
@@ -182,13 +191,10 @@ export const api = {
   },
 
   async setHumanNickname(slug: string, nickname: string): Promise<Member> {
-    const res = await request<{ member: Member }>(
-      `/api/v1/rooms/${encodeURIComponent(slug)}/human`,
-      {
-        method: "POST",
-        body: JSON.stringify({ nickname }),
-      },
-    );
+    const res = await request<{ member: Member }>(`/api/v1/rooms/${encodeURIComponent(slug)}/human`, {
+      method: "POST",
+      body: JSON.stringify({ nickname }),
+    });
     return res.member;
   },
 
@@ -196,7 +202,9 @@ export const api = {
     await request<void>(`/api/v1/rooms/${encodeURIComponent(slug)}`, { method: "DELETE" });
   },
 
-  async listMembers(slug: string): Promise<{ room: Room; members: Member[]; typing?: import("../types/domain").TypingEvent[] }> {
+  async listMembers(
+    slug: string,
+  ): Promise<{ room: Room; members: Member[]; typing?: import("../types/domain").TypingEvent[] }> {
     return request(`/api/v1/rooms/${encodeURIComponent(slug)}/members`);
   },
 
@@ -213,7 +221,13 @@ export const api = {
   async updateMember(
     slug: string,
     memberId: string,
-    patch: { display_name?: string; role?: string; muted?: boolean; auto_wake?: boolean; client_type?: string },
+    patch: {
+      display_name?: string;
+      role?: string;
+      muted?: boolean;
+      auto_wake?: boolean;
+      client_type?: string;
+    },
   ): Promise<Member> {
     const res = await request<{ member: Member }>(
       `/api/v1/rooms/${encodeURIComponent(slug)}/members/${encodeURIComponent(memberId)}`,
@@ -239,11 +253,7 @@ export const api = {
     );
   },
 
-  async setMemberStatus(
-    slug: string,
-    memberId: string,
-    status: Member["status"],
-  ): Promise<Member> {
+  async setMemberStatus(slug: string, memberId: string, status: Member["status"]): Promise<Member> {
     const res = await request<{ member: Member }>(
       `/api/v1/rooms/${encodeURIComponent(slug)}/members/${encodeURIComponent(memberId)}/status`,
       {
@@ -255,10 +265,9 @@ export const api = {
   },
 
   async removeMember(slug: string, memberId: string): Promise<void> {
-    await request(
-      `/api/v1/rooms/${encodeURIComponent(slug)}/members/${encodeURIComponent(memberId)}`,
-      { method: "DELETE" },
-    );
+    await request(`/api/v1/rooms/${encodeURIComponent(slug)}/members/${encodeURIComponent(memberId)}`, {
+      method: "DELETE",
+    });
   },
 
   async readMessages(

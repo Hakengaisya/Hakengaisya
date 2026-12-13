@@ -13,6 +13,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      "/license.txt": "http://127.0.0.1:47292",
+      "/notice.txt": "http://127.0.0.1:47292",
       "/api": "http://127.0.0.1:47292",
       "/healthz": "http://127.0.0.1:47292",
       "/mcp": "http://127.0.0.1:47292",

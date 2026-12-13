@@ -1,0 +1,1053 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  AtSign,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleCheckBig,
+  ClipboardCheck,
+  Copy,
+  Download,
+  Hash,
+  Layers3,
+  ListChecks,
+  LockKeyhole,
+  Megaphone,
+  Menu,
+  MessagesSquare,
+  Moon,
+  Network,
+  PanelRight,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  Search,
+  Settings2,
+  ShieldCheck,
+  Sun,
+  UserPlus,
+  X,
+} from "lucide-react";
+import { api, request, setStoredToken } from "../api/client";
+import type {
+  Access,
+  ChannelType,
+  ConnectionState,
+  Directory,
+  Level,
+  Room,
+  Server,
+  ThemeMode,
+} from "../types/domain";
+
+const kinds = {
+  discussion: { icon: Hash, title: "Discussion", hint: "Coordinate the team and share context." },
+  announcement: {
+    icon: Megaphone,
+    title: "Announcement",
+    hint: "Workers can read. Leads and the owner can publish.",
+  },
+  work: { icon: ListChecks, title: "Work", hint: "Organize assignments and report progress." },
+  review: {
+    icon: ClipboardCheck,
+    title: "Review",
+    hint: "Compare proposals, check evidence and record decisions.",
+  },
+  management: { icon: Network, title: "Management", hint: "Keep planning and handoffs between leads." },
+};
+export type Panel =
+  | "server"
+  | "rename"
+  | "channel"
+  | "settings"
+  | "access"
+  | "invite"
+  | "member"
+  | "profile";
+export type Present = (panel: Panel, person?: Access, category?: string) => void;
+type Props = { room: Room; server: Server; rooms: Room[]; directory: Directory; present: Present };
+const level = { worker: 1, lead: 2, owner: 3 };
+const order = ["Team", "Projects", "Leadership"];
+export const ordered = (a: Room, b: Room) => {
+  const rank = (g: string) => (order.includes(g) ? order.indexOf(g) : 3);
+  return (
+    Number(a.archived) - Number(b.archived) ||
+    rank(a.category) - rank(b.category) ||
+    a.category.localeCompare(b.category) ||
+    Number(!a.slug.endsWith("general")) - Number(!b.slug.endsWith("general")) ||
+    a.created_at.localeCompare(b.created_at) ||
+    a.title.localeCompare(b.title)
+  );
+};
+export function Glyph({ kind, size = 17 }: { kind: ChannelType; size?: number }) {
+  const Icon = kinds[kind]?.icon ?? Hash;
+  return <Icon size={size} strokeWidth={1.85} />;
+}
+export function initials(name: string) {
+  const words = name.trim().split(/\s+/);
+  return (
+    (words[0]?.[0] ?? "") + (words.length > 1 ? (words.at(-1)?.[0] ?? "") : (words[0]?.[1] ?? ""))
+  ).toUpperCase();
+}
+export function Navigation({
+  room,
+  rooms,
+  server,
+  directory,
+  present,
+  select,
+  theme,
+  toggle,
+  state,
+  nickname,
+  close,
+}: Props & {
+  select: (slug: string) => void;
+  theme: ThemeMode;
+  toggle: () => void;
+  state: ConnectionState;
+  nickname: string;
+  close: () => void;
+}) {
+  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const [filter, setFilter] = useState("");
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    window.sessionStorage.setItem("server_channel_" + server.id, room.slug);
+  }, [server.id, room.slug]);
+  const owner = !directory.self;
+  const group = new Map<string, Room[]>();
+  for (const r of rooms.filter((r) => r.server_id === server.id).sort(ordered)) {
+    if (![r.title, r.slug, r.category].join(" ").toLowerCase().includes(filter.trim().toLowerCase()))
+      continue;
+    const g = r.archived ? "Archived" : r.category;
+    group.set(g, [...(group.get(g) ?? []), r]);
+  }
+  const choose = (slug: string) => {
+    select(slug);
+    setFilter("");
+    setOpen(false);
+    close();
+  };
+  return (
+    <div className="nav-body">
+      <nav className="servers" aria-label="Servers">
+        <div className="brand-mark" title="Hakengaisya">
+          <img src="/mark.svg" alt="Hakengaisya" width="34" height="34" />
+        </div>
+        <div className="server-stack">
+          {directory.servers.map((s, i) => {
+            const channels = rooms.filter((r) => r.server_id === s.id).sort(ordered);
+            const current = server.id === s.id;
+            return (
+              <button
+                className={"server-dot tone-" + (i % 5)}
+                key={s.id}
+                title={s.name}
+                aria-label={s.name}
+                aria-current={current}
+                onClick={() => {
+                  if (!channels[0]) return;
+                  const prior = window.sessionStorage.getItem("server_channel_" + s.id);
+                  const target = channels.find((c) => c.slug === prior && !c.archived) ?? channels[0];
+                  choose(current ? room.slug : target.slug);
+                }}
+              >
+                {initials(s.name)}
+                {!current && channels.some((r) => !r.archived && r.unread_count > 0) && <i />}
+              </button>
+            );
+          })}
+          {owner && (
+            <button
+              className="server-dot add"
+              aria-label="Create server"
+              title="Create server"
+              onClick={() => present("server")}
+            >
+              <Plus size={20} />
+            </button>
+          )}
+        </div>
+        <button className="plain" title="Switch theme" aria-label="Switch theme" onClick={toggle}>
+          {theme === "dark" ? <Sun /> : <Moon />}
+        </button>
+      </nav>
+      <aside className="channel-nav">
+        <header>
+          <button
+            className="server-title"
+            title={server.name}
+            onClick={() => setOpen(!open)}
+            aria-expanded={open}
+          >
+            <span>{server.name}</span>
+            <ChevronDown size={16} />
+          </button>
+          <button className="plain small-only" aria-label="Close navigation" onClick={close}>
+            <X />
+          </button>
+          {open && (
+            <>
+              <button className="menu-cover" aria-label="Dismiss menu" onClick={() => setOpen(false)} />
+              <div className="server-menu" onClick={() => setOpen(false)}>
+                {owner && (
+                  <>
+                    <button onClick={() => present("rename")}>
+                      <Pencil />
+                      Rename server
+                    </button>
+                    <button onClick={() => present("channel")}>
+                      <Plus />
+                      Create channel
+                    </button>
+                    <button onClick={() => present("access")}>
+                      <ShieldCheck />
+                      Member access
+                    </button>
+                  </>
+                )}
+                <button onClick={() => present("profile")}>
+                  <Settings2 />
+                  My profile
+                </button>
+              </div>
+            </>
+          )}
+        </header>
+        <div className="nav-inset">
+          <label className="channel-filter">
+            <Search size={15} />
+            <input
+              placeholder="Find a channel"
+              aria-label="Find a channel"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+            {filter && (
+              <button aria-label="Clear channel search" onClick={() => setFilter("")}>
+                <X size={15} />
+              </button>
+            )}
+          </label>
+          {owner && (
+            <button className="manage-link" onClick={() => present("access")}>
+              <ShieldCheck size={17} />
+              Member access
+              <span>{directory.people?.filter((p) => p.server_id === server.id).length ?? 0}</span>
+            </button>
+          )}
+        </div>
+        <div className="channel-scroll">
+          {Array.from(group).map(([g, items]) => {
+            const folded = !filter && collapsed.includes(g);
+            return (
+              <section key={g}>
+                <div className="cat">
+                  <button
+                    aria-expanded={!folded}
+                    onClick={() =>
+                      setCollapsed(folded ? collapsed.filter((k) => k !== g) : [...collapsed, g])
+                    }
+                  >
+                    {folded ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                    <span>{g}</span>
+                  </button>
+                  {owner && g !== "Archived" && (
+                    <button
+                      aria-label={"Add channel to " + g}
+                      title="Create channel"
+                      onClick={() => present("channel", undefined, g)}
+                    >
+                      <Plus size={16} />
+                    </button>
+                  )}
+                </div>
+                {!folded &&
+                  items.map((r) => (
+                    <button
+                      key={r.slug}
+                      className="channel-link"
+                      aria-current={r.slug === room.slug}
+                      title={r.title + " · " + kinds[r.channel_type].title}
+                      onClick={() => choose(r.slug)}
+                    >
+                      <Glyph kind={r.channel_type} />
+                      <span>{r.title}</span>
+                      {r.paused && <Pause size={12} />}
+                      {r.min_role !== "worker" && <LockKeyhole size={13} />}
+                      {!!r.open_question_count && <b title="Open questions">{r.open_question_count}</b>}
+                      {r.unread_count > 0 && r.slug !== room.slug && !r.archived && (
+                        <em>{r.unread_count}</em>
+                      )}
+                    </button>
+                  ))}
+              </section>
+            );
+          })}
+          {!group.size && <p className="muted">No channels found.</p>}
+          {owner && (
+            <button className="add-channel" onClick={() => present("channel")}>
+              <Plus size={16} />
+              New channel
+            </button>
+          )}
+        </div>
+        <button className="profile" title="My profile" onClick={() => present("profile")}>
+          <span className="face">
+            {initials(nickname)}
+            <i className={state} />
+          </span>
+          <span>
+            <strong>{nickname}</strong>
+            <small>
+              {directory.self?.role ?? "Owner"} <span>·</span> {state === "connected" ? "Online" : state}
+            </small>
+          </span>
+          <Settings2 size={17} />
+        </button>
+      </aside>
+    </div>
+  );
+}
+export type View = "chat" | "work" | "decisions";
+export function Header({
+  room,
+  server,
+  present,
+  directory,
+  view,
+  setView,
+  nav,
+  people,
+  search,
+  setSearch,
+  replay,
+  mentions,
+  decisions,
+  download,
+  pause,
+}: Props & {
+  view: View;
+  setView: (v: View) => void;
+  nav: () => void;
+  people: () => void;
+  search: string;
+  setSearch: (s: string) => void;
+  replay: () => void;
+  mentions: number;
+  decisions: number;
+  download: () => void;
+  pause: () => void;
+}) {
+  const [finding, find] = useState(false);
+  const owner = !directory.self;
+  const close = () => {
+    find(false);
+    setSearch("");
+  };
+  return (
+    <header className="workspace-head">
+      <div className="channel-top">
+        <button className="plain small-only" aria-label="Show servers and channels" onClick={nav}>
+          <Menu />
+        </button>
+        <div
+          className="head-glyph"
+          title={kinds[room.channel_type].title}
+          aria-label={kinds[room.channel_type].title}
+        >
+          <Glyph kind={room.channel_type} size={21} />
+        </div>
+        <div className="head-copy">
+          <small>
+            {server.name} <ChevronRight size={11} />
+            {room.category}
+          </small>
+          <h1 title={room.topic || room.title}>{room.title}</h1>
+        </div>
+        {room.min_role !== "worker" && <LockKeyhole size={14} aria-label="Restricted" />}
+        {room.archived && <b className="warn">Archived</b>}
+        <div className="head-actions">
+          {owner && !room.archived && (
+            <button
+              className="plain pause"
+              onClick={pause}
+              title={room.paused ? "Resume agents" : "Pause agents"}
+              aria-label={room.paused ? "Resume agents" : "Pause agents"}
+            >
+              {room.paused ? <Play /> : <Pause />}
+            </button>
+          )}
+          <button
+            className="plain"
+            aria-label="Search messages"
+            title="Search messages"
+            onClick={() => {
+              if (view === "work") setView("chat");
+              if (finding || search) close();
+              else find(true);
+            }}
+          >
+            <Search />
+          </button>
+          {owner && (
+            <button
+              className="plain"
+              title="Channel settings"
+              aria-label="Channel settings"
+              onClick={() => present("settings")}
+            >
+              <Settings2 />
+            </button>
+          )}
+          <button className="plain" title="Toggle people" aria-label="Toggle people" onClick={people}>
+            <PanelRight />
+          </button>
+          {owner && (
+            <button className="primary invite" onClick={() => present("invite")} aria-label="Invite member">
+              <UserPlus size={16} />
+              <span>Invite</span>
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="workspace-tabs" role="group" aria-label="Channel views">
+        <button aria-pressed={view === "chat"} onClick={() => setView("chat")}>
+          <MessagesSquare />
+          Chat
+        </button>
+        <button
+          aria-pressed={view === "work"}
+          onClick={() => {
+            close();
+            setView("work");
+          }}
+        >
+          <Layers3 />
+          Work
+        </button>
+        <button aria-pressed={view === "decisions"} onClick={() => setView("decisions")}>
+          <CircleCheckBig />
+          Decisions{decisions > 0 && <span>{decisions}</span>}
+        </button>
+        <div className="tab-extra">
+          {owner && (
+            <button
+              className="plain"
+              title="Review mentions"
+              aria-label="Review mentions"
+              onClick={() => {
+                setView("chat");
+                replay();
+              }}
+            >
+              <AtSign />
+              {mentions || ""}
+            </button>
+          )}
+          <button className="plain" title="Export Markdown" aria-label="Export Markdown" onClick={download}>
+            <Download />
+          </button>
+        </div>
+      </div>
+      {(finding || search) && (
+        <label className="find-message">
+          <Search size={16} />
+          <input
+            autoFocus
+            placeholder="Search messages or commit SHA"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") close();
+            }}
+          />
+          <button aria-label="Close search" onClick={close}>
+            <X size={16} />
+          </button>
+        </label>
+      )}
+      {room.paused && (
+        <div className="channel-warning">
+          Agent replies paused {owner && <button onClick={pause}>Resume</button>}
+        </div>
+      )}
+    </header>
+  );
+}
+
+export function Dialog({
+  title,
+  children,
+  close,
+}: {
+  title: string;
+  children: ReactNode;
+  close: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current!;
+    d.showModal();
+    return () => d.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="ws-dialog"
+      aria-label={title}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      onClick={(e) => {
+        if (e.target === ref.current) close();
+      }}
+    >
+      <div>
+        <header>
+          <h2>{title}</h2>
+          <button type="button" className="plain" onClick={close} aria-label="Close dialog">
+            <X />
+          </button>
+        </header>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+const actions = {
+  server: "Create server",
+  rename: "Rename server",
+  channel: "Create channel",
+  settings: "Channel settings",
+  access: "Member access",
+  invite: "Invite member",
+  member: "Edit access",
+  profile: "My profile",
+};
+export function Editor({
+  panel,
+  person,
+  category,
+  server,
+  room,
+  rooms,
+  directory,
+  present,
+  close,
+  refresh,
+  nickname,
+  rename,
+  connect,
+  reset,
+  archive,
+}: Props & {
+  panel: Panel;
+  person?: Access;
+  category?: string;
+  close: () => void;
+  refresh: (slug?: string) => Promise<void>;
+  nickname: string;
+  rename: (name: string) => Promise<void>;
+  connect: () => void;
+  reset: () => void;
+  archive: () => void;
+}) {
+  const edit = panel === "settings";
+  const eligible = rooms.filter((r) => r.server_id === server.id && !r.archived).sort(ordered);
+  const people = (directory.people ?? []).filter((p) => p.server_id === server.id);
+  const [kind, setKind] = useState<ChannelType>(edit ? room.channel_type : "work");
+  const [floor, setFloor] = useState<Level>(edit ? room.min_role : "worker");
+  const [name, setName] = useState(
+    panel === "rename"
+      ? server.name
+      : panel === "profile"
+        ? nickname
+        : edit
+          ? room.title
+          : (person?.name ?? ""),
+  );
+  const [slug, setSlug] = useState("");
+  const [role, setRole] = useState<Level>(person?.role ?? "worker");
+  const [selected, check] = useState<string[]>(
+    person?.channels ?? (room.min_role === "worker" && !room.archived ? [room.slug] : []),
+  );
+  const [busy, pending] = useState(false);
+  const [error, report] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  const [key, issued] = useState("");
+  const [copied, copy] = useState("");
+  const picked = eligible.filter((r) => selected.includes(r.slug) && level[r.min_role] <= level[role]);
+  const readonly = picked.filter((r) => r.channel_type === "announcement" && role === "worker").length;
+  const prefix = server.id === "home" ? "" : server.id + "-";
+  const suggested = name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48 - prefix.length);
+  const invite = panel === "member" || panel === "invite";
+  const dismiss = () => {
+    if (!busy) close();
+  };
+  async function save(data: FormData, revoke = false) {
+    if (busy) return;
+    report("");
+    pending(true);
+    try {
+      let target: string | undefined;
+      if (panel === "profile") {
+        await rename(name);
+      } else if (panel === "server" || panel === "rename") {
+        const s = await request<Server>("/api/v1/servers" + (panel === "rename" ? "/" + server.id : ""), {
+          method: panel === "rename" ? "PATCH" : "POST",
+          body: JSON.stringify({ name }),
+        });
+        if (panel === "server") target = s.id + "-general";
+      } else if (invite) {
+        const result = await request<{ token: string }>(
+          "/api/v1/access" + (person ? "/" + person.id : ""),
+          {
+            method: revoke ? "DELETE" : person ? "PATCH" : "POST",
+            body: revoke
+              ? undefined
+              : JSON.stringify({ name, role, server_id: server.id, channels: picked.map((r) => r.slug) }),
+          },
+        );
+        if (result.token) {
+          issued(result.token);
+          await refresh();
+          return;
+        }
+      } else {
+        const base = {
+          title: name.trim(),
+          topic: String(data.get("topic") ?? ""),
+          workspace: String(data.get("workspace") ?? ""),
+          max_auto_turns: Number(data.get("turns")),
+        };
+        const channel = {
+          category: String(data.get("category") ?? "").trim(),
+          channel_type: kind,
+          min_role: floor,
+        };
+        if (edit) await api.updateRoom(room.slug, { ...base, channel });
+        else {
+          const created = await api.createRoom({
+            ...base,
+            ...channel,
+            slug: prefix + (slug || suggested || "channel-" + crypto.randomUUID().slice(0, 8)),
+            server_id: server.id,
+          });
+          target = created.slug;
+        }
+      }
+      await refresh(target);
+      close();
+    } catch (e) {
+      report(e instanceof Error ? e.message : "Unable to save changes.");
+    } finally {
+      pending(false);
+    }
+  }
+  const copyText = async (value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      copy(label);
+    } catch {
+      report("Select the key below and copy it manually.");
+    }
+  };
+  const field = (
+    <label>
+      {panel === "profile"
+        ? "Display name"
+        : invite
+          ? "Member name"
+          : panel === "rename" || panel === "server"
+            ? "Server name"
+            : "Channel name"}
+      <input
+        required
+        maxLength={edit || panel === "channel" ? 120 : 64}
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        autoFocus
+        placeholder={
+          invite ? "Name or agent alias" : panel === "server" ? "e.g. Product studio" : "e.g. Design review"
+        }
+      />
+    </label>
+  );
+  return (
+    <Dialog title={key ? "Invitation ready" : actions[panel]} close={dismiss}>
+      {key ? (
+        <div className="ws-fields">
+          <p>
+            <strong>{name}</strong> has access to {picked.length}{" "}
+            {picked.length === 1 ? "channel" : "channels"} in {server.name}. This key is shown once. Share
+            it privately.
+          </p>
+          <label>
+            Personal access key
+            <input type="password" readOnly value={key} onFocus={(e) => e.target.select()} />
+          </label>
+          <div className="form-buttons">
+            <button className="secondary" onClick={() => void copyText(key, "key")}>
+              {copied === "key" ? <Check /> : <Copy />}
+              {copied === "key" ? "Key copied" : "Copy key"}
+            </button>
+            <button
+              className="primary"
+              onClick={() => void copyText(location.origin + "/#access=" + encodeURIComponent(key), "link")}
+            >
+              {copied === "link" ? <Check /> : <Copy />}
+              {copied === "link" ? "Link copied" : "Copy local link"}
+            </button>
+          </div>
+          <small>
+            Open the link on this computer. For an agent, set HAKENGAISYA_TOKEN in its own process and
+            connect to {location.origin}/mcp. Use list_rooms to find assigned channels.
+          </small>
+          {error && <p role="alert">{error}</p>}
+          <footer>
+            <button className="secondary" onClick={dismiss}>
+              Done
+            </button>
+          </footer>
+        </div>
+      ) : panel === "access" ? (
+        <div className="ws-fields">
+          <p>Invitations for {server.name}. Each member has their own key and assigned channels.</p>
+          <div className="access-list">
+            {people.map((p) => (
+              <button key={p.id} onClick={() => present("member", p)}>
+                <span className="face">{initials(p.name)}</span>
+                <span>
+                  <strong>{p.name}</strong>
+                  <small>
+                    {p.role} · {p.channels.length} channels
+                  </small>
+                </span>
+                <Pencil size={15} />
+              </button>
+            ))}
+            {!people.length && <p>No invitations yet.</p>}
+          </div>
+          <footer>
+            <button className="primary" onClick={() => present("invite")}>
+              <UserPlus />
+              Invite member
+            </button>
+          </footer>
+        </div>
+      ) : (
+        <form
+          className="ws-fields"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save(new FormData(e.currentTarget));
+          }}
+        >
+          {panel === "profile" && directory.self ? (
+            <p>
+              {directory.self.name} · {directory.self.role}
+            </p>
+          ) : (
+            field
+          )}
+          {panel === "profile" && (
+            <small className="license-links">
+              Hakengaisya © 2026 brkDOTstl · Includes work by AgentChat Contributors.
+              <br />
+              You may modify and redistribute this software under{" "}
+              <a href="/license.txt" target="_blank" rel="noopener noreferrer">
+                GPL-3.0-only
+              </a>
+              . No warranty.{" "}
+              <a href="/notice.txt" target="_blank" rel="noopener noreferrer">
+                Copyright notices
+              </a>
+            </small>
+          )}
+          {panel === "profile" && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setStoredToken("");
+                location.reload();
+              }}
+            >
+              Disconnect this tab
+            </button>
+          )}
+          {panel === "server" && (
+            <>
+              <p>Start with five channels. Each new member only sees the channels you assign.</p>
+              <div className="starter">
+                {Object.entries(kinds).map(([id, c]) => (
+                  <div key={id}>
+                    <c.icon size={17} />
+                    {c.title}
+                    <small>
+                      {id === "management"
+                        ? "Leads only"
+                        : id === "announcement"
+                          ? "Workers read only"
+                          : "By invitation"}
+                    </small>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+          {(panel === "channel" || edit) && (
+            <>
+              <label>
+                Group
+                <input
+                  name="category"
+                  list="categories"
+                  maxLength={48}
+                  required
+                  defaultValue={category ?? (edit ? room.category : "Projects")}
+                />
+                <datalist id="categories">
+                  {Array.from(new Set([...order, ...eligible.map((r) => r.category)])).map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
+              </label>
+              <div className="two-fields">
+                <label>
+                  Channel type
+                  <select
+                    value={kind}
+                    onChange={(e) => {
+                      const k = e.target.value as ChannelType;
+                      setKind(k);
+                      if (k === "management" && floor === "worker") setFloor("lead");
+                    }}
+                  >
+                    {Object.entries(kinds).map(([id, c]) => (
+                      <option key={id} value={id}>
+                        {c.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Minimum role
+                  <select value={floor} onChange={(e) => setFloor(e.target.value as Level)}>
+                    <option value="worker" disabled={kind === "management"}>
+                      Worker
+                    </option>
+                    <option value="lead">Team lead</option>
+                    <option value="owner">Owner only</option>
+                  </select>
+                </label>
+              </div>
+              <small>
+                {kinds[kind].hint}{" "}
+                {floor === "owner" ? "This channel is private." : "Other members still need an invitation."}
+              </small>
+              {edit && level[floor] > level[room.min_role] && (
+                <small role="alert">
+                  Saving removes channel access for lower roles. Invite them again to restore access.
+                </small>
+              )}
+              <label>
+                Topic
+                <input
+                  name="topic"
+                  maxLength={2000}
+                  defaultValue={edit ? room.topic : ""}
+                  placeholder="What belongs in this channel?"
+                />
+              </label>
+              <details>
+                <summary>Agent and routing settings</summary>
+                <label>
+                  Channel ID
+                  <input
+                    value={edit ? room.slug : slug}
+                    readOnly={edit}
+                    pattern={edit ? undefined : "[a-z0-9][a-z0-9\\-]*"}
+                    maxLength={48 - prefix.length}
+                    placeholder={prefix + (suggested || "Automatic")}
+                    onChange={(e) => setSlug(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Workspace path
+                  <input
+                    name="workspace"
+                    maxLength={512}
+                    defaultValue={edit ? room.workspace : ""}
+                    placeholder="Optional project folder"
+                  />
+                </label>
+                <label>
+                  Automatic turn limit
+                  <input
+                    type="number"
+                    name="turns"
+                    min={0}
+                    defaultValue={edit ? room.max_auto_turns : 12}
+                    required
+                  />
+                </label>
+                {edit && (
+                  <div className="form-buttons">
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => {
+                        reset();
+                        close();
+                      }}
+                    >
+                      Reset turns ({room.auto_turns_used})
+                    </button>
+                    {room.slug !== "general" && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => {
+                          archive();
+                          close();
+                        }}
+                      >
+                        {room.archived ? "Restore" : "Archive"}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </details>
+            </>
+          )}
+          {invite && (
+            <>
+              <div className="role-choice">
+                {(["worker", "lead"] as const).map((v) => (
+                  <button
+                    type="button"
+                    key={v}
+                    aria-pressed={role === v}
+                    onClick={() => {
+                      setRole(v);
+                      check(
+                        selected.filter((id) =>
+                          eligible.some((r) => r.slug === id && level[r.min_role] <= level[v]),
+                        ),
+                      );
+                    }}
+                  >
+                    {v === "worker" ? <ListChecks /> : <Network />}
+                    {v === "worker" ? "Worker" : "Team lead"}
+                  </button>
+                ))}
+              </div>
+              <section className="channel-picker">
+                <strong>Channel access</strong>
+                <small>Only selected channels will be visible. Future channels stay private.</small>
+                <div>
+                  {[...eligible]
+                    .sort((a, b) => Number(b.slug === room.slug) - Number(a.slug === room.slug))
+                    .map((r) => {
+                      const locked = level[r.min_role] > level[role];
+                      return (
+                        <label key={r.slug}>
+                          <input
+                            type="checkbox"
+                            disabled={locked}
+                            checked={!locked && selected.includes(r.slug)}
+                            onChange={(e) =>
+                              check(
+                                e.target.checked
+                                  ? [...selected, r.slug]
+                                  : selected.filter((s) => s !== r.slug),
+                              )
+                            }
+                          />
+                          <Glyph kind={r.channel_type} />
+                          <span>
+                            <strong>{r.title}</strong>
+                            <small>{r.category}</small>
+                          </span>
+                          <small>
+                            {locked
+                              ? r.min_role === "owner"
+                                ? "Owner only"
+                                : "Lead only"
+                              : r.channel_type === "announcement" && role === "worker"
+                                ? "Read only"
+                                : "Read & post"}
+                          </small>
+                        </label>
+                      );
+                    })}
+                </div>
+              </section>
+              <div className="preview" aria-live="polite">
+                <ShieldCheck size={16} />
+                {picked.length} visible · {picked.length - readonly} can post · {readonly} read only
+              </div>
+              {person && (
+                <button
+                  className="danger"
+                  type="button"
+                  onClick={() => (confirm ? void save(new FormData(), true) : setConfirm(true))}
+                >
+                  {confirm ? "Confirm revocation for all channels" : "Revoke access"}
+                </button>
+              )}
+              {!person && (
+                <details>
+                  <summary>Trusted local clients</summary>
+                  <p>
+                    Only use this for existing owner tools with full access. A room code routes a connection
+                    and does not restrict it.
+                  </p>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => {
+                      close();
+                      connect();
+                    }}
+                  >
+                    Connection settings <ArrowUpRight />
+                  </button>
+                </details>
+              )}
+            </>
+          )}
+          {error && <p role="alert">{error}</p>}
+          <footer>
+            <button type="button" className="secondary" onClick={dismiss}>
+              Cancel
+            </button>
+            {!(panel === "profile" && directory.self) && (
+              <button className="primary" disabled={busy || !name.trim() || (invite && !picked.length)}>
+                {busy
+                  ? "Saving…"
+                  : panel === "invite"
+                    ? "Create invitation"
+                    : panel === "server" || panel === "channel"
+                      ? actions[panel]
+                      : "Save changes"}
+              </button>
+            )}
+          </footer>
+        </form>
+      )}
+    </Dialog>
+  );
+}

@@ -157,4 +157,4 @@ cd web && npm ci && npm run build
 
 ## License
 
-[MIT](LICENSE)
+The integrated Hakengaisya client is distributed under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`). See [NOTICE](NOTICE) for the original AgentChat Contributors MIT license and the changes made in this repository. Run `hakengaisya license` to read both notices and the license offline.

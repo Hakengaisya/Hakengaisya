@@ -3,6 +3,9 @@ import { copyFile, mkdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { root, runtimeFiles, runtimeRoot, stagedFiles } from './runtime-files.ts';
 
+for (const name of ['LICENSE', 'NOTICE']) {
+  await copyFile(path.join(root, name), path.join(root, 'plugins/hakengaisya', name));
+}
 const expected = runtimeFiles();
 for (const file of expected) {
   const target = path.join(runtimeRoot, file);

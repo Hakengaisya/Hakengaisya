@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -31,7 +31,7 @@ async function launch(db: string) {
     ['serve', '--addr', '127.0.0.1:0', '--db', db],
     {
       windowsHide: true,
-      env: { ...process.env, HAKENGAISYA_TOKEN: '' },
+      env: { ...process.env, HAKENGAISYA_TOKEN: 'local-company-owner' },
       stdio: ['ignore', 'ignore', 'pipe'],
     },
   );
@@ -61,21 +61,29 @@ async function launch(db: string) {
       change
         ? {
             method: 'POST',
-            headers: { 'content-type': 'application/json', 'X-Hakengaisya-Owner': 'board' },
+            headers: {
+              authorization: 'Bearer local-company-owner',
+              'content-type': 'application/json',
+              'X-Hakengaisya-Owner': 'board',
+            },
             body: JSON.stringify(change),
           }
-        : {},
+        : { headers: { authorization: 'Bearer local-company-owner' } },
     );
     if (!response.ok) throw new Error(await response.text());
     return (await response.json()) as Board;
   };
-  const join = async (name: string) => {
+  const join = async (name: string, key = 'local-company-owner') => {
     let sid = '';
     let id = 0;
     const rpc = async (method: string, params: object) => {
       const response = await fetch(`${startup}/mcp`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', ...(sid ? { 'Mcp-Session-Id': sid } : {}) },
+        headers: {
+          authorization: `Bearer ${key}`,
+          'content-type': 'application/json',
+          ...(sid ? { 'Mcp-Session-Id': sid } : {}),
+        },
         body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }),
       });
       sid = response.headers.get('Mcp-Session-Id') ?? sid;
@@ -124,8 +132,21 @@ test('two departments use the real embedded policy, room messages and separate M
   let hub = await launch(db);
   t.after(() => hub.stop());
   const { owner, join } = hub;
+  const binary = path.resolve(
+    'dist',
+    process.platform === 'win32' ? 'hakengaisya.exe' : 'hakengaisya',
+  );
+  const cli = execFileSync(binary, ['license'], { encoding: 'utf8' });
+  for (const file of ['LICENSE', 'NOTICE']) {
+    const source = await readFile(path.join('apps', 'agent-chat', file), 'utf8');
+    const response = await fetch(`${hub.base}/${file.toLowerCase()}.txt`);
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), source);
+    assert.equal(await readFile(path.join('dist', file), 'utf8'), source);
+    assert.ok(cli.includes(source));
+  }
   const [director, backend, frontend, worker, other, spare] = await Promise.all(
-    ['Director', 'Service', 'UI', 'Builder', 'Designer', 'Spare'].map(join),
+    ['Director', 'Service', 'UI', 'Builder', 'Designer', 'Spare'].map((name) => join(name)),
   );
   await owner({ op: 'open', title: 'Preserve purchase time prices', member: director.member });
   const one = (
@@ -270,4 +291,54 @@ test('two departments use the real embedded policy, room messages and separate M
   await hub.stop();
   hub = await launch(db);
   assert.deepEqual(await hub.owner(), latest);
+});
+
+test('invited MCP members retain board roles until the owner revokes channel access', async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-seats-')), 'room.db');
+  const hub = await launch(db);
+  t.after(() => hub.stop());
+  const api = async <T>(path: string, method = 'GET', body?: object): Promise<T> => {
+    const res = await fetch(`${hub.base}/api/v1/${path}`, {
+      method,
+      headers: { authorization: 'Bearer local-company-owner', 'content-type': 'application/json' },
+      body: body && JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    return (await res.json()) as T;
+  };
+  const invite = async (name: string, role: string) => {
+    const { token } = await api<{ token: string }>('access', 'POST', {
+      name,
+      role,
+      channels: ['general'],
+      server_id: 'home',
+    });
+    return { ...(await hub.join(name, token)), token };
+  };
+  const director = await invite('Director', 'lead');
+  const lead = await invite('Engineering', 'lead');
+  const staff = await invite('Builder', 'worker');
+  await hub.owner({ op: 'open', title: 'Test assigned work', member: director.member });
+  const department = (
+    await director.act({ op: 'department', title: 'Build', member: lead.member, capacity: 1 })
+  ).board.departments[0].id;
+  await lead.act({ op: 'staff', department, member: staff.member });
+  await assert.rejects(staff.tool('read_messages', { room: 'leads' }), /outside this invitation/);
+  await assert.rejects(
+    staff.tool('company_action', {
+      member_id: lead.member,
+      change: { op: 'capacity', department, capacity: 7 },
+    }),
+    /outside this invitation/,
+  );
+  const { people } = await api<{ people: { name: string; id: string }[] }>('directory');
+  const seat = people.find((p) => p.name === 'Builder');
+  assert.ok(seat);
+  await api(`access/${seat.id}`, 'DELETE');
+  const res = await fetch(`${hub.base}/api/v1/rooms`, {
+    headers: { authorization: `Bearer ${staff.token}` },
+  });
+  assert.equal(res.status, 401);
+  assert.deepEqual((await hub.owner()).board.departments[0].staff, [staff.member]);
+  await lead.act({ op: 'release', department, member: staff.member });
 });

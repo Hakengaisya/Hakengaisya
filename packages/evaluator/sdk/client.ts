@@ -1,3 +1,5 @@
+/*! SPDX-License-Identifier: GPL-3.0-only */
+/*! c0bfc7e26e6c1eee6c934107656e1656 */
 import type { KeyObject } from 'node:crypto';
 import { createHmac, randomUUID, sign } from 'node:crypto';
 import type {

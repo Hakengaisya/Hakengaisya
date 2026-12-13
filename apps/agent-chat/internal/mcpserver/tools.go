@@ -376,6 +376,13 @@ func decodeStrict(raw json.RawMessage, dst any) error {
 	return nil
 }
 
+func scopedTool(name string) bool {
+	switch name {
+	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action":
+		return true
+	}
+	return false
+}
 func (s *Server) callTool(ctx context.Context, sessionID, name string, args json.RawMessage) (CallToolResult, *JSONRPCError) {
 	wrapDomainErr := func(err error) CallToolResult {
 		if de, ok := domain.AsError(err); ok {
@@ -389,6 +396,21 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		}, true)
 	}
 
+	if a := domain.Scope(ctx); a != nil {
+		var p struct {
+			Room   string `json:"room"`
+			Member string `json:"member_id"`
+			Kind   string `json:"kind"`
+		}
+		if len(args) > 0 && json.Unmarshal(args, &p) != nil {
+			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "Invalid arguments.", "")), nil
+		}
+		if !scopedTool(name) || name != "list_rooms" && (a.Seats[p.Room] == "" || p.Member != "" && p.Member != a.Seats[p.Room] ||
+			(name == "post_message" || name == "company_action" || name == "ask_user") && !a.Writable[p.Room] ||
+			name == "post_message" && strings.EqualFold(strings.TrimSpace(p.Kind), "decision") && a.Role != "lead") {
+			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "Channel, identity or action outside this invitation.", "")), nil
+		}
+	}
 	switch name {
 	case "company_board", "company_action":
 		result, err := s.companyToolCall(ctx, sessionID, name, args)
@@ -754,6 +776,9 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			OnlyMentions: p.OnlyMentions,
 			MCPSessionID: sessionID,
 		})
+		if err == nil && !s.svc.StillAllowed(ctx, p.Room) {
+			return wrapDomainErr(domain.NewError(domain.ErrMemberRemoved, "Access changed.", "")), nil
+		}
 		if err != nil {
 			return wrapDomainErr(err), nil
 		}
@@ -836,6 +861,9 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			s.svc.BindMCPSessionIfOnline(ctx, p.Room, p.MemberID, sessionID)
 		}
 		res, err := s.svc.AskUser(ctx, p)
+		if err == nil && !s.svc.StillAllowed(ctx, p.Room) {
+			return wrapDomainErr(domain.NewError(domain.ErrMemberRemoved, "Access changed.", "")), nil
+		}
 		if err != nil {
 			return wrapDomainErr(err), nil
 		}

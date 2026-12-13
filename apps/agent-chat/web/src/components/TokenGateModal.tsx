@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { KeyRound } from "lucide-react";
+import { getStoredToken } from "../api/client";
 
 interface TokenGateModalProps {
   onSubmit: (token: string) => void;
@@ -10,11 +11,11 @@ export const TokenGateModal: React.FC<TokenGateModalProps> = ({ onSubmit }) => {
 
   return (
     <div className="modal-backdrop">
-      <div className="modal-card narrow" role="dialog" aria-modal="true" aria-label="Hub Token Required">
+      <div className="modal-card narrow" role="dialog" aria-modal="true" aria-label="Workspace access">
         <div className="modal-head">
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <KeyRound size={16} color="var(--signal-accent)" />
-            <h2>Authentication Required</h2>
+            <h2>Connect to Hakengaisya</h2>
           </div>
         </div>
         <form
@@ -24,13 +25,19 @@ export const TokenGateModal: React.FC<TokenGateModalProps> = ({ onSubmit }) => {
           }}
         >
           <div className="modal-body">
+            {getStoredToken() && (
+              <p role="alert">This key is no longer valid. Ask the owner for a new invitation.</p>
+            )}
             <p style={{ marginTop: 0, fontSize: 13, color: "var(--ink-secondary)" }}>
-              This local AgentChat Hub was started with <code>--token</code>. Enter your bearer token to connect the Web UI.
+              Enter your personal access key. Owners can open the desktop app or use the key in the
+              database's <code>.owner</code> file.
             </p>
             <input
               type="password"
+              autoComplete="off"
+              aria-label="Personal access key"
               className="input mono"
-              placeholder="Paste AgentChat bearer token..."
+              placeholder="Personal access key"
               value={token}
               onChange={(e) => setToken(e.target.value)}
               autoFocus

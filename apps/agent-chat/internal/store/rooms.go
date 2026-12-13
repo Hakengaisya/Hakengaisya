@@ -41,7 +41,7 @@ func scanRoom(sc scanner) (domain.Room, error) {
 		&updatedAt,
 		&r.OnlineCount,
 		&r.MemberCount,
-		&r.OpenQuestionCount,
+		&r.OpenQuestionCount, &r.ServerID, &r.Category, &r.ChannelType, &r.MinRole,
 	)
 	if err != nil {
 		return domain.Room{}, err
@@ -61,7 +61,7 @@ const roomSelectCols = `
 	r.latest_seq, r.human_last_read_seq, r.created_at, r.updated_at,
 	COALESCE((SELECT COUNT(*) FROM members m WHERE m.room_slug = r.slug AND m.removed = 0 AND m.is_human = 0 AND m.status IN ('online', 'listening', 'thinking', 'working')), 0) AS online_count,
 	COALESCE((SELECT COUNT(*) FROM members m WHERE m.room_slug = r.slug AND m.removed = 0 AND m.is_human = 0), 0) AS member_count,
-	COALESCE((SELECT COUNT(*) FROM questions q WHERE q.room_slug = r.slug AND q.status = 'open'), 0) AS open_question_count
+	COALESCE((SELECT COUNT(*) FROM questions q WHERE q.room_slug = r.slug AND q.status = 'open'), 0) AS open_question_count, r.server_id, r.category, r.channel_type, r.min_role
 `
 
 func (s *Store) hydrateRoomWorkspaces(ctx context.Context, rooms []domain.Room) error {
@@ -128,6 +128,19 @@ func (s *Store) hydrateRoomWorkspaces(ctx context.Context, rooms []domain.Room) 
 	return rows.Err()
 }
 
+func (s *Store) personalCursor(ctx context.Context, r *domain.Room) error {
+	a := domain.Scope(ctx)
+	if a == nil {
+		return nil
+	}
+	r.JoinCode = ""
+	if err := s.reader.QueryRowContext(ctx, "SELECT last_read_seq FROM members WHERE member_id=? AND room_slug=? AND removed=0", a.Seats[r.Slug], r.Slug).Scan(&r.HumanLastReadSeq); err != nil {
+		return err
+	}
+	r.UnreadCount = max(0, r.LatestSeq-r.HumanLastReadSeq)
+	return nil
+}
+
 func (s *Store) ListRooms(ctx context.Context, includeArchived bool) ([]domain.Room, error) {
 	query := `SELECT ` + roomSelectCols + ` FROM rooms r `
 	if !includeArchived {
@@ -146,10 +159,22 @@ func (s *Store) ListRooms(ctx context.Context, includeArchived bool) ([]domain.R
 		if err != nil {
 			return nil, fmt.Errorf("scan room: %w", err)
 		}
+		if a := domain.Scope(ctx); a != nil {
+			if !a.Allows(r) {
+				continue
+			}
+		}
 		rooms = append(rooms, r)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if domain.Scope(ctx) != nil {
+		for i := range rooms {
+			if err := s.personalCursor(ctx, &rooms[i]); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if err := s.hydrateRoomWorkspaces(ctx, rooms); err != nil {
 		return nil, err
@@ -169,6 +194,14 @@ func (s *Store) GetRoom(ctx context.Context, slug string) (domain.Room, error) {
 	}
 	if err != nil {
 		return domain.Room{}, fmt.Errorf("get room: %w", err)
+	}
+	if a := domain.Scope(ctx); a != nil {
+		if !a.Allows(r) {
+			return domain.Room{}, domain.NewError(domain.ErrRoomNotFound, "No access to this channel.", "")
+		}
+		if err := s.personalCursor(ctx, &r); err != nil {
+			return domain.Room{}, err
+		}
 	}
 	slice := []domain.Room{r}
 	if err := s.hydrateRoomWorkspaces(ctx, slice); err != nil {
@@ -192,6 +225,14 @@ func (s *Store) GetRoomByJoinCode(ctx context.Context, rawCode string) (domain.R
 	}
 	if err != nil {
 		return domain.Room{}, fmt.Errorf("get room by join_code: %w", err)
+	}
+	if a := domain.Scope(ctx); a != nil {
+		if !a.Allows(r) {
+			return domain.Room{}, domain.NewError(domain.ErrRoomNotFound, "No access to this channel.", "")
+		}
+		if err := s.personalCursor(ctx, &r); err != nil {
+			return domain.Room{}, err
+		}
 	}
 	slice := []domain.Room{r}
 	if err := s.hydrateRoomWorkspaces(ctx, slice); err != nil {
@@ -234,6 +275,16 @@ func (s *Store) CreateRoom(ctx context.Context, in domain.CreateRoomInput) (doma
 	if err != nil {
 		return domain.Room{}, err
 	}
+	if err := in.Channel.Validate(); err != nil {
+		return domain.Room{}, err
+	}
+	if in.ServerID == "" {
+		in.ServerID = "home"
+	}
+	var exists int
+	if err := s.reader.QueryRowContext(ctx, "SELECT 1 FROM workspace_servers WHERE id=?", in.ServerID).Scan(&exists); err != nil {
+		return domain.Room{}, domain.NewError(domain.ErrInvalidArgument, "Unknown server.", "")
+	}
 	maxTurns := domain.DefaultMaxAutoTurns
 	if in.MaxAutoTurns != nil {
 		if err := domain.ValidateMaxAutoTurns(*in.MaxAutoTurns); err != nil {
@@ -252,9 +303,9 @@ func (s *Store) CreateRoom(ctx context.Context, in domain.CreateRoomInput) (doma
 
 	now := formatTime(time.Now().UTC())
 	_, err = s.writer.ExecContext(ctx, `
-		INSERT INTO rooms (slug, title, topic, workspace, join_code, paused, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, 0, ?, 0, 0, 0, ?, ?)
-	`, slug, title, topic, workspace, joinCode, maxTurns, now, now)
+		INSERT INTO rooms (slug, title, topic, workspace, join_code, paused, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq, created_at, updated_at,server_id,category,channel_type,min_role)
+		VALUES (?, ?, ?, ?, ?, 0, ?, 0, 0, 0, ?, ?,?,?,?,?)
+	`, slug, title, topic, workspace, joinCode, maxTurns, now, now, in.ServerID, in.Category, in.ChannelType, in.MinRole)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(strings.ToLower(err.Error()), "primary key") {
 			return domain.Room{}, domain.NewError(domain.ErrRoomAlreadyExists, "room already exists: "+slug, "Use join_room to enter the existing room.")
@@ -305,6 +356,17 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 		return domain.Room{}, "", fmt.Errorf("load room for update: %w", err)
 	}
 
+	if c := in.Channel; c != nil {
+		if err := c.Validate(); err != nil {
+			return domain.Room{}, "", err
+		}
+		if err := dropIneligible(ctx, tx, norm, c.MinRole); err != nil {
+			return domain.Room{}, "", err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE rooms SET category=?, channel_type=?, min_role=? WHERE slug=?", c.Category, c.ChannelType, c.MinRole, norm); err != nil {
+			return domain.Room{}, "", err
+		}
+	}
 	wasPaused := pausedInt == 1
 	newPaused := wasPaused
 	newArchived := archivedInt == 1

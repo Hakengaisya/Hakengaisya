@@ -26,7 +26,10 @@ import (
 	"github.com/agent-chat/agent-chat/internal/mcpserver"
 )
 
+const fixtureKey = "local-e2e-owner"
+
 func buildBinary(t *testing.T) string {
+	t.Setenv("HAKENGAISYA_TOKEN", fixtureKey)
 	t.Helper()
 	binName := "agent-chat"
 	if runtime.GOOS == "windows" {
@@ -1075,6 +1078,7 @@ func TestCLIListenStreamingCursorReconnectAndFollow(t *testing.T) {
 
 	// Removing StreamBot from the room must terminate `listen` cleanly with MEMBER_REMOVED.
 	req, _ := http.NewRequest(http.MethodDelete, hubURL+"/api/v1/rooms/general/members/"+botMember.MemberID, nil)
+	req.Header.Set("Authorization", "Bearer "+fixtureKey)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("remove member HTTP call failed: %v", err)
@@ -1101,7 +1105,7 @@ func TestCLIListenStreamingCursorReconnectAndFollow(t *testing.T) {
 	}
 
 	// Verify --only-wake filters plain agent chatter while emitting @name, @all, and human messages with metadata flags.
-	apiCli := client.New(hubURL, "")
+	apiCli := client.New(hubURL, fixtureKey)
 	beforeWakeRoom, _, err := apiCli.WhoIsOnline(context.Background(), "general")
 	if err != nil {
 		t.Fatalf("WhoIsOnline before wake test: %v", err)
@@ -1396,7 +1400,7 @@ func TestCLIWaitIdleTimeoutWithMemberIDAndOnlyWake(t *testing.T) {
 	hubCmd, hubURL := startHubProcess(t, binPath, addr, dbPath)
 	defer stopProcess(hubCmd)
 
-	apiCli := client.New(hubURL, "")
+	apiCli := client.New(hubURL, fixtureKey)
 	joined, err := apiCli.JoinRoom(context.Background(), domain.JoinRoomInput{
 		Room:            "general",
 		AgentName:       "TargetBot",
@@ -1664,7 +1668,7 @@ func TestOfflineCommandDisconnectsWaitAndListen(t *testing.T) {
 
 	// Reusing existing non-CLI member by --as name when --member-id is omitted must NOT spawn duplicate cli: seats
 	// AND must respect offline status on wait/listen.
-	apiCli := client.New(hubURL, "")
+	apiCli := client.New(hubURL, fixtureKey)
 	boundJoined, err := apiCli.JoinRoom(context.Background(), domain.JoinRoomInput{
 		Room:            "general",
 		AgentName:       "Antigravity-Reuse",
@@ -1774,7 +1778,10 @@ func TestOfflineCommandDisconnectsWaitAndListen(t *testing.T) {
 		},
 		Note: "",
 	})
-	ansResp, err := http.Post(hubURL+"/api/v1/questions/"+askRes.Question.ID+"/answer", "application/json", bytes.NewReader(ansBody))
+	answerReq, _ := http.NewRequest(http.MethodPost, hubURL+"/api/v1/questions/"+askRes.Question.ID+"/answer", bytes.NewReader(ansBody))
+	answerReq.Header.Set("Content-Type", "application/json")
+	answerReq.Header.Set("Authorization", "Bearer "+fixtureKey)
+	ansResp, err := http.DefaultClient.Do(answerReq)
 	if err != nil {
 		t.Fatalf("answer approval POST: %v", err)
 	}

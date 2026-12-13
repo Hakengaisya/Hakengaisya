@@ -52,6 +52,9 @@ func EnsureHubRunning(ctx context.Context, cfg AutoStartConfig) error {
 		return nil
 	}
 
+	if strings.HasPrefix(cfg.Token, "hkw_") {
+		return fmt.Errorf("ask the owner to start the hub")
+	}
 	u, err := url.Parse(cfg.HubURL)
 	if err != nil {
 		return fmt.Errorf("invalid hub url %q: %w", cfg.HubURL, err)
@@ -100,9 +103,6 @@ func EnsureHubRunning(ctx context.Context, cfg AutoStartConfig) error {
 	if cfg.DBPath != "" {
 		args = append(args, "--db", cfg.DBPath)
 	}
-	if cfg.Token != "" {
-		args = append(args, "--token", cfg.Token)
-	}
 
 	logPath := filepath.Join(dataDir, "hub.log")
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
@@ -111,6 +111,9 @@ func EnsureHubRunning(ctx context.Context, cfg AutoStartConfig) error {
 	}
 
 	cmd := exec.Command(exe, args...)
+	if cfg.Token != "" {
+		cmd.Env = append(os.Environ(), "HAKENGAISYA_TOKEN="+cfg.Token)
+	}
 	configureDetached(cmd)
 	if logFile != nil {
 		cmd.Stdout = logFile

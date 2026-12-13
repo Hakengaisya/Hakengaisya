@@ -1,3 +1,5 @@
+/*! SPDX-License-Identifier: GPL-3.0-only */
+/*! 4da36cb5b10a77d06dbbf8d98a4d4e39 */
 import { sha256Digest } from './canonical.ts';
 import { prepareDispatch } from './dispatch.ts';
 import { normalizeWrites, scopesConflict } from './planning.ts';

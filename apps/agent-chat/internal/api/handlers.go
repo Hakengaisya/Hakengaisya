@@ -97,6 +97,10 @@ func (h *Handlers) Healthz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) Meta(w http.ResponseWriter, r *http.Request) {
+	if domain.Scope(r.Context()) != nil {
+		writeJSON(w, 200, map[string]any{"service": mcpserver.ServerName, "version": h.meta.Version, "token_required": true})
+		return
+	}
 	exe, _ := os.Executable()
 	baseURL := "http://" + r.Host
 	if r.Host == "" {
@@ -304,6 +308,9 @@ func (h *Handlers) HeartbeatMember(w http.ResponseWriter, r *http.Request) {
 	if sid == "" {
 		sid = strings.TrimSpace(in.MCPSessionID)
 	}
+	if domain.Scope(r.Context()) != nil {
+		sid = ""
+	}
 	h.svc.TouchMember(r.Context(), slug, memberID, sid)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -319,6 +326,11 @@ func (h *Handlers) SetTyping(w http.ResponseWriter, r *http.Request) {
 	if err := decodeJSON(r, &in); err != nil {
 		writeDomainError(w, err)
 		return
+	}
+	if a := domain.Scope(r.Context()); a != nil {
+		in.MemberID = a.Seats[slug]
+		in.DisplayName = a.Name
+		in.IsHuman = false
 	}
 	ev, err := h.svc.SetTyping(r.Context(), slug, in.MemberID, in.DisplayName, in.IsHuman, in.Typing)
 	if err != nil {
@@ -464,6 +476,15 @@ func (h *Handlers) PostMessage(w http.ResponseWriter, r *http.Request) {
 		res domain.PostMessageResult
 		err error
 	)
+	if a := domain.Scope(r.Context()); a != nil {
+		if in.MemberID != "" && in.MemberID != a.Seats[slug] || in.Kind == "decision" && a.Role != "lead" {
+			denied(w)
+			return
+		}
+		in.AsHuman = false
+		in.MemberID = a.Seats[slug]
+		in.AuthorName = ""
+	}
 	if in.AsHuman || (in.MemberID == "" && strings.TrimSpace(in.AuthorName) != "") {
 		res, err = h.svc.PostHumanMessage(r.Context(), slug, in.AuthorName, in.Content, in.Kind, in.ReplyToSeq, in.Mentions, in.CommitSHA, in.ReviewStatus, in.AttachmentIDs)
 	} else {
@@ -539,6 +560,10 @@ func (h *Handlers) ServeAttachment(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
+	if a := domain.Scope(r.Context()); a != nil && a.Seats[att.RoomSlug] == "" {
+		denied(w)
+		return
+	}
 	if _, statErr := os.Stat(att.LocalPath); statErr != nil {
 		writeAPIError(w, http.StatusNotFound, "ATTACHMENT_NOT_FOUND", "attachment file missing on disk", "")
 		return
@@ -548,7 +573,9 @@ func (h *Handlers) ServeAttachment(w http.ResponseWriter, r *http.Request) {
 	forceDownload := r.URL.Query().Get("download") == "1" || r.URL.Query().Get("download") == "true" || !inlineSafe
 
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	if !h.meta.TokenRequired {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	}
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'none'; script-src 'none'")
 	if att.ContentType != "" {
 		w.Header().Set("Content-Type", att.ContentType)
@@ -622,6 +649,10 @@ func (h *Handlers) WaitForMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeDomainError(w, err)
+		return
+	}
+	if a := domain.Scope(r.Context()); a != nil && !h.svc.StillAllowed(r.Context(), slug) {
+		denied(w)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)

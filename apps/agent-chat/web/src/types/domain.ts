@@ -8,7 +8,32 @@ export type ReviewStatus = "" | "pending" | "approved" | "changes_requested" | "
 
 export type ThemeMode = "dark" | "light";
 
+export type Level = "worker" | "lead" | "owner";
+export interface Server {
+  id: string;
+  name: string;
+}
+export interface Access {
+  id: string;
+  name: string;
+  role: Level;
+  server_id: string;
+  channels: string[];
+  seats: Record<string, string>;
+  writable: Record<string, boolean>;
+}
+export interface Directory {
+  servers: Server[];
+  people?: Access[];
+  self?: Access;
+}
+export type ChannelType = "discussion" | "work" | "review" | "announcement" | "management";
 export interface Room {
+  server_id: string;
+  category: string;
+  channel_type: ChannelType;
+  min_role: Level;
+
   slug: string;
   title: string;
   topic: string;
@@ -254,6 +279,7 @@ export interface WakeFailedEvent {
 }
 
 export type WSEvent =
+  | { type: "workspace.changed"; ts: string }
   | { type: "company.updated"; room_slug: string; ts: string; payload: {revision: number} }
   | { type: "snapshot"; ts: string; payload: { rooms: Room[] } }
   | { type: "room.created"; room_slug: string; ts: string; payload: Room }
@@ -387,6 +413,7 @@ export function parseWSEvent(raw: unknown): WSEvent | null {
   const payload = raw.payload;
   const roomSlug = typeof raw.room_slug === "string" ? raw.room_slug : "";
   switch (raw.type) {
+    case "workspace.changed": return {type: "workspace.changed", ts:raw.ts};
     case "company.updated":
       return isRecord(payload) && typeof payload.revision === "number" ? { type: "company.updated", room_slug: roomSlug, ts: raw.ts, payload: { revision: payload.revision } } : null;
     case "snapshot":

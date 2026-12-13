@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,6 +42,9 @@ if (action === 'build' || action === 'test') {
     outfile: 'apps/agent-chat/internal/hub/policy/company.cjs',
   });
   mkdirSync(path.dirname(bin), { recursive: true });
+  for (const name of ['LICENSE', 'NOTICE']) {
+    copyFileSync(path.join(hub, name), path.join(path.dirname(bin), name));
+  }
   invoke('go', ['build', '-trimpath', '-o', bin, './cmd/agent-chat'], hub);
   if (action === 'test') {
     invoke('go', ['test', '-count=1', './...'], hub);

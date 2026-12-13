@@ -81,6 +81,16 @@ func resolveHarnessExecutable(binName string) (string, error) {
 	return exec.LookPath(binName)
 }
 
+func memberEnvironment() []string {
+	env := []string{}
+	for _, e := range os.Environ() {
+		k, _, _ := strings.Cut(e, "=")
+		if !strings.EqualFold(k, "HAKENGAISYA_TOKEN") {
+			env = append(env, e)
+		}
+	}
+	return env
+}
 func wrapBatchCommandIfNeeded(ctx context.Context, binPath string, args []string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
 		low := strings.ToLower(binPath)
@@ -147,6 +157,7 @@ func (s *Service) defaultResumeRunner(
 	args, passStdin := buildResumeCommandArgs(normHarness, sessionID, prompt, agySettingsJSON)
 
 	cmd := wrapBatchCommandIfNeeded(ctx, binPath, args)
+	cmd.Env = memberEnvironment()
 	cmd.Dir = workDir
 	hideWindowAttr(cmd)
 	if passStdin {

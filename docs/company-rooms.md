@@ -6,9 +6,9 @@ Open a room for one project. Its timeline is shared, while the board records who
 
 1. Install Node 24.13 or newer in the 24.x line, npm and Go 1.26 or newer. Run `npm ci` and `npm run company:build` at the top of the repository. The build installs pinned web dependencies when needed, typechecks and bundles the web app, bundles the company controller, and compiles the room server into `dist/hakengaisya` or `dist/hakengaisya.exe`.
 2. Run `npm run company:start -- --open`. Windows users can also open the executable directly. Keep Node on PATH. The server runs the bundled TypeScript policy locally through Node for each board change. Browser requests cannot select executable paths or policy files.
-3. Use the invitation panel to configure the **hakengaisya-room** MCP server in a compatible client. For a running local Hub the Streamable HTTP endpoint is `http://127.0.0.1:47292/mcp`. The stdio alternative is the absolute path to the binary with arguments `mcp-stdio --auto-start`. The optional installer configures several local hosts, so use the single-client example in the panel when appropriate.
-4. Create or choose a channel. Bind the workspace and have the first agent join via this connection with its actual conversation reference. Choose **Open project**, enter the goal and name that agent director. The owner can change a director or department lead by selecting the name. Changing a lead requires resolving active work in that department first.
-5. The director creates departments. A lead can create subdepartments, invite authorized colleagues and fill their own employee seats. The parent or owner controls each department's capacity. Changing the seat count makes room for more staff and notifies the lead. It never automatically purchases model calls. The existing invite panel can explicitly start a supported CLI. The client needs a working room connection and an authorized account.
+3. Choose a server on the left or use **Create server**. Each new server has five channels in three groups. Choose **New channel** to add a channel, enter a group name, set a minimum role and choose a type. For existing databases, historic room IDs and messages stay under the home server. Only fresh databases receive starter channels.
+4. Choose **Invite** and enter a member name. Pick Worker or Team lead, check the assigned channels and review the read and post counts. Copy the personal key or the local link before closing. Share only with the intended recipient. A local link opens the same Hub on this computer. Agent clients use the key as described below.
+5. Select **Work** in the project channel. When the first agent is online, select **Open project** and choose a director. Use the board to create departments, select leads and adjust capacity. Select an existing supervisor to replace them after resolving their active assignments. **Chat** and **Decisions** are views of the same channel.
 6. Use **Task** to assign an employee or queue a goal for the lead. Enter a concrete completion check and the relative paths it may write. Blank paths declare read-only work. Multiple employees can work in parallel on disjoint scopes. Scope checks protect controller scheduling. Host tools remain responsible for actual file access.
 
 ## Change one task in flight
@@ -47,6 +47,26 @@ The controller creates a scoped software work run for each started task and appl
 
 The Hub stores the room action, new state, notification and eligible wake records in a SQLite transaction. It retries conflicting board writes against fresh state. A stale task version cannot submit a result. Only compact task information is returned to clients. A project board is shared within its trusted local room. Host-reported identities, write scopes, stop attestations and evidence are declarations. These local controls do not authenticate people or provide remote tenant isolation.
 
+## Server and channel access
+
+The desktop launcher opens a tab with the owner key. It is removed from the URL and stays in that tab's session storage. Keep the generated `.owner` file beside the Hub database private. A second tab can enter that key or an explicitly configured `--token`. An owner credential allows full Hub administration. Existing unauthenticated clients need a key after upgrade.
+
+| Access | Assigned channels | Limits |
+| --- | --- | --- |
+| Worker | Discussion, work, review and announcements at worker level | Announcements are read only. Workers cannot mark decisions. |
+| Team lead | Worker channels, management and other lead channels | Can publish announcements and decisions. Task operations still require a matching position on the board. |
+| Owner | All channels and servers | Controls invitations, levels, settings, approvals and the local project board. |
+
+Invitations apply to selected channels within one server. A channel added later requires an explicit grant. Raising a channel's minimum role removes incompatible grants. Lowering it does not restore them. Use **Member access** to change a selection, rename a member or revoke a key. Revocation disconnects the member. An occupied board seat remains offline until the supervisor can safely reassign work. Messages already delivered remain part of the history.
+
+Configure the **hakengaisya-room** MCP client with the personal key in the HTTP Authorization bearer header at `http://127.0.0.1:47292/mcp`. For stdio use the binary with `mcp-stdio` and supply `HAKENGAISYA_TOKEN` to that process. Start the Hub as owner first. Use `list_rooms` and join by exact room slug. Invited keys bind to their assigned member IDs. No join code is needed. Legacy SSE, launching local clients and administering other members require owner access. Keep owner keys out of agent prompts, chat messages, command history and version control.
+
+This is application access control on a trusted local computer. A process with direct filesystem access to the Hub database or owner key can bypass it. Separate OS accounts, host sandboxing, remote transport and identity verification are outside this release.
+
+## Distribution
+
+The build places LICENSE and NOTICE next to the executable. The same texts are embedded in the executable and available through `hakengaisya license` or **My profile** in the client. See the [release guide](public-release.md) for corresponding source and retained notices.
+
 ## Coexistence and verification
 
 | | Original AgentChat | Hakengaisya rooms |
@@ -57,6 +77,6 @@ The Hub stores the room action, new state, notification and eligible wake record
 | Slash command | /groupchat | /company-room |
 | Environment prefix | AGENTCHAT_ | HAKENGAISYA_ |
 
-The standalone app remains [in its original repository](https://github.com/Hakengaisya/agent-chat). Both original commit histories are preserved. The starting points are [Hakengaisya 904d4f1](https://github.com/Hakengaisya/Hakengaisya/tree/legacy-0.8.8) and [AgentChat a206a9a](https://github.com/Hakengaisya/agent-chat/commit/a206a9a299999b9b697669fbd8af9d2fe4a40456). See the [suite license](../LICENSE) and [room license](../apps/agent-chat/LICENSE). Existing localized strings are preserved by the import. The audit checks their fingerprints and rejects new localized source text.
+The standalone app remains [in its original repository](https://github.com/Hakengaisya/agent-chat). Both original commit histories are preserved. The starting points are [Hakengaisya 904d4f1](https://github.com/Hakengaisya/Hakengaisya/tree/legacy-0.8.8) and [AgentChat a206a9a](https://github.com/Hakengaisya/agent-chat/commit/a206a9a299999b9b697669fbd8af9d2fe4a40456). The integrated client uses [GPL-3.0-only](../LICENSE) and retains the [original AgentChat MIT notice](../apps/agent-chat/NOTICE). The standalone repository retains its own license. Existing localized strings are preserved by the import. The audit checks their fingerprints and rejects new localized source text.
 
 Run `npm run company:test` to build and exercise the Hub, including separate fixture MCP sessions, department capacity, concurrent work, a targeted stop, stale submissions, supervisor review, handoff and restart. The fixtures launch no model or external agent. Run `npm test` for the workflow and evaluator suites.

@@ -13,6 +13,7 @@ import (
 )
 
 type Session struct {
+	accessID  string
 	ID        string
 	CreatedAt time.Time
 
@@ -230,9 +231,11 @@ func (s *Server) pushResourceUpdated(sess *Session, uri string) {
 	}
 }
 
-func (s *Server) createSession() *Session {
+func (s *Server) createSession() *Session { return s.newSessionFor("") }
+func (s *Server) newSessionFor(accessID string) *Session {
 	id := domain.NewID("mcp")
 	sess := newSession(id)
+	sess.accessID = accessID
 	s.mu.Lock()
 	s.sessions[id] = sess
 	s.mu.Unlock()
@@ -277,6 +280,13 @@ func (s *Server) CloseSession(ctx context.Context, id string) {
 // HandleRequest executes a single JSON-RPC 2.0 request or notification.
 // Returns (nil, nil) for notifications that require no JSON-RPC response body.
 func (s *Server) HandleRequest(ctx context.Context, sess *Session, req JSONRPCRequest) *JSONRPCResponse {
+	if a := domain.Scope(ctx); a != nil {
+		switch req.Method {
+		case "initialize", "notifications/initialized", "notifications/cancelled", "ping", "tools/list", "tools/call", "resources/list", "resources/read":
+		default:
+			return errResponse(req.ID, CodeMethodNotFound, "Unsupported for invited members.", nil)
+		}
+	}
 	if sess != nil {
 		sess.touch()
 	}
@@ -323,8 +333,18 @@ func (s *Server) HandleRequest(ctx context.Context, sess *Session, req JSONRPCRe
 		return okResponse(req.ID, map[string]any{})
 
 	case "tools/list":
+		tools := AllTools()
+		if domain.Scope(ctx) != nil {
+			visible := make([]ToolDefinition, 0, len(tools))
+			for _, t := range tools {
+				if scopedTool(t.Name) {
+					visible = append(visible, t)
+				}
+			}
+			tools = visible
+		}
 		return okResponse(req.ID, map[string]any{
-			"tools": AllTools(),
+			"tools": tools,
 		})
 
 	case "tools/call":

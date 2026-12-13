@@ -1,3 +1,5 @@
+/*! SPDX-License-Identifier: GPL-3.0-only */
+/*! cbe8587b521bb70ab38b12b6fb31a649 */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';

@@ -196,6 +196,15 @@ func migrateColumns(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return fmt.Errorf("inspect rooms columns: %w", err)
 	}
+	for _, column := range []struct{ name, value string }{
+		{"server_id", "home"}, {"category", "Team"}, {"channel_type", "discussion"}, {"min_role", "worker"},
+	} {
+		if !roomCols[column.name] {
+			if _, err := db.ExecContext(ctx, "ALTER TABLE rooms ADD COLUMN "+column.name+" TEXT NOT NULL DEFAULT '"+column.value+"'"); err != nil {
+				return err
+			}
+		}
+	}
 	if !roomCols["archived"] {
 		if _, err := db.ExecContext(ctx, `ALTER TABLE rooms ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))`); err != nil {
 			return fmt.Errorf("add archived column: %w", err)
@@ -361,7 +370,14 @@ func buildSQLiteDSN(dbPath string, readOnly bool) string {
 
 // Open initializes the SQLite WAL database, runs schema migrations, resets stale
 // live presence from any prior process run, and ensures the default #general room exists.
-func Open(ctx context.Context, dbPath string) (*Store, error) {
+func Open(ctx context.Context, dbPath string) (*Store, error) { return openStore(ctx, dbPath, false) }
+
+// OpenWorkspace adds starter channels only when initializing an empty Hub.
+func OpenWorkspace(ctx context.Context, dbPath string) (*Store, error) {
+	return openStore(ctx, dbPath, true)
+}
+
+func openStore(ctx context.Context, dbPath string, starter bool) (*Store, error) {
 	if dbPath == "" {
 		return nil, domain.NewError(domain.ErrInvalidArgument, "database path must not be empty", "")
 	}
@@ -405,7 +421,7 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 		_ = writer.Close()
 		return nil, err
 	}
-	if _, err := writer.ExecContext(ctx, wakeSchema+companySchema); err != nil {
+	if _, err := writer.ExecContext(ctx, wakeSchema+companySchema+workspaceSchema); err != nil {
 		_ = writer.Close()
 		return nil, fmt.Errorf("migrate wake state: %w", err)
 	}
@@ -435,14 +451,14 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 		shared: isMem,
 	}
 
-	if err := s.bootstrap(ctx); err != nil {
+	if err := s.bootstrap(ctx, starter); err != nil {
 		_ = s.Close()
 		return nil, err
 	}
 	return s, nil
 }
 
-func (s *Store) bootstrap(ctx context.Context) error {
+func (s *Store) bootstrap(ctx context.Context, starter bool) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
@@ -470,7 +486,11 @@ func (s *Store) bootstrap(ctx context.Context) error {
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM rooms`).Scan(&count); err != nil {
 		return fmt.Errorf("count rooms: %w", err)
 	}
-	if count == 0 {
+	if count == 0 && starter {
+		if err := seedChannels(ctx, tx, "home", "", now); err != nil {
+			return err
+		}
+	} else if count == 0 {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO rooms (slug, title, topic, workspace, join_code, paused, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq, created_at, updated_at)
 			VALUES (?, ?, ?, '', ?, 0, ?, 0, 0, 0, ?, ?)

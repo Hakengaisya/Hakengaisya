@@ -464,7 +464,7 @@ func RunStdioBridge(ctx context.Context, cfg StdioConfig) error {
 		}
 
 		// tools/list is static and can also answer instantaneously during cold boot.
-		if rpcReq.Method == "tools/list" && isBootPending() {
+		if rpcReq.Method == "tools/list" && !strings.HasPrefix(cfg.Token, "hkw_") && isBootPending() {
 			resp := mcpserver.JSONRPCResponse{
 				JSONRPC: "2.0",
 				ID:      rpcReq.ID,

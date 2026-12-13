@@ -80,6 +80,7 @@ func (s *Service) spawnHarnessAgent(
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	cmd := wrapBatchCommandIfNeeded(ctx, binPath, args)
+	cmd.Env = memberEnvironment()
 	cmd.Dir = workDir
 	hideWindowAttr(cmd)
 	if passStdin {

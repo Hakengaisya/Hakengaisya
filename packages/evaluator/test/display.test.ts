@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import type { TestContext } from 'node:test';
 import test from 'node:test';
@@ -210,4 +211,15 @@ test('public and detail endpoints are read-only and served with explanatory rada
   assert.match(html, /What D1-D6 evaluate/);
   assert.match(html, /Public coarse reference/);
   assert.match(html, /id="model-detail"/);
+  for (const file of ['LICENSE', 'NOTICE']) {
+    const route = `/${file.toLowerCase()}.txt`;
+    assert.ok(html.includes(`href="${route}"`));
+    const response = await fetch(base + route);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type') ?? '', /^text\/plain/);
+    assert.equal(
+      await response.text(),
+      await readFile(new URL(`../${file}`, import.meta.url), 'utf8'),
+    );
+  }
 });

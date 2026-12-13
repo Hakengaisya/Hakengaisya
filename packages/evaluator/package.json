@@ -1,7 +1,7 @@
 {
   "name": "hakengaisya-evaluator",
   "version": "0.2.1",
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "repository": {
     "type": "git",
     "url": "https://github.com/Hakengaisya/Hakengaisya.git",

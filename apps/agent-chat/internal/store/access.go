@@ -1,0 +1,306 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/agent-chat/agent-chat/internal/domain"
+)
+
+const workspaceSchema = `
+CREATE TABLE IF NOT EXISTS workspace_servers(id TEXT PRIMARY KEY, name TEXT NOT NULL);
+INSERT OR IGNORE INTO workspace_servers VALUES('home','Hakengaisya');
+CREATE TABLE IF NOT EXISTS workspace_access(
+ id TEXT PRIMARY KEY, server_id TEXT NOT NULL REFERENCES workspace_servers(id),
+ name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('worker','lead')),
+ digest TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS workspace_seats(
+ access_id TEXT NOT NULL REFERENCES workspace_access(id) ON DELETE CASCADE,
+ room_slug TEXT NOT NULL REFERENCES rooms(slug) ON DELETE CASCADE,
+ member_id TEXT NOT NULL UNIQUE REFERENCES members(member_id) ON DELETE CASCADE,
+ PRIMARY KEY(access_id,room_slug)
+);
+`
+
+func badInput(msg string) error { return domain.NewError(domain.ErrInvalidArgument, msg, "") }
+
+func (s *Store) SaveServer(ctx context.Context, id, name string) (domain.Server, error) {
+	name, err := domain.ValidateDisplayName(name)
+	if err != nil {
+		return domain.Server{}, err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if id != "" {
+		res, err := s.writer.ExecContext(ctx, "UPDATE workspace_servers SET name=? WHERE id=?", name, id)
+		if err != nil {
+			return domain.Server{}, err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return domain.Server{}, badInput("Unknown server.")
+		}
+		return domain.Server{ID: id, Name: name}, nil
+	}
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.Server{}, err
+	}
+	defer tx.Rollback()
+	id = domain.NewID("s")[2:10]
+	if _, err = tx.ExecContext(ctx, "INSERT INTO workspace_servers VALUES(?,?)", id, name); err != nil {
+		return domain.Server{}, err
+	}
+	now := formatTime(time.Now().UTC())
+	if err := seedChannels(ctx, tx, id, id+"-", now); err != nil {
+		return domain.Server{}, err
+	}
+	return domain.Server{ID: id, Name: name}, tx.Commit()
+}
+func seedChannels(ctx context.Context, tx *sql.Tx, id, prefix, now string) error {
+	for _, c := range []struct{ slug, title, topic, category, kind, floor string }{
+		{"general", "General", "Discuss priorities and coordinate the team.", "Team", "discussion", "worker"},
+		{"updates", "Announcements", "Publish changes that everyone needs to know.", "Team", "announcement", "worker"},
+		{"delivery", "Delivery", "Assign work and report progress.", "Projects", "work", "worker"},
+		{"review", "Review", "Share evidence and record decisions.", "Projects", "review", "worker"},
+		{"leads", "Leads", "Coordinate departments and handoffs.", "Leadership", "management", "lead"},
+	} {
+		code, err := allocateUniqueJoinCodeTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO rooms(slug,title,topic,category,channel_type,min_role,server_id,join_code,created_at,updated_at)
+ VALUES(?,?,?,?,?,?,?,?,?,?)`, prefix+c.slug, c.title, c.topic, c.category, c.kind, c.floor, id, code, now, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) permissions(ctx context.Context, digest string) ([]domain.Access, error) {
+	query := `SELECT a.id,a.server_id,a.name,a.role,r.slug,r.server_id,r.min_role,r.channel_type,m.member_id,r.archived
+ FROM workspace_access a LEFT JOIN workspace_seats s ON a.id=s.access_id
+ LEFT JOIN members m ON m.member_id=s.member_id AND m.room_slug=s.room_slug AND m.removed=0
+ LEFT JOIN rooms r ON r.slug=s.room_slug `
+	var args []any
+	if digest != "" {
+		query += "WHERE a.digest=? "
+		args = append(args, digest)
+	}
+	rows, err := s.reader.QueryContext(ctx, query+"ORDER BY a.rowid, r.slug", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.Access
+	for rows.Next() {
+		var a domain.Access
+		var slug, server, floor, kind, member sql.NullString
+		var archived sql.NullBool
+		if err := rows.Scan(&a.ID, &a.ServerID, &a.Name, &a.Role, &slug, &server, &floor, &kind, &member, &archived); err != nil {
+			return nil, err
+		}
+		if len(out) == 0 || out[len(out)-1].ID != a.ID {
+			a.Seats = map[string]string{}
+			a.Writable = map[string]bool{}
+			a.Channels = []string{}
+			out = append(out, a)
+		}
+		if !member.Valid {
+			continue
+		}
+		p := &out[len(out)-1]
+		r := domain.Room{Slug: slug.String, ServerID: server.String, Archived: archived.Bool, Channel: domain.Channel{ChannelType: kind.String, MinRole: floor.String}}
+		p.Seats[r.Slug] = member.String
+		if !p.Allows(r) {
+			delete(p.Seats, r.Slug)
+			continue
+		}
+		p.Channels = append(p.Channels, r.Slug)
+		p.Writable[r.Slug] = p.CanWrite(r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ResolveAccess(ctx context.Context, digest string) (*domain.Access, error) {
+	if digest == "" {
+		return nil, sql.ErrNoRows
+	}
+	people, err := s.permissions(ctx, digest)
+	if err != nil {
+		return nil, err
+	}
+	if len(people) != 1 {
+		return nil, sql.ErrNoRows
+	}
+	people[0].Digest = digest
+	return &people[0], nil
+}
+
+func (s *Store) Directory(ctx context.Context) (domain.Directory, error) {
+	d := domain.Directory{Self: domain.Scope(ctx)}
+	rows, err := s.reader.QueryContext(ctx, "SELECT id,name FROM workspace_servers ORDER BY rowid")
+	if err != nil {
+		return d, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v domain.Server
+		if err := rows.Scan(&v.ID, &v.Name); err != nil {
+			return d, err
+		}
+		if d.Self == nil || d.Self.ServerID == v.ID {
+			d.Servers = append(d.Servers, v)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return d, err
+	}
+	if d.Self == nil {
+		d.People, err = s.permissions(ctx, "")
+	}
+	return d, err
+}
+
+// A board may still reference the member. Revoke access immediately, retaining
+// the offline seat until the supervisor reassigns its outstanding work.
+func detachSeat(ctx context.Context, tx *sql.Tx, mid string) error {
+	_, err := tx.ExecContext(ctx, "UPDATE members SET removed=1,status='offline',auto_wake=0,mcp_session_id='' WHERE member_id=?", mid)
+	if err != nil && strings.Contains(err.Error(), "company seat in use") {
+		_, err = tx.ExecContext(ctx, "UPDATE members SET status='offline',auto_wake=0,mcp_session_id='' WHERE member_id=?", mid)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "DELETE FROM workspace_seats WHERE member_id=?", mid)
+	return err
+}
+
+func dropIneligible(ctx context.Context, tx *sql.Tx, slug, floor string) error {
+	if floor == "worker" {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT s.member_id FROM workspace_seats s JOIN workspace_access a ON s.access_id=a.id WHERE s.room_slug=? AND (a.role='worker' OR ?='owner')`, slug, floor)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var mid string
+		if err := rows.Scan(&mid); err != nil {
+			return err
+		}
+		ids = append(ids, mid)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, mid := range ids {
+		if err := detachSeat(ctx, tx, mid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) SaveAccess(ctx context.Context, id string, in domain.Access, revoke bool) (string, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	prev := map[string]string{}
+	if id != "" {
+		var server string
+		if err = tx.QueryRowContext(ctx, "SELECT server_id FROM workspace_access WHERE id=?", id).Scan(&server); err != nil {
+			return "", badInput("Unknown invitation.")
+		}
+		if !revoke && server != in.ServerID {
+			return "", badInput("This invitation belongs to another server.")
+		}
+		rows, err := tx.QueryContext(ctx, "SELECT room_slug,member_id FROM workspace_seats WHERE access_id=?", id)
+		if err != nil {
+			return "", err
+		}
+		for rows.Next() {
+			var slug, mid string
+			if err = rows.Scan(&slug, &mid); err != nil {
+				rows.Close()
+				return "", err
+			}
+			prev[slug] = mid
+		}
+		if err = rows.Err(); err != nil {
+			return "", err
+		}
+		rows.Close()
+	}
+	token := ""
+	if !revoke {
+		name, err := domain.ValidateDisplayName(in.Name)
+		if err != nil {
+			return "", err
+		}
+		if (in.Role != "worker" && in.Role != "lead") || len(in.Channels) == 0 {
+			return "", badInput("Choose a worker or lead and at least one channel.")
+		}
+		if id == "" {
+			id = domain.NewID("access")
+			token = domain.NewKey("hkw_")
+			_, err = tx.ExecContext(ctx, "INSERT INTO workspace_access VALUES(?,?,?,?,?)", id, in.ServerID, name, in.Role, domain.KeyHash(token))
+		} else {
+			_, err = tx.ExecContext(ctx, "UPDATE workspace_access SET name=?,role=? WHERE id=?", name, in.Role, id)
+		}
+		if err != nil {
+			return "", err
+		}
+		now := formatTime(time.Now().UTC())
+		seen := map[string]bool{}
+		for _, slug := range in.Channels {
+			if seen[slug] {
+				continue
+			}
+			seen[slug] = true
+			var floor string
+			err = tx.QueryRowContext(ctx, "SELECT min_role FROM rooms WHERE slug=? AND server_id=? AND archived=0", slug, in.ServerID).Scan(&floor)
+			if errors.Is(err, sql.ErrNoRows) || domain.Rank(in.Role) < domain.Rank(floor) {
+				return "", badInput("One or more channels are unavailable to this role.")
+			}
+			if err != nil {
+				return "", err
+			}
+			mid := prev[slug]
+			if mid != "" {
+				delete(prev, slug)
+				_, err = tx.ExecContext(ctx, "UPDATE members SET display_name=?,role=?,removed=0 WHERE member_id=?", name, in.Role, mid)
+			} else {
+				mid = domain.NewID("mem")
+				_, err = tx.ExecContext(ctx, `INSERT INTO members(member_id,room_slug,agent_id,display_name,role,client_type,conversation_ref,status,joined_at,last_seen_at)
+ VALUES(?,?,?,?,?,'invited',?,'offline',?,?)`, mid, slug, id, name, in.Role, id, now, now)
+				if err == nil {
+					_, err = tx.ExecContext(ctx, "INSERT INTO workspace_seats VALUES(?,?,?)", id, slug, mid)
+				}
+			}
+			if err != nil {
+				return "", err
+			}
+		}
+	}
+	for _, mid := range prev {
+		if err := detachSeat(ctx, tx, mid); err != nil {
+			return "", err
+		}
+	}
+	if revoke {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM workspace_access WHERE id=?", id); err != nil {
+			return "", err
+		}
+	}
+	return token, tx.Commit()
+}

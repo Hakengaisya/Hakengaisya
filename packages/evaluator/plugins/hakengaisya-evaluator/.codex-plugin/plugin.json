@@ -3,6 +3,7 @@
   "version": "0.2.1",
   "description": "Record observed peer AI skill evaluations using one small local recorder tool.",
   "author": { "name": "brkDOTstl" },
+  "license": "GPL-3.0-only",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "interface": {

@@ -240,6 +240,9 @@ func (s *Service) UpdateRoom(ctx context.Context, slug string, in domain.UpdateR
 		return domain.Room{}, err
 	}
 	s.emit("room.updated", r.Slug, r)
+	if in.Channel != nil || in.Archived != nil {
+		s.emit("workspace.changed", "", struct{}{})
+	}
 	if !r.Archived && !r.Paused && (in.Paused != nil || in.Archived != nil || in.MaxAutoTurns != nil || in.ResetAutoTurns) {
 		if err := s.restoreWakes(ctx, r.Slug); err != nil {
 			fmt.Fprintf(os.Stderr, "AgentChat wake recovery on room update: %v\n", err)
@@ -293,6 +296,13 @@ func summarizeRooms(rooms []domain.Room, excludeSlug string) []domain.RoomSummar
 }
 
 func (s *Service) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain.JoinRoomResult, error) {
+	if a := domain.Scope(ctx); a != nil {
+		id := a.Seats[in.Room]
+		if id == "" || in.MemberID != "" && in.MemberID != id || in.JoinCode != "" {
+			return domain.JoinRoomResult{}, domain.NewError(domain.ErrInvalidArgument, "Use your assigned channel and identity.", "")
+		}
+		in = domain.JoinRoomInput{Room: in.Room, MemberID: id, AgentName: a.Name, Role: a.Role, ClientType: "invited", ConversationRef: a.ID, MCPSessionID: in.MCPSessionID, ContextLimit: in.ContextLimit, Force: true}
+	}
 	verifiedByCode := false
 	if strings.TrimSpace(in.JoinCode) != "" {
 		codeRoom, err := s.store.GetRoomByJoinCode(ctx, in.JoinCode)
@@ -695,6 +705,11 @@ func (s *Service) MarkRead(ctx context.Context, slug, memberID string, lastReadS
 		return domain.Member{}, err
 	}
 	s.emit("member.updated", m.RoomSlug, m)
+	if domain.Scope(ctx) != nil {
+		if r, err := s.store.GetRoom(domain.WithAccess(ctx, nil), m.RoomSlug); err == nil {
+			s.emit("room.updated", r.Slug, r)
+		}
+	}
 	return m, nil
 }
 

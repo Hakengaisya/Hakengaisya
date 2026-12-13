@@ -22,7 +22,14 @@ interface RateBucket {
   count: number;
 }
 
-const webRoot = fileURLToPath(new URL('../web/', import.meta.url));
+const assets = new Map<string, [string, string]>([
+  ['/', ['../web/index.html', 'text/html']],
+  ['/app.mjs', ['../web/app.mjs', 'text/javascript']],
+  ['/radar.mjs', ['../web/radar.mjs', 'text/javascript']],
+  ['/style.css', ['../web/style.css', 'text/css']],
+  ['/license.txt', ['../LICENSE', 'text/plain']],
+  ['/notice.txt', ['../NOTICE', 'text/plain']],
+]);
 function json(response: ServerResponse, status: number, value: unknown): void {
   response.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
@@ -262,28 +269,16 @@ export function createApp(
           profiles_updated: true,
         });
       }
-      if (
-        request.method === 'GET' &&
-        ['/', '/app.mjs', '/radar.mjs', '/style.css'].includes(url.pathname)
-      ) {
-        const filename = {
-          '/': 'index.html',
-          '/app.mjs': 'app.mjs',
-          '/radar.mjs': 'radar.mjs',
-          '/style.css': 'style.css',
-          // The guard above restricts pathname to these four routes.
-        }[url.pathname as '/' | '/app.mjs' | '/radar.mjs' | '/style.css'];
-        const contentType = {
-          '/': 'text/html',
-          '/app.mjs': 'text/javascript',
-          '/radar.mjs': 'text/javascript',
-          '/style.css': 'text/css',
-        }[url.pathname as '/' | '/app.mjs' | '/radar.mjs' | '/style.css'];
+      const asset = assets.get(url.pathname);
+      if (request.method === 'GET' && asset) {
+        const [file, contentType] = asset;
+        const data = await readFile(new URL(file, import.meta.url));
         response.writeHead(200, {
           'content-type': `${contentType}; charset=utf-8`,
           'cache-control': 'no-cache',
+          'x-content-type-options': 'nosniff',
         });
-        response.end(await readFile(path.join(webRoot, filename)));
+        response.end(data);
         return;
       }
       json(response, ['GET', 'POST'].includes(request.method as string) ? 404 : 405, {

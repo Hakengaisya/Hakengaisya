@@ -50,7 +50,7 @@ async function filesUnder(directory: string): Promise<string[]> {
 }
 const files = (await Promise.all(roots.map((root) => filesUnder(root))))
   .flat()
-  .concat(['README.md', 'package.json', 'Dockerfile', 'compose.yaml']);
+  .concat(['README.md', 'package.json', 'LICENSE', 'NOTICE', 'Dockerfile', 'compose.yaml']);
 for (const filename of files) {
   const content = await readFile(filename, 'utf8');
   if (/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(content))

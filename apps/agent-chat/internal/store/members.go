@@ -240,6 +240,9 @@ func (s *Store) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain.J
 				preserveExistingName = true
 			}
 		}
+		if existingID == "" && domain.Scope(ctx) != nil {
+			return domain.NewError(domain.ErrMemberRemoved, "Your invitation has changed.", "")
+		}
 		if existingID == "" && in.IsHuman {
 			_ = tx.QueryRowContext(ctx, `SELECT member_id FROM members WHERE room_slug = ? AND is_human = 1 AND removed = 0 LIMIT 1`, slug).Scan(&existingID)
 		}

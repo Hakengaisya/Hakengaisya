@@ -1,14 +1,18 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
 type SecurityConfig struct {
+	resolve          func(context.Context, string) (*domain.Access, error)
 	Token            string
 	AllowNonLoopback bool
 }
@@ -94,10 +98,22 @@ func SecurityMiddleware(cfg SecurityConfig, next http.Handler) http.Handler {
 
 		if cfg.Token != "" && requiresAuthPath(r.URL.Path) {
 			got := extractToken(r)
+			w.Header().Set("Cache-Control", "private, no-store")
 			if subtle.ConstantTimeCompare([]byte(got), []byte(cfg.Token)) != 1 {
-				w.Header().Set("WWW-Authenticate", `Bearer realm="AgentChat"`)
-				writeAPIError(w, http.StatusUnauthorized, "UNAUTHORIZED", "valid bearer token required", "")
-				return
+				var a *domain.Access
+				if cfg.resolve != nil && strings.HasPrefix(got, "hkw_") {
+					a, _ = cfg.resolve(r.Context(), domain.KeyHash(got))
+				}
+				if a == nil {
+					w.Header().Set("WWW-Authenticate", `Bearer realm="Hakengaisya"`)
+					writeAPIError(w, http.StatusUnauthorized, "UNAUTHORIZED", "A valid access key is required.", "")
+					return
+				}
+				if !granted(r, a) {
+					denied(w)
+					return
+				}
+				r = r.WithContext(domain.WithAccess(r.Context(), a))
 			}
 		}
 

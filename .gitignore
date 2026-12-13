@@ -21,6 +21,7 @@ __pycache__/
 *.sqlite-wal
 *.sqlite-shm
 *.key
+*.owner
 *.pem
 *.log
 coverage/

@@ -1,0 +1,100 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/agent-chat/agent-chat/internal/domain"
+)
+
+func (h *Handlers) Directory(w http.ResponseWriter, r *http.Request) {
+	d, err := h.svc.Directory(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, 200, d)
+}
+
+func (h *Handlers) SaveServer(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	server, err := h.svc.SaveServer(r.Context(), r.PathValue("id"), in.Name)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, 200, server)
+}
+
+func (h *Handlers) SaveAccess(w http.ResponseWriter, r *http.Request) {
+	if !h.meta.TokenRequired {
+		writeAPIError(w, 403, "AUTH_REQUIRED", "Enable owner authentication before inviting members.", "")
+		return
+	}
+	var in domain.Access
+	revoke := r.Method == "DELETE"
+	if !revoke {
+		if err := decodeJSON(r, &in); err != nil {
+			writeDomainError(w, err)
+			return
+		}
+	}
+	key, err := h.svc.SaveAccess(r.Context(), r.PathValue("id"), in, revoke)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]string{"token": key})
+}
+
+func denied(w http.ResponseWriter) {
+	writeAPIError(w, 403, "FORBIDDEN", "You do not have access to this action.", "")
+}
+
+// A scoped client must match an explicit route and channel, even if it knows a join code.
+func granted(r *http.Request, a *domain.Access) bool {
+	if r.URL.EscapedPath() != r.URL.Path {
+		return false
+	}
+	switch r.Method + " " + r.URL.Path {
+	case "GET /ws", "GET /api/v1/meta", "GET /api/v1/directory", "GET /api/v1/rooms", "POST /api/v1/join", "POST /mcp", "GET /mcp", "DELETE /mcp":
+		return true
+	}
+	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/attachments/") {
+		return !strings.Contains(strings.TrimPrefix(r.URL.Path, "/api/v1/attachments/"), "/")
+	}
+	prefix := "/api/v1/rooms/"
+	if !strings.HasPrefix(r.URL.Path, prefix) {
+		return false
+	}
+	slug, action, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, prefix), "/")
+	id := a.Seats[slug]
+	if id == "" {
+		return false
+	}
+	if supplied := r.URL.Query().Get("member_id"); supplied != "" && supplied != id {
+		return false
+	}
+	if r.Method == "GET" {
+		switch action {
+		case "", "wait", "messages", "questions", "members", "search", "company", "export.md":
+			return true
+		}
+	}
+	if r.Method == "POST" {
+		switch action {
+		case "members", "members/" + id + "/heartbeat", "members/" + id + "/read", "members/" + id + "/status", "members/" + id + "/leave":
+			return true
+		case "messages", "typing", "attachments":
+			return a.Writable[slug]
+		}
+	}
+	return false
+}

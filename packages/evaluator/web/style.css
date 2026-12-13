@@ -111,6 +111,9 @@ details {
 summary {
   cursor: pointer;
 }
+footer a {
+  color: var(--accent);
+}
 footer {
   font-size: 13px;
   padding: 10px 0 30px;

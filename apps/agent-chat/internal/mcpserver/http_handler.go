@@ -6,12 +6,22 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
 const SessionHeader = "Mcp-Session-Id"
 
 // ServeStreamableHTTP implements MCP Streamable HTTP transport (POST, GET SSE, DELETE) on /mcp.
 func (s *Server) ServeStreamableHTTP(w http.ResponseWriter, r *http.Request) {
+	id := r.Header.Get(SessionHeader)
+	if id == "" {
+		id = r.URL.Query().Get("sessionId")
+	}
+	if sess := s.getSession(id); sess != nil && sess.accessID != identity(r) {
+		http.Error(w, "Invalid session", http.StatusForbidden)
+		return
+	}
 	switch r.Method {
 	case http.MethodPost:
 		s.handleStreamablePost(w, r)
@@ -26,6 +36,20 @@ func (s *Server) ServeStreamableHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func identity(r *http.Request) string {
+	if a := domain.Scope(r.Context()); a != nil {
+		return a.ID
+	}
+	return ""
+}
+
+func (s *Server) sessionFor(r *http.Request, id string) *Session {
+	if sess := s.getSession(id); sess != nil && sess.accessID == identity(r) {
+		return sess
+	}
+	return s.newSessionFor(identity(r))
 }
 
 func (s *Server) handleStreamablePost(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +70,7 @@ func (s *Server) handleStreamablePost(w http.ResponseWriter, r *http.Request) {
 	if req.Method == "initialize" || sid != "" {
 		// Reuses the active session when known, or mints a fresh server-generated
 		// session ID if the Hub restarted and lost previous in-memory state.
-		sess = s.getOrCreateSession(sid)
+		sess = s.sessionFor(r, sid)
 		w.Header().Set(SessionHeader, sess.ID)
 	}
 
@@ -68,7 +92,7 @@ func (s *Server) handleStreamableSSE(w http.ResponseWriter, r *http.Request) {
 	if sid == "" {
 		sid = r.URL.Query().Get("sessionId")
 	}
-	sess := s.getOrCreateSession(sid)
+	sess := s.sessionFor(r, sid)
 	sess.incSSE()
 	defer sess.decSSE()
 

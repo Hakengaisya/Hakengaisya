@@ -1,6 +1,7 @@
 FROM node:24-alpine
 WORKDIR /app
-COPY --chown=node:node package.json ./
+LABEL org.opencontainers.image.licenses="GPL-3.0-only"
+COPY --chown=node:node package.json LICENSE NOTICE ./
 COPY --chown=node:node src ./src
 COPY --chown=node:node sdk ./sdk
 COPY --chown=node:node scripts ./scripts

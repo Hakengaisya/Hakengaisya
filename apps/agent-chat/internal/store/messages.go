@@ -419,6 +419,16 @@ func (s *Store) PostMessage(ctx context.Context, in domain.PostMessageInput) (do
 		}
 		paused := pausedInt == 1
 
+		if a := domain.Scope(ctx); a != nil {
+			var role, floor, kindName string
+			err := tx.QueryRowContext(ctx, `SELECT a.role,r.min_role,r.channel_type FROM workspace_seats s
+ JOIN workspace_access a ON a.id=s.access_id
+ JOIN rooms r ON r.slug=s.room_slug AND r.server_id=a.server_id
+ WHERE a.id=? AND s.room_slug=? AND s.member_id=? AND r.archived=0`, a.ID, slug, in.MemberID).Scan(&role, &floor, &kindName)
+			if err != nil || domain.Rank(role) < domain.Rank(floor) || role == "worker" && (kindName == "announcement" || kind == domain.KindDecision) {
+				return domain.NewError(domain.ErrMemberRemoved, "Posting access has changed.", "")
+			}
+		}
 		// 2. Load member state.
 		row := tx.QueryRowContext(ctx, `SELECT `+memberSelectCols+` FROM members WHERE room_slug = ? AND member_id = ?`, slug, in.MemberID)
 		member, err := scanMember(row)

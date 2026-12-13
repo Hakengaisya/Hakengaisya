@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   APIError,
+  request,
+  getStoredToken,
   RoomSocket,
   api,
   getStoredNickname,
@@ -9,6 +11,8 @@ import {
 } from "./api/client";
 import {
   type Attachment,
+  type Directory,
+  type Access,
   type ConnectionState,
   type Member,
   type Message,
@@ -23,13 +27,13 @@ import {
   isMessageMentioningHuman,
 } from "./types/domain";
 import { CompanyDesk } from "./components/CompanyDesk";
-import { Sidebar } from "./components/Sidebar";
+import { Navigation, Header, Editor, type Panel, type View, type Present } from "./components/Workspace";
 import { MembersPanel } from "./components/MembersPanel";
-import { RoomHeader } from "./components/RoomHeader";
+
 import { MessageList } from "./components/MessageList";
 import { Composer } from "./components/Composer";
 import { ConnectModal } from "./components/ConnectModal";
-import { CreateRoomModal } from "./components/CreateRoomModal";
+
 import { DivergenceModal } from "./components/DivergenceModal";
 import { TokenGateModal } from "./components/TokenGateModal";
 
@@ -140,7 +144,12 @@ export const App: React.FC = () => {
   const [humanNickname, setHumanNickname] = useState<string>(() => getStoredNickname());
   const [boardRefresh, setBoardRefresh] = useState(0);
   const [rooms, setRooms] = useState<Room[]>([]);
-  const [activeSlug, setActiveSlug] = useState<string>("general");
+  const [activeSlug, setActiveSlug] = useState<string>(
+    () => window.sessionStorage.getItem("last_channel") || "general",
+  );
+  useEffect(() => {
+    if (activeSlug) window.sessionStorage.setItem("last_channel", activeSlug);
+  }, [activeSlug]);
   const [members, setMembers] = useState<Member[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [openQuestions, setOpenQuestions] = useState<Question[]>([]);
@@ -166,7 +175,48 @@ export const App: React.FC = () => {
   const dragDepthRef = useRef(0);
 
   const [showConnect, setShowConnect] = useState(false);
-  const [showCreateRoom, setShowCreateRoom] = useState(false);
+  const [directory, setDirectory] = useState<Directory>();
+  const [dialog, setDialog] = useState<{ panel: Panel; person?: Access; category?: string }>();
+  const [navOpen, setNavOpen] = useState(false);
+  const [hidePeople, setHidePeople] = useState(false);
+  const [work, setWork] = useState(false);
+  const [bootError, setBootError] = useState("");
+  const sequence = useRef(0);
+  const drafts = useRef(new Map<string, string>());
+  const self = directory?.self;
+  const memberKey = getStoredToken().startsWith("hkw_");
+  const activeSeat = directory?.self?.seats[activeSlug];
+  useEffect(() => {
+    if (!activeSeat) return;
+    const beat = () =>
+      void request("/api/v1/rooms/" + activeSlug + "/members/" + activeSeat + "/heartbeat", {
+        method: "POST",
+      }).catch(() => {});
+    beat();
+    const timer = setInterval(beat, 30000);
+    return () => clearInterval(timer);
+  }, [activeSlug, activeSeat]);
+  const owner = !!directory && !self && !memberKey;
+  const directoryRef = useRef(directory);
+  const present: Present = (panel, person, category) => {
+    setDialog({ panel, person, category });
+    setMobileMembersOpen(false);
+    setNavOpen(false);
+  };
+  const changeView = (v: View) => {
+    setWork(v === "work");
+    setOnlyDecisions(v === "decisions");
+  };
+  useEffect(() => {
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setNavOpen(false);
+        setMobileMembersOpen(false);
+      }
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, []);
   const [showDivergence, setShowDivergence] = useState(false);
   const [mobileMembersOpen, setMobileMembersOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -216,7 +266,15 @@ export const App: React.FC = () => {
       if (!target.slug || target.seq <= 0) return;
       if ((lastSyncedReadRef.current[target.slug] ?? 0) >= target.seq) return;
       lastSyncedReadRef.current[target.slug] = target.seq;
-      void api.updateRoom(target.slug, { human_last_read_seq: target.seq }).catch(() => {
+      const seat = directoryRef.current?.self?.seats[target.slug];
+      if (memberKey && !seat) return;
+      const update = seat
+        ? request("/api/v1/rooms/" + target.slug + "/members/" + seat + "/read", {
+            method: "POST",
+            body: JSON.stringify({ last_read_seq: target.seq }),
+          })
+        : api.updateRoom(target.slug, { human_last_read_seq: target.seq });
+      void update.catch(() => {
         // Non-critical cursor update.
       });
     }, 350);
@@ -225,17 +283,21 @@ export const App: React.FC = () => {
   const loadRoomData = useCallback(
     async (slug: string) => {
       try {
-        const [{ room, members: roomMembers, typing: activeTyping }, msgRes, openQList] = await Promise.all([
-          api.listMembers(slug),
-          api.readMessages(slug, { tail: true, limit: 200, includePasses: true }),
-          api.listQuestions(slug, "open").catch(() => [] as Question[]),
-        ]);
+        const [{ room, members: roomMembers, typing: activeTyping }, msgRes, openQList] = await Promise.all(
+          [
+            api.listMembers(slug),
+            api.readMessages(slug, { tail: true, limit: 200, includePasses: true }),
+            api.listQuestions(slug, "open").catch(() => [] as Question[]),
+          ],
+        );
         if (activeSlugRef.current !== slug) return;
         setRooms((prev) => upsertRoom(prev, room));
         setMembers(roomMembers);
         setOpenQuestions([...openQList].sort((a, b) => a.message_seq - b.message_seq));
         const alreadyInRoom = messagesRef.current.length > 0 && messagesRef.current[0]?.room_slug === slug;
-        const prevLastSeq = alreadyInRoom ? (messagesRef.current[messagesRef.current.length - 1]?.seq ?? 0) : 0;
+        const prevLastSeq = alreadyInRoom
+          ? (messagesRef.current[messagesRef.current.length - 1]?.seq ?? 0)
+          : 0;
         const incomingFirstSeq = msgRes.messages[0]?.seq ?? 0;
         const contiguous = alreadyInRoom && (incomingFirstSeq === 0 || incomingFirstSeq <= prevLastSeq + 1);
         if (contiguous) {
@@ -270,7 +332,7 @@ export const App: React.FC = () => {
         setTypingMap(nextTyping);
         // Treat backend human member's display_name as the authoritative nickname across tabs.
         const humanMember = roomMembers.find((m) => m.is_human);
-        if (humanMember && humanMember.display_name && humanMember.display_name !== "Human") {
+        if (!memberKey && humanMember && humanMember.display_name && humanMember.display_name !== "Human") {
           setHumanNickname((cur) => {
             if (cur !== humanMember.display_name) {
               setStoredNickname(humanMember.display_name);
@@ -279,12 +341,13 @@ export const App: React.FC = () => {
             return cur;
           });
         }
-        if (room.latest_seq > room.human_last_read_seq) {
+        if (memberKey || room.latest_seq > room.human_last_read_seq) {
           scheduleMarkHumanRead(slug, room.latest_seq);
         }
       } catch (err: unknown) {
         if (err instanceof APIError && err.status === 401) {
           setNeedsToken(true);
+          socketRef.current?.close();
           setConnectionState("unauthorized");
         }
       }
@@ -345,27 +408,63 @@ export const App: React.FC = () => {
     return cur.some((m) => m.seq === targetSeq);
   }, []);
 
-  const bootstrap = useCallback(async () => {
-    try {
-      const [serverMeta, roomList] = await Promise.all([api.getMeta(), api.listRooms(true)]);
-      setMeta(serverMeta);
-      setRooms(roomList);
-      setNeedsToken(false);
-
-      const currentExists = roomList.some((r) => r.slug === activeSlugRef.current);
-      const targetSlug = currentExists
-        ? activeSlugRef.current
-        : (roomList[0]?.slug ?? "general");
-      setActiveSlug(targetSlug);
-      activeSlugRef.current = targetSlug;
-      await loadRoomData(targetSlug);
-    } catch (err: unknown) {
-      if (err instanceof APIError && err.status === 401) {
-        setNeedsToken(true);
-        setConnectionState("unauthorized");
+  const clearChannel = useCallback(() => {
+    setMembers([]);
+    setMessages([]);
+    messagesRef.current = [];
+    setOpenQuestions([]);
+    setReplyTo(null);
+    setSearchQuery("");
+    setSearchResults(null);
+    setPendingAttachments([]);
+    setOnlyDecisions(false);
+    setWork(false);
+    setTypingMap({});
+    setHasOlderMessages(false);
+  }, []);
+  const bootstrap = useCallback(
+    async (preferred?: string) => {
+      const seq = ++sequence.current;
+      try {
+        const [serverMeta, roomList, d] = await Promise.all([
+          api.getMeta(),
+          api.listRooms(true),
+          request<Directory>("/api/v1/directory"),
+        ]);
+        if (seq !== sequence.current && !preferred) return;
+        const target =
+          [preferred, activeSlugRef.current, roomList[0]?.slug].find((slug) =>
+            roomList.some((r) => r.slug === slug),
+          ) ?? "";
+        if (target !== activeSlugRef.current) {
+          clearChannel();
+          setShowConnect(false);
+          setShowDivergence(false);
+        }
+        setDirectory(d);
+        directoryRef.current = d;
+        setMeta(serverMeta);
+        setRooms(roomList);
+        setNeedsToken(false);
+        setBootError("");
+        activeSlugRef.current = target;
+        setActiveSlug(target);
+        if (target) await loadRoomData(target);
+      } catch (err) {
+        if (seq !== sequence.current) return;
+        if (err instanceof APIError && err.status === 401) {
+          clearChannel();
+          setDirectory(undefined);
+          setRooms([]);
+          setNeedsToken(true);
+          setDialog(undefined);
+          setConnectionState("unauthorized");
+          socketRef.current?.close();
+        } else setBootError(err instanceof Error ? err.message : "Connection unavailable");
       }
-    }
-  }, [loadRoomData]);
+    },
+    [clearChannel, loadRoomData],
+  );
 
   // Initial load + WebSocket subscription.
   useEffect(() => {
@@ -374,14 +473,21 @@ export const App: React.FC = () => {
     const handleEvent = (ev: WSEvent) => {
       switch (ev.type) {
         case "company.updated":
-          if (ev.room_slug === activeSlugRef.current) setBoardRefresh(r => r + 1);
+          if (ev.room_slug === activeSlugRef.current) setBoardRefresh((r) => r + 1);
+          break;
+        case "workspace.changed":
+          if (memberKey) {
+            setDirectory(undefined);
+            setRooms([]);
+            clearChannel();
+            setDialog(undefined);
+            drafts.current.clear();
+          }
+          void bootstrap();
           break;
         case "snapshot":
-          setBoardRefresh(r => r + 1);
-          setRooms(ev.payload.rooms);
-          if (activeSlugRef.current) {
-            void loadRoomData(activeSlugRef.current);
-          }
+          setBoardRefresh((r) => r + 1);
+          void bootstrap();
           break;
         case "room.created":
         case "room.updated":
@@ -390,7 +496,7 @@ export const App: React.FC = () => {
         case "room.deleted":
           setRooms((prev) => prev.filter((r) => r.slug !== ev.payload.slug));
           if (activeSlugRef.current === ev.payload.slug) {
-            setActiveSlug("general");
+            void bootstrap();
           }
           break;
         case "member.joined":
@@ -405,7 +511,12 @@ export const App: React.FC = () => {
                 return next;
               });
             }
-            if (ev.payload.is_human && ev.payload.display_name && ev.payload.display_name !== "Human") {
+            if (
+              !memberKey &&
+              ev.payload.is_human &&
+              ev.payload.display_name &&
+              ev.payload.display_name !== "Human"
+            ) {
               setHumanNickname((cur) => {
                 if (cur !== ev.payload.display_name) {
                   setStoredNickname(ev.payload.display_name);
@@ -471,7 +582,9 @@ export const App: React.FC = () => {
           if (ev.room_slug === activeSlugRef.current) {
             setMessages((prev) =>
               prev.map((m) =>
-                m.seq === ev.payload.message_seq ? { ...m, question: ev.payload, question_id: ev.payload.id } : m,
+                m.seq === ev.payload.message_seq
+                  ? { ...m, question: ev.payload, question_id: ev.payload.id }
+                  : m,
               ),
             );
             setOpenQuestions((prev) => upsertOpenQuestionList(prev, ev.payload));
@@ -542,8 +655,7 @@ export const App: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [typingMap]);
 
-  const handleTypingChange = useCallback((typing: boolean) => {
-    const slug = activeSlugRef.current;
+  const handleTypingChange = useCallback((slug: string, typing: boolean) => {
     if (!slug) return;
     void api
       .setTyping(slug, {
@@ -568,7 +680,7 @@ export const App: React.FC = () => {
     };
 
     for (const ev of Object.values(typingMap)) {
-      if (!ev.typing) continue;
+      if (!ev.typing || ev.member_id === activeSeat || (owner && ev.is_human)) continue;
       if (ev.expires_at) {
         const exp = Date.parse(ev.expires_at);
         if (!Number.isNaN(exp) && exp <= typingTick) continue;
@@ -583,19 +695,23 @@ export const App: React.FC = () => {
       if (m.is_human || m.removed) continue;
       if (m.status === "thinking") {
         addTyping(m.display_name);
-      } else if (m.status === "working" && !seenTyping.has(m.display_name) && !seenWorking.has(m.display_name)) {
+      } else if (
+        m.status === "working" &&
+        !seenTyping.has(m.display_name) &&
+        !seenWorking.has(m.display_name)
+      ) {
         seenWorking.add(m.display_name);
         workingList.push(m.display_name);
       }
     }
 
     return { typingNames: typingList, workingNames: workingList };
-  }, [members, typingMap, typingTick]);
+  }, [members, typingMap, typingTick, activeSeat, owner]);
 
   // Debounced server-backed search (supports commit SHA prefix & older history).
   useEffect(() => {
     const trimmed = searchQuery.trim();
-    if (!trimmed) {
+    if (!activeSlug || (!trimmed && !onlyDecisions)) {
       setSearchResults(null);
       setSearching(false);
       return;
@@ -640,13 +756,9 @@ export const App: React.FC = () => {
   const handleSelectRoom = useCallback(
     (slug: string) => {
       if (slug === activeSlugRef.current) return;
+      clearChannel();
       setActiveSlug(slug);
       activeSlugRef.current = slug;
-      setOpenQuestions([]);
-      setReplyTo(null);
-      setOnlyDecisions(false);
-      setSearchQuery("");
-      setSearchResults(null);
       setMobileMembersOpen(false);
       void loadRoomData(slug);
     },
@@ -657,6 +769,10 @@ export const App: React.FC = () => {
     return (
       rooms.find((r) => r.slug === activeSlug) ?? {
         slug: activeSlug,
+        server_id: "home",
+        category: "Team",
+        channel_type: "discussion",
+        min_role: "worker",
         title: activeSlug,
         topic: "",
         paused: false,
@@ -674,10 +790,7 @@ export const App: React.FC = () => {
     );
   }, [rooms, activeSlug]);
 
-  const decisionCount = useMemo(
-    () => messages.filter((m) => m.is_decision).length,
-    [messages],
-  );
+  const decisionCount = useMemo(() => messages.filter((m) => m.is_decision).length, [messages]);
 
   const { humanMemberIds, humanNamesLower } = useMemo(() => {
     const ids = new Set<string>([`human_${activeRoom.slug}`]);
@@ -698,10 +811,7 @@ export const App: React.FC = () => {
   }, [activeRoom.slug, humanNickname, members]);
 
   const humanMentions = useMemo(
-    () =>
-      messages.filter((m) =>
-        isMessageMentioningHuman(m, humanMemberIds, humanNamesLower),
-      ),
+    () => messages.filter((m) => isMessageMentioningHuman(m, humanMemberIds, humanNamesLower)),
     [messages, humanMemberIds, humanNamesLower],
   );
 
@@ -755,7 +865,11 @@ export const App: React.FC = () => {
           return upsertMessage(withUpdatedQ, res.reply_message);
         });
         setOpenQuestions((prev) => prev.filter((item) => item.id !== questionId));
-        notify(res.question.kind === "approval" ? "审批确认已提交并自动通知代理" : "问卷已提交并自动通知提问代理");
+        notify(
+          res.question.kind === "approval"
+            ? "Approval sent to the requester"
+            : "Response sent to the requester",
+        );
       } catch (err: unknown) {
         notify(err instanceof Error ? err.message : "提交问卷失败");
         throw err;
@@ -836,6 +950,7 @@ export const App: React.FC = () => {
       kind: PostableKind,
       extra?: { commit_sha?: string; review_status?: string; attachment_ids?: string[] },
     ) => {
+      const slug = activeSlugRef.current;
       setSending(true);
       try {
         await api.postHumanMessage(activeSlugRef.current, {
@@ -847,10 +962,15 @@ export const App: React.FC = () => {
           review_status: extra?.review_status,
           attachment_ids: extra?.attachment_ids,
         });
-        setReplyTo(null);
-        setPendingAttachments([]);
+        if (activeSlugRef.current === slug) {
+          setReplyTo(null);
+          setPendingAttachments([]);
+        }
+        drafts.current.delete(slug);
+        return true;
       } catch (err: unknown) {
         notify(err instanceof Error ? err.message : "Failed to send message");
+        return false;
       } finally {
         setSending(false);
       }
@@ -887,62 +1007,6 @@ export const App: React.FC = () => {
       notify(err instanceof Error ? err.message : "Failed to reset turns");
     }
   }, [activeRoom.slug, notify]);
-
-  const handleUpdateTurnLimit = useCallback(
-    async (limit: number) => {
-      try {
-        const updated = await api.updateRoom(activeRoom.slug, { max_auto_turns: limit });
-        setRooms((prev) => upsertRoom(prev, updated));
-        notify(limit === 0 ? "AI turn limit set to unlimited" : `AI turn limit set to ${limit}`);
-      } catch (err: unknown) {
-        notify(err instanceof Error ? err.message : "Failed to update turn limit");
-      }
-    },
-    [activeRoom.slug, notify],
-  );
-
-  const handleUpdateTitle = useCallback(
-    async (title: string) => {
-      try {
-        const updated = await api.updateRoom(activeRoom.slug, { title });
-        setRooms((prev) => upsertRoom(prev, updated));
-        notify(`Renamed channel title to "${updated.title}"`);
-      } catch (err: unknown) {
-        notify(err instanceof Error ? err.message : "Failed to rename channel title");
-      }
-    },
-    [activeRoom.slug, notify],
-  );
-
-  const handleUpdateTopic = useCallback(
-    async (topic: string) => {
-      try {
-        const updated = await api.updateRoom(activeRoom.slug, { topic });
-        setRooms((prev) => upsertRoom(prev, updated));
-        notify("Updated channel topic");
-      } catch (err: unknown) {
-        notify(err instanceof Error ? err.message : "Failed to update topic");
-      }
-    },
-    [activeRoom.slug, notify],
-  );
-
-  const handleUpdateWorkspace = useCallback(
-    async (workspace: string) => {
-      try {
-        const updated = await api.updateRoom(activeRoom.slug, { workspace });
-        setRooms((prev) => upsertRoom(prev, updated));
-        notify(
-          updated.workspace
-            ? `已绑定工作区：${updated.workspace}`
-            : `已解除 #${updated.slug} 工作区绑定`,
-        );
-      } catch (err: unknown) {
-        notify(err instanceof Error ? err.message : "Failed to update workspace");
-      }
-    },
-    [activeRoom.slug, notify],
-  );
 
   const handleRegenerateJoinCode = useCallback(async () => {
     try {
@@ -992,7 +1056,13 @@ export const App: React.FC = () => {
   const handleUpdateMember = useCallback(
     async (
       memberId: string,
-      patch: { display_name?: string; role?: string; muted?: boolean; auto_wake?: boolean; client_type?: string },
+      patch: {
+        display_name?: string;
+        role?: string;
+        muted?: boolean;
+        auto_wake?: boolean;
+        client_type?: string;
+      },
     ) => {
       try {
         const updated = await api.updateMember(activeRoom.slug, memberId, patch);
@@ -1084,51 +1154,18 @@ export const App: React.FC = () => {
     }
   }, [activeRoom.slug, notify]);
 
-  const handleCreateRoom = useCallback(
-    async (input: {
-      slug: string;
-      title: string;
-      topic: string;
-      workspace?: string;
-      max_auto_turns: number;
-    }) => {
-      const created = await api.createRoom(input);
-      setRooms((prev) => upsertRoom(prev, created));
-      setActiveSlug(created.slug);
-      activeSlugRef.current = created.slug;
-      setMembers([]);
-      setMessages([]);
-      setOpenQuestions([]);
-      setReplyTo(null);
-      setSearchQuery("");
-      setSearchResults(null);
-      notify(
-        created.join_code
-          ? `已创建 #${created.slug}（口令 ${created.join_code}）`
-          : `Created channel #${created.slug}`,
-      );
-    },
-    [notify],
-  );
-
-  const handleTokenSubmit = useCallback(
-    (token: string) => {
-      setStoredToken(token);
-      setNeedsToken(false);
-      setConnectionState("connecting");
-      void bootstrap();
-      socketRef.current?.reconnectNow();
-    },
-    [bootstrap],
-  );
+  const handleTokenSubmit = (token: string) => {
+    setStoredToken(token);
+    window.location.reload();
+  };
 
   const openConnect = useCallback(() => setShowConnect(true), []);
-  const openCreateRoom = useCallback(() => setShowCreateRoom(true), []);
+
   const openDivergence = useCallback(() => setShowDivergence(true), []);
-  const openMobileMembers = useCallback(() => setMobileMembersOpen(true), []);
+
   const closeMobileMembers = useCallback(() => setMobileMembersOpen(false), []);
   const toggleTheme = useCallback(() => setTheme((prev) => (prev === "dark" ? "light" : "dark")), []);
-  const toggleOnlyDecisions = useCallback(() => setOnlyDecisions((prev) => !prev), []);
+
   const cancelReply = useCallback(() => setReplyTo(null), []);
   const handleReply = useCallback((m: Message) => setReplyTo(m), []);
   const handleFilterCommit = useCallback((sha: string) => setSearchQuery(sha), []);
@@ -1138,35 +1175,90 @@ export const App: React.FC = () => {
     setSearchResults(null);
   }, []);
 
-  const displayedMessages = searchResults ?? messages;
-
+  const displayedMessages = (searchResults ?? messages).filter((m) => m.room_slug === activeSlug);
+  if (needsToken) return <TokenGateModal onSubmit={handleTokenSubmit} />;
+  if (!directory || !activeSlug || !rooms.some((r) => r.slug === activeSlug))
+    return (
+      <div className="gate">
+        <strong>Hakengaisya</strong>
+        <p>
+          {bootError ||
+            (directory
+              ? "No channels are assigned to you. Contact the server owner."
+              : "Connecting to your workspace…")}
+        </p>
+        {(bootError || directory) && (
+          <button className="secondary" onClick={() => void bootstrap()}>
+            Retry
+          </button>
+        )}
+        {(bootError || directory) && (
+          <button
+            className="plain"
+            onClick={() => {
+              setStoredToken("");
+              location.reload();
+            }}
+          >
+            Disconnect
+          </button>
+        )}
+      </div>
+    );
+  const server = directory.servers.find((s) => s.id === activeRoom.server_id) ?? directory.servers[0]!;
+  const shared = { room: activeRoom, rooms, directory, present, server };
+  const profile = self?.name ?? humanNickname;
+  const canWrite = !activeRoom.archived && (owner || (!!self?.writable[activeSlug] && !activeRoom.paused));
+  const invite = () => present("invite");
+  const showPeople = () => {
+    if (window.matchMedia("(max-width: 1099px)").matches) setMobileMembersOpen(true);
+    else setHidePeople(!hidePeople);
+  };
+  const roster = members.filter((m) => m.room_slug === activeSlug);
   return (
-    <div className="app-shell">
-      <Sidebar
-        rooms={rooms}
-        activeSlug={activeRoom.slug}
-        connectionState={connectionState}
+    <div
+      className={
+        "workspace" +
+        (navOpen ? " navigating" : "") +
+        (hidePeople ? " people-hidden" : "") +
+        (owner ? "" : " scoped") +
+        (canWrite ? "" : " read-only")
+      }
+    >
+      {(navOpen || mobileMembersOpen) && (
+        <button
+          className="shade"
+          aria-label="Dismiss panel"
+          onClick={() => {
+            setNavOpen(false);
+            setMobileMembersOpen(false);
+          }}
+        />
+      )}
+      <Navigation
+        {...shared}
+        key={"nav-" + server.id}
+        select={handleSelectRoom}
         theme={theme}
-        onSelectRoom={handleSelectRoom}
-        onOpenCreateRoom={openCreateRoom}
-        onOpenConnect={openConnect}
-        onToggleTheme={toggleTheme}
+        toggle={toggleTheme}
+        state={connectionState}
+        nickname={profile}
+        close={() => setNavOpen(false)}
       />
-
       <main
         className={dragActive ? "main-pane drag-active" : "main-pane"}
         onDragEnter={(e) => {
-          if (!e.dataTransfer?.types?.includes("Files")) return;
+          if (!canWrite || !e.dataTransfer?.types?.includes("Files")) return;
           e.preventDefault();
           dragDepthRef.current += 1;
           setDragActive(true);
         }}
         onDragOver={(e) => {
-          if (!e.dataTransfer?.types?.includes("Files")) return;
+          if (!canWrite || !e.dataTransfer?.types?.includes("Files")) return;
           e.preventDefault();
         }}
         onDragLeave={(e) => {
-          if (!e.dataTransfer?.types?.includes("Files")) return;
+          if (!canWrite || !e.dataTransfer?.types?.includes("Files")) return;
           e.preventDefault();
           dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
           if (dragDepthRef.current === 0) {
@@ -1178,7 +1270,7 @@ export const App: React.FC = () => {
           dragDepthRef.current = 0;
           setDragActive(false);
           const dropped = Array.from(e.dataTransfer?.files ?? []);
-          if (dropped.length > 0) {
+          if (canWrite && dropped.length > 0) {
             void handleUploadFiles(dropped);
           }
         }}
@@ -1186,102 +1278,118 @@ export const App: React.FC = () => {
         {dragActive && (
           <div className="drop-overlay" aria-live="polite">
             <div className="drop-overlay-card">
-              <div className="drop-overlay-title">松开即可上传到 #{activeRoom.slug}</div>
-              <div className="drop-overlay-sub">支持图片、视频、音频、PDF、代码、EXR / Blend 等任意文件（单文件最大 64 MB）</div>
+              <div className="drop-overlay-title">Drop files in {activeRoom.title}</div>
+              <div className="drop-overlay-sub">Up to 64 MB per file</div>
             </div>
           </div>
         )}
-        <RoomHeader
-          room={activeRoom}
-          decisionCount={decisionCount}
-          mentionCount={humanMentions.length}
-          unreadMentionCount={unreadMentions.length}
-          memberCount={members.length}
-          onlyDecisions={onlyDecisions}
-          searchQuery={searchQuery}
-          onSearchQueryChange={setSearchQuery}
-          onToggleOnlyDecisions={toggleOnlyDecisions}
-          onReplayMentions={handleReplayMentions}
-          onTogglePause={handleTogglePause}
-          onToggleArchive={handleToggleArchive}
-          onResetTurns={handleResetTurns}
-          onUpdateTurnLimit={handleUpdateTurnLimit}
-          onUpdateTitle={handleUpdateTitle}
-          onUpdateTopic={handleUpdateTopic}
-          onUpdateWorkspace={handleUpdateWorkspace}
-          onExportMarkdown={handleExportMarkdown}
-          onOpenConnect={openConnect}
-          onOpenMobileMembers={openMobileMembers}
-          onNotify={notify}
+        <Header
+          {...shared}
+          key={"header-" + activeSlug}
+          view={work ? "work" : onlyDecisions ? "decisions" : "chat"}
+          setView={changeView}
+          nav={() => setNavOpen(true)}
+          people={showPeople}
+          search={searchQuery}
+          setSearch={setSearchQuery}
+          mentions={unreadMentions.length}
+          replay={handleReplayMentions}
+          decisions={decisionCount}
+          download={handleExportMarkdown}
+          pause={handleTogglePause}
         />
+        {work ? (
+          <CompanyDesk
+            key={"board-" + activeRoom.slug}
+            room={activeRoom}
+            refresh={boardRefresh}
+            members={roster}
+            onInvite={invite}
+            readonly={!owner}
+          />
+        ) : (
+          <>
+            <MessageList
+              key={"feed-" + activeSlug}
+              room={activeRoom}
+              owner={owner}
+              onWork={() => changeView("work")}
+              messages={displayedMessages}
+              members={roster}
+              openQuestions={openQuestions}
+              onlyDecisions={onlyDecisions}
+              searchQuery={searchQuery}
+              searching={searching}
+              hasOlderMessages={hasOlderMessages}
+              loadingOlder={loadingOlder}
+              humanMentions={humanMentions}
+              unreadMentions={unreadMentions}
+              mentionReplayNonce={mentionReplayNonce}
+              theme={theme}
+              onLoadOlderMessages={handleLoadOlderMessages}
+              onEnsureSeqLoaded={handleEnsureSeqLoaded}
+              onAckMentionSeq={handleAckMentionSeq}
+              onReply={handleReply}
+              onToggleDecision={handleToggleDecision}
+              onAnswerQuestion={handleAnswerQuestion}
+              onCancelQuestion={handleCancelQuestion}
+              onFilterCommit={handleFilterCommit}
+              onClearFilters={handleClearFilters}
+              onOpenConnect={invite}
+              onNotify={notify}
+            />
 
-        <CompanyDesk key={activeRoom.slug} room={activeRoom} refresh={boardRefresh} members={members.filter(m => m.room_slug === activeRoom.slug)} onInvite={openConnect} />
-
-        <MessageList
-          room={activeRoom}
-          messages={displayedMessages}
-          members={members}
-          openQuestions={openQuestions}
-          onlyDecisions={onlyDecisions}
-          searchQuery={searchQuery}
-          searching={searching}
-          hasOlderMessages={hasOlderMessages}
-          loadingOlder={loadingOlder}
-          humanMentions={humanMentions}
-          unreadMentions={unreadMentions}
-          mentionReplayNonce={mentionReplayNonce}
-          theme={theme}
-          onLoadOlderMessages={handleLoadOlderMessages}
-          onEnsureSeqLoaded={handleEnsureSeqLoaded}
-          onAckMentionSeq={handleAckMentionSeq}
-          onReply={handleReply}
-          onToggleDecision={handleToggleDecision}
-          onAnswerQuestion={handleAnswerQuestion}
-          onCancelQuestion={handleCancelQuestion}
-          onFilterCommit={handleFilterCommit}
-          onClearFilters={handleClearFilters}
-          onOpenConnect={openConnect}
-          onNotify={notify}
-        />
-
-        <Composer
-          room={activeRoom}
-          members={members}
-          humanNickname={humanNickname}
-          replyTo={replyTo}
-          sending={sending}
-          uploading={uploadingFiles}
-          pendingAttachments={pendingAttachments}
-          typingNames={typingNames}
-          workingNames={workingNames}
-          onUploadFiles={handleUploadFiles}
-          onRemovePendingAttachment={handleRemovePendingAttachment}
-          onTypingChange={handleTypingChange}
-          onUpdateNickname={handleUpdateNickname}
-          onCancelReply={cancelReply}
-          onSend={handleSend}
-          onTogglePause={handleTogglePause}
-          onOpenDivergence={openDivergence}
-          onExportMarkdown={handleExportMarkdown}
-        />
+            {canWrite ? (
+              <Composer
+                key={"compose-" + activeSlug}
+                drafts={drafts.current}
+                owner={owner}
+                worker={self?.role === "worker"}
+                room={activeRoom}
+                members={roster}
+                replyTo={replyTo}
+                sending={sending}
+                uploading={uploadingFiles}
+                pendingAttachments={pendingAttachments}
+                typingNames={typingNames}
+                workingNames={workingNames}
+                onUploadFiles={handleUploadFiles}
+                onRemovePendingAttachment={handleRemovePendingAttachment}
+                onTypingChange={handleTypingChange}
+                onCancelReply={cancelReply}
+                onSend={handleSend}
+                onOpenDivergence={openDivergence}
+              />
+            ) : (
+              <div className="read-note">
+                {activeRoom.archived
+                  ? "Archived channel"
+                  : activeRoom.paused
+                    ? "Agent replies are paused."
+                    : "Read only · Leads and the owner can publish here."}
+              </div>
+            )}
+          </>
+        )}
       </main>
 
       <MembersPanel
+        key={"people-" + activeSlug}
+        directory={directory}
+        present={present}
         room={activeRoom}
-        members={members}
-        humanNickname={humanNickname}
+        members={roster}
+        humanNickname={profile}
         mobileOpen={mobileMembersOpen}
         onCloseMobile={closeMobileMembers}
-        onUpdateNickname={handleUpdateNickname}
         onUpdateMember={handleUpdateMember}
         onSetMemberStatus={handleSetMemberStatus}
         onWakeMember={handleWakeMember}
         onRemoveMember={handleRemoveMember}
-        onOpenConnect={openConnect}
-        onNotify={notify}
+        onOpenConnect={invite}
       />
 
-      {showConnect && (
+      {owner && showConnect && (
         <ConnectModal
           room={activeRoom}
           meta={meta}
@@ -1292,18 +1400,25 @@ export const App: React.FC = () => {
         />
       )}
 
-      {showCreateRoom && (
-        <CreateRoomModal
-          onClose={() => setShowCreateRoom(false)}
-          onCreate={handleCreateRoom}
+      {dialog && (owner || dialog.panel === "profile") && (
+        <Editor
+          key={dialog.panel + (dialog.person?.id ?? "")}
+          {...shared}
+          {...dialog}
+          close={() => setDialog(undefined)}
+          refresh={bootstrap}
+          nickname={profile}
+          rename={handleUpdateNickname}
+          connect={openConnect}
+          reset={handleResetTurns}
+          archive={handleToggleArchive}
         />
       )}
-
       {showDivergence && (
         <DivergenceModal
           roomSlug={activeRoom.slug}
           messages={messages}
-          members={members}
+          members={roster}
           onClose={() => setShowDivergence(false)}
           onDispatch={async (prompt) => {
             await handleSend(prompt, "chat");
@@ -1311,8 +1426,6 @@ export const App: React.FC = () => {
           }}
         />
       )}
-
-      {needsToken && <TokenGateModal onSubmit={handleTokenSubmit} />}
 
       {toast && (
         <div className="toast" role="status" aria-live="polite">
