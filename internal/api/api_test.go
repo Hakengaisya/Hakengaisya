@@ -1459,3 +1459,285 @@ func TestEphemeralMCPDoesNotOverrideSeatAndSetsStatusReason(t *testing.T) {
 		t.Fatalf("expected explicit_offline reason, got %+v err=%v", offMember, err)
 	}
 }
+
+func TestWaitForMessagesSeatIsolationAndRecovery(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	dbPath := filepath.Join(t.TempDir(), "wait-seat-isolation.db")
+	st, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	svc := hub.NewService(st)
+	mcp := mcpserver.NewServer(svc)
+	mcp.StartNotificationForwarder(ctx)
+
+	router := api.NewRouter(svc, mcp, api.ServerMeta{Version: "test", Addr: "127.0.0.1:0", DBPath: dbPath}, api.SecurityConfig{})
+	ts := httptest.NewServer(router)
+	t.Cleanup(ts.Close)
+
+	initSession := func(name string) string {
+		t.Helper()
+		resp, out := mcpCall(t, ts.URL, "", map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "initialize",
+			"params": map[string]any{
+				"protocolVersion": "2025-03-26",
+				"capabilities":    map[string]any{},
+				"clientInfo":      map[string]any{"name": name, "version": "1.0.0"},
+			},
+		})
+		sid := resp.Header.Get(mcpserver.SessionHeader)
+		if sid == "" || out["error"] != nil {
+			t.Fatalf("initialize %s failed: sid=%q out=%v", name, sid, out)
+		}
+		return sid
+	}
+
+	// 1. Session A joins #general via join_room; SessionSeat works across normalized room inputs.
+	sidA := initSession("client-a")
+	_, joinOutA := mcpCall(t, ts.URL, sidA, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "join_room",
+			"arguments": map[string]any{"room": "general", "agent_name": "SeatAlpha"},
+		},
+	})
+	joinTextA := joinOutA["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var joinResA domain.JoinRoomResult
+	if err := json.Unmarshal([]byte(joinTextA), &joinResA); err != nil {
+		t.Fatalf("decode join_room A: %v", err)
+	}
+	memberA := joinResA.Member.MemberID
+	if got := mcp.SessionSeat(sidA, "general"); got != memberA {
+		t.Fatalf("SessionSeat(general) = %q, want %q", got, memberA)
+	}
+	if got := mcp.SessionSeat(sidA, " #GENERAL "); got != memberA {
+		t.Fatalf("normalized SessionSeat(#GENERAL) = %q, want %q", got, memberA)
+	}
+
+	// 2. Invalid wait_for_messages call on Session A preserves its join_room SessionSeat.
+	_, badWaitOut := mcpCall(t, ts.URL, sidA, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      3,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "wait_for_messages",
+			"arguments": map[string]any{"room": "#GENERAL", "member_id": memberA, "after_seq": -1, "timeout_sec": 5},
+		},
+	})
+	if badWaitOut["result"].(map[string]any)["isError"] != true {
+		t.Fatalf("expected invalid after_seq wait_for_messages error, got %v", badWaitOut)
+	}
+	if got := mcp.SessionSeat(sidA, "general"); got != memberA {
+		t.Fatalf("expected SessionSeat preserved after invalid wait_for_messages, got %q", got)
+	}
+
+	// 3. Cancelled blocking wait_for_messages preserves SessionSeat and still owns the seat.
+	waitReqCtx, cancelWaitReq := context.WithCancel(context.Background())
+	waitDone := make(chan error, 1)
+	go func() {
+		payload, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      4,
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name":      "wait_for_messages",
+				"arguments": map[string]any{"room": "#GENERAL", "member_id": memberA, "after_seq": 0, "timeout_sec": 30},
+			},
+		})
+		req, _ := http.NewRequestWithContext(waitReqCtx, http.MethodPost, ts.URL+"/mcp", bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(mcpserver.SessionHeader, sidA)
+		resp, err := http.DefaultClient.Do(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		waitDone <- err
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		m, gErr := st.GetMember(ctx, "general", memberA)
+		if gErr == nil && m.Status == domain.StatusListening {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	cancelWaitReq()
+	<-waitDone
+	// Wait briefly for server WaitForMessages cleanup and MCP error branch to settle.
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if m, gErr := st.GetMember(ctx, "general", memberA); gErr == nil && m.Status != domain.StatusListening {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	if got := mcp.SessionSeat(sidA, "general"); got != memberA {
+		t.Fatalf("expected SessionSeat preserved after cancelled wait_for_messages, got %q", got)
+	}
+	_, postA := mcpCall(t, ts.URL, sidA, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      5,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "post_message",
+			"arguments": map[string]any{"room": " GENERAL ", "member_id": memberA, "content": "still joined after cancel"},
+		},
+	})
+	if postA["result"].(map[string]any)["isError"] == true {
+		t.Fatalf("post_message after cancelled wait_for_messages failed: %v", postA)
+	}
+	if mA, err := st.GetMember(ctx, "general", memberA); err != nil || mA.MCPSessionID != sidA {
+		t.Fatalf("expected memberA MCPSessionID=%q preserved after cancel+post, got %+v err=%v", sidA, mA, err)
+	}
+
+	// 4. Unjoined Session B calling wait_for_messages must NEVER populate SessionSeat.
+	sidB := initSession("client-b")
+	_, badWaitB := mcpCall(t, ts.URL, sidB, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      6,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "wait_for_messages",
+			"arguments": map[string]any{"room": "general", "member_id": "mem_does_not_exist", "after_seq": 0, "timeout_sec": 5},
+		},
+	})
+	if badWaitB["result"].(map[string]any)["isError"] != true {
+		t.Fatalf("expected error for missing member in wait_for_messages, got %v", badWaitB)
+	}
+	if got := mcp.SessionSeat(sidB, "general"); got != "" {
+		t.Fatalf("expected empty SessionSeat after failed unjoined wait_for_messages, got %q", got)
+	}
+
+	// Join REST memberB so valid wait_for_messages succeeds via Session B without calling join_room.
+	restJoined, err := svc.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:       "general",
+		AgentName:  "WaitBeta",
+		ClientType: "invited",
+	})
+	if err != nil {
+		t.Fatalf("REST JoinRoom WaitBeta: %v", err)
+	}
+	memberB := restJoined.Member.MemberID
+
+	_, okWaitB := mcpCall(t, ts.URL, sidB, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      7,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "wait_for_messages",
+			"arguments": map[string]any{"room": " #General ", "member_id": memberB, "after_seq": 0, "timeout_sec": 5},
+		},
+	})
+	if okWaitB["result"].(map[string]any)["isError"] == true {
+		t.Fatalf("expected valid wait_for_messages on Session B to succeed, got %v", okWaitB)
+	}
+	if got := mcp.SessionSeat(sidB, "general"); got != "" {
+		t.Fatalf("wait_for_messages without join_room must not spoof SessionSeat, got %q", got)
+	}
+
+	// Valid wait_for_messages still grants seat ownership for subsequent MCP tool session binding.
+	if err := st.BindMCPSessionIfOnline(ctx, "general", memberB, "other-session"); err != nil {
+		t.Fatalf("BindMCPSessionIfOnline: %v", err)
+	}
+	_, postB := mcpCall(t, ts.URL, sidB, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      8,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "post_message",
+			"arguments": map[string]any{"room": "general", "member_id": memberB, "content": "rebind via waitSeats"},
+		},
+	})
+	if postB["result"].(map[string]any)["isError"] == true {
+		t.Fatalf("post_message for memberB failed: %v", postB)
+	}
+	if mB, err := st.GetMember(ctx, "general", memberB); err != nil || mB.MCPSessionID != sidB {
+		t.Fatalf("expected waitSeats ownership to rebind MCPSessionID=%q, got %+v err=%v", sidB, mB, err)
+	}
+
+	// Calling set_status(offline) on Session B clears waitSeats ownership.
+	_, offB := mcpCall(t, ts.URL, sidB, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      9,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "set_status",
+			"arguments": map[string]any{"room": "general", "member_id": memberB, "status": "offline"},
+		},
+	})
+	if offB["result"].(map[string]any)["isError"] == true {
+		t.Fatalf("set_status offline failed: %v", offB)
+	}
+	if _, err := svc.SetStatus(ctx, "general", memberB, domain.StatusOnline); err != nil {
+		t.Fatalf("restore online failed: %v", err)
+	}
+	if err := st.BindMCPSessionIfOnline(ctx, "general", memberB, "other-session"); err != nil {
+		t.Fatalf("BindMCPSessionIfOnline after offline: %v", err)
+	}
+	_, postBAfterOffline := mcpCall(t, ts.URL, sidB, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      10,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "post_message",
+			"arguments": map[string]any{"room": "general", "member_id": memberB, "content": "should not rebind after offline"},
+		},
+	})
+	if postBAfterOffline["result"].(map[string]any)["isError"] == true {
+		t.Fatalf("post_message after offline restore failed: %v", postBAfterOffline)
+	}
+	if mB, err := st.GetMember(ctx, "general", memberB); err != nil || mB.MCPSessionID != "other-session" {
+		t.Fatalf("expected waitSeats cleared on offline so MCPSessionID stays other-session, got %+v err=%v", mB, err)
+	}
+
+	// 5. ClearSessionSeat & ErrMemberRemoved both clear SessionSeat cleanly.
+	mcp.ClearSessionSeat(sidA, "#GENERAL", memberA)
+	if got := mcp.SessionSeat(sidA, "general"); got != "" {
+		t.Fatalf("expected empty SessionSeat after ClearSessionSeat, got %q", got)
+	}
+
+	_, rejoinOutA := mcpCall(t, ts.URL, sidA, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      11,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "join_room",
+			"arguments": map[string]any{"room": "general", "member_id": memberA, "agent_name": "SeatAlpha"},
+		},
+	})
+	if rejoinOutA["result"].(map[string]any)["isError"] == true {
+		t.Fatalf("rejoin A failed: %v", rejoinOutA)
+	}
+	if got := mcp.SessionSeat(sidA, "general"); got != memberA {
+		t.Fatalf("expected SessionSeat restored on rejoin, got %q", got)
+	}
+	if _, err := svc.RemoveMember(ctx, "general", memberA); err != nil {
+		t.Fatalf("RemoveMember A: %v", err)
+	}
+	_, removedWait := mcpCall(t, ts.URL, sidA, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      12,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "wait_for_messages",
+			"arguments": map[string]any{"room": "#GENERAL", "member_id": memberA, "after_seq": 0, "timeout_sec": 5},
+		},
+	})
+	removedRes := removedWait["result"].(map[string]any)
+	if removedRes["isError"] != true || !strings.Contains(removedRes["content"].([]any)[0].(map[string]any)["text"].(string), string(domain.ErrMemberRemoved)) {
+		t.Fatalf("expected MEMBER_REMOVED error, got %v", removedWait)
+	}
+	if got := mcp.SessionSeat(sidA, "general"); got != "" {
+		t.Fatalf("expected SessionSeat cleared on ErrMemberRemoved, got %q", got)
+	}
+}

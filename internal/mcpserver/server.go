@@ -71,6 +71,7 @@ type Session struct {
 	mu            sync.Mutex
 	subscriptions map[string]bool
 	seats         map[string]string
+	waitSeats     map[string]string
 	inflight      map[string]context.CancelFunc
 	notifyCh      chan []byte
 	lastActivity  time.Time
@@ -87,48 +88,88 @@ func newSession(id string) *Session {
 		cancel:        cancel,
 		subscriptions: make(map[string]bool),
 		seats:         make(map[string]string),
+		waitSeats:     make(map[string]string),
 		inflight:      make(map[string]context.CancelFunc),
 		notifyCh:      make(chan []byte, 64),
 		lastActivity:  time.Now().UTC(),
 	}
 }
 
+func normalizeRoomSeatKey(roomSlug string) string {
+	if slug, err := domain.ValidateSlug(roomSlug); err == nil {
+		return slug
+	}
+	return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(roomSlug)), "#")
+}
+
 func (s *Session) setSeat(roomSlug, memberID string) {
-	if roomSlug == "" || memberID == "" {
+	key := normalizeRoomSeatKey(roomSlug)
+	if key == "" || memberID == "" {
 		return
 	}
 	s.mu.Lock()
-	s.seats[roomSlug] = memberID
+	s.seats[key] = memberID
+	s.mu.Unlock()
+}
+
+func (s *Session) setWaitSeat(roomSlug, memberID string) {
+	key := normalizeRoomSeatKey(roomSlug)
+	if key == "" || memberID == "" {
+		return
+	}
+	s.mu.Lock()
+	s.waitSeats[key] = memberID
 	s.mu.Unlock()
 }
 
 func (s *Session) clearSeat(roomSlug, memberID string) {
-	if roomSlug == "" {
+	key := normalizeRoomSeatKey(roomSlug)
+	if key == "" {
 		return
 	}
 	s.mu.Lock()
-	if memberID == "" || s.seats[roomSlug] == memberID {
-		delete(s.seats, roomSlug)
+	if memberID == "" || s.seats[key] == memberID {
+		delete(s.seats, key)
+	}
+	if memberID == "" || s.waitSeats[key] == memberID {
+		delete(s.waitSeats, key)
+	}
+	s.mu.Unlock()
+}
+
+func (s *Session) clearWaitSeat(roomSlug, memberID string) {
+	key := normalizeRoomSeatKey(roomSlug)
+	if key == "" {
+		return
+	}
+	s.mu.Lock()
+	if memberID == "" || s.waitSeats[key] == memberID {
+		delete(s.waitSeats, key)
 	}
 	s.mu.Unlock()
 }
 
 func (s *Session) seat(roomSlug string) string {
+	key := normalizeRoomSeatKey(roomSlug)
+	if key == "" {
+		return ""
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.seats[roomSlug]
+	return s.seats[key]
 }
 
 // ownsSeat reports whether this MCP session is a long-lived SSE stream or explicitly bound
-// to (roomSlug, memberID) via join_room or wait_for_messages. One-shot HTTP /mcp tool calls
-// must not overwrite a member's persistent mcp_session_id or disconnect status.
+// to (roomSlug, memberID) via join_room or a verified wait_for_messages call. One-shot
+// HTTP /mcp tool calls must not overwrite a member's persistent mcp_session_id or disconnect status.
 func (s *Session) ownsSeat(roomSlug, memberID string) bool {
-	if roomSlug == "" || memberID == "" {
+	key := normalizeRoomSeatKey(roomSlug)
+	if key == "" || memberID == "" {
 		return false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.sseCount > 0 || s.seats[roomSlug] == memberID
+	return s.sseCount > 0 || s.seats[key] == memberID || s.waitSeats[key] == memberID
 }
 
 func (s *Session) touch() {
@@ -300,6 +341,14 @@ func (s *Server) SessionSeat(sessionID, roomSlug string) string {
 		return ""
 	}
 	return sess.seat(roomSlug)
+}
+
+// ClearSessionSeat clears any join or wait seat binding for sessionID in roomSlug
+// (restricted to memberID when non-empty).
+func (s *Server) ClearSessionSeat(sessionID, roomSlug, memberID string) {
+	if sess := s.getSession(sessionID); sess != nil {
+		sess.clearSeat(roomSlug, memberID)
+	}
 }
 
 // ActiveSessionIDs returns all open MCP session IDs backed by an active SSE pipe or recent heartbeat.

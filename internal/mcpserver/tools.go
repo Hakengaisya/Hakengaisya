@@ -604,6 +604,9 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		if err != nil {
 			return wrapDomainErr(err), nil
 		}
+		if sess := s.getSession(sessionID); sess != nil {
+			sess.clearSeat(m.RoomSlug, m.MemberID)
+		}
 		return toolJSONResult(map[string]any{"ok": true, "removed_member": m}, false), nil
 
 	case "invite_agent":
@@ -756,11 +759,12 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		if p.AfterSeq == nil {
 			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "after_seq is required", "Pass the latest seq you have already read (or 0).")), nil
 		}
-		if sess := s.getSession(sessionID); sess != nil && p.MemberID != "" {
-			sess.setSeat(p.Room, p.MemberID)
+		slug, err := domain.ValidateSlug(p.Room)
+		if err != nil {
+			return wrapDomainErr(err), nil
 		}
 		res, err := s.svc.WaitForMessages(ctx, domain.WaitForMessagesInput{
-			Room:         p.Room,
+			Room:         slug,
 			MemberID:     p.MemberID,
 			AfterSeq:     *p.AfterSeq,
 			TimeoutSec:   p.TimeoutSec,
@@ -769,9 +773,26 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		})
 		if err != nil {
 			if sess := s.getSession(sessionID); sess != nil && p.MemberID != "" {
-				sess.clearSeat(p.Room, p.MemberID)
+				if de, ok := domain.AsError(err); ok {
+					switch de.Code {
+					case domain.ErrMemberRemoved, domain.ErrMemberNotFound:
+						sess.clearSeat(slug, p.MemberID)
+					case domain.ErrMemberOffline:
+						sess.clearWaitSeat(slug, p.MemberID)
+					}
+				}
 			}
 			return wrapDomainErr(err), nil
+		}
+		if sess := s.getSession(sessionID); sess != nil && p.MemberID != "" {
+			switch res.RoomEvent {
+			case domain.RoomEventKicked:
+				sess.clearSeat(slug, p.MemberID)
+			case domain.RoomEventOffline:
+				sess.clearWaitSeat(slug, p.MemberID)
+			default:
+				sess.setWaitSeat(slug, p.MemberID)
+			}
 		}
 		return toolJSONResult(res, false), nil
 
@@ -788,8 +809,14 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		if err != nil {
 			return wrapDomainErr(err), nil
 		}
-		if p.MemberID != "" && m.Status != domain.StatusOffline {
-			s.svc.TouchMember(ctx, p.Room, p.MemberID, s.sessionBindingID(sessionID, p.Room, p.MemberID))
+		if p.MemberID != "" {
+			if m.Status == domain.StatusOffline {
+				if sess := s.getSession(sessionID); sess != nil {
+					sess.clearWaitSeat(m.RoomSlug, m.MemberID)
+				}
+			} else {
+				s.svc.TouchMember(ctx, p.Room, p.MemberID, s.sessionBindingID(sessionID, p.Room, p.MemberID))
+			}
 		}
 		return toolJSONResult(map[string]any{"member": m}, false), nil
 
