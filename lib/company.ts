@@ -37,6 +37,8 @@ interface Job extends Scope {
   id: string;
   version: number;
   state: 'queued' | 'assigned' | 'working' | 'stopping' | 'review' | 'accepted' | 'cancelled';
+  reviewer?: string;
+  request_id?: string;
   from?: string;
   source?: string;
   replacement?: Scope;
@@ -58,6 +60,7 @@ interface Board {
 }
 interface Action {
   op: string;
+  request_id?: string;
   id?: string;
   version?: number;
   title?: string;
@@ -78,6 +81,9 @@ export interface CompanyRequest {
   room: string;
   actor: string;
   human: boolean;
+  lead?: boolean;
+  workerOnly?: boolean;
+  leadSeats?: string[];
   roster: Seat[];
   board: Board | null;
   change: Action;
@@ -98,10 +104,14 @@ function reporting(board: Board) {
   return createSupervision(
     board.director,
     board.departments.flatMap((d) => [
-      {
-        supervisor_context: d.parent ? department(board, d.parent).lead : board.director,
-        subordinate_context: d.lead,
-      },
+      ...(d.lead === board.director && !d.parent
+        ? []
+        : [
+            {
+              supervisor_context: d.parent ? department(board, d.parent).lead : board.director,
+              subordinate_context: d.lead,
+            },
+          ]),
       ...d.staff.map((subordinate_context) => ({
         supervisor_context: d.lead,
         subordinate_context,
@@ -113,6 +123,27 @@ function department(board: Board, id: unknown) {
   const d = board.departments.find((d) => d.id === id);
   check(d, 'Select a department in this room');
   return d;
+}
+
+function originalTask(board: Board, job: Job) {
+  return (
+    board.jobs.find(
+      (other) =>
+        live(other) &&
+        other.department === job.department &&
+        other.from === job.from &&
+        taskKey(other) === taskKey(job),
+    ) ?? job
+  );
+}
+
+function taskKey(scope: Pick<Scope, 'title' | 'acceptance' | 'writes'>) {
+  const clean = (value: string) => value.trim().replace(/\s+/g, ' ');
+  return sha256Digest([
+    clean(scope.title),
+    clean(scope.acceptance),
+    scope.writes.map((w) => w.toLowerCase()).sort(),
+  ]);
 }
 
 export function changeCompany(input: CompanyRequest) {
@@ -137,7 +168,36 @@ export function changeCompany(input: CompanyRequest) {
     check(!s.muted && s.status !== 'offline', 'Employee is offline or muted');
     return s;
   };
+  const manager = (id: unknown) => {
+    const s = seat(id);
+    check(
+      s.client_type !== 'invited' || input.leadSeats?.includes(s.member_id),
+      'Choose an employee with Lead access',
+    );
+    return s.member_id;
+  };
   if (!human) seat(actor);
+  const canOpen = !human && input.lead === true;
+  if (input.workerOnly)
+    check(
+      ['start', 'submit', 'stopped'].includes(c.op),
+      'Only a Lead can manage the board. Send the prepared brief to a Lead or owner.',
+    );
+  const ownerID = `human_${room}`;
+  const reviewerFor = (worker: string) => {
+    const id = directSupervisor(reporting(board), worker);
+    check(id || worker === board.director, 'Missing direct supervisor');
+    return id ?? ownerID;
+  };
+  let id = '';
+  const reuse = (id: string, revision: number) => ({
+    board,
+    revision,
+    id,
+    reused: true,
+    targets: [],
+    message: '',
+  });
   const revision = board.revision + 1;
   const targets = new Set<string>();
   const tell = (id: string) => {
@@ -169,11 +229,12 @@ export function changeCompany(input: CompanyRequest) {
       'This session already occupies a company position',
     );
   };
-  const makeScope = (d: Department): Scope => {
-    const worker = c.worker ?? '';
+  const makeScope = (d: Department, worker = c.worker ?? ''): Scope => {
     if (worker) {
-      check(d.staff.includes(worker), 'Assign work within the receiving department');
-      seat(worker);
+      check(
+        d.lead === worker || d.staff.includes(worker),
+        'Assign work within the receiving department',
+      );
     }
     const writes = normalizeWrites(c.writes ?? []);
     check(writes.length <= 32 && writes.every((s) => s.length < 256), 'Write scope is too large');
@@ -205,6 +266,7 @@ export function changeCompany(input: CompanyRequest) {
       ),
       'This session is still assigned. Change its current task or wait for release.',
     );
+    job.reviewer = reviewerFor(job.worker);
     job.binding = binding;
     job.reuse = board.sessions.includes(binding) && !!s.conversation_ref;
     job.state = 'assigned';
@@ -217,12 +279,57 @@ export function changeCompany(input: CompanyRequest) {
       job.source = source.result;
     }
     assignment(job);
+    id = job.id;
     board.jobs.push(job);
     return job;
+  };
+  const requestID =
+    c.request_id === undefined ? undefined : label(c.request_id, 'a stable request ID', 128);
+  if (requestID)
+    check(['intake', 'create', 'handoff'].includes(c.op), 'Use request_id only for new work');
+  const existing = (scope: Scope, source?: Job) => {
+    const key = taskKey(scope);
+    const prior = requestID && board.jobs.find((j) => j.request_id === requestID);
+    if (prior) {
+      check(
+        prior.from === source?.id &&
+          (!c.department || prior.department === scope.department) &&
+          taskKey(prior) === key,
+        'Request ID already used for different work. Check the original task.',
+      );
+      return prior;
+    }
+    const pending = board.jobs.find(
+      (j) =>
+        j.state === 'stopping' &&
+        j.replacement?.department === scope.department &&
+        j.from === source?.id &&
+        taskKey(j.replacement) === key,
+    );
+    check(
+      !pending,
+      `The same task is pending a stop on ${pending?.id}. Recheck the board after release.`,
+    );
+    return board.jobs.find(
+      (j) =>
+        live(j) && j.from === source?.id && j.department === scope.department && taskKey(j) === key,
+    );
+  };
+  const newTeam = (lead: string, name: string, slots: number, parent = '') => {
+    if (parent || lead !== board.director) addSeat(lead);
+    check(
+      !board.departments.some((d) => d.name.toLowerCase() === name.toLowerCase()),
+      'Department name already used',
+    );
+    const d: Department = { id: `D${revision}`, name, lead, parent, capacity: slots, staff: [] };
+    board.departments.push(d);
+    tell(lead);
+    return d;
   };
   const current = () => {
     const j = board.jobs.find((job) => job.id === c.id);
     check(j, 'Unknown task in this room');
+    id = j.id;
     check(j.version === c.version, 'This task changed. Refresh before acting.');
     check(live(j), 'This task is closed');
     return j;
@@ -241,31 +348,88 @@ export function changeCompany(input: CompanyRequest) {
     department(board, job.department).name +
     ' / ' +
     job.title;
-  check(c.op === 'open' || board.director, 'Open a project first');
+  check(c.op === 'open' || c.op === 'intake' || board.director, 'Open a project first');
   check(typeof c.op === 'string', 'Supply a company action');
   if (c.worker !== undefined) check(typeof c.worker === 'string', 'Employee ID must be text');
   if (c.parent !== undefined) check(typeof c.parent === 'string', 'Parent department must be text');
   switch (c.op) {
     case 'open': {
-      owner();
-      check(!board.director, 'This room already manages a project');
-      board.objective = label(c.title, 'project objective');
-      board.director = seat(c.member).member_id;
+      check(human || canOpen, 'Only the owner or an invited Lead can open a project');
+      check(
+        human || c.member === undefined || c.member === actor,
+        'A Lead can only open a project as themselves',
+      );
+      const objective = label(c.title, 'project objective');
+      if (board.director) return reuse('project', 1);
+      board.objective = objective;
+      board.director = manager(human ? c.member : actor);
+      id = 'project';
       tell(board.director);
       message =
         'Project opened · ' +
         board.objective +
-        '. Organize departments with company_action. Invite permitted colleagues via invite_agent.';
+        '. Organize departments with company_action. Ask the owner for any additional channel access.';
+      break;
+    }
+    case 'intake': {
+      check(canOpen, 'An invited Lead must register work from their own seat');
+      check(
+        c.member === undefined && c.worker === undefined,
+        'Intake uses the acting Lead. Use create for delegation.',
+      );
+      if (!board.director) {
+        board.director = actor;
+        board.objective = label(c.title, 'project objective');
+      }
+      if (board.departments.length === 0 && !c.department) {
+        check(actor === board.director, 'Ask the director to organize departments first');
+        newTeam(actor, 'Delivery', 1);
+      }
+      const replay = requestID ? board.jobs.find((j) => j.request_id === requestID) : undefined;
+      const teams = board.departments.filter((d) => d.lead === actor);
+      const d = c.department
+        ? department(board, c.department)
+        : replay
+          ? department(board, replay.department)
+          : teams.length === 1
+            ? teams[0]
+            : board.departments.length === 1
+              ? board.departments[0]
+              : undefined;
+      check(d, 'Select a department you lead or ask the director to assign this work');
+      const scope = makeScope(d, '');
+      const prior = existing(scope);
+      if (prior) return reuse(prior.id, Number(prior.id.slice(1)));
+      manages(d);
+      scope.worker = actor;
+      const j = addJob(scope);
+      j.request_id = requestID;
+      message = `Work registered · ${describe(j)} · Check ${j.acceptance}`;
       break;
     }
     case 'director':
     case 'lead': {
       owner();
       const d = c.op === 'lead' ? department(board, c.department) : undefined;
-      const next = seat(c.member).member_id;
+      const next = manager(c.member);
       const previous = d?.lead ?? board.director;
       check(c.previous === previous, 'The manager changed. Refresh the board.');
-      addSeat(next);
+      if (!d || d.parent || next !== board.director) addSeat(next);
+      if (!d)
+        check(
+          board.departments.filter((team) => team.lead === previous).length <= 1,
+          'Reassign extra director-led departments before replacing this director',
+        );
+      check(
+        !board.jobs.some((j) => {
+          if (!live(j)) return false;
+          const team = department(board, j.department);
+          if (d && team === d && (j.worker === previous || j.replacement?.worker === previous))
+            return true;
+          return j.worker === team.lead && (d ? team.parent === d.id : !team.parent);
+        }),
+        'Finish or transfer the affected assignments before changing leadership',
+      );
       if (d) {
         check(
           !board.jobs.some(
@@ -288,23 +452,14 @@ export function changeCompany(input: CompanyRequest) {
         human || actor === (parent?.lead ?? board.director),
         'Only the parent lead can form this department',
       );
-      const lead = seat(c.member).member_id;
-      addSeat(lead);
-      const name = label(c.title, 'department name', 60);
-      check(
-        !board.departments.some((d) => d.name.toLowerCase() === name.toLowerCase()),
-        'Department name already used',
-      );
-      const d = {
-        id: `D${revision}`,
-        name,
+      const lead = manager(c.member);
+      const d = newTeam(
         lead,
-        parent: parent?.id ?? '',
-        capacity: capacity(c.capacity),
-        staff: [],
-      };
-      board.departments.push(d);
-      tell(lead);
+        label(c.title, 'department name', 60),
+        capacity(c.capacity),
+        parent?.id,
+      );
+      id = d.id;
       message =
         'Department formed · ' +
         d.name +
@@ -315,13 +470,46 @@ export function changeCompany(input: CompanyRequest) {
         ' seats. Recruit and assign within your team.';
       break;
     }
+    case 'rename_department':
+    case 'remove_department': {
+      const d = department(board, c.department);
+      const parent = d.parent ? department(board, d.parent).lead : board.director;
+      check(
+        human || actor === parent || (actor === d.lead && c.op === 'rename_department'),
+        'Only the supervising lead or owner can change this department',
+      );
+      id = d.id;
+      if (c.op === 'remove_department') {
+        check(
+          !d.staff.length &&
+            !board.departments.some((child) => child.parent === d.id) &&
+            !board.jobs.some((j) => j.department === d.id),
+          'Only empty departments without children or task history can be removed',
+        );
+        board.departments = board.departments.filter((team) => team !== d);
+        message = `Department removed · ${d.name}`;
+      } else {
+        const name = label(c.title, 'department name', 60);
+        check(
+          !board.departments.some(
+            (team) => team !== d && team.name.toLowerCase() === name.toLowerCase(),
+          ),
+          'Department name already used',
+        );
+        message = `Department renamed · ${d.name} to ${name}`;
+        d.name = name;
+      }
+      tell(d.lead);
+      break;
+    }
     case 'capacity':
     case 'staff':
     case 'release': {
       const d = department(board, c.department);
+      id = d.id;
       if (c.op === 'capacity') {
         check(
-          human || actor === directSupervisor(reporting(board), d.lead),
+          human || actor === (d.parent ? department(board, d.parent).lead : board.director),
           'Capacity belongs to the parent supervisor',
         );
         const next = capacity(c.capacity);
@@ -384,7 +572,11 @@ export function changeCompany(input: CompanyRequest) {
           'Send the goal to the lead of this department',
         );
       }
-      const j = addJob(makeScope(d), source);
+      const scope = makeScope(d);
+      const prior = existing(scope, source);
+      if (prior) return reuse(prior.id, Number(prior.id.slice(1)));
+      const j = addJob(scope, source);
+      j.request_id = requestID;
       message = (source ? `Handoff from ${source.id} · ` : 'New work · ') + describe(j);
       if (j.source) message += ` · Input ${j.source}`;
       message += ` · Check ${j.acceptance}`;
@@ -393,12 +585,18 @@ export function changeCompany(input: CompanyRequest) {
     case 'assign': {
       const j = current();
       manages(department(board, j.department));
+      const original = originalTask(board, j);
+      check(
+        original === j,
+        `Duplicate task. Assign the existing card ${original.id} first or revise this scope.`,
+      );
       check(
         j.state === 'queued' && isText(c.worker),
         'Choose a queued task and an available employee',
       );
       check(
-        department(board, j.department).staff.includes(c.worker),
+        department(board, j.department).lead === c.worker ||
+          department(board, j.department).staff.includes(c.worker),
         'Assign within your department',
       );
       j.worker = c.worker;
@@ -415,7 +613,22 @@ export function changeCompany(input: CompanyRequest) {
       check(j.state !== 'stopping', 'Wait for the current worker to release the task');
       const replacement = c.op === 'revise' ? makeScope(d) : undefined;
       const previous = j.worker;
-      if (replacement?.worker)
+      if (replacement) {
+        const key = taskKey(replacement);
+        check(
+          !board.jobs.some(
+            (other) =>
+              other !== j &&
+              live(other) &&
+              other.department === j.department &&
+              other.from === j.from &&
+              (taskKey(other) === key || (other.replacement && taskKey(other.replacement) === key)),
+          ),
+          'Another live task already has this scope',
+        );
+      }
+      if (replacement?.worker) {
+        seat(replacement.worker);
         check(
           !board.jobs.some(
             (other) =>
@@ -426,6 +639,7 @@ export function changeCompany(input: CompanyRequest) {
           ),
           'Replacement employee is busy',
         );
+      }
       const prior = describe(j);
       j.version++;
       if (j.state === 'working') {
@@ -488,12 +702,20 @@ export function changeCompany(input: CompanyRequest) {
       const j = current();
       asWorker(j);
       check(j.state === 'assigned', 'Only an assigned task can start');
-      const d = department(board, j.department);
       for (const other of board.jobs) {
         if (other.id !== j.id && ['working', 'stopping', 'review'].includes(other.state))
           check(!scopesConflict(j.writes, other.writes), `Write scope overlaps ${other.id}`);
       }
-      const hierarchy = reporting(board);
+      const tree = reporting(board);
+      const reviewer = reviewerFor(j.worker);
+      j.reviewer = reviewer;
+      const hierarchy =
+        reviewer === ownerID
+          ? createSupervision(ownerID, [
+              { supervisor_context: ownerID, subordinate_context: board.director },
+              ...tree.reporting_lines,
+            ])
+          : tree;
       const task = {
         id: 'delivery',
         objective: j.title,
@@ -505,12 +727,12 @@ export function changeCompany(input: CompanyRequest) {
         writes: j.writes,
         acceptance: [j.acceptance],
         depends_on: [],
-        supervisor_context: d.lead,
+        supervisor_context: reviewer,
       };
       const run = createWorkRun({
         run_id: `${room}-${j.id}-${j.version}`,
         domain: 'software-engineering',
-        lead_context: board.director,
+        lead_context: hierarchy.root_context,
         objective: board.objective,
         constraints: [],
         acceptance: [j.acceptance],
@@ -535,13 +757,13 @@ export function changeCompany(input: CompanyRequest) {
         {
           type: 'assign',
           id: 'assign',
-          actor_context: d.lead,
+          actor_context: reviewer,
           packet_id: 'work_delivery',
           expected_revision: 0,
           attempt: 1,
           assignment: {
             owner_context: actor,
-            reviewer_context: d.lead,
+            reviewer_context: reviewer,
             contributor_contexts: [],
             writes: j.writes,
           },
@@ -550,7 +772,7 @@ export function changeCompany(input: CompanyRequest) {
       const dispatch = prepareDispatch(assigned, 'work_delivery');
       check(
         dispatch.actor_context === j.worker &&
-          dispatch.supervision?.acceptance_authority === d.lead,
+          dispatch.supervision?.acceptance_authority === reviewer,
         'Dispatch authority differs from department',
       );
       j.run = applyEvents(assigned, [
@@ -567,7 +789,7 @@ export function changeCompany(input: CompanyRequest) {
       j.state = 'working';
       j.version++;
       message = `Started · ${describe(j)}`;
-      tell(d.lead);
+      tell(reviewer);
       break;
     }
     case 'submit': {
@@ -592,7 +814,7 @@ export function changeCompany(input: CompanyRequest) {
       j.usage = j.run.packets.work_delivery.result?.usage;
       j.state = 'review';
       j.version++;
-      tell(department(board, j.department).lead);
+      tell(j.reviewer ?? department(board, j.department).lead);
       message = `Review needed · ${describe(j)} · ${j.result} · ${j.evidence}`;
       break;
     }
@@ -601,8 +823,12 @@ export function changeCompany(input: CompanyRequest) {
       const j = current();
       const d = department(board, j.department);
       check(
-        !human && actor === d.lead && j.run && j.state === 'review',
-        'Only the direct lead reviews submitted work',
+        actor !== j.worker &&
+          actor === (j.reviewer ?? d.lead) &&
+          human === (actor === ownerID) &&
+          j.run &&
+          j.state === 'review',
+        'Only the direct lead or designated independent reviewer can review this submission',
       );
       const accepted = c.op === 'accept';
       const evidence = label(c.evidence, 'review evidence');
@@ -632,6 +858,7 @@ export function changeCompany(input: CompanyRequest) {
       if (accepted) tell(directSupervisor(reporting(board), d.lead) ?? '');
       else {
         j.worker = '';
+        delete j.reviewer;
         delete j.usage;
         delete j.reuse;
         delete j.binding;
@@ -655,5 +882,13 @@ export function changeCompany(input: CompanyRequest) {
   const notifications = [...targets].filter((id) =>
     roster.some((s) => s.member_id === id && !s.is_human),
   );
-  return { board, targets: notifications, message, revision };
+  return {
+    board,
+    targets: notifications,
+    message,
+    revision,
+    id,
+    reused: false,
+    stopReceipt: c.op === 'stopped',
+  };
 }

@@ -112,6 +112,8 @@ func granted(r *http.Request, a *domain.Access) bool {
 		switch action {
 		case "members", "members/" + id + "/heartbeat", "members/" + id + "/read", "members/" + id + "/status", "members/" + id + "/leave":
 			return true
+		case "company":
+			return a.Writable[slug] && r.Header.Get("X-Hakengaisya-Member") == "board" && r.Header.Get("X-Hakengaisya-Owner") == ""
 		case "messages", "typing", "attachments":
 			return a.Writable[slug]
 		}

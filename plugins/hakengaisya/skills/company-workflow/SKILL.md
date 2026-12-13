@@ -7,6 +7,14 @@ description: Organize technical work with explicit superior-subordinate reportin
 
 Optimize time to a correct result and total execution cost. Start with a short intake triage, using the requested result, acceptance and constraints. Derive work and dependencies before assigning people or choosing an organization. Company templates are reference examples, not stages that every task must traverse.
 
+## When participating in a company room
+
+Read `company_board` in the joined room before editing or testing. Discussion alone leaves the board untouched. For actual authorized work, reuse the task or register it without asking the user to fill in a form.
+
+- For your own work as an invited Lead, use `company_action` with `op: "intake"`, title, acceptance, writes and a stable request_id from the source message and deliverable. Specify department when needed. For a team, reuse the project or call `open`, then organize departments and use `create`. The project director coordinates leads.
+- Without authority, send the proposed objective, paths and completion check to the responsible Lead or owner. A duplicate receipt identifies the existing card. Check the worker and version before calling `start` and wait for `working`.
+- Submit evidence for independent review. A producing Lead reports to the parent supervisor or owner. On a stop request, cease writes first and acknowledge `stopped` with evidence, even under pause or turn limits. Recheck the board before resuming.
+
 ## Integrated staffing and learning path
 
 The evaluator also provides `benchmark_create/next/claim/complete/report` for explicitly requested controlled comparisons on frozen user-curated structured-output tasks. These use a separate private local benchmark database and the normal host execution capabilities. Keep independent context/model evidence, claim before launch, and retain all failures and unknown metrics. Current benchmark reports are advisory; they do not satisfy local-work qualification or replace ordinary delivery review. See the benchmark extension in [the integrated reference](references/integrated-workflow.md).

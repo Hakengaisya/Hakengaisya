@@ -14,10 +14,15 @@ func companyTool(write bool) ToolDefinition {
 	description := "Read goals, department leads, employees, task IDs, current versions and handoffs. Chat presence alone does not mean a task started."
 	if write {
 		name = "company_action"
-		description = "Use your joined seat. Director or parent: department(title,member,capacity,parent?), capacity(department,capacity). Lead: staff/release(department,member), create(department,title,acceptance,writes,worker?), assign(id,version,worker), revise(id,version,title,acceptance,writes,worker?), cancel(id,version), accept/return(id,version,evidence,note), handoff(id,version,department,title,acceptance,writes). Worker: start(id,version), stopped(id,version,evidence), submit(id,version,result,evidence,usage?). Re-read the board before writes. Only confirm stopped after yielding the write scope. Send group work to leads, not their employees."
+		description = "Use the joined seat. Before edits or tests inspect company_board. An invited Lead uses intake(title,acceptance,writes,request_id?,department?) for their own work, or open(title) to coordinate a team. " +
+			"Supply a stable request_id per source and deliverable on intake/create/handoff. Check receipt.id, seq and reused. " +
+			"A director or parent uses department(title,member,capacity,parent?), capacity(department,capacity) or remove_department(department). " +
+			"A Lead can rename_department(department,title), staff/release(department,member), create(department,title,acceptance,writes,worker?), assign(id,version,worker), revise(id,version,title,acceptance,writes,worker?), cancel(id,version) or handoff(id,version,department,title,acceptance,writes). " +
+			"The assigned worker must start(id,version) and confirm working before writes, then submit(id,version,result,evidence,usage?). Confirm stopped(id,version,evidence) only after yielding the write scope. " +
+			"The independent reviewer uses accept/return(id,version,evidence,note). The parent or owner reviews a Lead's own delivery."
 		props["member_id"] = map[string]string{"type": "string"}
-		fields := map[string]any{"op": map[string]any{"type": "string", "enum": []string{"department", "capacity", "staff", "release", "create", "assign", "revise", "cancel", "start", "submit", "stopped", "accept", "return", "handoff"}}}
-		for _, k := range []string{"id", "title", "department", "parent", "member", "worker", "acceptance", "result", "evidence", "note"} {
+		fields := map[string]any{"op": map[string]any{"type": "string", "enum": []string{"open", "intake", "rename_department", "remove_department", "department", "capacity", "staff", "release", "create", "assign", "revise", "cancel", "start", "submit", "stopped", "accept", "return", "handoff"}}}
+		for _, k := range []string{"request_id", "id", "title", "department", "parent", "member", "worker", "acceptance", "result", "evidence", "note"} {
 			fields[k] = map[string]string{"type": "string"}
 		}
 		for _, k := range []string{"version", "capacity"} {
@@ -42,12 +47,12 @@ func (s *Server) companyToolCall(ctx context.Context, sessionID, name string, ar
 	if name == "company_board" {
 		return s.svc.CompanyBoard(ctx, input.Room)
 	}
-	sess := s.getSession(sessionID)
-	if sess == nil {
+	slug, err := domain.ValidateSlug(input.Room)
+	if err != nil {
+		return domain.CompanyView{}, err
+	}
+	if id := s.SessionSeat(sessionID, slug); id == "" || id != input.Member {
 		return domain.CompanyView{}, domain.NewError(domain.ErrInvalidArgument, "Join the room from the acting session first.", "")
 	}
-	if id := sess.seat(input.Room); id == "" || id != input.Member {
-		return domain.CompanyView{}, domain.NewError(domain.ErrInvalidArgument, "Join the room from the acting session first.", "")
-	}
-	return s.svc.CompanyAction(ctx, input.Room, input.Member, sessionID, false, input.Change)
+	return s.svc.CompanyAction(ctx, slug, input.Member, sessionID, false, input.Change)
 }

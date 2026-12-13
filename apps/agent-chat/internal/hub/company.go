@@ -19,11 +19,14 @@ import (
 var roomPolicy embed.FS
 
 type companyChange struct {
-	Board    json.RawMessage `json:"board"`
-	Revision int64           `json:"revision"`
-	Message  string          `json:"message"`
-	Targets  []string        `json:"targets"`
-	Error    string          `json:"error"`
+	ID          string          `json:"id"`
+	Reused      bool            `json:"reused"`
+	StopReceipt bool            `json:"stopReceipt"`
+	Board       json.RawMessage `json:"board"`
+	Revision    int64           `json:"revision"`
+	Message     string          `json:"message"`
+	Targets     []string        `json:"targets"`
+	Error       string          `json:"error"`
 }
 
 // Run only the controller bundled at build time. Room data travels as encoded JSON.
@@ -63,7 +66,7 @@ func applyCompanyPolicy(ctx context.Context, input any) (companyChange, error) {
 	if result.Error != "" {
 		return result, domain.NewError(domain.ErrInvalidArgument, result.Error, "Refresh company_board before retrying.")
 	}
-	if result.Revision <= 0 || len(result.Board) == 0 || result.Message == "" {
+	if result.Revision <= 0 || len(result.Board) == 0 || (!result.Reused && result.Message == "") {
 		return result, fmt.Errorf("invalid controller output")
 	}
 	return result, nil
@@ -105,6 +108,18 @@ func (s *Service) CompanyBoard(ctx context.Context, slug string) (domain.Company
 }
 
 func (s *Service) CompanyAction(ctx context.Context, slug, memberID, session string, owner bool, change json.RawMessage) (domain.CompanyView, error) {
+	return s.companyAction(ctx, slug, memberID, session, owner, false, change)
+}
+
+func (s *Service) CompanyMemberAction(ctx context.Context, slug string, change json.RawMessage) (domain.CompanyView, error) {
+	a := domain.Scope(ctx)
+	if a == nil || a.Seats[slug] == "" {
+		return domain.CompanyView{}, domain.NewError(domain.ErrInvalidArgument, "Use your own room invitation.", "")
+	}
+	return s.companyAction(ctx, slug, a.Seats[slug], "", false, true, change)
+}
+
+func (s *Service) companyAction(ctx context.Context, slug, memberID, session string, owner, memberBoard bool, change json.RawMessage) (domain.CompanyView, error) {
 	var empty domain.CompanyView
 	if !json.Valid(change) || len(change) > 32*1024 || !bytes.HasPrefix(bytes.TrimSpace(change), []byte("{")) {
 		return empty, domain.NewError(domain.ErrInvalidArgument, "Supply an action up to 32 KiB", "")
@@ -115,6 +130,10 @@ func (s *Service) CompanyAction(ctx context.Context, slug, memberID, session str
 	}
 	if room.Archived {
 		return empty, domain.NewError(domain.ErrRoomPaused, "Restore this archived room before making changes.", "")
+	}
+	access := domain.Scope(ctx)
+	if access != nil && (owner || access.Seats[room.Slug] != memberID || !access.CanWrite(room)) {
+		return empty, domain.NewError(domain.ErrInvalidArgument, "Use your own writable room seat.", "")
 	}
 	if owner {
 		memberID = "human_" + room.Slug
@@ -130,7 +149,8 @@ func (s *Service) CompanyAction(ctx context.Context, slug, memberID, session str
 	if err != nil {
 		return empty, err
 	}
-	if actor.Removed || actor.IsHuman != owner || (!owner && (session == "" || session != actor.MCPSessionID || actor.Status == domain.StatusOffline || actor.Muted)) {
+	wrongSession := !owner && !memberBoard && (session == "" || session != actor.MCPSessionID)
+	if actor.Removed || actor.IsHuman != owner || wrongSession || (!owner && (actor.Status == domain.StatusOffline || actor.Muted)) {
 		return empty, domain.NewError(domain.ErrInvalidArgument, "Join the room from the acting session first.", "")
 	}
 	for attempt := 0; attempt < 3; attempt++ {
@@ -142,14 +162,35 @@ func (s *Service) CompanyAction(ctx context.Context, slug, memberID, session str
 		if err != nil {
 			return empty, err
 		}
-		result, err := applyCompanyPolicy(ctx, map[string]any{"room": room.Slug, "actor": memberID, "human": owner, "board": view.Board, "change": change, "roster": members})
+		result, err := applyCompanyPolicy(ctx, map[string]any{
+			"room": room.Slug, "actor": memberID, "human": owner,
+			"lead": access != nil && access.Role == "lead", "workerOnly": access != nil && access.Role != "lead",
+			"board": view.Board, "change": change, "roster": members, "leadSeats": view.LeadSeats,
+		})
 		if err != nil {
 			return empty, err
 		}
-		commit := &domain.CompanyCommit{Revision: result.Revision, Board: result.Board, Targets: result.Targets, Roster: members, Session: session, Action: change}
-		// Empty mentions on a human chat normally broadcast. Keep this activity local to its recipients.
-		if len(commit.Targets) == 0 {
-			commit.Targets = []string{"company:no-recipient"}
+		receipt := &domain.CompanyReceipt{ID: result.ID, Revision: result.Revision, Reused: result.Reused}
+		if result.Reused {
+			if !s.StillAllowed(ctx, room.Slug) {
+				return empty, domain.NewError(domain.ErrMemberRemoved, "Access changed.", "")
+			}
+			seq, err := s.store.CompanyEventSeq(ctx, room.Slug, result.Revision)
+			if err != nil {
+				return empty, err
+			}
+			receipt.Seq = seq
+			view.Receipt = receipt
+			return publicCompany(view)
+		}
+		commit := &domain.CompanyCommit{
+			Revision: result.Revision, Board: result.Board, Targets: result.Targets,
+			Roster: members, Session: session, MemberBoard: memberBoard, Action: change, LeadSeats: view.LeadSeats,
+		}
+		// Only a successful policy transition may yield a stop receipt.
+		control := &domain.PostControlOptions{
+			SkipAutoTurnCount: true, BypassChatGuards: result.StopReceipt,
+			SuppressBroadcastWake: true, SuppressWakeWhenPaused: true,
 		}
 		names := []string{}
 		for _, id := range result.Targets {
@@ -160,17 +201,18 @@ func (s *Service) CompanyAction(ctx context.Context, slug, memberID, session str
 			}
 		}
 		body := strings.TrimSpace(strings.Join(names, " ") + " " + result.Message)
-		posted, err := s.PostMessage(ctx, domain.PostMessageInput{Room: room.Slug, MemberID: memberID, Kind: domain.KindChat, Content: body, Company: commit})
+		posted, err := s.PostMessage(ctx, domain.PostMessageInput{Room: room.Slug, MemberID: memberID, Kind: domain.KindChat, Content: body, Company: commit, Control: control})
 		if de, ok := domain.AsError(err); ok && de.Code == domain.ErrRoomMismatch && attempt < 2 {
 			continue
 		}
 		if err != nil {
 			return empty, err
 		}
-		if !posted.Posted {
+		if !posted.Posted || posted.Message == nil {
 			return empty, fmt.Errorf("company event was not committed")
 		}
-		return publicCompany(domain.CompanyView{Revision: result.Revision, Board: result.Board})
+		receipt.Seq = posted.Message.Seq
+		return publicCompany(domain.CompanyView{Revision: result.Revision, Board: result.Board, Receipt: receipt, LeadSeats: view.LeadSeats})
 	}
 	return empty, domain.NewError(domain.ErrRoomMismatch, "Concurrent change, refresh the project.", "")
 }

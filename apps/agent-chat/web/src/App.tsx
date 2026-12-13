@@ -477,6 +477,7 @@ export const App: React.FC = () => {
           if (ev.room_slug === activeSlugRef.current) setBoardRefresh((r) => r + 1);
           break;
         case "workspace.changed":
+          setBoardRefresh((r) => r + 1);
           if (memberKey) {
             setDirectory(undefined);
             setRooms([]);
@@ -1313,7 +1314,8 @@ export const App: React.FC = () => {
             refresh={boardRefresh}
             members={roster}
             onInvite={invite}
-            readonly={!owner}
+            owner={owner}
+            self={self}
           />
         ) : (
           <>

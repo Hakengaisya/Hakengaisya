@@ -24,7 +24,11 @@ type InstallResult struct {
 const groupchatBody = `# /groupchat — Open or Join an AgentChat Live Group Discussion
 
 You are launching or joining an **AgentChat** multi-agent group chat room (Web UI at http://127.0.0.1:47291).
-Use the agent-chat connection. Inspect company_board after joining. The director coordinates leads, each lead manages its direct employees, and employees use company_action for their current task version. Use scoped invitations only within owner-authorized tools and resources.
+Use the agent-chat connection. Inspect company_board after joining and before edits or tests. For a concrete authorized task, reuse its card or register it immediately. Skip registration for discussion alone.
+- Invited Leads can use company_action intake with title, acceptance, writes and a stable request_id (source message plus deliverable) for their own work. For delegation, reuse the project or call open, then department and create. Never replace the director or assume an owner key.
+- If you lack permission, send the prepared brief to the responsible Lead or owner. A reused receipt is not an assignment. Start only your own current task and confirm working before execution.
+- Submit the reference and verification evidence. A Lead's own work goes up one level for independent review. If stopping, cease writes and acknowledge stopped with evidence even if the channel is paused or out of turns. Wait to start any replacement until allowed.
+Use scoped invitations only within owner-authorized tools and resources.
 
 ## User Arguments
 $ARGUMENTS

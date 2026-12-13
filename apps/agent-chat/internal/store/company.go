@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
@@ -41,10 +42,37 @@ BEGIN
 END;
 `
 
+// Invitations grant authority independently of user-editable job titles.
+func companyLeads(ctx context.Context, db interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, slug string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT s.member_id FROM workspace_seats s
+        JOIN workspace_access a ON a.id=s.access_id
+        JOIN rooms r ON r.slug=s.room_slug AND r.server_id=a.server_id
+        WHERE s.room_slug=? AND a.role='lead' ORDER BY s.member_id`, slug)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 func (s *Store) Company(ctx context.Context, slug string) (domain.CompanyView, error) {
-	var view domain.CompanyView
+	leads, err := companyLeads(ctx, s.reader, slug)
+	if err != nil {
+		return domain.CompanyView{}, err
+	}
+	view := domain.CompanyView{LeadSeats: leads}
 	var raw string
-	err := s.reader.QueryRowContext(ctx, "SELECT revision,board FROM company_rooms WHERE room_slug=?", slug).Scan(&view.Revision, &raw)
+	err = s.reader.QueryRowContext(ctx, "SELECT revision,board FROM company_rooms WHERE room_slug=?", slug).Scan(&view.Revision, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return view, nil
 	}
@@ -53,6 +81,12 @@ func (s *Store) Company(ctx context.Context, slug string) (domain.CompanyView, e
 	}
 	view.Board = json.RawMessage(raw)
 	return view, nil
+}
+
+func (s *Store) CompanyEventSeq(ctx context.Context, slug string, revision int64) (int64, error) {
+	var seq int64
+	err := s.reader.QueryRowContext(ctx, "SELECT seq FROM company_events WHERE room_slug=? AND revision=?", slug, revision).Scan(&seq)
+	return seq, err
 }
 
 func companyConflict() error {
@@ -65,7 +99,22 @@ func commitCompany(ctx context.Context, tx *sql.Tx, slug string, actor domain.Me
 	if err := tx.QueryRowContext(ctx, "SELECT archived,COALESCE((SELECT revision FROM company_rooms WHERE room_slug=?),0) FROM rooms WHERE slug=?", slug, slug).Scan(&archived, &revision); err != nil {
 		return err
 	}
-	if archived || c.Revision != revision+1 || (!actor.IsHuman && (c.Session == "" || actor.MCPSessionID != c.Session || actor.Status == domain.StatusOffline)) {
+	leads, err := companyLeads(ctx, tx, slug)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(leads, c.LeadSeats) {
+		return companyConflict()
+	}
+	if c.MemberBoard {
+		a := domain.Scope(ctx)
+		if a == nil || a.Seats[slug] != actor.MemberID || actor.IsHuman {
+			return companyConflict()
+		}
+	} else if !actor.IsHuman && (c.Session == "" || actor.MCPSessionID != c.Session) {
+		return companyConflict()
+	}
+	if archived || c.Revision != revision+1 || (!actor.IsHuman && actor.Status == domain.StatusOffline) {
 		return companyConflict()
 	}
 	for _, expected := range c.Roster {
@@ -88,6 +137,6 @@ func commitCompany(ctx context.Context, tx *sql.Tx, slug string, actor domain.Me
       ON CONFLICT(room_slug) DO UPDATE SET revision=excluded.revision,board=excluded.board`, slug, c.Revision, string(c.Board)); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, "INSERT INTO company_events(room_slug,revision,seq,actor,action) VALUES (?,?,?,?,?)", slug, c.Revision, seq, actor.MemberID, string(c.Action))
+	_, err = tx.ExecContext(ctx, "INSERT INTO company_events(room_slug,revision,seq,actor,action) VALUES (?,?,?,?,?)", slug, c.Revision, seq, actor.MemberID, string(c.Action))
 	return err
 }

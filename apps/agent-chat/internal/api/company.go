@@ -3,6 +3,8 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+
+	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
 func (h *Handlers) CompanyBoard(w http.ResponseWriter, r *http.Request) {
@@ -15,7 +17,12 @@ func (h *Handlers) CompanyBoard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) CompanyAction(w http.ResponseWriter, r *http.Request) {
-	if !isLoopbackHost(r.Host) || !isLoopbackHost(r.RemoteAddr) || (r.Header.Get("Origin") != "" && r.Header.Get("Origin") != "http://"+r.Host) || r.Header.Get("X-Hakengaisya-Owner") != "board" {
+	member := domain.Scope(r.Context()) != nil
+	allowed := r.Header.Get("X-Hakengaisya-Owner") == "board" && r.Header.Get("X-Hakengaisya-Member") == ""
+	if member {
+		allowed = r.Header.Get("X-Hakengaisya-Member") == "board" && r.Header.Get("X-Hakengaisya-Owner") == ""
+	}
+	if !isLoopbackHost(r.Host) || !isLoopbackHost(r.RemoteAddr) || (r.Header.Get("Origin") != "" && r.Header.Get("Origin") != "http://"+r.Host) || !allowed {
 		writeAPIError(w, http.StatusForbidden, "FORBIDDEN", "Use the local project board.", "")
 		return
 	}
@@ -24,7 +31,13 @@ func (h *Handlers) CompanyAction(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
-	view, err := h.svc.CompanyAction(r.Context(), r.PathValue("slug"), "", "", true, change)
+	var view domain.CompanyView
+	var err error
+	if member {
+		view, err = h.svc.CompanyMemberAction(r.Context(), r.PathValue("slug"), change)
+	} else {
+		view, err = h.svc.CompanyAction(r.Context(), r.PathValue("slug"), "", "", true, change)
+	}
 	if err != nil {
 		writeDomainError(w, err)
 		return

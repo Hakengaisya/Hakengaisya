@@ -72,6 +72,35 @@
 .company-job { margin: 8px 0 0; padding: 10px 12px; background: var(--room-canvas); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
 .company-job strong { flex: 1; min-width: 100px; font-size: 13px; }
 .company-job p { margin-top: 4px; }
+.company-notice {
+  padding: 10px 20px;
+  font-size: 13px;
+  color: var(--ink-secondary);
+  background: var(--room-surface);
+  border-bottom: 1px solid var(--hairline);
+}
+.company-desk :is(.company-lead,.company-person):disabled {
+  cursor: default;
+  color: inherit;
+  text-decoration: none;
+  opacity: 1;
+}
+.company-desk .company-job {
+  background: var(--room-surface);
+  border: 1px solid var(--hairline);
+}
+.company-desk .company-job:has(.company-actions .btn-primary) {
+  border-color: var(--signal-accent);
+}
+.company-desk .company-job strong { font-size: 14px; }
+.company-job .company-note { line-height: 1.55; }
+.company-job .company-id { color: var(--ink-tertiary); }
+.company-job .company-status {
+  border-radius: 6px;
+  padding: 3px 7px;
+  background: var(--room-canvas);
+}
+.company-job .company-status.assigned { color: var(--signal-accent); }
 .company-status { font-size: 11px; font-weight: 600; color: var(--ink-secondary); }
 .company-status.stopping, .company-error { color: var(--signal-paused); }
 .company-status.review { color: var(--signal-decision); }

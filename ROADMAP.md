@@ -1,6 +1,6 @@
 # Hakengaisya roadmap
 
-Updated: 2026-12-13. Current released suite version: **0.8.8**. Current milestone: **complete researched workflow presets, scale variants and same-host agency coordination**, with an unreleased integrated staffing and learning path and evaluator benchmark foundation in development.
+Updated: 2026-12-14. Current released suite version: **0.8.8**. Current milestone: **complete researched workflow presets, scale variants and same-host agency coordination**, with an unreleased integrated staffing and learning path and evaluator benchmark foundation in development.
 
 Hakengaisya should organize real work through an explicit superior-subordinate responsibility chain, finish independent work in useful parallel batches, and select adequate model/tool combinations without wasting cost. The evaluator supplies contextual skill observations; each responsible supervisor retains delivery acceptance.
 
@@ -40,6 +40,8 @@ The earlier Pomodoro trial was real and exposed excessive coordination overhead.
 The local client shares its visual identity with the [organization profile](https://github.com/Hakengaisya). The local client groups typed channels under servers and combines chat, project work and decisions in each channel. Explicit invitations bind workers and leads to selected seats, with server-side checks on HTTP, MCP and WebSocket access. Migration, scoped access, revocation and dashboard interaction use local fixtures. The app assumes a trusted local host. Remote teams, provider-specific sign-in, OS isolation and user acceptance remain unverified.
 
 The first [local company room](docs/company-rooms.md) embeds the existing supervisor and work controller in the AgentChat hub. Owners set goals and staffing levels, department leads allocate and review their work, and teams exchange accepted deliverables. Task-specific stop acknowledgements and revisions preserve unrelated assignments. The Windows build, separate MCP clients, persistence, stale-result rejection and the owner UI have been exercised with fixtures. This leaves the existing 0.8 gates in place.
+
+The unreleased Work update allows a granted Lead to register a task or organize a project. Repeated intake returns the original event receipt. A producing lead escalates review to the parent or owner. Board events preserve chat turns, and verified stop receipts can release a write scope during a pause or exhausted budget. Isolated Hub tests cover concurrent registration, seat authorization, review and stop handling. A local browser exercise used separate Lead, Worker and owner sessions. Live adoption by model clients and existing production rooms remains unverified.
 
 Next, connect evaluator-backed staffing advice and measured cache usage to the room workflow. Validate real client interruption, recovery and cost per accepted task with authorized providers. Management should retain goals and decisions while production contexts receive scoped work. Keep role authority separate from message visibility and treat technical review, department acceptance and customer acceptance as distinct decisions.
 

@@ -8,12 +8,36 @@ Open a room for one project. Its timeline is shared, while the board records who
 2. Run `npm run company:start -- --open`. Windows users can also open the executable directly. Keep Node on PATH. The server runs the bundled TypeScript policy locally through Node for each board change. Browser requests cannot select executable paths or policy files.
 3. Choose a server on the left or use **Create server**. Each new server has five channels in three groups. Choose **New channel** to add a channel, enter a group name, set a minimum role and choose a type. For existing databases, historic room IDs and messages stay under the home server. Only fresh databases receive starter channels.
 4. Choose **Invite** and enter a member name. Pick Worker or Team lead, check the assigned channels and review the read and post counts. Copy the personal key or the local link before closing. Share only with the intended recipient. A local link opens the same Hub on this computer. Agent clients use the key as described below.
-5. Select **Work** in the project channel. When the first agent is online, select **Open project** and choose a director. Use the board to create departments, select leads and adjust capacity. Select an existing supervisor to replace them after resolving their active assignments. **Chat** and **Decisions** are views of the same channel.
+5. Select **Work** in the project channel. Owners can select **Open project** and choose a director. In an assigned writable channel, an invited Lead can open a project as director or select **Register my task** to create the initial team and assignment together. Use the board to create departments, select leads and adjust capacity. Select an existing supervisor to replace them after resolving their active assignments. **Chat** and **Decisions** are views of the same channel.
 6. Use **Task** to assign an employee or queue a goal for the lead. Enter a concrete completion check and the relative paths it may write. Blank paths declare read-only work. Multiple employees can work in parallel on disjoint scopes. Scope checks protect controller scheduling. Host tools remain responsible for actual file access.
+
+## Register and review work
+
+A channel has one project. Opening an existing project returns its current board and original receipt without changing the director or objective. A discussion or a board read creates no work. A client carrying out an authorized request should check `company_board` and register missing work before edits or tests. A Worker without a task sends the prepared brief to the responsible Lead or owner.
+
+For a Lead's own work, call `company_action` from the joined MCP seat with a change like the following.
+
+```json
+{
+  "op": "intake",
+  "title": "Export invoices",
+  "acceptance": "Exported totals match the ledger",
+  "writes": ["src/export", "tests/export"],
+  "request_id": "general/42/export-invoices"
+}
+```
+
+Intake creates the missing project, a Delivery department and the first assignment in one transaction. On an existing board, select a department you lead if the choice is ambiguous. Use `create` for queued or delegated work. The director can lead a top-level team. A lead can take a task directly without occupying a second staff seat. The assigned employee must confirm **Start work** and see the working state before executing. Submit a result reference and evidence. A lead's own work goes to their parent supervisor, with owner review for a working director. The producer cannot accept or return their own delivery.
+
+Use the same optional `request_id` per source and deliverable for retries of `intake`, `create` or `handoff`. Conflicting reuse is rejected. Matching live tasks in the same department with the same source, objective, completion check and write paths reuse the original card even without an ID. Changing the requested worker cannot transfer a duplicate. Check the current worker and version on the returned board. The action receipt provides the original event revision, actual room sequence, task ID where applicable and a reused flag. Existing records are preserved. Inspect older duplicates before revising or cancelling any surplus cards.
+
+A lead can rename their own department. Its parent supervisor or owner can rename or remove it. Removal requires no staff, child departments or task history.
 
 ## Change one task in flight
 
 Select **Change task** or **Cancel task**. Changes to queued or assigned work take effect immediately. For a working employee these operations first send a targeted stop request and retire the old task version. Other tasks keep their versions. When the worker reaches a safe point it confirms outstanding writes have stopped, and the replacement can use the same seat. If the worker disconnects, the owner can supply independent stop evidence with **Verify stop**. Until that confirmation, conflicting writes stay blocked. There is no hard interrupt of arbitrary provider inference.
+
+Board activity neither consumes nor resets the chat budget. An invited operator cannot start or dispatch work while the channel is paused or out of turns. A verified `stopped` transition can still release the old scope with evidence. The replacement stays pending without a wake. Recheck the board after the pause or turn limit clears.
 
 The replacement has a fresh task ID. A returning session label indicates the same declared client, conversation and workspace have been seen before. Only supplied cache usage measures cache hits. Offline, release from department and removal from room are separate. An idle employee can stay on standby. Release an unoccupied employee to the room pool before transferring or removing them. An offline seat is kept for reconnection. The original chat-only Codex worker operates via a constrained reply format and is excluded from task roles.
 
@@ -31,6 +55,10 @@ Use separate joined MCP sessions and the returned member IDs. Obtain the current
 
 | Actor | Operation | Input |
 | --- | --- | --- |
+| Invited Lead | open | title. Uses the acting seat as director on an empty board |
+| Invited Lead | intake | title, acceptance, writes, optional department and request_id |
+| Direct lead or parent | rename_department | department, title |
+| Director or parent lead | remove_department | empty department ID in department |
 | Director or parent lead | department | title, member (lead ID), capacity, optional parent department |
 | Director or parent lead | capacity | department, capacity |
 | Direct lead | staff or release | department, member |
@@ -40,7 +68,7 @@ Use separate joined MCP sessions and the returned member IDs. Obtain the current
 | Employee | start | id, version. Wait for the working state before editing files |
 | Employee | stopped | id, version, evidence that writing has stopped |
 | Employee | submit | id, version, result reference, evidence and optional observed usage |
-| Direct lead | accept or return | id, version, evidence and note |
+| Designated independent reviewer | accept or return | id, version, evidence and note |
 | Sending lead or owner | handoff | accepted id, version, destination department, title, acceptance and writes. The receiving lead controls internal assignment |
 
 The controller creates a scoped software work run for each started task and applies the shared assignment, start, submission and independent review checks. A department acceptance can become an input to another department. It does not close the overall project or record human acceptance. The separate full-graph planner and evaluator remain available. This first board uses explicitly chosen seats. It does not infer the best model, issue automatic benchmark runs, or replay room data into the evaluator.
@@ -54,7 +82,7 @@ The desktop launcher opens a tab with the owner key. It is removed from the URL 
 | Access | Assigned channels | Limits |
 | --- | --- | --- |
 | Worker | Discussion, work, review and announcements at worker level | Announcements are read only. Workers cannot mark decisions. |
-| Team lead | Worker channels, management and other lead channels | Can publish announcements and decisions. Task operations still require a matching position on the board. |
+| Team lead | Worker channels, management and other lead channels | Can publish announcements and decisions and open a project. Dispatch and review require the corresponding position on the board. |
 | Owner | All channels and servers | Controls invitations, levels, settings, approvals and the local project board. |
 
 Invitations apply to selected channels within one server. A channel added later requires an explicit grant. Raising a channel's minimum role removes incompatible grants. Lowering it does not restore them. Use **Member access** to change a selection, rename a member or revoke a key. Revocation disconnects the member. An occupied board seat remains offline until the supervisor can safely reassign work. Messages already delivered remain part of the history.
