@@ -1,0 +1,268 @@
+package domain
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestResolveMentionsUnicodeAndMarkdownCodeExclusion(t *testing.T) {
+	members := []Member{
+		{MemberID: "human_general", AgentID: "human", DisplayName: "Haku-主管不是主人", IsHuman: true},
+		{MemberID: "mem_codex", AgentID: "codex-reviewer", DisplayName: "Codex-Reviewer"},
+		{MemberID: "mem_hydro", AgentID: "hydrogen-chatdev", DisplayName: "Hydrogen-ChatDev"},
+		{MemberID: "mem_bot", AgentID: "bot", DisplayName: "Bot"},
+	}
+
+	cases := []struct {
+		name    string
+		content string
+		want    []string
+	}{
+		{
+			name:    "cjk display name resolves to human_general",
+			content: "@Haku-主管不是主人 你好，请看下进展",
+			want:    []string{"human_general"},
+		},
+		{
+			name:    "cjk display name terminated cleanly by cjk punctuation",
+			content: "请（@Haku-主管不是主人），以及@Hydrogen-ChatDev。",
+			want:    []string{"human_general", "mem_hydro"},
+		},
+		{
+			name:    "glued cjk prose after ascii handle resolves to member",
+			content: "@Codex-Reviewer的反馈很准确，@all各位同步一下",
+			want:    []string{"mem_codex", "all"},
+		},
+		{
+			name:    "ascii suffix does not falsely match shorter prefix member",
+			content: "ping @Bot2 please",
+			want:    []string{"bot2"},
+		},
+		{
+			name:    "inline code spans excluded from mention extraction",
+			content: "正文没有点名，只是提到 `@all`、``@Hydrogen-ChatDev`` 和 `@mention` 示例。",
+			want:    []string{},
+		},
+		{
+			name:    "fenced code blocks excluded from mention extraction",
+			content: "说明如下：\n```bash\nagent-chat send --content \"@all @Codex-Reviewer @Haku-主管不是主人\"\n```\n以及波浪线：\n~~~\n@all\n~~~\n真实点名：@Hydrogen-ChatDev",
+			want:    []string{"mem_hydro"},
+		},
+		{
+			name:    "unclosed stray backtick does not swallow later real mention",
+			content: "这里漏了一个 ` 反引号，但后面的 @Haku-主管不是主人 仍应识别。",
+			want:    []string{"human_general"},
+		},
+		{
+			name:    "email address ignored and trailing sentence dot trimmed",
+			content: "联系 dev@example.com，顺便同步 @Codex-Reviewer.",
+			want:    []string{"mem_codex"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ResolveMentions(tc.content, nil, members)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("ResolveMentions(%q) = %#v, want %#v", tc.content, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMessageWakesMemberAndDirectedHumanFiltering(t *testing.T) {
+	human := Member{MemberID: "human_general", AgentID: "human", DisplayName: "Haku", IsHuman: true}
+	hydro := Member{MemberID: "mem_hydro", AgentID: "hydrogen-chatdev", DisplayName: "Hydrogen-ChatDev"}
+	codex := Member{MemberID: "mem_codex", AgentID: "codex-reviewer", DisplayName: "Codex-Reviewer"}
+	roster := []Member{human, hydro, codex}
+
+	cases := []struct {
+		name       string
+		author     Member
+		content    string
+		wantHydro  bool
+		wantCodex  bool
+		strictH    bool
+		strictC    bool
+	}{
+		{
+			name:      "undirected human question wakes all idle/only-wake agents",
+			author:    human,
+			content:   "大家看下当前架构还有什么可以优化的地方？",
+			wantHydro: true,
+			wantCodex: true,
+			strictH:   false,
+			strictC:   false,
+		},
+		{
+			name:      "directed human mention to Codex skips Hydrogen-ChatDev",
+			author:    human,
+			content:   "@Codex-Reviewer 请帮我看下这一段 patch",
+			wantHydro: false,
+			wantCodex: true,
+			strictH:   false,
+			strictC:   true,
+		},
+		{
+			name:      "multi-mention human message wakes both explicitly named targets",
+			author:    human,
+			content:   "@Codex-Reviewer @Hydrogen-ChatDev 一起看一下",
+			wantHydro: true,
+			wantCodex: true,
+			strictH:   true,
+			strictC:   true,
+		},
+		{
+			name:      "human broadcast @all wakes all agents",
+			author:    human,
+			content:   "@all 上班了",
+			wantHydro: true,
+			wantCodex: true,
+			strictH:   true,
+			strictC:   true,
+		},
+		{
+			name:      "human message mentioning example @Codex-Reviewer only inside backticks stays undirected",
+			author:    human,
+			content:   "不要写 `@Codex-Reviewer` 这种格式，大家注意一下",
+			wantHydro: true,
+			wantCodex: true,
+			strictH:   false,
+			strictC:   false,
+		},
+		{
+			name:      "human self-mention does not suppress undirected broadcast",
+			author:    human,
+			content:   "这是我（@Haku）今天总结的要求，大家看下",
+			wantHydro: true,
+			wantCodex: true,
+			strictH:   false,
+			strictC:   false,
+		},
+		{
+			name:      "AI plain chatter never wakes peers",
+			author:    codex,
+			content:   "Running go test now",
+			wantHydro: false,
+			wantCodex: false,
+			strictH:   false,
+			strictC:   false,
+		},
+		{
+			name:      "AI @mention wakes targeted peer but never self",
+			author:    codex,
+			content:   "@Hydrogen-ChatDev @Codex-Reviewer please check",
+			wantHydro: true,
+			wantCodex: false, // self-authored message never wakes author
+			strictH:   true,
+			strictC:   true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := Message{
+				MemberID:      tc.author.MemberID,
+				AuthorName:    tc.author.DisplayName,
+				AuthorIsHuman: tc.author.IsHuman,
+				Content:       tc.content,
+				Mentions:      ResolveMentions(tc.content, nil, roster),
+			}
+			if got := MessageWakesMember(msg, hydro); got != tc.wantHydro {
+				t.Fatalf("MessageWakesMember(hydro) = %v, want %v (mentions=%v)", got, tc.wantHydro, msg.Mentions)
+			}
+			if got := MessageWakesMember(msg, codex); got != tc.wantCodex {
+				t.Fatalf("MessageWakesMember(codex) = %v, want %v (mentions=%v)", got, tc.wantCodex, msg.Mentions)
+			}
+			if got := MessageMentionsMember(msg, hydro); got != tc.strictH {
+				t.Fatalf("MessageMentionsMember(hydro) = %v, want %v", got, tc.strictH)
+			}
+			if got := MessageMentionsMember(msg, codex); got != tc.strictC {
+				t.Fatalf("MessageMentionsMember(codex) = %v, want %v", got, tc.strictC)
+			}
+		})
+	}
+
+	// Verify CLI --as lookup without MemberID matches resolved Mentions via raw content fallback.
+	resolvedMsg := Message{
+		MemberID:      human.MemberID,
+		AuthorIsHuman: true,
+		Content:       "@Hydrogen-ChatDev 请确认",
+		Mentions:      []string{"mem_hydro"},
+	}
+	cliHydroNoID := Member{DisplayName: "Hydrogen-ChatDev"}
+	cliOtherNoID := Member{DisplayName: "Other-Bot"}
+	if !MessageWakesMember(resolvedMsg, cliHydroNoID) {
+		t.Fatalf("expected CLI lookup without MemberID to match @Hydrogen-ChatDev")
+	}
+	if MessageWakesMember(resolvedMsg, cliOtherNoID) {
+		t.Fatalf("expected CLI lookup for Other-Bot not to wake on human @Hydrogen-ChatDev")
+	}
+}
+
+func TestApprovalQuestionnaireValidationAndMarkdown(t *testing.T) {
+	// 1. Preset approval card without options auto-generates 同意 / 不同意 / 待定 and disables per-item custom box by default.
+	title, _, cardKind, items, err := ValidateQuestionSpec("", "", QuestionKindApproval, []QuestionItemInput{
+		{Prompt: "是否同意将该优化合入主线？"},
+	})
+	if err != nil {
+		t.Fatalf("ValidateQuestionSpec approval preset failed: %v", err)
+	}
+	if title != "是否同意将该优化合入主线？" || cardKind != QuestionKindApproval {
+		t.Fatalf("unexpected title=%q cardKind=%q", title, cardKind)
+	}
+	if len(items) != 1 || items[0].Kind != QuestionKindApproval || items[0].AllowCustom {
+		t.Fatalf("expected approval item with AllowCustom=false, got %+v", items[0])
+	}
+	if len(items[0].Options) != 3 ||
+		items[0].Options[0].ID != "approve" || items[0].Options[0].Tone != OptionToneApprove ||
+		items[0].Options[1].ID != "reject" || items[0].Options[1].Tone != OptionToneReject ||
+		items[0].Options[2].ID != "defer" || items[0].Options[2].Tone != OptionToneDefer {
+		t.Fatalf("unexpected preset approval options: %+v", items[0].Options)
+	}
+
+	// 2. Custom approval options infer semantic tones and honor explicit AllowCustom=true.
+	customTrue := true
+	_, _, kindCustom, customItems, err := ValidateQuestionSpec("自定义审批", "", QuestionKindApproval, []QuestionItemInput{
+		{
+			Prompt:      "确认继续发布吗？",
+			AllowCustom: &customTrue,
+			Options: []QuestionOption{
+				{ID: "go", Label: "同意并立即发布"},
+				{ID: "stop", Label: "不同意，先退回"},
+				{ID: "later", Label: "暂缓待定"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ValidateQuestionSpec custom approval options: %v", err)
+	}
+	if kindCustom != QuestionKindApproval || !customItems[0].AllowCustom {
+		t.Fatalf("expected AllowCustom=true to be honored, got %+v", customItems[0])
+	}
+	if customItems[0].Options[0].Tone != OptionToneApprove ||
+		customItems[0].Options[1].Tone != OptionToneReject ||
+		customItems[0].Options[2].Tone != OptionToneDefer {
+		t.Fatalf("expected inferred tones, got %+v", customItems[0].Options)
+	}
+
+	// 3. Reject multi_select=true on approval items.
+	if _, _, _, _, err := ValidateQuestionSpec("", "", QuestionKindApproval, []QuestionItemInput{
+		{Prompt: "是否同意？", MultiSelect: true},
+	}); err == nil {
+		t.Fatalf("expected approval item with MultiSelect=true to be rejected")
+	}
+
+	// 4. Markdown rendering uses [审批确认], [确认回复], ✓/✗/◷ prefixes, and 评论： when note is non-empty.
+	askMD := FormatQuestionMarkdown("Haku", title, "", items)
+	if !strings.Contains(askMD, "**[审批确认]") || !strings.Contains(askMD, "✓ 同意") || !strings.Contains(askMD, "✗ 不同意") || !strings.Contains(askMD, "◷ 待定") {
+		t.Fatalf("unexpected FormatQuestionMarkdown output:\n%s", askMD)
+	}
+	ansMD := FormatQuestionAnswerMarkdown("Codex-Reviewer", title, items, []QuestionItemAnswer{
+		{QuestionID: items[0].ID, SelectedOptionIDs: []string{"approve"}, SelectedLabels: []string{"同意"}},
+	}, "附带运行测试后即可合并")
+	if !strings.Contains(ansMD, "**[确认回复]") || !strings.Contains(ansMD, "**✓ 同意**") || !strings.Contains(ansMD, "评论：附带运行测试后即可合并") {
+		t.Fatalf("unexpected FormatQuestionAnswerMarkdown output:\n%s", ansMD)
+	}
+}

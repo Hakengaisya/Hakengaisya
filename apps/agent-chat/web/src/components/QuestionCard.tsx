@@ -1,0 +1,395 @@
+import React, { useMemo, useState } from "react";
+import {
+  Ban,
+  Check,
+  CheckCheck,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
+  CornerDownRight,
+  Send,
+  Sparkles,
+  X,
+} from "lucide-react";
+import {
+  type Question,
+  type QuestionItemAnswer,
+  type QuestionOption,
+  type QuestionOptionTone,
+} from "../types/domain";
+
+interface QuestionCardProps {
+  question: Question;
+  onSubmitAnswer: (
+    questionId: string,
+    answers: QuestionItemAnswer[],
+    note: string,
+  ) => Promise<void>;
+  onCancelQuestion: (questionId: string) => Promise<void>;
+  onJumpToSeq: (seq: number) => void;
+}
+
+export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
+  question,
+  onSubmitAnswer,
+  onCancelQuestion,
+  onJumpToSeq,
+}) => {
+  const [selectedByQ, setSelectedByQ] = useState<Record<string, string[]>>({});
+  const [customByQ, setCustomByQ] = useState<Record<string, string>>({});
+  const [note, setNote] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const isOpen = question.status === "open";
+  const isAnswered = question.status === "answered";
+  const isApprovalCard =
+    question.kind === "approval" ||
+    (question.items.length > 0 && question.items.every((it) => it.kind === "approval"));
+
+  const renderToneIcon = (tone: QuestionOptionTone | undefined, size = 14) => {
+    switch (tone) {
+      case "approve":
+        return <Check size={size} strokeWidth={2.7} />;
+      case "reject":
+        return <X size={size} strokeWidth={2.7} />;
+      case "defer":
+        return <Clock size={size - 1} strokeWidth={2.3} />;
+      default:
+        return <Check size={size - 2} strokeWidth={2.6} />;
+    }
+  };
+
+  const unansweredCount = useMemo(() => {
+    if (!isOpen) return 0;
+    let missing = 0;
+    for (const item of question.items) {
+      const sel = selectedByQ[item.id] ?? [];
+      const custom = (customByQ[item.id] ?? "").trim();
+      if (sel.length === 0 && custom.length === 0) {
+        missing += 1;
+      }
+    }
+    return missing;
+  }, [isOpen, question.items, selectedByQ, customByQ]);
+
+  const toggleOption = (qId: string, optId: string, multi: boolean) => {
+    if (!isOpen || submitting) return;
+    setSelectedByQ((prev) => {
+      const cur = prev[qId] ?? [];
+      if (multi) {
+        const exists = cur.includes(optId);
+        return {
+          ...prev,
+          [qId]: exists ? cur.filter((id) => id !== optId) : [...cur, optId],
+        };
+      }
+      if (cur.length === 1 && cur[0] === optId) {
+        return { ...prev, [qId]: [] };
+      }
+      return { ...prev, [qId]: [optId] };
+    });
+  };
+
+  const submitNow = async () => {
+    if (!isOpen || submitting || unansweredCount > 0) return;
+    const answers: QuestionItemAnswer[] = question.items.map((item) => ({
+      question_id: item.id,
+      selected_option_ids: selectedByQ[item.id] ?? [],
+      custom_text: (customByQ[item.id] ?? "").trim() || undefined,
+    }));
+    setSubmitting(true);
+    try {
+      await onSubmitAnswer(question.id, answers, note.trim());
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitNow();
+  };
+
+  const handleCancel = async () => {
+    if (!isOpen || submitting) return;
+    setSubmitting(true);
+    try {
+      await onCancelQuestion(question.id);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const answerByQID = useMemo(() => {
+    const map = new Map<string, QuestionItemAnswer>();
+    for (const ans of question.answers ?? []) {
+      map.set(ans.question_id, ans);
+    }
+    return map;
+  }, [question.answers]);
+
+  return (
+    <div
+      className={[
+        "q-card",
+        isOpen ? "q-card-open" : "",
+        isAnswered ? "q-card-answered" : "",
+        question.status === "cancelled" ? "q-card-cancelled" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      data-question-id={question.id}
+      data-question-status={question.status}
+    >
+      <div className="q-card-head">
+        <div className="q-card-title-row">
+          <span className={isApprovalCard ? "q-kind-badge approval" : "q-kind-badge"}>
+            {isApprovalCard ? <CheckCheck size={12} /> : <ClipboardList size={12} />}
+            <span>{isApprovalCard ? "审批确认" : "互动问卷"}</span>
+          </span>
+          <span className="q-card-title">{question.title}</span>
+        </div>
+        <div className="q-card-status">
+          {isOpen && (
+            <span className="q-status-pill open">
+              <span className="q-pulse-dot" />
+              <span>{isApprovalCard ? "待确认" : "待回答"}</span>
+            </span>
+          )}
+          {isAnswered && (
+            <span className="q-status-pill answered">
+              <CheckCircle2 size={12} />
+              <span>
+                {isApprovalCard ? "已确认" : "已回答"}
+                {question.answered_by ? ` · ${question.answered_by}` : ""}
+              </span>
+            </span>
+          )}
+          {question.status === "cancelled" && (
+            <span className="q-status-pill cancelled">
+              <Ban size={12} />
+              <span>已忽略</span>
+            </span>
+          )}
+        </div>
+      </div>
+
+      {question.description && (
+        <div className="q-card-desc">{question.description}</div>
+      )}
+
+      {isOpen ? (
+        <form className="q-form" onSubmit={(e) => void handleSubmit(e)}>
+          {question.items.map((item, idx) => {
+            const selected = selectedByQ[item.id] ?? [];
+            const customVal = customByQ[item.id] ?? "";
+            const isApprovalItem = item.kind === "approval" || isApprovalCard;
+            return (
+              <div key={item.id} className="q-item">
+                <div className="q-item-prompt">
+                  <span className="q-item-num mono">{idx + 1}.</span>
+                  <span>{item.prompt}</span>
+                  <span className="q-mode-tag">
+                    {isApprovalItem ? "确认项" : item.multi_select ? "多选" : "单选"}
+                  </span>
+                </div>
+
+                {item.options.length > 0 && isApprovalItem ? (
+                  <div className="q-approval-row" role="radiogroup" aria-label={item.prompt}>
+                    {item.options.map((opt) => {
+                      const active = selected.includes(opt.id);
+                      const toneClass = opt.tone ? `tone-${opt.tone}` : "";
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          className={["q-approval-btn", toneClass, active ? "selected" : ""]
+                            .filter(Boolean)
+                            .join(" ")}
+                          aria-pressed={active}
+                          disabled={submitting}
+                          onClick={() => toggleOption(item.id, opt.id, false)}
+                        >
+                          <span className="q-approval-icon" aria-hidden="true">
+                            {renderToneIcon(opt.tone, 15)}
+                          </span>
+                          <span className="q-approval-text">
+                            <span className="q-approval-label">{opt.label}</span>
+                            {opt.description && (
+                              <span className="q-approval-desc">{opt.description}</span>
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : item.options.length > 0 ? (
+                  <div className="q-options" role={item.multi_select ? "group" : "radiogroup"} aria-label={item.prompt}>
+                    {item.options.map((opt) => {
+                      const active = selected.includes(opt.id);
+                      const toneClass = opt.tone ? `tone-${opt.tone}` : "";
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          className={["q-option", toneClass, active ? "selected" : ""]
+                            .filter(Boolean)
+                            .join(" ")}
+                          aria-pressed={active}
+                          disabled={submitting}
+                          onClick={() => toggleOption(item.id, opt.id, Boolean(item.multi_select))}
+                        >
+                          <span className={item.multi_select ? "q-check box" : "q-check radio"} aria-hidden="true">
+                            {active && renderToneIcon(opt.tone, 12)}
+                          </span>
+                          <span className="q-option-body">
+                            <span className="q-option-label-row">
+                              <span className="q-option-label">{opt.label}</span>
+                              {opt.recommended && (
+                                <span className="q-rec-badge">
+                                  <Sparkles size={10} />
+                                  <span>推荐</span>
+                                </span>
+                              )}
+                            </span>
+                            {opt.description && (
+                              <span className="q-option-desc">{opt.description}</span>
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+
+                {item.allow_custom && (
+                  <div className="q-custom-row">
+                    <input
+                      type="text"
+                      className="q-custom-input"
+                      value={customVal}
+                      disabled={submitting}
+                      placeholder="其他 / 自定义回答（可选，直接输入即可提交）..."
+                      onChange={(e) =>
+                        setCustomByQ((prev) => ({ ...prev, [item.id]: e.target.value }))
+                      }
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          <div className="q-footer">
+            <textarea
+              className="q-note-textarea"
+              rows={2}
+              value={note}
+              disabled={submitting}
+              placeholder={
+                isApprovalCard
+                  ? "评论 / 补充意见（可选，不填可直接提交）..."
+                  : "补充说明 / 评论（可选，不填可直接提交）..."
+              }
+              onChange={(e) => setNote(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  void submitNow();
+                }
+              }}
+            />
+            <div className="q-footer-actions">
+              <button
+                type="button"
+                className="btn q-cancel-btn"
+                disabled={submitting}
+                onClick={() => void handleCancel()}
+              >
+                忽略
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary q-submit-btn"
+                disabled={submitting || unansweredCount > 0}
+              >
+                <Send size={12} />
+                <span>
+                  {submitting
+                    ? "提交中..."
+                    : unansweredCount > 0
+                      ? `${isApprovalCard ? "提交确认" : "提交回答"}（还差 ${unansweredCount} 题）`
+                      : isApprovalCard
+                        ? "提交确认"
+                        : "提交回答"}
+                </span>
+              </button>
+            </div>
+          </div>
+        </form>
+      ) : (
+        <div className="q-summary">
+          {question.items.map((item, idx) => {
+            const ans = answerByQID.get(item.id);
+            const labels = ans?.selected_labels ?? [];
+            const selIds = ans?.selected_option_ids ?? [];
+            const optByID = new Map<string, QuestionOption>();
+            const optByLabel = new Map<string, QuestionOption>();
+            for (const o of item.options) {
+              optByID.set(o.id, o);
+              optByLabel.set(o.label, o);
+            }
+            const custom = ans?.custom_text ?? "";
+            return (
+              <div key={item.id} className="q-summary-row">
+                <div className="q-summary-prompt">
+                  <span className="mono">{idx + 1}.</span> {item.prompt}
+                </div>
+                {isAnswered && (
+                  <div className="q-summary-choices">
+                    {labels.map((lbl, i) => {
+                      const opt = (selIds[i] ? optByID.get(selIds[i]!) : undefined) ?? optByLabel.get(lbl);
+                      const tone = opt?.tone;
+                      return (
+                        <span
+                          key={`${item.id}-${i}`}
+                          className={["q-choice-chip", tone ? `tone-${tone}` : ""]
+                            .filter(Boolean)
+                            .join(" ")}
+                        >
+                          {renderToneIcon(tone, 12)}
+                          <span>{lbl}</span>
+                        </span>
+                      );
+                    })}
+                    {custom && (
+                      <span className="q-choice-chip custom">
+                        <span>自定义：{custom}</span>
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {question.answer_note && (
+            <div className="q-summary-note">
+              {isApprovalCard ? "评论：" : "补充说明："}
+              {question.answer_note}
+            </div>
+          )}
+          {question.answer_seq !== undefined && (
+            <button
+              type="button"
+              className="q-jump-reply"
+              onClick={() => onJumpToSeq(question.answer_seq!)}
+            >
+              <CornerDownRight size={12} />
+              <span>查看回复消息 #{question.answer_seq}</span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
