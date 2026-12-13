@@ -315,6 +315,25 @@ func (s *Store) SaveAccess(ctx context.Context, id string, in domain.Access, rev
 	return token, tx.Commit()
 }
 
+// ConversationBoundElsewhere reports whether a live seat outside the invitation already uses ref.
+func (s *Store) ConversationBoundElsewhere(ctx context.Context, ref, accessID string) (bool, error) {
+	var found int
+	err := s.reader.QueryRowContext(ctx, `SELECT 1 FROM members WHERE conversation_ref=? AND removed=0
+ AND member_id NOT IN (SELECT member_id FROM workspace_seats WHERE access_id=?) LIMIT 1`, ref, accessID).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// seatInUse reports the company_seat_guard trigger as a domain error instead of an internal one.
+func seatInUse(err error) error {
+	if strings.Contains(err.Error(), "company seat in use") {
+		return domain.NewError(domain.ErrSeatInUse, "Release this employee or replace their leadership position before changing the session. Use offline to pause.", "")
+	}
+	return err
+}
+
 // pendingName labels the seats of an unclaimed invitation, distinct per invitation.
 func pendingName(id, role string) string {
 	return "New " + role + " " + id[max(0, len(id)-4):]

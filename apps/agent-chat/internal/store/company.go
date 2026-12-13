@@ -42,35 +42,39 @@ BEGIN
 END;
 `
 
-// Invitations grant authority independently of user-editable job titles.
-func companyLeads(ctx context.Context, db interface {
+// Invitations grant authority independently of user-editable job titles and of the client a
+// member bound to its seat, so the policy receives every invitation seat and the Lead ones.
+func companySeats(ctx context.Context, db interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, slug string) ([]string, error) {
-	rows, err := db.QueryContext(ctx, `SELECT s.member_id FROM workspace_seats s
+}, slug string) (leads, invited []string, err error) {
+	rows, err := db.QueryContext(ctx, `SELECT s.member_id,a.role FROM workspace_seats s
         JOIN workspace_access a ON a.id=s.access_id
         JOIN rooms r ON r.slug=s.room_slug AND r.server_id=a.server_id
-        WHERE s.room_slug=? AND a.role='lead' ORDER BY s.member_id`, slug)
+        WHERE s.room_slug=? ORDER BY s.member_id`, slug)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
-	ids := []string{}
+	leads, invited = []string{}, []string{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
+		var id, role string
+		if err := rows.Scan(&id, &role); err != nil {
+			return nil, nil, err
 		}
-		ids = append(ids, id)
+		invited = append(invited, id)
+		if role == "lead" {
+			leads = append(leads, id)
+		}
 	}
-	return ids, rows.Err()
+	return leads, invited, rows.Err()
 }
 
 func (s *Store) Company(ctx context.Context, slug string) (domain.CompanyView, error) {
-	leads, err := companyLeads(ctx, s.reader, slug)
+	leads, invited, err := companySeats(ctx, s.reader, slug)
 	if err != nil {
 		return domain.CompanyView{}, err
 	}
-	view := domain.CompanyView{LeadSeats: leads}
+	view := domain.CompanyView{LeadSeats: leads, InvitedSeats: invited}
 	var raw string
 	err = s.reader.QueryRowContext(ctx, "SELECT revision,board FROM company_rooms WHERE room_slug=?", slug).Scan(&view.Revision, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -99,11 +103,11 @@ func commitCompany(ctx context.Context, tx *sql.Tx, slug string, actor domain.Me
 	if err := tx.QueryRowContext(ctx, "SELECT archived,COALESCE((SELECT revision FROM company_rooms WHERE room_slug=?),0) FROM rooms WHERE slug=?", slug, slug).Scan(&archived, &revision); err != nil {
 		return err
 	}
-	leads, err := companyLeads(ctx, tx, slug)
+	leads, invited, err := companySeats(ctx, tx, slug)
 	if err != nil {
 		return err
 	}
-	if !slices.Equal(leads, c.LeadSeats) {
+	if !slices.Equal(leads, c.LeadSeats) || !slices.Equal(invited, c.InvitedSeats) {
 		return companyConflict()
 	}
 	if c.MemberBoard {

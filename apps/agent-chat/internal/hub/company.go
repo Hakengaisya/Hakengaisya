@@ -165,7 +165,7 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 		result, err := applyCompanyPolicy(ctx, map[string]any{
 			"room": room.Slug, "actor": memberID, "human": owner,
 			"lead": access != nil && access.Role == "lead", "workerOnly": access != nil && access.Role != "lead",
-			"board": view.Board, "change": change, "roster": members, "leadSeats": view.LeadSeats,
+			"board": view.Board, "change": change, "roster": members, "leadSeats": view.LeadSeats, "invitedSeats": view.InvitedSeats,
 		})
 		if err != nil {
 			return empty, err
@@ -186,6 +186,7 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 		commit := &domain.CompanyCommit{
 			Revision: result.Revision, Board: result.Board, Targets: result.Targets,
 			Roster: members, Session: session, MemberBoard: memberBoard, Action: change, LeadSeats: view.LeadSeats,
+			InvitedSeats: view.InvitedSeats,
 		}
 		// Only a successful policy transition may yield a stop receipt.
 		control := &domain.PostControlOptions{
@@ -212,7 +213,7 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 			return empty, fmt.Errorf("company event was not committed")
 		}
 		receipt.Seq = posted.Message.Seq
-		return publicCompany(domain.CompanyView{Revision: result.Revision, Board: result.Board, Receipt: receipt, LeadSeats: view.LeadSeats})
+		return publicCompany(domain.CompanyView{Revision: result.Revision, Board: result.Board, Receipt: receipt, LeadSeats: view.LeadSeats, InvitedSeats: view.InvitedSeats})
 	}
 	return empty, domain.NewError(domain.ErrRoomMismatch, "Concurrent change, refresh the project.", "")
 }

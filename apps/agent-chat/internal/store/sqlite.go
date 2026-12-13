@@ -553,6 +553,7 @@ func openStore(ctx context.Context, dbPath string, starter bool, opts ...OpenOpt
 		reader: reader,
 		shared: isMem,
 	}
+	s.RegisterErrorTranslator(seatInUse)
 	for _, fn := range cfg.translators {
 		s.RegisterErrorTranslator(fn)
 	}

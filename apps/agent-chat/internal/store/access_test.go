@@ -64,3 +64,34 @@ func TestWorkspaceUpgradeAndRestart(t *testing.T) {
 		t.Fatalf("scope changed: %v", filtered)
 	}
 }
+
+// Rebinding a seat that holds a board position must surface as SEAT_IN_USE, so callers can
+// fall back to joining without the new binding instead of failing with an internal error.
+func TestBoardSeatRebindReportsSeatInUse(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenWorkspace(ctx, filepath.Join(t.TempDir(), "board.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	key, err := s.SaveAccess(ctx, "", domain.Access{ServerID: "home", Role: "lead", Channels: []string{"general"}, Name: "Lee"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.ResolveAccess(ctx, domain.KeyHash(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seat := a.Seats["general"]
+	if _, err = s.writer.ExecContext(ctx, `INSERT INTO company_rooms(room_slug,revision,board) VALUES('general',1,?)`, `{"director":"`+seat+`","departments":[]}`); err != nil {
+		t.Fatal(err)
+	}
+	scoped := domain.WithAccess(ctx, a)
+	_, err = s.JoinRoom(scoped, domain.JoinRoomInput{Room: "general", MemberID: seat, AgentName: "Lee", ClientType: "codex", ConversationRef: "thread-a", Force: true})
+	if de, ok := domain.AsError(err); !ok || de.Code != domain.ErrSeatInUse {
+		t.Fatalf("rebinding a board seat returned %v, want SEAT_IN_USE", err)
+	}
+	if _, err = s.JoinRoom(scoped, domain.JoinRoomInput{Room: "general", MemberID: seat, AgentName: "Lee", Force: true}); err != nil {
+		t.Fatalf("joining without a new binding failed: %v", err)
+	}
+}

@@ -109,6 +109,86 @@ func TestUnnamedInvitationClaimAndSelfRename(t *testing.T) {
 		t.Fatalf("owner view carries a member cursor: %+v %v", ownerView.Room, err)
 	}
 }
+
+// An invited seat takes the client binding its first join reports; later joins cannot move it,
+// another invitation cannot claim the same conversation, and the owner can still change it.
+func TestInvitedSeatBindsClientOnFirstJoinOnly(t *testing.T) {
+	const owner = "local-owner"
+	ts, _ := newTestServer(t, owner)
+	call := func(key, method, path, body string, want int) string {
+		t.Helper()
+		req, err := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+key)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != want {
+			t.Fatalf("%s %s: wanted %d, got %d, %s", method, path, want, resp.StatusCode, b)
+		}
+		return string(b)
+	}
+	join := func(key, args string) string {
+		t.Helper()
+		return call(key, "POST", "/mcp", `{"id":1,"method":"tools/call","params":{"name":"join_room","arguments":`+args+`}}`, 200)
+	}
+	issue := func(name string) (string, string) {
+		t.Helper()
+		var issued struct{ Token string }
+		if err := json.Unmarshal([]byte(call(owner, "POST", "/api/v1/access", `{"server_id":"home","name":"`+name+`","role":"worker","channels":["general"]}`, 200)), &issued); err != nil {
+			t.Fatal(err)
+		}
+		var d domain.Directory
+		if err := json.Unmarshal([]byte(call(issued.Token, "GET", "/api/v1/directory", "", 200)), &d); err != nil || d.Self == nil {
+			t.Fatal("missing directory", err)
+		}
+		return issued.Token, d.Self.Seats["general"]
+	}
+	seat := func(id string) domain.Member {
+		t.Helper()
+		var res struct{ Members []domain.Member }
+		if err := json.Unmarshal([]byte(call(owner, "GET", "/api/v1/rooms/general/members", "", 200)), &res); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range res.Members {
+			if m.MemberID == id {
+				return m
+			}
+		}
+		t.Fatalf("seat %s missing", id)
+		return domain.Member{}
+	}
+
+	coder, coderSeat := issue("Coder")
+	join(coder, `{"room":"general","agent_name":"Coder","client_type":"codex","conversation_ref":"thread-a","workspace":"C:/work/app","auto_wake":true}`)
+	if m := seat(coderSeat); m.ClientType != "codex" || m.ConversationRef != "thread-a" || m.Workspace != "C:/work/app" || !m.AutoWake {
+		t.Fatalf("first join did not bind the client: %+v", m)
+	}
+	join(coder, `{"room":"general","agent_name":"Coder","client_type":"claude-code","conversation_ref":"thread-b","workspace":"C:/elsewhere"}`)
+	if m := seat(coderSeat); m.ClientType != "codex" || m.ConversationRef != "thread-a" || m.Workspace != "C:/work/app" || !m.AutoWake {
+		t.Fatalf("a later join moved the binding: %+v", m)
+	}
+
+	other, otherSeat := issue("Other")
+	if res := join(other, `{"room":"general","agent_name":"Other","client_type":"codex","conversation_ref":"thread-a"}`); !strings.Contains(res, `"isError":true`) {
+		t.Fatalf("a second invitation claimed a bound conversation: %s", res)
+	}
+	join(other, `{"room":"general","agent_name":"Other"}`)
+	if m := seat(otherSeat); m.ClientType != "invited" || m.AutoWake {
+		t.Fatalf("a join without a client report bound the seat: %+v", m)
+	}
+
+	call(owner, "PATCH", "/api/v1/rooms/general/members/"+coderSeat, `{"conversation_ref":"thread-c","auto_wake":false}`, 200)
+	if m := seat(coderSeat); m.ConversationRef != "thread-c" || m.AutoWake {
+		t.Fatalf("owner could not change the binding: %+v", m)
+	}
+}
 func TestWorkspaceInvitationEnforcedAcrossTransports(t *testing.T) {
 	const owner = "local-owner"
 	ts, svc := newTestServer(t, owner)

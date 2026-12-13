@@ -58,6 +58,7 @@ interface View {
   revision: number;
   receipt?: { id?: string; seq: number; reused: boolean };
   lead_seats: string[];
+  invited_seats: string[];
   board: Board | null;
 }
 type Form = { op: string; team?: Team; job?: Task; member?: string };
@@ -227,7 +228,10 @@ export function CompanyDesk({
     ((op === "department" && !parent) ||
       (op === "lead" && !selectedTeam?.parent && board.director !== selectedTeam?.lead));
   const managerChoices = free.filter(
-    (m) => op === "staff" || m.client_type !== "invited" || view?.lead_seats.includes(m.member_id),
+    (m) =>
+      op === "staff" ||
+      !view?.invited_seats.includes(m.member_id) ||
+      view.lead_seats.includes(m.member_id),
   );
   function teamSection(d: Team, depth = 0): React.ReactNode {
     const manage = !readonly && (owner || (lead && d.lead === actor));

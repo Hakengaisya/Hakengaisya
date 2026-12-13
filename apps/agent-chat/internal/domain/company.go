@@ -4,14 +4,15 @@ import "encoding/json"
 
 // CompanyCommit is built by the Hub after the policy engine validates a room action.
 type CompanyCommit struct {
-	Revision    int64
-	Board       json.RawMessage
-	Targets     []string
-	Roster      []Member
-	Session     string
-	MemberBoard bool
-	LeadSeats   []string
-	Action      json.RawMessage
+	Revision     int64
+	Board        json.RawMessage
+	Targets      []string
+	Roster       []Member
+	Session      string
+	MemberBoard  bool
+	LeadSeats    []string
+	InvitedSeats []string
+	Action       json.RawMessage
 }
 
 type CompanyReceipt struct {
@@ -22,8 +23,9 @@ type CompanyReceipt struct {
 }
 
 type CompanyView struct {
-	LeadSeats []string        `json:"lead_seats"`
-	Receipt   *CompanyReceipt `json:"receipt,omitempty"`
-	Revision  int64           `json:"revision"`
-	Board     json.RawMessage `json:"board"`
+	LeadSeats    []string        `json:"lead_seats"`
+	InvitedSeats []string        `json:"invited_seats"`
+	Receipt      *CompanyReceipt `json:"receipt,omitempty"`
+	Revision     int64           `json:"revision"`
+	Board        json.RawMessage `json:"board"`
 }

@@ -219,7 +219,7 @@ test('two departments use the real embedded policy, room messages and separate M
   await backend.act({ op: 'staff', department: one, member: spare.member });
   await assert.rejects(
     backend.tool('remove_member', { member_id: backend.member, target_member_id: backend.member }),
-    /company seat in use/,
+    /SEAT_IN_USE/,
   );
   await assert.rejects(
     worker.act({ op: 'staff', department: one, member: other.member }),

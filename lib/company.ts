@@ -84,6 +84,8 @@ export interface CompanyRequest {
   lead?: boolean;
   workerOnly?: boolean;
   leadSeats?: string[];
+  /** Every invitation seat in the room; its client binding does not decide authority. */
+  invitedSeats?: string[];
   roster: Seat[];
   board: Board | null;
   change: Action;
@@ -170,8 +172,11 @@ export function changeCompany(input: CompanyRequest) {
   };
   const manager = (id: unknown) => {
     const s = seat(id);
+    const invited = input.invitedSeats
+      ? input.invitedSeats.includes(s.member_id)
+      : s.client_type === 'invited';
     check(
-      s.client_type !== 'invited' || input.leadSeats?.includes(s.member_id),
+      !invited || input.leadSeats?.includes(s.member_id),
       'Choose an employee with Lead access',
     );
     return s.member_id;

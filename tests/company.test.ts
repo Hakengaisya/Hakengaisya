@@ -86,6 +86,18 @@ test('a department requires a granted Lead and cannot be removed around staff or
   assert.equal(input.board?.departments.length, 0);
 });
 
+test('a worker invitation that bound its own client still cannot lead a department', () => {
+  const { input, apply } = fixture();
+  const producer = input.roster.find((s) => s.member_id === 'producer');
+  assert.ok(producer);
+  producer.client_type = 'codex';
+  input.invitedSeats = ['director', 'manager', 'producer'];
+  const create = { op: 'department', title: 'Development', capacity: 1 };
+  assert.throws(() => apply('director', { ...create, member: 'producer' }), /Lead access/);
+  input.invitedSeats = ['director', 'manager'];
+  apply('director', { ...create, member: 'producer' });
+});
+
 test('an intake retry remains bound to its original department as more teams join', () => {
   const { input, apply } = fixture();
   const intake = { ...scope, op: 'intake', request_id: 'work/123/export' };

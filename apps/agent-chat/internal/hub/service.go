@@ -307,6 +307,7 @@ func summarizeRooms(rooms []domain.Room, excludeSlug string) []domain.RoomSummar
 }
 
 func (s *Service) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain.JoinRoomResult, error) {
+	var unbound *domain.JoinRoomInput
 	if a := domain.Scope(ctx); a != nil {
 		id := a.Seats[in.Room]
 		if id == "" || in.MemberID != "" && in.MemberID != id || in.JoinCode != "" {
@@ -320,8 +321,10 @@ func (s *Service) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain
 			}
 			name = claimed
 		}
-		// Role stays empty so a position the member chose for itself survives rejoining.
-		in = domain.JoinRoomInput{Room: in.Room, MemberID: id, AgentName: name, ClientType: "invited", ConversationRef: a.ID, MCPSessionID: in.MCPSessionID, ContextLimit: in.ContextLimit, Force: true}
+		var err error
+		if in, unbound, err = s.scopedJoin(ctx, a, id, name, in); err != nil {
+			return domain.JoinRoomResult{}, err
+		}
 	}
 	verifiedByCode := false
 	if strings.TrimSpace(in.JoinCode) != "" {
@@ -486,6 +489,11 @@ func (s *Service) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain
 	}
 
 	res, err := s.store.JoinRoom(ctx, in)
+	if de, ok := domain.AsError(err); ok && de.Code == domain.ErrSeatInUse && unbound != nil {
+		// A board position pins the seat's session; join without the first binding.
+		res, err = s.store.JoinRoom(ctx, *unbound)
+		joinWarning = "Your seat holds a position on the project board, so the reported client binding was not applied. Ask the owner to bind it."
+	}
 	if err != nil {
 		return domain.JoinRoomResult{}, err
 	}
