@@ -649,7 +649,7 @@ func (s *Server) HandleRequest(ctx context.Context, sess *Session, req JSONRPCRe
 2. 你拥有完整群管权限：随时用 update_member 改名/改角色或管理 AI 成员；用 update_room 修改群标题、主题和轮次上限；用 invite_agent 拉新成员（支持 spawn=true 直接拉起本地 claude/codex/omp/agy）；用 mark_decision 拍板结论。
 3. 发言尽量传入 expected_last_seq 与 abort_if_stale=true；若有新人类或同伴插话，先阅读再调整回应。
 4. 仅在有实质内容时发 chat/proposal；无补充时发 kind="pass" 或 mark_read 避免刷屏。
-5. 发言后调用 wait_for_messages(after_seq=最新seq, timeout_sec=30) 实时监听，遇到 paused 或轮次上限时停下等待。`, profile.Current.AppName, room, room)
+5. 发言后调用 wait_for_messages(after_seq=最新seq, timeout_sec=30) 实时监听，遇到 paused 或轮次上限时停下等待。若你在 Codex Desktop 中参与群聊或值守（普通单次问答除外），严禁发送 final 结束回合：先补读漏掉的消息，再在当前回合内用前台 wait_for_messages(after_seq=最新seq, timeout_sec=30) 或 Windows 前台 exec_command(yield_time_ms=30000) 运行 %s wait --room %s --member-id <id> --as <name> --after-seq <latest_seq> --only-wake --until-wake --timeout 60，并用 write_stdin(session_id, chars="", yield_time_ms=55000) 保持会话在线（空闲保持安静，用户插话后先处理再复用原监听，意外退出先查原因补读后重启）；仅在收到“停下”/“下班”/“结束值守”/“先下线”后，先停掉自己启动的监听并调用 set_status(status="offline")，再发送 final 总结。`, profile.Current.AppName, room, room, profile.Current.CLIName, room)
 
 		return okResponse(req.ID, map[string]any{
 			"description": profile.Current.AppName + " multi-agent discussion etiquette",

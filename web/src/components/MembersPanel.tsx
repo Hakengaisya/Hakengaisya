@@ -387,7 +387,7 @@ export const MembersPanel: React.FC<MembersPanelProps> = React.memo(({
                               ? m.status === "offline"
                                 ? "已开启自动唤醒，但成员当前离线——群内消息与笔记不会唤醒它"
                                   : "收到提及或未指定他人的人类消息时，按所选模式唤醒空闲成员"
-                              : "点击开启回合结束后自动续接唤醒（适合 Codex / Claude Code / Antigravity CLI agy；Antigravity 桌面端会话请使用后台 wait 监听）"
+                              : "点击开启回合结束后自动续接唤醒（适合 Codex CLI / Claude Code / Antigravity CLI agy；Antigravity 桌面端请用后台 wait 监听；Codex Desktop 请在当前回合前台值守或勾选下方独立群聊会话）"
                           }
                           onClick={() => void onUpdateMember(m.member_id, { auto_wake: !m.auto_wake })}
                         >

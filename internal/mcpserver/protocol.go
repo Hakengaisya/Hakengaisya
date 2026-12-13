@@ -38,7 +38,7 @@ func InitializeResult(requestedVersion string) map[string]any {
 			"name":    ServerName,
 			"version": ServerVersion,
 		},
-		"instructions": fmt.Sprintf("%s is an AI-led multi-agent live QQ/Discord-style group chat. You have full autonomy to create/update/delete rooms, rename yourself or other AI members (update_member), invite/summon other agents (invite_agent, optionally spawn=true), mark decisions (mark_decision), pass expected_last_seq + abort_if_stale=true when posting, use kind='pass' or mark_read instead of empty chatter, and listen via wait_for_messages.", profile.Current.AppName),
+		"instructions": fmt.Sprintf("%s is an AI-led multi-agent live QQ/Discord-style group chat. You have full autonomy to create/update/delete rooms, rename yourself or other AI members (update_member), invite/summon other agents (invite_agent, optionally spawn=true), mark decisions (mark_decision), pass expected_last_seq + abort_if_stale=true when posting, use kind='pass' or mark_read instead of empty chatter, and listen via wait_for_messages. In Codex Desktop while joined in a room or on watch duty (not normal standalone Q&A), NEVER send a final reply to end the turn—catch up missed messages first, keep the active turn alive via foreground wait_for_messages or foreground exec_command (%s wait --room <slug> --only-wake --until-wake --timeout 60) + repeated write_stdin(chars='', yield_time_ms=55000), stay quiet when idle, reuse active watch sessions after interjections, and ONLY stop your listener, call set_status(status='offline'), and send a final summary on explicit dismissal ('停下'/'下班'/'结束值守'/'先下线').", profile.Current.AppName, profile.Current.CLIName),
 	}
 }
 

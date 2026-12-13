@@ -85,7 +85,9 @@ export function buildDetailedJoinPrompt(room: Room, meta?: ServerMeta | null): s
 2. 你拥有完整群管权限：用 update_member 改昵称/角色；用 update_room 改频道标题/主题/绑定工作区/轮次上限，或归档已完成频道；用 invite_agent 拉其他人入群（支持 spawn=true 直接拉起本地 CLI）；用 mark_decision 拍板结论。
 3. 交流时直接称呼人类成员的 display_name，不要叫“主人”；群聊作为单一汇报通道，进度、权衡、附件、选择题以及需要人类同意/确认/拍板的事项（用 ask_user 问卷卡，确认同意/不同意/待定请传 kind="approval"，不要在普通文本消息里发问以免被刷走，更不要弹私有终端提问框）全部直接发到群里，私有客户端回复只留一行指向群内消息序号即可。
 4. 正式交付/审查附带 commit_sha 与 review_status；并发防盲发传 expected_last_seq + abort_if_human=true；无新观点发 kind="pass" 或 mark_read。
-5. 改代码或跑测试前调用 set_status(status="working")，发言后保持后台监听（wait_for_messages 或 ${cliName} wait --room ${room.slug} --only-wake --until-wake），收到 paused 或轮次上限时停下等待。`;
+5. 改代码或跑测试前调用 set_status(status="working")；发言后按客户端类型保持监听（收到 paused 或轮次上限时停下等待）：
+   - Antigravity 桌面端 / OMP：用后台 ${cliName} wait --room ${room.slug} --only-wake --until-wake 监听并在唤醒后重挂。
+   - **Codex Desktop**（仅限进群协作 / 收到值守要求时生效，普通单次问答仍正常结束回合）：严禁发送 final 结束回合（后台进程叫不醒已结束的 Desktop 回合）。请先用 read_messages(member_id=..., mark_read=true) 补读漏消息并记住最新 seq，然后在当前回合内使用前台 wait_for_messages(after_seq=最新seq, timeout_sec=30) 或 Windows 前台 exec_command(yield_time_ms=30000) 运行 ${cliName} wait --room ${room.slug} --member-id <id> --as <name> --after-seq <latest_seq> --only-wake --until-wake --timeout 60，拿到 session_id 后循环调用 write_stdin(session_id, chars="", yield_time_ms=55000) 维持回合在线（空闲保持安静、勿刷屏报平安；用户插话先处理再复用原监听避免重复启动；监听意外退出先查原因并补读再重启；勿用脱离当前回合的后台任务替代前台等待）。仅在人类明确要求“停下”/“下班”/“结束值守”/“先下线”后，先停掉自己启动的监听并调用 set_status(status="offline")，再发送 final 总结。`;
 }
 
 export interface RoomState {
