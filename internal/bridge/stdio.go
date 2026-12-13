@@ -372,8 +372,10 @@ func RunStdioBridge(ctx context.Context, cfg StdioConfig) error {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 
-		if newSID := resp.Header.Get(mcpserver.SessionHeader); newSID != "" {
-			adoptSession(newSID, true)
+		if resp.StatusCode < 400 {
+			if newSID := resp.Header.Get(mcpserver.SessionHeader); newSID != "" {
+				adoptSession(newSID, true)
+			}
 		}
 	}
 
@@ -600,18 +602,36 @@ func RunStdioBridge(ctx context.Context, cfg StdioConfig) error {
 		}
 		defer resp.Body.Close()
 
-		if newSID := resp.Header.Get(mcpserver.SessionHeader); newSID != "" {
-			adoptSession(newSID, !isInit)
+		if resp.StatusCode < 400 {
+			if newSID := resp.Header.Get(mcpserver.SessionHeader); newSID != "" {
+				adoptSession(newSID, !isInit)
+			}
 		}
 
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 		if err != nil {
+			if !rpcReq.IsNotification() && !errors.Is(err, context.Canceled) {
+				errResp := mcpserver.JSONRPCResponse{
+					JSONRPC: "2.0",
+					ID:      rpcReq.ID,
+					Error: &mcpserver.JSONRPCError{
+						Code:    mcpserver.CodeInternalError,
+						Message: fmt.Sprintf("failed to read %s Hub response: %v", profile.Current.AppName, err),
+					},
+				}
+				b, _ := json.Marshal(errResp)
+				_ = writeLine(b)
+			}
 			return
 		}
-		if resp.StatusCode == http.StatusAccepted || len(bytes.TrimSpace(body)) == 0 {
+		if resp.StatusCode == http.StatusAccepted {
 			return
 		}
-		if resp.StatusCode >= 400 && !json.Valid(body) {
+		trimmedBody := bytes.TrimSpace(body)
+		if resp.StatusCode < 400 && len(trimmedBody) == 0 {
+			return
+		}
+		if !isJSONRPCResponse(trimmedBody) {
 			if rpcReq.IsNotification() {
 				return
 			}
@@ -620,7 +640,7 @@ func RunStdioBridge(ctx context.Context, cfg StdioConfig) error {
 				ID:      rpcReq.ID,
 				Error: &mcpserver.JSONRPCError{
 					Code:    mcpserver.CodeInternalError,
-					Message: fmt.Sprintf("Hub HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body))),
+					Message: formatHubHTTPError(resp.StatusCode, trimmedBody),
 				},
 			}
 			b, _ := json.Marshal(errResp)
@@ -720,4 +740,64 @@ func RunStdioBridge(ctx context.Context, cfg StdioConfig) error {
 			return err
 		}
 	}
+}
+
+// isJSONRPCResponse reports whether body encodes a valid JSON-RPC 2.0 response envelope.
+func isJSONRPCResponse(body []byte) bool {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return false
+	}
+	var env struct {
+		JSONRPC string          `json:"jsonrpc"`
+		Result  json.RawMessage `json:"result"`
+		Error   json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
+		return false
+	}
+	return env.JSONRPC == "2.0" && (len(bytes.TrimSpace(env.Result)) > 0 || len(bytes.TrimSpace(env.Error)) > 0)
+}
+
+// formatHubHTTPError builds a concise operator-facing error message from a non-JSON-RPC HTTP response.
+func formatHubHTTPError(statusCode int, body []byte) string {
+	var apiErr struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+			Hint    string `json:"hint"`
+		} `json:"error"`
+	}
+	detail := ""
+	if err := json.Unmarshal(body, &apiErr); err == nil {
+		msg := strings.TrimSpace(apiErr.Error.Message)
+		hint := strings.TrimSpace(apiErr.Error.Hint)
+		code := strings.TrimSpace(apiErr.Error.Code)
+		if msg != "" {
+			detail = msg
+			if hint != "" {
+				detail += ": " + hint
+			}
+		} else if code != "" {
+			detail = code
+		}
+	}
+	if detail == "" {
+		raw := strings.TrimSpace(string(body))
+		if len(raw) > 512 {
+			raw = raw[:512] + "..."
+		}
+		detail = raw
+	}
+	if detail == "" {
+		detail = http.StatusText(statusCode)
+	}
+
+	msg := fmt.Sprintf("Hub HTTP %d", statusCode)
+	if detail != "" {
+		msg = fmt.Sprintf("Hub HTTP %d: %s", statusCode, detail)
+	}
+	if statusCode == http.StatusUnauthorized {
+		msg += fmt.Sprintf(" (set %s or pass --token)", profile.Current.TokenEnvVar())
+	}
+	return msg
 }
