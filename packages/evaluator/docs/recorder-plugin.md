@@ -15,7 +15,7 @@ On 2026-10-10, a native Codex subagent reviewed a synthetic arithmetic implement
 Node.js 24 and Codex CLI with plugin support must be available on the host. The package contains a Codex compatibility manifest, one implicitly invocable skill, and one local stdio MCP tool.
 
 ```powershell
-codex plugin marketplace add brkDOTstl/Hakengaisya
+codex plugin marketplace add Hakengaisya/Hakengaisya
 codex plugin add hakengaisya-evaluator@hakengaisya-suite --json
 ```
 

@@ -49,6 +49,10 @@ func writeAPIError(w http.ResponseWriter, status int, code, msg, hint string) {
 }
 
 func writeDomainError(w http.ResponseWriter, err error) {
+	if strings.Contains(err.Error(), "company seat in use") {
+		writeAPIError(w, http.StatusConflict, "SEAT_IN_USE", "Release this employee or replace their leadership position before changing the session. Use offline to pause.", "")
+		return
+	}
 	if de, ok := domain.AsError(err); ok {
 		status := http.StatusBadRequest
 		switch de.Code {

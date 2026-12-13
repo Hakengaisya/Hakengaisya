@@ -21,14 +21,14 @@ func TestBuildAntigravityArgsAvoidBareDashPTrap(t *testing.T) {
 		"antigravity",
 		"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
 		"--leading-dash\nsecond line",
-		`{"permissions":{"allow":["mcp(agent-chat)"]}}`,
+		`{"permissions":{"allow":["mcp(hakengaisya-room)"]}}`,
 	)
 	if passStdin {
 		t.Fatalf("expected antigravity resume args not to require stdin prompt")
 	}
 	wantWake := []string{
 		"--output-format", "json",
-		`--settings={"permissions":{"allow":["mcp(agent-chat)"]}}`,
+		`--settings={"permissions":{"allow":["mcp(hakengaisya-room)"]}}`,
 		"--resume=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
 		"--print=--leading-dash\nsecond line",
 	}
@@ -62,8 +62,8 @@ func TestBuildAntigravityMCPSettingsPreservesAndRespectsRestrictions(t *testing.
 		if err := json.Unmarshal([]byte(encoded), &parsed); err != nil {
 			t.Fatalf("unmarshal settings JSON: %v", err)
 		}
-		if !containsExactRule(parsed.Permissions.Allow, "mcp(agent-chat)") ||
-			!containsExactRule(parsed.Permissions.Allow, "mcp(agent-chat/*)") {
+		if !containsExactRule(parsed.Permissions.Allow, "mcp(hakengaisya-room)") ||
+			!containsExactRule(parsed.Permissions.Allow, "mcp(hakengaisya-room/*)") {
 			t.Fatalf("expected agent-chat MCP allow rules, got %#v", parsed.Permissions.Allow)
 		}
 	})
@@ -91,8 +91,8 @@ func TestBuildAntigravityMCPSettingsPreservesAndRespectsRestrictions(t *testing.
 		if !containsExactRule(parsed.Permissions["deny"], "command(rm)") ||
 			!containsExactRule(parsed.Permissions["ask"], "write_file(C:/**)") ||
 			!containsExactRule(parsed.Permissions["allow"], "command(git)") ||
-			!containsExactRule(parsed.Permissions["allow"], "mcp(agent-chat)") {
-			t.Fatalf("expected preserved rules + mcp(agent-chat), got %#v", parsed.Permissions)
+			!containsExactRule(parsed.Permissions["allow"], "mcp(hakengaisya-room)") {
+			t.Fatalf("expected preserved rules + mcp(hakengaisya-room), got %#v", parsed.Permissions)
 		}
 	})
 
@@ -103,12 +103,12 @@ func TestBuildAntigravityMCPSettingsPreservesAndRespectsRestrictions(t *testing.
 			if err := os.MkdirAll(cliDir, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			body := `{"permissions":{"` + ruleType + `":["mcp(agent-chat)"]}}`
+			body := `{"permissions":{"` + ruleType + `":["mcp(hakengaisya-room)"]}}`
 			if err := os.WriteFile(filepath.Join(cliDir, "settings.json"), []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if encoded := buildAntigravityMCPSettings(home); encoded != "" {
-				t.Fatalf("expected empty override when %s restricts mcp(agent-chat), got %s", ruleType, encoded)
+				t.Fatalf("expected empty override when %s restricts mcp(hakengaisya-room), got %s", ruleType, encoded)
 			}
 		}
 	})

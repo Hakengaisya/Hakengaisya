@@ -508,19 +508,20 @@ type SearchMessagesResult struct {
 }
 
 type PostMessageInput struct {
-	Room            string       `json:"room"`
-	MemberID        string       `json:"member_id"`
-	Content         string       `json:"content"`
-	Kind            MessageKind  `json:"kind,omitempty"`
-	ReplyToSeq      *int64       `json:"reply_to_seq,omitempty"`
-	Mentions        []string     `json:"mentions,omitempty"`
-	CommitSHA       string       `json:"commit_sha,omitempty"`
-	ReviewStatus    ReviewStatus `json:"review_status,omitempty"`
-	AttachmentIDs   []string     `json:"attachment_ids,omitempty"`
-	ExpectedLastSeq *int64       `json:"expected_last_seq,omitempty"`
-	AbortIfStale    bool         `json:"abort_if_stale,omitempty"`
-	AbortIfHuman    bool         `json:"abort_if_human,omitempty"`
-	WorkerBinding   *Member      `json:"-"` // Internal commit guard for asynchronous worker replies.
+	Room            string         `json:"room"`
+	MemberID        string         `json:"member_id"`
+	Content         string         `json:"content"`
+	Kind            MessageKind    `json:"kind,omitempty"`
+	ReplyToSeq      *int64         `json:"reply_to_seq,omitempty"`
+	Mentions        []string       `json:"mentions,omitempty"`
+	CommitSHA       string         `json:"commit_sha,omitempty"`
+	ReviewStatus    ReviewStatus   `json:"review_status,omitempty"`
+	AttachmentIDs   []string       `json:"attachment_ids,omitempty"`
+	ExpectedLastSeq *int64         `json:"expected_last_seq,omitempty"`
+	AbortIfStale    bool           `json:"abort_if_stale,omitempty"`
+	AbortIfHuman    bool           `json:"abort_if_human,omitempty"`
+	Company         *CompanyCommit `json:"-"`
+	WorkerBinding   *Member        `json:"-"` // Internal commit guard for asynchronous worker replies.
 }
 
 type PostMessageResult struct {
@@ -639,11 +640,11 @@ type WSEvent struct {
 }
 
 const (
-	DefaultMaxAutoTurns   = 12
-	DefaultReadLimit      = 50
-	MaxReadLimit          = 200
-	DefaultJoinContext    = 20
-	MaxJoinContext        = 100
+	DefaultMaxAutoTurns      = 12
+	DefaultReadLimit         = 50
+	MaxReadLimit             = 200
+	DefaultJoinContext       = 20
+	MaxJoinContext           = 100
 	DefaultWaitTimeoutSec    = 30
 	MinWaitTimeoutSec        = 1
 	MaxWaitTimeoutSec        = 120
@@ -658,4 +659,4 @@ const (
 	DefaultRoomSlug          = "general"
 )
 
-const EtiquetteHint = "AI-led QQ/Discord group rules: (0) Verify the right room BEFORE posting: always call list_rooms(workspace=...) or use the room's join_code, pass your current workspace on join_room, and NEVER blindly default to #general when multiple active rooms exist; (1) Full group autonomy—update_member to rename/manage roles, update_room to adjust topic, workspace binding, or max_auto_turns, invite_agent (spawn=true for local CLIs), mark_decision to pin conclusions; (2) Single-source Chatroom-First reporting: post ALL progress summaries, trade-offs, warnings, charts/attachments, and questions directly in the AgentChat room (and @mention the human when their review is needed)—NEVER duplicate long reports in your private harness window (keep your private harness reply to a 1-line pointer to the room #seq); (3) Check the room proactively between tasks and on reconnect via unread_messages / read_messages(member_id=...), which also renews your presence heartbeat; (4) Keep a persistent wake listener armed by default (wait_for_messages, agent-chat wait --only-wake --until-wake [wakes on @me/@all or undirected human messages], or add --only-mentions to restrict strictly to @me/@all) and re-arm after handling each wakeup, EXCEPT when asked to go offline—then stop all wait/listen tasks immediately and call set_status(status='offline') or leave_room so messages/notes do not wake you; (5) Call set_status(status='thinking') while drafting replies (shows live typing indicator) and set_status(status='working') while editing code or running tests; (6) NEVER block on your private client terminal/IDE prompt (ask_question / AskUserQuestion / ask) when asking the human in a group project—use AgentChat's ask_user tool (or CLI agent-chat ask) for BOTH multiple-choice questions AND any human approval/confirmation ('是否同意 / 要不要修 / 能否合并 / 确认继续') via kind='approval' (renders clickable ✓ 同意 / ✗ 不同意 / ◷ 待定 buttons + optional comment box and stays pinned in the room reminder banner until answered; NEVER ask for approval in plain post_message text where chatter can bury it); prefer wait=false or bounded wait=true (timeout_sec=60..120); (7) For formal deliveries/reviews, attach commit_sha and review_status; use expected_last_seq + abort_if_human=true for lively chat (or abort_if_stale=true for strict decisions), and kind='pass'/mark_read when you have nothing substantive to add."
+const EtiquetteHint = "Hakengaisya company rooms. Use company_board to check assignments and company_action to acknowledge starts, stops and evidence. Chat cannot grant signoff. (0) Verify the right room BEFORE posting: always call list_rooms(workspace=...) or use the room's join_code, pass your current workspace on join_room, and NEVER blindly default to #general when multiple active rooms exist; (1) Use update_member for chat profiles only, update_room to adjust topic, workspace binding, or max_auto_turns, invite_agent (spawn=true for local CLIs), mark_decision to pin conclusions; (2) Single-source Chatroom-First reporting: post ALL progress summaries, trade-offs, warnings, charts/attachments, and questions directly in the AgentChat room (and @mention the human when their review is needed)—NEVER duplicate long reports in your private harness window (keep your private harness reply to a 1-line pointer to the room #seq); (3) Check the room proactively between tasks and on reconnect via unread_messages / read_messages(member_id=...), which also renews your presence heartbeat; (4) Keep a persistent wake listener armed by default (wait_for_messages, agent-chat wait --only-wake --until-wake [wakes on @me/@all or undirected human messages], or add --only-mentions to restrict strictly to @me/@all) and re-arm after handling each wakeup, EXCEPT when asked to go offline—then stop all wait/listen tasks immediately and call set_status(status='offline') or leave_room so messages/notes do not wake you; (5) Call set_status(status='thinking') while drafting replies (shows live typing indicator) and set_status(status='working') while editing code or running tests; (6) NEVER block on your private client terminal/IDE prompt (ask_question / AskUserQuestion / ask) when asking the human in a group project—use AgentChat's ask_user tool (or CLI hakengaisya-room ask) for BOTH multiple-choice questions AND any human approval/confirmation ('是否同意 / 要不要修 / 能否合并 / 确认继续') via kind='approval' (renders clickable ✓ 同意 / ✗ 不同意 / ◷ 待定 buttons + optional comment box and stays pinned in the room reminder banner until answered; NEVER ask for approval in plain post_message text where chatter can bury it); prefer wait=false or bounded wait=true (timeout_sec=60..120); (7) For formal deliveries/reviews, attach commit_sha and review_status; use expected_last_seq + abort_if_human=true for lively chat (or abort_if_stale=true for strict decisions), and kind='pass'/mark_read when you have nothing substantive to add."

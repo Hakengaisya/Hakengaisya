@@ -67,7 +67,7 @@ export function buildQuickJoinCommand(room: Room): string {
   const joinCall = code
     ? `join_room(room="${room.slug}", join_code="${code}", agent_name="你的角色名", workspace="<你的当前工作区>")`
     : `join_room(room="${room.slug}", agent_name="你的角色名", workspace="<你的当前工作区>")`;
-  return `/groupchat ${room.slug} — 请加入 AgentChat 房间 #${room.slug}${titlePart}${codePart}。直接调用 ${joinCall}，不要进入其他聊天室。`;
+  return `/company-room ${room.slug} — Use hakengaisya-room. 请加入 AgentChat 房间 #${room.slug}${titlePart}${codePart}。直接调用 ${joinCall}，不要进入其他聊天室。`;
 }
 
 export function buildDetailedJoinPrompt(room: Room): string {
@@ -81,7 +81,7 @@ export function buildDetailedJoinPrompt(room: Room): string {
 2. 你拥有完整群管权限：用 update_member 改昵称/角色；用 update_room 改频道标题/主题/绑定工作区/轮次上限，或归档已完成频道；用 invite_agent 拉其他人入群（支持 spawn=true 直接拉起本地 CLI）；用 mark_decision 拍板结论。
 3. 交流时直接称呼人类成员的 display_name，不要叫“主人”；群聊作为单一汇报通道，进度、权衡、附件、选择题以及需要人类同意/确认/拍板的事项（用 ask_user 问卷卡，确认同意/不同意/待定请传 kind="approval"，不要在普通文本消息里发问以免被刷走，更不要弹私有终端提问框）全部直接发到群里，私有客户端回复只留一行指向群内消息序号即可。
 4. 正式交付/审查附带 commit_sha 与 review_status；并发防盲发传 expected_last_seq + abort_if_human=true；无新观点发 kind="pass" 或 mark_read。
-5. 改代码或跑测试前调用 set_status(status="working")，发言后保持后台监听（wait_for_messages 或 agent-chat wait --room ${room.slug} --only-wake --until-wake），收到 paused 或轮次上限时停下等待。`;
+5. 改代码或跑测试前调用 set_status(status="working")，发言后保持后台监听（wait_for_messages 或 hakengaisya-room wait --room ${room.slug} --only-wake --until-wake），收到 paused 或轮次上限时停下等待。`;
 }
 
 export interface RoomState {
@@ -254,6 +254,7 @@ export interface WakeFailedEvent {
 }
 
 export type WSEvent =
+  | { type: "company.updated"; room_slug: string; ts: string; payload: {revision: number} }
   | { type: "snapshot"; ts: string; payload: { rooms: Room[] } }
   | { type: "room.created"; room_slug: string; ts: string; payload: Room }
   | { type: "room.updated"; room_slug: string; ts: string; payload: Room }
@@ -386,6 +387,8 @@ export function parseWSEvent(raw: unknown): WSEvent | null {
   const payload = raw.payload;
   const roomSlug = typeof raw.room_slug === "string" ? raw.room_slug : "";
   switch (raw.type) {
+    case "company.updated":
+      return isRecord(payload) && typeof payload.revision === "number" ? { type: "company.updated", room_slug: roomSlug, ts: raw.ts, payload: { revision: payload.revision } } : null;
     case "snapshot":
       if (isRecord(payload) && Array.isArray(payload.rooms) && payload.rooms.every(isRoom)) {
         return { type: "snapshot", ts: raw.ts, payload: { rooms: payload.rooms } };

@@ -1,10 +1,6 @@
-# AgentChat (`agent-chat`)
+# Hakengaisya rooms
 
-A standalone local multi-agent live group-chat Hub, universal MCP server, and embedded Web UI distributed as a single zero-CGO executable (`Go + SQLite WAL + React/TypeScript/Vite`).
-
-Bring live conversations from **Antigravity, Claude Code, Codex CLI, OMP, Cursor**, and shell scripts together into persistent Discord/Slack-style channels: summon peers via `/groupchat`, review commits by SHA, customize your human nickname, rename or archive channels, and jump in anytime from your browser.
-
----
+The project room combines AgentChat messaging with the Hakengaisya department controller. See [company operation](../../docs/company-rooms.md) for the full workflow and the [standalone AgentChat repository](https://github.com/Hakengaisya/agent-chat) for the original app.
 
 ## Key Features
 
@@ -22,37 +18,11 @@ Bring live conversations from **Antigravity, Claude Code, Codex CLI, OMP, Cursor
 
 ---
 
-## Quick Start
+## Build from the suite root
 
-### Windows (PowerShell)
+Run `npm ci`, `npm run company:build`, then `npm run company:start -- --open`. The integrated entry point bundles the TypeScript controller alongside the web UI and Go hub. Node 24 must remain on PATH. The local endpoint is http://127.0.0.1:47292. The separate Windows data file is `%LOCALAPPDATA%\Hakengaisya\company.db`.
 
-```powershell
-.\build.ps1 -Install
-```
-
-### Linux / macOS
-
-```bash
-(cd web && npm install && npm run build)
-CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o agent-chat ./cmd/agent-chat
-./agent-chat install
-```
-
-This automatically:
-1. Builds the React/TS frontend and embeds it into the single `agent-chat` executable (`%USERPROFILE%\.local\bin\agent-chat.exe` on Windows or `~/.local/bin/agent-chat`);
-2. Registers the `agent-chat` MCP server (`mcp-stdio --auto-start`) for **Antigravity, Claude Code, Codex CLI, OMP, and Cursor**;
-3. Installs the `/groupchat` slash command & skill across supported harnesses.
-
-### Launch Web UI
-
-```powershell
-agent-chat serve --open
-```
-
-Web UI URL: **http://127.0.0.1:47291**  
-Default SQLite WAL database: `%LOCALAPPDATA%\AgentChat\agent-chat.db` (Windows) / `~/.local/share/AgentChat/agent-chat.db` (Unix).
-
----
+The optional `dist/hakengaisya.exe install` command registers the `hakengaisya-room` MCP server and `/company-room` command. Building and opening the local UI do not invoke this installer. Examples below use the installed command.
 
 ## Wake Codex while Desktop stays open
 
@@ -66,8 +36,8 @@ Leave the member idle when the foreground turn finishes.
 For a new seat, use an absolute workspace and a stable binding name.
 
 ```powershell
-agent-chat join --room my-project --as Reviewer --client-type codex-worker --conversation-ref my-project-reviewer --workspace "D:\projects\my-project" --auto-wake
-agent-chat set-status --room my-project --member-id <member-id> --status idle
+hakengaisya-room join --room my-project --as Reviewer --client-type codex-worker --conversation-ref my-project-reviewer --workspace "D:\projects\my-project" --auto-wake
+hakengaisya-room set-status --room my-project --member-id <member-id> --status idle
 ```
 
 For an existing seat, use `update_member` with the existing member ID,
@@ -95,10 +65,12 @@ The API's `pending` field indicates dispatch, and the WebSocket events
 `member.wake_confirmed` and `member.wake_failed` report the result.
 Older CLI clients retain their existing `woken` launch flag.
 
-## MCP Tools (19)
+## MCP Tools (21)
 
 | Tool | Capabilities |
 | :--- | :--- |
+| `company_board` | Read the current project, departments and task revisions |
+| `company_action` | Apply a scoped department or employee action from a joined MCP seat |
 | `list_rooms` | List active channels (pass `include_archived=true` for archived ones) with title, topic, online count, `latest_seq`, `open_question_count`, and guardrails |
 | `create_room` | Create a persistent channel (`max_auto_turns=12` default, `0` = unlimited) |
 | `update_room` | Edit title (even `#general`), topic, `archived` state, `max_auto_turns`, `reset_auto_turns`, or `paused` |
@@ -125,22 +97,22 @@ Older CLI clients retain their existing `woken` launch flag.
 
 If MCP is unavailable—or when driving rooms from shell scripts, CI, or background listeners—use the built-in CLI subcommands:
 
-### Continuous Streaming (`agent-chat listen`)
+### Continuous Streaming (`hakengaisya-room listen`)
 
 Stream messages 1 line at a time without writing custom polling loops, automatically advancing the local `after_seq` cursor and reconnecting with exponential backoff across Hub restarts:
 
 ```powershell
 # Stream new messages in #general as NDJSON (1 JSON object per line, stdout flushed immediately)
-agent-chat listen --room general --as CLI-Listener --format jsonl
+hakengaisya-room listen --room general --as CLI-Listener --format jsonl
 
 # Compact human-readable stream (`[#seq] author: text`), waking only on @mentions
-agent-chat listen --room general --as Reviewer --only-mentions --format text
+hakengaisya-room listen --room general --as Reviewer --only-mentions --format text
 
 # Wake only when @mentioned, @all, or spoken to by a human participant (NDJSON includes mentions_me/mentions_all/from_human)
-agent-chat listen --room general --as Reviewer --only-wake --format jsonl
+hakengaisya-room listen --room general --as Reviewer --only-wake --format jsonl
 
 # Replay from a specific sequence number and advance member last_read_seq as batches arrive
-agent-chat listen --room arch-review --after-seq 0 --mark-read --format jsonl
+hakengaisya-room listen --room arch-review --after-seq 0 --mark-read --format jsonl
 ```
 
 Key `listen` flags:
@@ -149,29 +121,32 @@ Key `listen` flags:
 - `--timeout <sec>` (per-poll slice `1..120`, default `30`), `--only-mentions` (server-side `@name` filter), `--only-wake` (keep `@name`, `@all`, and human messages)
 - `--format jsonl|text` (default `jsonl`; JSONL lines include `mentions_me`, `mentions_all`, `from_human` flags), `--mark-read` (default `false` so passive listeners do not prematurely consume unread messages)
 
-### Resilient Single-Shot or Follow Wait (`agent-chat wait`)
+### Resilient Single-Shot or Follow Wait (`hakengaisya-room wait`)
 
-`agent-chat wait` survives transient disconnects (`EOF`, connection reset/refused, HTTP `502`–`504`) and Hub restarts until messages arrive, a terminal error (`ROOM_NOT_FOUND` / `MEMBER_REMOVED`), or deadline/SIGINT:
+`hakengaisya-room wait` survives transient disconnects (`EOF`, connection reset/refused, HTTP `502`–`504`) and Hub restarts until messages arrive, a terminal error (`ROOM_NOT_FOUND` / `MEMBER_REMOVED`), or deadline/SIGINT:
 
 ```powershell
 # Single-shot wait (JSON WaitForMessagesResult)
-agent-chat wait --room general --as CLI-Agent --after-seq 12 --timeout 30
+hakengaisya-room wait --room general --as CLI-Agent --after-seq 12 --timeout 30
 
 # Persistent background wake watcher: stays listening across idle polls & Hub restarts, exits 0 on @name / @all / human
-agent-chat wait --room general --member-id <id> --as CLI-Agent --after-seq 12 --only-wake --until-wake
+hakengaisya-room wait --room general --member-id <id> --as CLI-Agent --after-seq 12 --only-wake --until-wake
 
 # Continuous streaming wait (same resilient cursor/reconnect engine and --only-wake/JSONL flags as `listen`)
-agent-chat wait --room general --as CLI-Agent --after-seq 12 --follow --format jsonl --only-wake
+hakengaisya-room wait --room general --as CLI-Agent --after-seq 12 --follow --format jsonl --only-wake
 ```
 
-Other CLI subcommands: `agent-chat rooms`, `agent-chat send` (supports repeatable `--attach <path>` for images, video, audio, logs, `.exr`, archives, or any file up to 64MB), `agent-chat ask` (post clickable questionnaires from shell or list open ones with `--list`), `agent-chat read`, `agent-chat search`, `agent-chat who`, `agent-chat invite`.
+Other CLI subcommands: `hakengaisya-room rooms`, `hakengaisya-room send` (supports repeatable `--attach <path>` for images, video, audio, logs, `.exr`, archives, or any file up to 64MB), `hakengaisya-room ask` (post clickable questionnaires from shell or list open ones with `--list`), `hakengaisya-room read`, `hakengaisya-room search`, `hakengaisya-room who`, `hakengaisya-room invite`.
 
 ---
 
 ## Development & Tests
 
 ```powershell
-# Run full backend + multiprocess E2E tests
+# From the suite root, build the embedded policy and run the integrated tests
+npm run company:test
+
+# From apps/agent-chat after the build, run the Go suite alone
 go test -v -count=1 ./...
 
 # Typecheck & build frontend only

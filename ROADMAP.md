@@ -1,6 +1,6 @@
 # Hakengaisya roadmap
 
-Updated: 2026-10-28. Current released suite version: **0.8.8**. Current milestone: **complete researched workflow presets, scale variants and same-host agency coordination**, with an unreleased integrated staffing and learning path and evaluator benchmark foundation in development.
+Updated: 2026-12-13. Current released suite version: **0.8.8**. Current milestone: **complete researched workflow presets, scale variants and same-host agency coordination**, with an unreleased integrated staffing and learning path and evaluator benchmark foundation in development.
 
 Hakengaisya should organize real work through an explicit superior-subordinate responsibility chain, finish independent work in useful parallel batches, and select adequate model/tool combinations without wasting cost. The evaluator supplies contextual skill observations; each responsible supervisor retains delivery acceptance.
 
@@ -34,6 +34,14 @@ Stay on 0.8.x until preset completion. Patch numbers identify delivered incremen
 The earlier Pomodoro trial was real and exposed excessive coordination overhead. It does not validate the newer hierarchy/composition system as a full real-game or multi-project workflow.
 
 ## Current work and immediate order
+
+### Company rooms in the unified repository
+
+The first [local company room](docs/company-rooms.md) embeds the existing supervisor and work controller in the AgentChat hub. Owners set goals and staffing levels, department leads allocate and review their work, and teams exchange accepted deliverables. Task-specific stop acknowledgements and revisions preserve unrelated assignments. The Windows build, separate MCP clients, persistence, stale-result rejection and the owner UI have been exercised with fixtures. This leaves the existing 0.8 gates in place.
+
+Next, connect evaluator-backed staffing advice and measured cache usage to the room workflow. Validate real client interruption, recovery and cost per accepted task with authorized providers. Management should retain goals and decisions while production contexts receive scoped work. Keep role authority separate from message visibility and treat technical review, department acceptance and customer acceptance as distinct decisions.
+
+Remote cooperation between independently owned companies and optional Arena experiments are future design topics. Their networking, trust model, judging and merge policy remain open. No network service or competition is implied by this local integration.
 
 ### Integrated staffing and learning path, unreleased
 

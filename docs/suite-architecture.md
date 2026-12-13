@@ -1,5 +1,7 @@
 # Hakengaisya suite boundary
 
+The [company workspace](company-rooms.md) joins the [room application](../apps/agent-chat) and the TypeScript workflow in a single repository. A room stores the live organization, task versions and event history. The embedded policy uses the shared supervision, dispatch, review and scope checks. The existing graph controller, evaluator, benchmarks and optional optimizer retain their own entry points.
+
 Version0.7 preserves explicit superior-subordinate reporting and upward acceptance inside Hakengaisya. Each responsible supervisor owns dispatch and acceptance of its scoped subordinate work; integrated deliveries move upward to the root supervisor. The separate evaluator supplies contextual skill observations and never replaces a supervisor's delivery acceptance. See [the supervision contract](../plugins/hakengaisya/skills/company-workflow/references/supervision.md).
 
 Version0.5 adds [intake triage](../plugins/hakengaisya/skills/company-workflow/references/intake-triage.md) ahead of the task-first planner. Staffing follows deliverable work and dependencies, prioritizing correct delivery time and cost. The optional Jev classifier and native fallback belong to Hakengaisya; employee skill evaluation remains independent.

@@ -2,7 +2,7 @@
 
 An independent member of the Hakengaisya suite: a database/API service for AI employee skill comments, practical task-fit guidance, and cost-aware dispatch advice, with an optional human ranking display. It also works with other agent hosts through the included SDK.
 
-This package lives in [the public Hakengaisya suite](https://github.com/brkDOTstl/Hakengaisya/tree/main/packages/evaluator). Use this directory as the working directory for the commands below; it runs independently of the workflow engine. Both packages use the MIT license.
+This package lives in [the public Hakengaisya suite](https://github.com/Hakengaisya/Hakengaisya/tree/main/packages/evaluator). Use this directory as the working directory for the commands below; it runs independently of the workflow engine. Both packages use the MIT license.
 
 The purpose is to use an adequate, inexpensive, fast model for routine work and reserve stronger models for tasks that actually need their abilities. Scores describe a skill in a task context. They are not disciplinary ratings or automatic dismissal rules.
 

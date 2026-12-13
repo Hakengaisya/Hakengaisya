@@ -20,6 +20,7 @@ type Session struct {
 	cancel context.CancelFunc
 
 	mu            sync.Mutex
+	companySeats  map[string]string
 	subscriptions map[string]bool
 	inflight      map[string]context.CancelFunc
 	notifyCh      chan []byte
@@ -35,6 +36,7 @@ func newSession(id string) *Session {
 		CreatedAt:     time.Now().UTC(),
 		ctx:           ctx,
 		cancel:        cancel,
+		companySeats:  make(map[string]string),
 		subscriptions: make(map[string]bool),
 		inflight:      make(map[string]context.CancelFunc),
 		notifyCh:      make(chan []byte, 64),

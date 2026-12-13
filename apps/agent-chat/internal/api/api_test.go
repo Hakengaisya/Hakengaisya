@@ -146,15 +146,15 @@ func TestMCPStreamableHTTPAndWebSocketLivePush(t *testing.T) {
 		t.Fatalf("initialize failed: sid=%q out=%v", sid, initOut)
 	}
 
-	// MCP tools/list -> must list all 19 tools (including ask_user & list_questions).
+	// MCP tools/list -> must include the original tools plus the company controls.
 	_, listOut := mcpCall(t, ts.URL, sid, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      2,
 		"method":  "tools/list",
 	})
 	tools := listOut["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 19 {
-		t.Fatalf("expected 19 MCP tools, got %d", len(tools))
+	if len(tools) != 21 {
+		t.Fatalf("expected 21 MCP tools, got %d", len(tools))
 	}
 
 	var postMsgProps map[string]any

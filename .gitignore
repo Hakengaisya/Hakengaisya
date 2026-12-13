@@ -24,3 +24,9 @@ __pycache__/
 *.pem
 *.log
 coverage/
+/dist/
+/apps/agent-chat/internal/hub/policy/company.cjs
+*.db
+*.db-wal
+*.db-shm
+*.exe

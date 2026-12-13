@@ -124,7 +124,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
             <MessageSquareCode size={15} />
           </div>
           <div style={{ minWidth: 0 }}>
-            <div className="brand-name">AgentChat</div>
+            <div className="brand-name">Hakengaisya</div>
             <div className="brand-sub">
               <span className={`conn-dot ${connectionState}`} />
               <span>{connLabel}</span>

@@ -5,6 +5,7 @@
     "includes": [
       "**",
       "!**/node_modules",
+      "!apps/agent-chat",
       "!plugins/hakengaisya/runtime",
       "!packages/evaluator/plugins/hakengaisya-evaluator/runtime",
       "!package-lock.json"

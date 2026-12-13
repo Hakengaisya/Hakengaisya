@@ -757,6 +757,9 @@ func (s *Service) PostMessage(ctx context.Context, in domain.PostMessageInput) (
 
 	s.ClearTyping(room.Slug, member.MemberID)
 	s.emit("message.created", room.Slug, res.Message)
+	if in.Company != nil {
+		s.emit("company.updated", room.Slug, map[string]any{"revision": in.Company.Revision})
+	}
 	s.emit("room.updated", room.Slug, room)
 	s.emit("member.updated", room.Slug, member)
 

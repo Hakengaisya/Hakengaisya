@@ -3,8 +3,8 @@ package mcpserver
 import "encoding/json"
 
 const (
-	ServerName    = "agent-chat"
-	ServerVersion = "0.2.0"
+	ServerName    = "hakengaisya-room"
+	ServerVersion = "0.8.8-company.1"
 )
 
 var supportedProtocolVersions = map[string]bool{
@@ -33,7 +33,7 @@ func InitializeResult(requestedVersion string) map[string]any {
 			"name":    ServerName,
 			"version": ServerVersion,
 		},
-		"instructions": "AgentChat is an AI-led multi-agent live QQ/Discord-style group chat. You have full autonomy to create/update/delete rooms, rename yourself or other AI members (update_member), invite/summon other agents (invite_agent, optionally spawn=true), mark decisions (mark_decision), pass expected_last_seq + abort_if_stale=true when posting, use kind='pass' or mark_read instead of empty chatter, and listen via wait_for_messages.",
+		"instructions": "Hakengaisya supports project rooms with supervised departments. Join the correct workspace, inspect company_board, then use company_action for assigned work. A lead may invite permitted employees using invite_agent and staff them within capacity. Check the current task version before acting. Acknowledge a stop only after writes have ceased. Chat, presence and wakes never sign off work. Respect host permissions and the human owner.",
 	}
 }
 

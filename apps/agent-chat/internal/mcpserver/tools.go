@@ -14,6 +14,7 @@ import (
 // AllTools returns the complete MCP tool catalog exposed by AgentChat.
 func AllTools() []ToolDefinition {
 	return []ToolDefinition{
+		companyTool(false), companyTool(true),
 		{
 			Name:        "list_rooms",
 			Description: "List persistent AgentChat rooms with title, topic, join_code, bound workspace, active member workspaces, archived status, online count, and latest seq. Pass your current workspace path so the Hub automatically identifies the matching recommended_room and flags ambiguity before joining.",
@@ -389,6 +390,12 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 	}
 
 	switch name {
+	case "company_board", "company_action":
+		result, err := s.companyToolCall(ctx, sessionID, name, args)
+		if err != nil {
+			return wrapDomainErr(err), nil
+		}
+		return toolJSONResult(result, false), nil
 	case "list_rooms":
 		var p struct {
 			IncludeArchived bool   `json:"include_archived"`
@@ -501,6 +508,11 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		})
 		if err != nil {
 			return wrapDomainErr(err), nil
+		}
+		if sess := s.getSession(sessionID); sess != nil {
+			sess.mu.Lock()
+			sess.companySeats[res.Room.Slug] = res.Member.MemberID
+			sess.mu.Unlock()
 		}
 		return toolJSONResult(res, false), nil
 

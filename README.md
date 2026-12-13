@@ -1,5 +1,23 @@
 # Hakengaisya
 
+Hakengaisya brings the company workflow and [AgentChat](apps/agent-chat) into one local workspace. Open a project in a room, choose the director and put department leads in charge of staffing, assignments and review. The owner can change a task while other departments keep working. Accepted results can move between teams without giving one lead control over another team's employees.
+
+## Try the company workspace
+
+Use Node.js 24.13+ on the 24.x line, npm and Go 1.26 or newer. From the repository root run
+
+```sh
+npm ci
+npm run company:build
+npm run company:start -- --open
+```
+
+Open [the local workspace](http://127.0.0.1:47292). Connect a client using the room invitation panel, then select **Open project**. See [the operator guide](docs/company-rooms.md) for changing capacity, changing a running assignment, collecting evidence and handing off results. The Web UI and room MCP share one local database. Node 24 remains a runtime requirement for company actions.
+
+This is an early integration in the 0.8 series. It uses a separate port, database, executable and MCP registration. The [standalone AgentChat app](https://github.com/Hakengaisya/agent-chat) remains available. The pre-integration workflow is preserved at [legacy-0.8.8](https://github.com/Hakengaisya/Hakengaisya/tree/legacy-0.8.8). No room history is imported automatically. No remote workers or Arena service are included.
+
+## Workflow and evaluator development
+
 Unreleased [requirement & decision compliance monitor](docs/compliance-monitor.md) adds a dedicated, zero-production `compliance_monitor` position (`config/organization-modules.json`, `lib/compliance-monitor.ts`) that runs in a strictly isolated context outside the production hierarchy to watch `lead_context` and major executors against settled owner decisions and governing documents. It cannot perform production work or merge with another role, forbids `lead_context` from unilaterally superseding settled decisions, issues blocking citations (`compliance_cite`) with `do_not_reask_owner` correction notices and optional packet reopening when anyone forgets a decision, drifts from docs or re-asks an already-settled question, enforces periodic hard brakes (`audit_every_n_submissions`, `audit_on_replan`, `max_minutes_between_audits`) plus handover clearance checkpoints (`compliance_checkpoint`), exposes `compliance_wake_check` for host lifecycle hooks (`PostCompact` / `Stop` / pre-question), ships an opt-in out-of-band `scripts/compliance-watchdog.ts` daemon with lock/dedup/cooldown/max-wakes/3-file retention, and bridges settled owner decisions into top-of-prefix `project_memory` (`category: "decisions"`). Structurally and synthetically verified; live multi-turn host supervision remains for 0.9 field validation.
 
 Unreleased continuity, cache-review and project-memory controls ([design and contracts](docs/cache-and-project-memory.md)) keep one warm model across sequential and whole-graph execution (`sticky`, `prefer-single-model`, `strict-single-model`), preserve incumbent workers across replans, track optional `cached_input_tokens` and token-weighted cache hit rates across workflow submissions, local cost observations, evaluator profiles and benchmarks, score continuity and cache efficiency in `agentReview` with optional `enforce_cache_gate` hard thresholds at handover, and freeze project-scoped L1 engineering memory (`project_memory_register` / `project_memory_lookup`) per `owner_context` so continuation dispatches emit append-only turn deltas without invalidating KV-cache prefixes. Validated by structural and synthetic tests; live provider cache rates remain unmeasured until 0.9 field runs.
@@ -42,7 +60,7 @@ The suite has two independently usable plugins. [Hakengaisya-evaluator](packages
 
 ## Install or run
 
-The full suite requires Node.js 24.13 or newer in the Node 24 line. Sources are TypeScript that Node 24 runs directly through native type stripping, so there is no build step and no third-party runtime package. Development tools (TypeScript for `npm run typecheck`, Biome for `npm run lint`) are installed with `npm ci` and are never shipped in a plugin. From the repository root:
+The standalone workflow requires Node.js 24.13 or newer in the Node 24 line. Sources are TypeScript that Node 24 runs directly through native type stripping, so there is no build step and no third-party runtime package. Development tools (TypeScript for `npm run typecheck`, Biome for `npm run lint`) are installed with `npm ci` and are never shipped in a plugin. From the repository root:
 
 ```powershell
 npm ci
@@ -57,7 +75,7 @@ npm run audit
 With a compatible Codex host, install either plugin from the same public marketplace:
 
 ```powershell
-codex plugin marketplace add brkDOTstl/Hakengaisya
+codex plugin marketplace add Hakengaisya/Hakengaisya
 codex plugin add hakengaisya@hakengaisya-suite --json
 codex plugin add hakengaisya-evaluator@hakengaisya-suite --json
 ```
@@ -222,4 +240,4 @@ See [Sources and design boundaries](docs/sources-and-boundaries.md) for referenc
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Both suite members are original implementations; reference projects and articles inform the design without bundling their implementation or prompts.
+The workflow is covered by the [Hakengaisya MIT license](LICENSE). The room application retains the [AgentChat Contributors MIT license](apps/agent-chat/LICENSE) and its original Git history.

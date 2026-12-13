@@ -27,6 +27,24 @@ jobs:
       - run: npm --prefix packages/evaluator run audit
       - run: git diff --exit-code
 
+  company:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/agent-chat/go.mod
+          cache-dependency-path: apps/agent-chat/go.sum
+      - run: npm ci
+      - run: npm run company:test
+      - run: git diff --exit-code
   harness2:
     strategy:
       matrix:

@@ -327,13 +327,13 @@ func (s *Service) workerFor(m domain.Member) (*codexWorker, error) {
 	for _, v := range os.Environ() {
 		key, _, _ := strings.Cut(v, "=")
 		switch strings.ToUpper(key) {
-		case "CODEX_THREAD_ID", "CODEX_SESSION_ID", "AGENTCHAT_HUB":
+		case "CODEX_THREAD_ID", "CODEX_SESSION_ID", "HAKENGAISYA_HUB", "AGENTCHAT_HUB":
 			continue
 		}
 		cmd.Env = append(cmd.Env, v)
 	}
 	if hubURL != "" {
-		cmd.Env = append(cmd.Env, "AGENTCHAT_HUB="+hubURL)
+		cmd.Env = append(cmd.Env, "HAKENGAISYA_HUB="+hubURL)
 	}
 	w, err := startWorker(cmd, m)
 	if err != nil {

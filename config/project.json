@@ -19,7 +19,7 @@
     "provider_status": "host-filled-records"
   },
   "independent_evaluator": {
-    "repository": "https://github.com/brkDOTstl/Hakengaisya",
+    "repository": "https://github.com/Hakengaisya/Hakengaisya",
     "package_path": "packages/evaluator",
     "recorder_tool": "record_evaluation",
     "workflow_role": "integrated-profile-and-feedback-source-with-standalone-support"

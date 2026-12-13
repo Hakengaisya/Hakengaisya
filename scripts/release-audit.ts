@@ -1,14 +1,19 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { root, runtimeFiles, runtimeRoot, stagedFiles } from './runtime-files.ts';
 
+// Fingerprint only the inherited localized characters from AgentChat a206a9a.
+const inherited: Record<string, string> = JSON.parse(
+  readFileSync(path.join(root, 'config/imported-text.json'), 'utf8'),
+);
 const files = execFileSync('git', ['ls-files', '--cached', '-z'], { cwd: root, encoding: 'utf8' })
   .split('\0')
   .filter(Boolean);
 if (!files.length) throw new Error('Stage or check out the intended release files before auditing');
 const blocked =
-  /(?:^|\/)(?:\.data|\.local|\.hakengaisya-evaluator|\.hakengaisya-exchange|\.hakengaisya-learning|__pycache__|node_modules|runs|coverage)(?:\/|$)|^(?:staff\/imported\/|staff\/registry\.json$|wiki\/)|\.(?:sqlite(?:-wal|-shm)?|key|pem|log|pyc)$|(?:^|\/)\.env(?:\.|$)/i;
+  /(?:^|\/)(?:\.data|\.local|\.hakengaisya-evaluator|\.hakengaisya-exchange|\.hakengaisya-learning|__pycache__|node_modules|runs|coverage)(?:\/|$)|^(?:staff\/imported\/|staff\/registry\.json$|wiki\/)|\.(?:(?:sqlite|db)(?:-wal|-shm)?|exe|key|pem|log|pyc)$|(?:^|\/)\.env(?:\.|$)/i;
 for (const relative of files) {
   if (blocked.test(relative))
     throw new Error(`Runtime/private file in publication set: ${relative}`);
@@ -16,7 +21,12 @@ for (const relative of files) {
   if (!lstatSync(filename).isFile())
     throw new Error(`Only ordinary source files may be published: ${relative}`);
   const content = readFileSync(filename, 'utf8');
-  if (/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(content))
+  const detected = content.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g)?.join('');
+  if (
+    detected &&
+    (!relative.startsWith('apps/agent-chat/') ||
+      createHash('sha256').update(detected).digest('hex') !== inherited[relative])
+  )
     throw new Error(`Unexpected CJK artifact: ${relative}`);
   if (/[A-Z]:[\\/]+Users[\\/]+(?!Public\b|Example\b)[^\s"']+/i.test(content))
     throw new Error(`Personal home path in publication set: ${relative}`);

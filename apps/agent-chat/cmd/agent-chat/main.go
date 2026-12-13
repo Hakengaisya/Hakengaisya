@@ -28,10 +28,10 @@ import (
 	"github.com/agent-chat/agent-chat/internal/store"
 )
 
-const appVersion = "0.2.0"
+const appVersion = "0.8.8-company.1"
 
 func main() {
-	// Double-clicking agent-chat.exe (no arguments) starts the local Hub and opens Web UI.
+	// Double-clicking hakengaisya.exe (no arguments) starts the local Hub and opens Web UI.
 	if len(os.Args) < 2 {
 		if err := runServe([]string{"--open"}); err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
@@ -78,7 +78,7 @@ func main() {
 	case "gc-attachments":
 		err = runGCAttachments(args)
 	case "version", "--version", "-v":
-		fmt.Printf("agent-chat %s (%s/%s)\n", appVersion, runtime.GOOS, runtime.GOARCH)
+		fmt.Printf("hakengaisya %s (%s/%s)\n", appVersion, runtime.GOOS, runtime.GOARCH)
 		return
 	case "help", "--help", "-h":
 		printUsage()
@@ -99,29 +99,29 @@ func printUsage() {
 	fmt.Fprintf(os.Stderr, `AgentChat (%s) — Local Multi-Agent Live Group Chat Hub + Universal MCP Server
 
 Usage:
-  agent-chat serve      [--addr 127.0.0.1:47291] [--db <path>] [--token <secret>] [--open]
-  agent-chat mcp-stdio  [--hub http://127.0.0.1:47291] [--token <secret>] [--auto-start] [--db <path>]
-  agent-chat install    Install MCP + /groupchat slash command across Antigravity, Claude Code, Codex, OMP & Cursor
-  agent-chat rooms      [list | create | update | archive | unarchive | pause | resume | export] [flags]
-  agent-chat join       [--room <slug>] [--join-code <code>] --as <name> [--role <role>] [--workspace <dir>] [--auto-wake] [--force]
-  agent-chat wake       --room <slug> --member-id <id> [--reason <text>] [--force]
-  agent-chat set-status --room <slug> --member-id <id> --status online|listening|thinking|working|idle|offline
-  agent-chat invite     --room <slug> --agent <name> [--harness claude-code|codex|omp|antigravity] [--spawn]
-  agent-chat send       --room <slug> --as <name> [--content <text>] [--attach <path> ...] [flags]
-  agent-chat ask        --room <slug> --as <name> [--approval] --question <text> [--option <label[::desc]> ...] [--wait] [--timeout 60] | --list
-  agent-chat wait       --room <slug> --as <name> --after-seq <n> [--timeout 30] [--only-mentions] [--only-wake] [--until-wake] [--follow] [--format json|jsonl|text]
-  agent-chat listen     [--room general] [--as CLI-Listener] [--role listener] [--after-seq -1] [--timeout 30] [--only-mentions] [--only-wake] [--format jsonl|text] [--mark-read]
-  agent-chat read       --room <slug> [--member-id <id>] [--after-seq <n>] [--mark-read] [--limit 50]
-  agent-chat search     [--room <slug>] [--commit <sha>] [--q <text>] [--review-status <status>]
-  agent-chat who        --room <slug>
-  agent-chat gc-attachments [--room <slug>] [--archived-only] [--unreferenced-only] [--orphaned] [--older-than-days <n>] [--grace-minutes <n>] [--dry-run] [--db <path>]
-  agent-chat version
+  hakengaisya serve      [--addr 127.0.0.1:47292] [--db <path>] [--token <secret>] [--open]
+  hakengaisya mcp-stdio  [--hub http://127.0.0.1:47292] [--token <secret>] [--auto-start] [--db <path>]
+  hakengaisya install    Install MCP + /company-room slash command across Antigravity, Claude Code, Codex, OMP & Cursor
+  hakengaisya rooms      [list | create | update | archive | unarchive | pause | resume | export] [flags]
+  hakengaisya join       [--room <slug>] [--join-code <code>] --as <name> [--role <role>] [--workspace <dir>] [--auto-wake] [--force]
+  hakengaisya wake       --room <slug> --member-id <id> [--reason <text>] [--force]
+  hakengaisya set-status --room <slug> --member-id <id> --status online|listening|thinking|working|idle|offline
+  hakengaisya invite     --room <slug> --agent <name> [--harness claude-code|codex|omp|antigravity] [--spawn]
+  hakengaisya send       --room <slug> --as <name> [--content <text>] [--attach <path> ...] [flags]
+  hakengaisya ask        --room <slug> --as <name> [--approval] --question <text> [--option <label[::desc]> ...] [--wait] [--timeout 60] | --list
+  hakengaisya wait       --room <slug> --as <name> --after-seq <n> [--timeout 30] [--only-mentions] [--only-wake] [--until-wake] [--follow] [--format json|jsonl|text]
+  hakengaisya listen     [--room general] [--as CLI-Listener] [--role listener] [--after-seq -1] [--timeout 30] [--only-mentions] [--only-wake] [--format jsonl|text] [--mark-read]
+  hakengaisya read       --room <slug> [--member-id <id>] [--after-seq <n>] [--mark-read] [--limit 50]
+  hakengaisya search     [--room <slug>] [--commit <sha>] [--q <text>] [--review-status <status>]
+  hakengaisya who        --room <slug>
+  hakengaisya gc-attachments [--room <slug>] [--archived-only] [--unreferenced-only] [--orphaned] [--older-than-days <n>] [--grace-minutes <n>] [--dry-run] [--db <path>]
+  hakengaisya version
 
 Environment variables:
-  AGENTCHAT_ADDR   Default listen address for serve (default: 127.0.0.1:47291)
-  AGENTCHAT_HUB    Default hub URL for mcp-stdio and CLI (default: http://127.0.0.1:47291)
-  AGENTCHAT_DB     SQLite database file path
-  AGENTCHAT_TOKEN  Optional bearer token for local API/MCP/WebSocket protection
+  HAKENGAISYA_ADDR   Default listen address for serve (default: 127.0.0.1:47292)
+  HAKENGAISYA_HUB    Default hub URL for mcp-stdio and CLI (default: http://127.0.0.1:47292)
+  HAKENGAISYA_DB     SQLite database file path
+  HAKENGAISYA_TOKEN  Optional bearer token for local API/MCP/WebSocket protection
 `, appVersion)
 }
 
@@ -136,9 +136,9 @@ func envOr(keys []string, fallback string) string {
 
 func runServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	addr := fs.String("addr", envOr([]string{"AGENTCHAT_ADDR", "AGENTROOM_ADDR"}, bridge.DefaultAddr), "HTTP listen address (loopback recommended)")
+	addr := fs.String("addr", envOr([]string{"HAKENGAISYA_ADDR"}, bridge.DefaultAddr), "HTTP listen address (loopback recommended)")
 	dbPath := fs.String("db", bridge.DefaultDBPath(), "SQLite database path")
-	token := fs.String("token", envOr([]string{"AGENTCHAT_TOKEN", "AGENTROOM_TOKEN"}, ""), "Optional bearer token for API/MCP/WebSocket")
+	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Optional bearer token for API/MCP/WebSocket")
 	allowNonLoopback := fs.Bool("allow-non-loopback", false, "Allow binding and requests from non-loopback hosts")
 	openBrowser := fs.Bool("open", false, "Open the Web UI in your default browser on startup")
 	if err := fs.Parse(args); err != nil {
@@ -174,7 +174,7 @@ func runServe(args []string) error {
 	if err != nil {
 		existingURL := "http://" + *addr
 		if *openBrowser && bridge.CheckHealth(context.Background(), existingURL) {
-			fmt.Fprintf(os.Stderr, "AgentChat Hub is already running at %s — opening Web UI.\n", existingURL)
+			fmt.Fprintf(os.Stderr, "Hakengaisya Hub is already running at %s — opening Web UI.\n", existingURL)
 			openURL(existingURL)
 			return nil
 		}
@@ -201,7 +201,7 @@ func runServe(args []string) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	fmt.Fprintf(os.Stderr, "AgentChat Hub v%s listening on %s\n", appVersion, webURL)
+	fmt.Fprintf(os.Stderr, "Hakengaisya Hub v%s listening on %s\n", appVersion, webURL)
 	fmt.Fprintf(os.Stderr, "  Web UI:          %s\n", webURL)
 	fmt.Fprintf(os.Stderr, "  MCP HTTP:        %s/mcp\n", webURL)
 	fmt.Fprintf(os.Stderr, "  MCP Legacy SSE:  %s/mcp/sse\n", webURL)
@@ -227,7 +227,7 @@ func runServe(args []string) error {
 
 	select {
 	case <-ctx.Done():
-		fmt.Fprintln(os.Stderr, "\nShutting down AgentChat Hub...")
+		fmt.Fprintln(os.Stderr, "\nShutting down Hakengaisya Hub...")
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutCtx)
@@ -239,10 +239,10 @@ func runServe(args []string) error {
 
 func runMCPStdio(args []string) error {
 	fs := flag.NewFlagSet("mcp-stdio", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"AGENTCHAT_HUB", "AGENTROOM_HUB"}, bridge.DefaultHubURL), "AgentChat Hub base URL")
-	token := fs.String("token", envOr([]string{"AGENTCHAT_TOKEN", "AGENTROOM_TOKEN"}, ""), "Optional bearer token")
+	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hakengaisya Hub base URL")
+	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Optional bearer token")
 	autoStart := fs.Bool("auto-start", false, "Automatically start a local detached Hub daemon if unreachable")
-	dbPath := fs.String("db", envOr([]string{"AGENTCHAT_DB", "AGENTROOM_DB"}, ""), "Optional DB path forwarded when --auto-start launches Hub")
+	dbPath := fs.String("db", envOr([]string{"HAKENGAISYA_DB"}, ""), "Optional DB path forwarded when --auto-start launches Hub")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -285,8 +285,8 @@ func runRooms(args []string) error {
 	}
 
 	fs := flag.NewFlagSet("rooms "+action, flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"AGENTCHAT_HUB", "AGENTROOM_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"AGENTCHAT_TOKEN", "AGENTROOM_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
 	jsonOut := fs.Bool("json", false, "Output raw JSON")
 
 	slug := fs.String("slug", "", "Room slug")
@@ -435,8 +435,8 @@ func runRooms(args []string) error {
 
 func runJoin(args []string) error {
 	fs := flag.NewFlagSet("join", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"AGENTCHAT_HUB", "AGENTROOM_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"AGENTCHAT_TOKEN", "AGENTROOM_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
 	room := fs.String("room", "", "Target room slug (optional when --join-code is provided)")
 	joinCode := fs.String("join-code", "", "Short room join code (e.g. K7M2P9)")
 	codeAlias := fs.String("code", "", "Alias for --join-code")
@@ -495,8 +495,8 @@ func runJoin(args []string) error {
 
 func runWake(args []string) error {
 	fs := flag.NewFlagSet("wake", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"AGENTCHAT_HUB", "AGENTROOM_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"AGENTCHAT_TOKEN", "AGENTROOM_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
 	room := fs.String("room", "", "Room slug")
 	memberID := fs.String("member-id", "", "Target AI member_id")
 	reason := fs.String("reason", "", "Optional wake reason included in the resume prompt")
@@ -524,8 +524,8 @@ func runWake(args []string) error {
 
 func runSetStatus(args []string) error {
 	fs := flag.NewFlagSet("set-status", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"AGENTCHAT_HUB", "AGENTROOM_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"AGENTCHAT_TOKEN", "AGENTROOM_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
 	room := fs.String("room", domain.DefaultRoomSlug, "Room slug")
 	memberID := fs.String("member-id", "", "Target AI member_id")
 	status := fs.String("status", "", "Status: online|listening|thinking|working|idle|offline")
@@ -547,8 +547,8 @@ func runSetStatus(args []string) error {
 
 func runInvite(args []string) error {
 	fs := flag.NewFlagSet("invite", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"AGENTCHAT_HUB", "AGENTROOM_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"AGENTCHAT_TOKEN", "AGENTROOM_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
 	room := fs.String("room", domain.DefaultRoomSlug, "Room slug")
 	agentName := fs.String("agent", "", "Target agent name")
 	role := fs.String("role", "", "Optional role")
@@ -598,8 +598,8 @@ func (m *multiStringFlag) Set(val string) error {
 
 func runSend(args []string) error {
 	fs := flag.NewFlagSet("send", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"AGENTCHAT_HUB", "AGENTROOM_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"AGENTCHAT_TOKEN", "AGENTROOM_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
 	room := fs.String("room", domain.DefaultRoomSlug, "Room slug")
 	asName := fs.String("as", "CLI-Agent", "Display name")
 	role := fs.String("role", "cli", "Role label when auto-joining")
@@ -684,8 +684,8 @@ func runSend(args []string) error {
 
 func runAsk(args []string) error {
 	fs := flag.NewFlagSet("ask", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"AGENTCHAT_HUB", "AGENTROOM_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"AGENTCHAT_TOKEN", "AGENTROOM_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
 	room := fs.String("room", domain.DefaultRoomSlug, "Room slug")
 	asName := fs.String("as", "CLI-Agent", "Display name")
 	memberID := fs.String("member-id", "", "Existing member_id (optional)")
@@ -819,8 +819,8 @@ type streamOptions struct {
 }
 
 func addStreamFlags(fs *flag.FlagSet, opts *streamOptions, defaultAs, defaultRole string, defaultAfterSeq int64, defaultFormat string) {
-	fs.StringVar(&opts.HubURL, "hub", envOr([]string{"AGENTCHAT_HUB", "AGENTROOM_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	fs.StringVar(&opts.Token, "token", envOr([]string{"AGENTCHAT_TOKEN", "AGENTROOM_TOKEN"}, ""), "Bearer token")
+	fs.StringVar(&opts.HubURL, "hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
+	fs.StringVar(&opts.Token, "token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
 	fs.StringVar(&opts.Room, "room", domain.DefaultRoomSlug, "Room slug")
 	fs.StringVar(&opts.AsName, "as", defaultAs, "Display name")
 	fs.StringVar(&opts.Role, "role", defaultRole, "Role label when auto-joining")
@@ -1380,8 +1380,8 @@ func runWaitStream(ctx context.Context, opts streamOptions) error {
 
 func runRead(args []string) error {
 	fs := flag.NewFlagSet("read", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"AGENTCHAT_HUB", "AGENTROOM_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"AGENTCHAT_TOKEN", "AGENTROOM_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
 	room := fs.String("room", domain.DefaultRoomSlug, "Room slug")
 	memberID := fs.String("member-id", "", "Optional member_id to resume from saved last_read_seq")
 	afterSeq := fs.Int64("after-seq", -1, "Read messages with seq > after-seq (omit to use member-id cursor or 0)")
@@ -1414,8 +1414,8 @@ func runRead(args []string) error {
 
 func runSearch(args []string) error {
 	fs := flag.NewFlagSet("search", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"AGENTCHAT_HUB", "AGENTROOM_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"AGENTCHAT_TOKEN", "AGENTROOM_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
 	room := fs.String("room", "", "Optional room slug")
 	commitSHA := fs.String("commit", "", "Commit SHA or prefix")
 	query := fs.String("q", "", "Substring query")
@@ -1449,8 +1449,8 @@ func runSearch(args []string) error {
 
 func runWho(args []string) error {
 	fs := flag.NewFlagSet("who", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"AGENTCHAT_HUB", "AGENTROOM_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"AGENTCHAT_TOKEN", "AGENTROOM_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
 	room := fs.String("room", domain.DefaultRoomSlug, "Room slug")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -1468,8 +1468,8 @@ func runWho(args []string) error {
 
 func runGCAttachments(args []string) error {
 	fs := flag.NewFlagSet("gc-attachments", flag.ContinueOnError)
-	hubURL := fs.String("hub", envOr([]string{"AGENTCHAT_HUB", "AGENTROOM_HUB"}, bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr([]string{"AGENTCHAT_TOKEN", "AGENTROOM_TOKEN"}, ""), "Bearer token")
+	hubURL := fs.String("hub", envOr([]string{"HAKENGAISYA_HUB"}, bridge.DefaultHubURL), "Hub base URL")
+	token := fs.String("token", envOr([]string{"HAKENGAISYA_TOKEN"}, ""), "Bearer token")
 	dbPath := fs.String("db", "", "Optional direct SQLite path (for offline maintenance when Hub is not running)")
 	room := fs.String("room", "", "Optional room slug filter")
 	archivedOnly := fs.Bool("archived-only", false, "Clean attachments belonging to archived rooms")

@@ -22,6 +22,7 @@ import {
   type WSEvent,
   isMessageMentioningHuman,
 } from "./types/domain";
+import { CompanyDesk } from "./components/CompanyDesk";
 import { Sidebar } from "./components/Sidebar";
 import { MembersPanel } from "./components/MembersPanel";
 import { RoomHeader } from "./components/RoomHeader";
@@ -137,6 +138,7 @@ export const App: React.FC = () => {
     }
   });
   const [humanNickname, setHumanNickname] = useState<string>(() => getStoredNickname());
+  const [boardRefresh, setBoardRefresh] = useState(0);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [activeSlug, setActiveSlug] = useState<string>("general");
   const [members, setMembers] = useState<Member[]>([]);
@@ -371,7 +373,11 @@ export const App: React.FC = () => {
 
     const handleEvent = (ev: WSEvent) => {
       switch (ev.type) {
+        case "company.updated":
+          if (ev.room_slug === activeSlugRef.current) setBoardRefresh(r => r + 1);
+          break;
         case "snapshot":
+          setBoardRefresh(r => r + 1);
           setRooms(ev.payload.rooms);
           if (activeSlugRef.current) {
             void loadRoomData(activeSlugRef.current);
@@ -728,8 +734,8 @@ export const App: React.FC = () => {
     if (unreadMentions.length > 0) badges.push(`@${unreadMentions.length}`);
     document.title =
       badges.length > 0
-        ? `(${badges.join(" ")}) AgentChat — Multi-Agent Live War Room`
-        : "AgentChat — Multi-Agent Live War Room";
+        ? `(${badges.join(" ")}) Hakengaisya · Company rooms`
+        : "Hakengaisya · Company rooms";
   }, [totalOpenQuestions, unreadMentions.length]);
 
   const handleAnswerQuestion = useCallback(
@@ -1208,6 +1214,8 @@ export const App: React.FC = () => {
           onOpenMobileMembers={openMobileMembers}
           onNotify={notify}
         />
+
+        <CompanyDesk key={activeRoom.slug} room={activeRoom} refresh={boardRefresh} members={members.filter(m => m.room_slug === activeRoom.slug)} onInvite={openConnect} />
 
         <MessageList
           room={activeRoom}

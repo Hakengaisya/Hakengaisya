@@ -42,7 +42,7 @@ func CheckHealth(ctx context.Context, hubURL string) bool {
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		return false
 	}
-	return payload.Status == "ok" && (payload.Service == "agent-chat" || payload.Service == "agentroom")
+	return payload.Status == "ok" && payload.Service == "hakengaisya-room"
 }
 
 // EnsureHubRunning verifies the local Hub is reachable, or safely launches a single detached

@@ -552,6 +552,12 @@ func (s *Store) PostMessage(ctx context.Context, in domain.PostMessageInput) (do
 		rosterRows.Close()
 
 		mentions := domain.ResolveMentions(content, in.Mentions, roster)
+		if in.Company != nil {
+			if err := commitCompany(ctx, tx, slug, member, roster, in.Company, currentSeq+1); err != nil {
+				return err
+			}
+			mentions = in.Company.Targets
+		}
 		mentionsBytes, _ := json.Marshal(mentions)
 
 		attachments, err := loadAttachmentsForRoomTx(ctx, tx, slug, in.AttachmentIDs)

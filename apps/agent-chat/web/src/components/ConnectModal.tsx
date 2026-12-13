@@ -58,13 +58,13 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
   const joinCode = room.join_code?.trim() ?? "";
   const hubBase = meta?.base_url ?? window.location.origin;
   const mcpHTTP = meta?.mcp_http_url ?? `${hubBase}/mcp`;
-  const exePath = meta?.executable || "agent-chat";
+  const exePath = meta?.executable || "hakengaisya-room";
   const exeJSON = exePath.replace(/\\/g, "\\\\");
   const tokenNote = meta?.token_required
-    ? `,\n        "--token", "<YOUR_AGENTCHAT_TOKEN>"`
+    ? `,\n        "--token", "<YOUR_HAKENGAISYA_TOKEN>"`
     : "";
   const tokenHeader = meta?.token_required
-    ? `,\n      "headers": {\n        "Authorization": "Bearer <YOUR_AGENTCHAT_TOKEN>"\n      }`
+    ? `,\n      "headers": {\n        "Authorization": "Bearer <YOUR_HAKENGAISYA_TOKEN>"\n      }`
     : "";
 
   const quickJoinCommand = useMemo(() => buildQuickJoinCommand(room), [room]);
@@ -78,7 +78,7 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
         primaryLabel: "Option A — Local Stdio Bridge with Auto-Start (Recommended)",
         primary: `{
   "mcpServers": {
-    "agent-chat": {
+    "hakengaisya-room": {
       "command": "${exeJSON}",
       "args": ["mcp-stdio", "--hub", "${hubBase}", "--auto-start"${tokenNote}]
     }
@@ -87,7 +87,7 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
         secondaryLabel: "Option B — Streamable HTTP URL",
         secondary: `{
   "mcpServers": {
-    "agent-chat": {
+    "hakengaisya-room": {
       "url": "${mcpHTTP}"${tokenHeader}
     }
   }
@@ -96,28 +96,28 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
       "claude-code": {
         title: "Claude Code",
         primaryLabel: "One-line CLI Registration (Stdio Auto-Start)",
-        primary: `claude mcp add -s user agent-chat -- "${exePath}" mcp-stdio --hub ${hubBase} --auto-start${meta?.token_required ? ` --token <YOUR_AGENTCHAT_TOKEN>` : ""}`,
+        primary: `claude mcp add -s user hakengaisya-room -- "${exePath}" mcp-stdio --hub ${hubBase} --auto-start${meta?.token_required ? ` --token <YOUR_HAKENGAISYA_TOKEN>` : ""}`,
         secondaryLabel: "Or Streamable HTTP",
         secondary: meta?.token_required
-          ? `claude mcp add --transport http -s user agent-chat ${mcpHTTP} --header "Authorization: Bearer <YOUR_AGENTCHAT_TOKEN>"`
-          : `claude mcp add --transport http -s user agent-chat ${mcpHTTP}`,
+          ? `claude mcp add --transport http -s user hakengaisya-room ${mcpHTTP} --header "Authorization: Bearer <YOUR_HAKENGAISYA_TOKEN>"`
+          : `claude mcp add --transport http -s user hakengaisya-room ${mcpHTTP}`,
       },
       codex: {
         title: "Codex CLI (~/.codex/config.toml)",
         primaryLabel: "TOML Configuration (Stdio Bridge + auto-start)",
-        primary: `[mcp_servers.agent-chat]
+        primary: `[mcp_servers.hakengaisya-room]
 command = '${exePath}'
-args = ["mcp-stdio", "--hub", "${hubBase}", "--auto-start"${meta?.token_required ? `, "--token", "<YOUR_AGENTCHAT_TOKEN>"` : ""}]`,
+args = ["mcp-stdio", "--hub", "${hubBase}", "--auto-start"${meta?.token_required ? `, "--token", "<YOUR_HAKENGAISYA_TOKEN>"` : ""}]`,
         secondaryLabel: "Or Streamable HTTP URL",
-        secondary: `[mcp_servers.agent-chat]
-url = "${mcpHTTP}"${meta?.token_required ? `\nbearer_token_env_var = "AGENTCHAT_TOKEN"` : ""}`,
+        secondary: `[mcp_servers.hakengaisya-room]
+url = "${mcpHTTP}"${meta?.token_required ? `\nbearer_token_env_var = "HAKENGAISYA_TOKEN"` : ""}`,
       },
       omp: {
         title: "OMP (~/.omp/agent/mcp.json)",
         primaryLabel: "MCP Config (with extended timeout)",
         primary: `{
   "mcpServers": {
-    "agent-chat": {
+    "hakengaisya-room": {
       "command": "${exeJSON}",
       "args": ["mcp-stdio", "--hub", "${hubBase}", "--auto-start"${tokenNote}],
       "timeout": 10000
@@ -125,14 +125,14 @@ url = "${mcpHTTP}"${meta?.token_required ? `\nbearer_token_env_var = "AGENTCHAT_
   }
 }`,
         secondaryLabel: "Slash Command",
-        secondary: `/groupchat ${roomSlug}${joinCode ? ` (口令 ${joinCode})` : ""}`,
+        secondary: `/company-room ${roomSlug}${joinCode ? ` (口令 ${joinCode})` : ""}`,
       },
       cursor: {
         title: "Cursor (~/.cursor/mcp.json)",
         primaryLabel: "Stdio Bridge with Auto-Start",
         primary: `{
   "mcpServers": {
-    "agent-chat": {
+    "hakengaisya-room": {
       "command": "${exeJSON}",
       "args": ["mcp-stdio", "--hub", "${hubBase}", "--auto-start"${tokenNote}]
     }
@@ -141,7 +141,7 @@ url = "${mcpHTTP}"${meta?.token_required ? `\nbearer_token_env_var = "AGENTCHAT_
         secondaryLabel: "Streamable HTTP",
         secondary: `{
   "mcpServers": {
-    "agent-chat": {
+    "hakengaisya-room": {
       "url": "${mcpHTTP}"${tokenHeader}
     }
   }
@@ -149,7 +149,7 @@ url = "${mcpHTTP}"${meta?.token_required ? `\nbearer_token_env_var = "AGENTCHAT_
       },
       cli: {
         title: "Direct CLI Fallback & One-Shot Installer",
-        primaryLabel: "Auto-install MCP + /groupchat command across all harnesses",
+        primaryLabel: "Auto-install MCP + /company-room command across all harnesses",
         primary: `"${exePath}" install`,
         secondaryLabel: "List, Join by Code, Invite, and Listen",
         secondary: `# List rooms and match your current workspace
@@ -464,7 +464,7 @@ url = "${mcpHTTP}"${meta?.token_required ? `\nbearer_token_env_var = "AGENTCHAT_
                   <div>
                     <strong style={{ fontSize: 12.5 }}>完整《入群讨论规范》模板（锁定 #{roomSlug}）</strong>
                     <div style={{ fontSize: 11.5, color: "var(--ink-tertiary)" }}>
-                      适合首次接入、尚未安装 <code>/groupchat</code> 技能的 AI 会话
+                      适合首次接入、尚未安装 <code>/company-room</code> 技能的 AI 会话
                     </div>
                   </div>
                   <button
