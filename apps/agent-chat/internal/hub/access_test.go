@@ -66,4 +66,20 @@ func TestInvitedFirstJoinBindingFallbacks(t *testing.T) {
 	if res.Member.ClientType != "invited" || res.Member.ConversationRef == "thread-d" || res.JoinWarning == "" {
 		t.Fatalf("board seat join did not fall back with a warning: %+v warning=%q", res.Member, res.JoinWarning)
 	}
+
+	// Revoking keeps the board seat as an offline member; a scope resolved before the
+	// revocation must not bring it back online.
+	if _, err = svc.SetStatus(ctx, "general", seat, domain.StatusOffline); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.SaveAccess(ctx, director.ID, domain.Access{}, true); err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.JoinRoom(domain.WithAccess(ctx, director), domain.JoinRoomInput{Room: "general", AgentName: "Director"})
+	if de, ok := domain.AsError(err); !ok || de.Code != domain.ErrMemberRemoved {
+		t.Fatalf("a revoked invitation rejoined its board seat: %v", err)
+	}
+	if m, err := st.GetMember(ctx, "general", seat); err != nil || m.Status != domain.StatusOffline {
+		t.Fatalf("revoked board seat came back online: %+v %v", m, err)
+	}
 }

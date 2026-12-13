@@ -241,8 +241,17 @@ func (s *Store) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain.J
 				preserveExistingName = true
 			}
 		}
-		if existingID == "" && domain.Scope(ctx) != nil {
-			return domain.NewError(domain.ErrMemberRemoved, "Your invitation has changed.", "")
+		if a := domain.Scope(ctx); a != nil {
+			// A revoked seat that still holds a board position stays as an offline member;
+			// the invitation must still own this seat at commit time.
+			var held int
+			err := tx.QueryRowContext(ctx, `SELECT 1 FROM workspace_seats WHERE access_id=? AND room_slug=? AND member_id=?`, a.ID, slug, existingID).Scan(&held)
+			if existingID == "" || errors.Is(err, sql.ErrNoRows) {
+				return domain.NewError(domain.ErrMemberRemoved, "Your invitation has changed.", "")
+			}
+			if err != nil {
+				return fmt.Errorf("check invitation seat: %w", err)
+			}
 		}
 		if in.BindAccess != "" {
 			if err := bindOnce(ctx, tx, existingID, in.BindAccess, &clientType, &convRef, &workspace, &in.AutoWake); err != nil {
