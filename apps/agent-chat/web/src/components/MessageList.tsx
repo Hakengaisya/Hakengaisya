@@ -36,6 +36,7 @@ import {
   getClientVisual,
 } from "../types/domain";
 import { MarkdownRenderer } from "./MarkdownRenderer";
+import { mentionIndex, type MentionIndex } from "../mentions";
 import { QuestionCard } from "./QuestionCard";
 import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
 
@@ -207,6 +208,7 @@ const AttachmentFileCard: React.FC<{
 };
 
 interface MessageRowProps {
+  names: MentionIndex;
   msg: Message;
   displayName: string;
   clientType: string;
@@ -229,6 +231,7 @@ interface MessageRowProps {
 const MessageRow: React.FC<MessageRowProps> = React.memo(
   ({
     msg,
+    names,
     displayName,
     clientType,
     role,
@@ -348,7 +351,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
               />
             </fieldset>
           ) : (
-            msg.content.trim().length > 0 && <MarkdownRenderer content={msg.content} theme={theme} />
+            msg.content.trim().length > 0 && <MarkdownRenderer content={msg.content} theme={theme} names={names} recipients={msg.mentions} />
           )}
 
           {msg.attachments && msg.attachments.length > 0 && (
@@ -538,6 +541,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
       return () => window.removeEventListener("keydown", onKey);
     }, [lightboxAtt]);
 
+    const names = useMemo(() => mentionIndex(members), [members]);
     const memberMetaById = useMemo(() => {
       const map = new Map<string, { displayName: string; clientType: string; role: string }>();
       for (const m of members) {
@@ -929,6 +933,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
                 <MessageRow
                   key={m.seq}
                   msg={m}
+                  names={names}
                   displayName={displayName}
                   clientType={meta?.clientType ?? ""}
                   role={meta?.role ?? ""}
