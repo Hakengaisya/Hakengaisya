@@ -164,6 +164,7 @@ func runServe(args []string) error {
 	defer func() { _ = st.Close() }()
 
 	svc := hub.NewService(st)
+	defer svc.CloseWakeWorkers()
 	svc.StartPresenceReaper(ctx, 15*time.Second)
 
 	mcp := mcpserver.NewServer(svc)
@@ -220,6 +221,9 @@ func runServe(args []string) error {
 		}
 		close(errCh)
 	}()
+	if err := svc.RestorePendingWakes(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "AgentChat pending wake recovery failed: %v\n", err)
+	}
 
 	select {
 	case <-ctx.Done():
@@ -438,7 +442,7 @@ func runJoin(args []string) error {
 	codeAlias := fs.String("code", "", "Alias for --join-code")
 	asName := fs.String("as", "", "Agent display name")
 	role := fs.String("role", "", "Optional role label")
-	clientType := fs.String("client-type", "cli", "Client platform")
+	clientType := fs.String("client-type", "cli", "Client platform (codex-worker for a dedicated Codex app-server thread)")
 	convRef := fs.String("conversation-ref", "", "Optional conversation ID / session tag")
 	memberID := fs.String("member-id", "", "Optional existing or pre-invited member_id")
 	workspace := fs.String("workspace", "", "Workspace directory (defaults to current working directory)")

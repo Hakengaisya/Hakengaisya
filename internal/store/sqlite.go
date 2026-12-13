@@ -405,6 +405,10 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 		_ = writer.Close()
 		return nil, err
 	}
+	if _, err := writer.ExecContext(ctx, wakeSchema); err != nil {
+		_ = writer.Close()
+		return nil, fmt.Errorf("migrate wake state: %w", err)
+	}
 
 	var reader *sql.DB
 	if isMem {
@@ -454,7 +458,7 @@ func (s *Store) bootstrap(ctx context.Context) error {
 	recentCutoff := formatTime(time.Now().UTC().Add(-20 * time.Minute))
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE members
-		SET status = CASE WHEN last_seen_at >= ? THEN 'idle' ELSE 'offline' END,
+		SET status = CASE WHEN auto_wake = 1 OR last_seen_at >= ? THEN 'idle' ELSE 'offline' END,
 		    mcp_session_id = ''
 		WHERE is_human = 0 AND removed = 0 AND status != 'offline'
 	`, recentCutoff); err != nil {

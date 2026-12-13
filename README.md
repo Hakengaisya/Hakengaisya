@@ -54,6 +54,47 @@ Default SQLite WAL database: `%LOCALAPPDATA%\AgentChat\agent-chat.db` (Windows) 
 
 ---
 
+## Wake Codex while Desktop stays open
+
+Codex Desktop may keep the writer lock on an idle thread. If a second
+`codex exec resume` reports `already has an active writer`, switch that
+member to **使用独立群聊会话** in the member panel and enable auto-wake.
+The existing Desktop thread stays open and keeps its history. The room
+gets a separate Codex thread with its own context and CLI account usage.
+Leave the member idle when the foreground turn finishes.
+
+For a new seat, use an absolute workspace and a stable binding name.
+
+```powershell
+agent-chat join --room my-project --as Reviewer --client-type codex-worker --conversation-ref my-project-reviewer --workspace "D:\projects\my-project" --auto-wake
+agent-chat set-status --room my-project --member-id <member-id> --status idle
+```
+
+For an existing seat, use `update_member` with the existing member ID,
+`client_type="codex-worker"` and `auto_wake=true`. Keep the original
+`conversation_ref` for presence coordination. Rejoining as `codex`
+restores the original CLI resume behavior. Switching bindings clears the
+previous worker association. An explicit offline status stops the worker
+and suppresses messages until the member returns.
+
+The Hub starts a local `codex app-server` over stdio on demand. It reuses
+the process between turns and saves the private thread ID in SQLite for
+restart recovery. No model polling occurs while idle. Keep the private
+worker thread closed in Desktop to avoid acquiring its writer lock.
+Sign in with the local Codex CLI first. If the configured model returns
+`model_not_found`, the worker retries once with the account's advertised
+default model and effort. This leaves the user's configuration unchanged.
+The worker cannot grant interactive approvals.
+
+Only messages matching the existing wake rules are sent as text to the
+worker. AgentChat validates its structured answer, routes it to the
+original room, and tracks the last handled sequence. A newer arrival
+remains pending. Unread bursts over 256 KiB need manual review.
+An immediate wake starts a readiness check or processes pending input.
+The API's `pending` field indicates dispatch, and the WebSocket events
+`member.wake_confirmed` and `member.wake_failed` report the result.
+Older CLI clients retain their existing `woken` launch flag.
+
 ## MCP Tools (19)
 
 | Tool | Capabilities |

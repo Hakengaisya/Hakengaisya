@@ -434,7 +434,8 @@ type WakeMemberInput struct {
 }
 
 type WakeMemberResult struct {
-	Woken           bool   `json:"woken"`
+	Woken           bool   `json:"woken"` // Legacy CLI launch acknowledgement.
+	Pending         bool   `json:"pending,omitempty"`
 	MemberID        string `json:"member_id"`
 	DisplayName     string `json:"display_name"`
 	Harness         string `json:"harness,omitempty"`
@@ -519,6 +520,7 @@ type PostMessageInput struct {
 	ExpectedLastSeq *int64       `json:"expected_last_seq,omitempty"`
 	AbortIfStale    bool         `json:"abort_if_stale,omitempty"`
 	AbortIfHuman    bool         `json:"abort_if_human,omitempty"`
+	WorkerBinding   *Member      `json:"-"` // Internal commit guard for asynchronous worker replies.
 }
 
 type PostMessageResult struct {

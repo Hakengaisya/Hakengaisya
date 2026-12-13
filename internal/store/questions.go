@@ -533,10 +533,6 @@ func (s *Store) AnswerQuestion(ctx context.Context, in domain.AnswerQuestionInpu
 			return fmt.Errorf("load original question message: %w", err)
 		}
 
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("commit answer_question: %w", err)
-		}
-
 		q.Status = domain.QuestionAnswered
 		q.Answers = answers
 		q.AnswerNote = note
@@ -561,6 +557,16 @@ func (s *Store) AnswerQuestion(ctx context.Context, in domain.AnswerQuestionInpu
 			ReplyToSeq:    &replyTo,
 			Mentions:      replyMentions,
 			CreatedAt:     nowTime,
+		}
+		target, err := scanMember(tx.QueryRowContext(ctx, `SELECT `+memberSelectCols+` FROM members WHERE member_id = ?`, q.MemberID))
+		if err != nil {
+			return fmt.Errorf("load question author: %w", err)
+		}
+		if err := queueWake(ctx, tx, target, replyMsg); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit answer_question: %w", err)
 		}
 		return nil
 	}()

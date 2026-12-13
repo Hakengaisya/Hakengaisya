@@ -428,6 +428,16 @@ func (s *Store) PostMessage(ctx context.Context, in domain.PostMessageInput) (do
 		if err != nil {
 			return fmt.Errorf("load member in post tx: %w", err)
 		}
+		if binding := in.WorkerBinding; binding != nil {
+			if member.Status == domain.StatusOffline || !member.AutoWake || member.ClientType != binding.ClientType ||
+				member.Workspace != binding.Workspace || member.ConversationRef != binding.ConversationRef ||
+				member.MemberID != binding.MemberID || member.RoomSlug != binding.RoomSlug || in.ReplyToSeq == nil {
+				return errors.New("worker binding changed while composing")
+			}
+			if member.LastReadSeq >= *in.ReplyToSeq {
+				return nil
+			}
+		}
 		if member.Removed {
 			return domain.NewError(domain.ErrMemberRemoved, "you have been removed from this room by the owner", "Do not continue posting; notify your user.")
 		}
@@ -626,11 +636,6 @@ func (s *Store) PostMessage(ctx context.Context, in domain.PostMessageInput) (do
 			return fmt.Errorf("update member after post: %w", err)
 		}
 
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("commit post_message: %w", err)
-		}
-		wroteTx = true
-
 		postedMsg := &domain.Message{
 			ID:            msgID,
 			RoomSlug:      slug,
@@ -648,6 +653,18 @@ func (s *Store) PostMessage(ctx context.Context, in domain.PostMessageInput) (do
 			Attachments:   attachments,
 			CreatedAt:     nowTime,
 		}
+		if !paused && (maxAutoTurns <= 0 || nextAutoTurns < maxAutoTurns) {
+			for _, target := range roster {
+				if err := queueWake(ctx, tx, target, *postedMsg); err != nil {
+					return err
+				}
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit post_message: %w", err)
+		}
+		wroteTx = true
+
 		result = domain.PostMessageResult{
 			Posted:               true,
 			Stale:                stale,

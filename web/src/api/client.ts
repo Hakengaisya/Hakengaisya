@@ -213,7 +213,7 @@ export const api = {
   async updateMember(
     slug: string,
     memberId: string,
-    patch: { display_name?: string; role?: string; muted?: boolean; auto_wake?: boolean },
+    patch: { display_name?: string; role?: string; muted?: boolean; auto_wake?: boolean; client_type?: string },
   ): Promise<Member> {
     const res = await request<{ member: Member }>(
       `/api/v1/rooms/${encodeURIComponent(slug)}/members/${encodeURIComponent(memberId)}`,

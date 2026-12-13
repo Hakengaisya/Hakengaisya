@@ -2920,6 +2920,21 @@ button:disabled {
   }
 }
 
+.member-worker-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+.member-worker-choice small {
+  display: block;
+  line-height: 1.5;
+  margin-top: 2px;
+}
+
 .member-wake-row {
   display: flex;
   align-items: center;

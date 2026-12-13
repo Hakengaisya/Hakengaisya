@@ -31,6 +31,7 @@ export interface Room {
 
 export interface WakeMemberResult {
   woken: boolean;
+  pending?: boolean;
   member_id: string;
   display_name: string;
   harness?: string;
@@ -42,7 +43,7 @@ export interface WakeMemberResult {
 
 export function supportsAutoResume(clientType: string): boolean {
   const norm = clientType.trim().toLowerCase();
-  return norm === "codex" || norm === "claude-code" || norm === "antigravity";
+  return norm === "codex" || norm === "codex-worker" || norm === "claude-code" || norm === "antigravity";
 }
 
 export interface InviteAgentResult {
@@ -262,6 +263,7 @@ export type WSEvent =
   | { type: "member.removed"; room_slug: string; ts: string; payload: Member }
   | { type: "member.typing"; room_slug: string; ts: string; payload: TypingEvent }
   | { type: "member.wake_failed"; room_slug: string; ts: string; payload: WakeFailedEvent }
+  | { type: "member.wake_confirmed"; room_slug: string; ts: string; payload: { member_id: string; display_name: string; seq: number } }
   | { type: "message.created"; room_slug: string; ts: string; payload: Message }
   | { type: "message.updated"; room_slug: string; ts: string; payload: Message }
   | { type: "question.created"; room_slug: string; ts: string; payload: Question }
@@ -405,6 +407,12 @@ export function parseWSEvent(raw: unknown): WSEvent | null {
       return isMember(payload) ? { type: "member.removed", room_slug: roomSlug, ts: raw.ts, payload } : null;
     case "member.typing":
       return isTypingEvent(payload) ? { type: "member.typing", room_slug: roomSlug, ts: raw.ts, payload } : null;
+    case "member.wake_confirmed":
+      return isRecord(payload) && typeof payload.member_id === "string" &&
+        typeof payload.display_name === "string" && typeof payload.seq === "number"
+        ? { type: "member.wake_confirmed", room_slug: roomSlug, ts: raw.ts,
+            payload: { member_id: payload.member_id, display_name: payload.display_name, seq: payload.seq } }
+        : null;
     case "member.wake_failed":
       return isWakeFailedEvent(payload)
         ? { type: "member.wake_failed", room_slug: roomSlug, ts: raw.ts, payload }

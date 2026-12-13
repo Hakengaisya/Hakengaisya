@@ -435,6 +435,9 @@ export const App: React.FC = () => {
             }
           }
           break;
+        case "member.wake_confirmed":
+          if (ev.payload.seq === 0) notify(`${ev.payload.display_name} 已完成唤醒（#${ev.room_slug}）`);
+          break;
         case "member.wake_failed":
           notify(`唤醒 ${ev.payload.display_name} 失败（#${ev.room_slug}）：${ev.payload.error}`, 7000);
           break;
@@ -980,13 +983,15 @@ export const App: React.FC = () => {
   const handleUpdateMember = useCallback(
     async (
       memberId: string,
-      patch: { display_name?: string; role?: string; muted?: boolean; auto_wake?: boolean },
+      patch: { display_name?: string; role?: string; muted?: boolean; auto_wake?: boolean; client_type?: string },
     ) => {
       try {
         const updated = await api.updateMember(activeRoom.slug, memberId, patch);
         setMembers((prev) => upsertMember(prev, updated));
         if (patch.muted !== undefined) {
           notify(patch.muted ? `Muted ${updated.display_name}` : `Unmuted ${updated.display_name}`);
+        } else if (patch.client_type !== undefined) {
+          notify(updated.client_type === "codex-worker" ? "已切换到独立群聊会话" : "已切换到原会话续接");
         } else if (patch.auto_wake !== undefined) {
           notify(
             patch.auto_wake
@@ -1010,8 +1015,8 @@ export const App: React.FC = () => {
           reason: "Manual wake requested from Web UI",
           force,
         });
-        if (res.woken) {
-          notify(`已唤醒 ${res.display_name}（${res.status}）`);
+        if (res.pending || res.woken) {
+          notify(`已发起唤醒 ${res.display_name}，等待会话确认`);
         } else {
           notify(`${res.display_name}：${res.reason || res.status}`, 6500);
         }

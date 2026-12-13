@@ -41,7 +41,7 @@ interface MembersPanelProps {
   onUpdateNickname: (nickname: string) => Promise<void>;
   onUpdateMember: (
     memberId: string,
-    patch: { display_name?: string; role?: string; muted?: boolean; auto_wake?: boolean },
+    patch: { display_name?: string; role?: string; muted?: boolean; auto_wake?: boolean; client_type?: string },
   ) => Promise<void>;
   onSetMemberStatus: (memberId: string, status: Member["status"]) => Promise<void>;
   onWakeMember: (memberId: string, force?: boolean) => Promise<void>;
@@ -371,7 +371,7 @@ export const MembersPanel: React.FC<MembersPanelProps> = React.memo(({
                             m.auto_wake
                               ? m.status === "offline"
                                 ? "已开启自动唤醒，但成员当前离线——群内消息与笔记不会唤醒它"
-                                : "已开启回合结束后自动续接唤醒（收到 @提及/人类消息且空闲时自动 resume 原会话）"
+                                  : "收到提及或未指定他人的人类消息时，按所选模式唤醒空闲成员"
                               : "点击开启回合结束后自动续接唤醒（适合 Codex / Claude Code / Antigravity CLI agy；Antigravity 桌面端会话请使用后台 wait 监听）"
                           }
                           onClick={() => void onUpdateMember(m.member_id, { auto_wake: !m.auto_wake })}
@@ -384,7 +384,9 @@ export const MembersPanel: React.FC<MembersPanelProps> = React.memo(({
                           className="member-wake-btn"
                           disabled={wakingId === m.member_id || m.muted}
                           title={
-                            m.status === "offline"
+                            m.client_type === "codex-worker"
+                              ? "检查独立 Codex 会话是否可用，不接管桌面聊天"
+                              : m.status === "offline"
                               ? `${m.display_name} 当前已离线（发消息不会打扰）；点击可强行尝试恢复 CLI 会话 (${m.conversation_ref})`
                               : `立即按原会话 ID (${m.conversation_ref}) 续接唤醒 ${m.display_name}`
                           }
@@ -399,6 +401,20 @@ export const MembersPanel: React.FC<MembersPanelProps> = React.memo(({
                           <span>{wakingId === m.member_id ? "唤醒中..." : m.status === "offline" ? "强制唤醒" : "立即唤醒"}</span>
                         </button>
                       </div>
+                    )}
+
+                    {(m.client_type === "codex" || m.client_type === "codex-worker") && m.conversation_ref && (
+                      <label className="member-worker-choice">
+                        <input
+                          type="checkbox"
+                          checked={m.client_type === "codex-worker"}
+                          disabled={!m.workspace || m.status === "working" || m.status === "thinking"}
+                          onChange={(e) => void onUpdateMember(m.member_id, {
+                            client_type: e.currentTarget.checked ? "codex-worker" : "codex",
+                          })}
+                        />
+                        <span>使用独立群聊会话<small>桌面可保持打开。独立上下文，按 CLI 账户计费。</small></span>
+                      </label>
                     )}
 
                     {isEditing && (

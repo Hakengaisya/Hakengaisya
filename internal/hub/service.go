@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,10 @@ type Service struct {
 	wakeConflictBaseDelay  time.Duration
 	wakeConflictMaxRetries int
 	resumeRunner           ResumeRunner
+	stopping               bool
+
+	workerMu sync.Mutex
+	workers  map[string]*codexWorker
 
 	typingMu sync.Mutex
 	typing   map[string]map[string]domain.TypingEvent
@@ -97,6 +102,7 @@ func NewService(st *store.Store, opts ...Option) *Service {
 		wakeCooldown:           15 * time.Second,
 		wakeConflictBaseDelay:  15 * time.Second,
 		wakeConflictMaxRetries: 3,
+		workers:                make(map[string]*codexWorker),
 		typing:                 make(map[string]map[string]domain.TypingEvent),
 		idleAfter:              3 * time.Minute,
 		offlineAfter:           20 * time.Minute,
@@ -234,6 +240,11 @@ func (s *Service) UpdateRoom(ctx context.Context, slug string, in domain.UpdateR
 		return domain.Room{}, err
 	}
 	s.emit("room.updated", r.Slug, r)
+	if !r.Archived && !r.Paused && (in.Paused != nil || in.Archived != nil || in.MaxAutoTurns != nil || in.ResetAutoTurns) {
+		if err := s.restoreWakes(ctx, r.Slug); err != nil {
+			fmt.Fprintf(os.Stderr, "AgentChat wake recovery on room update: %v\n", err)
+		}
+	}
 	if ev != "" {
 		s.broker.NotifyRoom(r.Slug, WaitSignal{
 			IsControl: true,
@@ -251,6 +262,14 @@ func (s *Service) DeleteRoom(ctx context.Context, slug string) error {
 	if err := s.store.DeleteRoom(ctx, norm); err != nil {
 		return err
 	}
+	s.workerMu.Lock()
+	for id, w := range s.workers {
+		if w.binding.RoomSlug == norm {
+			w.stop()
+			delete(s.workers, id)
+		}
+	}
+	s.workerMu.Unlock()
 	s.emit("room.deleted", norm, map[string]string{"slug": norm})
 	return nil
 }
@@ -441,6 +460,9 @@ func (s *Service) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain
 		return domain.JoinRoomResult{}, err
 	}
 	res.JoinWarning = joinWarning
+	if res.Member.ClientType != codexWorkerClient || !res.Member.AutoWake {
+		s.closeWorker(res.Member.MemberID)
+	}
 	res.OtherActiveRooms = otherActiveRooms
 	s.emit("member.joined", res.Room.Slug, res.Member)
 	s.emit("room.updated", res.Room.Slug, res.Room)
@@ -495,6 +517,10 @@ func (s *Service) UpdateMember(ctx context.Context, slug, memberID string, in do
 	if err != nil {
 		return domain.Member{}, err
 	}
+	if m.Muted || !m.AutoWake || in.ClientType != nil || in.ConversationRef != nil || in.Workspace != nil {
+		s.closeWorker(m.MemberID)
+		s.cancelMemberPendingWake(m.MemberID)
+	}
 	s.emit("member.updated", m.RoomSlug, m)
 	if ev != "" {
 		s.broker.NotifyRoom(m.RoomSlug, WaitSignal{
@@ -513,6 +539,7 @@ func (s *Service) RemoveMember(ctx context.Context, slug, memberID string) (doma
 	}
 	s.ClearTyping(m.RoomSlug, m.MemberID)
 	s.cancelMemberPendingWake(m.MemberID)
+	s.closeWorker(m.MemberID)
 	s.emit("member.removed", m.RoomSlug, m)
 	if r, err := s.store.GetRoom(ctx, m.RoomSlug); err == nil {
 		s.emit("room.updated", r.Slug, r)
@@ -631,6 +658,7 @@ func (s *Service) SetStatus(ctx context.Context, slug, memberID string, status d
 }
 
 func (s *Service) onMemberWentOffline(m domain.Member) {
+	s.closeWorker(m.MemberID)
 	s.ClearTyping(m.RoomSlug, m.MemberID)
 	s.cancelMemberPendingWake(m.MemberID)
 	s.clearSessionWakeRetries(m)
