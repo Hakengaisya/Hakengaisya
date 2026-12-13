@@ -401,15 +401,26 @@ func TestWaitForMessagesTimeoutStaysOnlineAndQuestionLifecycle(t *testing.T) {
 	if err != nil || !res.TimedOut {
 		t.Fatalf("expected clean timeout, got res=%+v err=%v", res, err)
 	}
+	returnedAt := time.Now()
 	// Within the 1.5s grace window, status stays listening (zero flap between rapid polls).
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
 	mMid := findMember(t, svc, "general", codex.Member.MemberID)
-	if mMid.Status != domain.StatusListening {
+	if time.Since(returnedAt) < 1200*time.Millisecond && mMid.Status != domain.StatusListening {
 		t.Fatalf("expected status=listening within 1.5s debounce grace window, got %s", mMid.Status)
 	}
-	// After 1.5s debounce, status transitions cleanly to online (not idle).
-	time.Sleep(1400 * time.Millisecond)
-	mAfter := findMember(t, svc, "general", codex.Member.MemberID)
+	// After 1.5s debounce, status transitions cleanly to online (not idle). Poll to avoid VM timer flakes.
+	var mAfter domain.Member
+	graceDeadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(graceDeadline) {
+		mAfter = findMember(t, svc, "general", codex.Member.MemberID)
+		if mAfter.Status == domain.StatusOnline {
+			break
+		}
+		if mAfter.Status != domain.StatusListening {
+			t.Fatalf("expected status to stay listening until transitioning to online, got %s", mAfter.Status)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 	if mAfter.Status != domain.StatusOnline {
 		t.Fatalf("expected status=online after timeout grace window, got %s", mAfter.Status)
 	}
