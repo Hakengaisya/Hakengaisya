@@ -123,6 +123,7 @@ CREATE TABLE IF NOT EXISTS messages (
     attachments_json TEXT NOT NULL DEFAULT '[]',
     question_id      TEXT NOT NULL DEFAULT '',
     no_broadcast_wake INTEGER NOT NULL DEFAULT 0 CHECK (no_broadcast_wake IN (0, 1)),
+    timeline_hidden  INTEGER NOT NULL DEFAULT 0 CHECK (timeline_hidden IN (0, 1)),
     created_at       TEXT NOT NULL,
     UNIQUE(room_slug, seq)
 );
@@ -160,6 +161,7 @@ CREATE TABLE IF NOT EXISTS questions (
     answers_json TEXT NOT NULL DEFAULT '[]',
     answer_note  TEXT NOT NULL DEFAULT '',
     answered_by  TEXT NOT NULL DEFAULT '',
+    responses_json TEXT NOT NULL DEFAULT '[]',
     answer_seq   INTEGER NULL,
     created_at   TEXT NOT NULL,
     answered_at  TEXT NOT NULL DEFAULT ''
@@ -227,8 +229,23 @@ func migrateColumns(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("add no_broadcast_wake column: %w", err)
 		}
 	}
+	if !existing["timeline_hidden"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN timeline_hidden INTEGER NOT NULL DEFAULT 0 CHECK (timeline_hidden IN (0, 1))`); err != nil {
+			return fmt.Errorf("add timeline_hidden column: %w", err)
+		}
+	}
 	if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_messages_commit ON messages(commit_sha) WHERE commit_sha != ''`); err != nil {
 		return fmt.Errorf("create commit index: %w", err)
+	}
+
+	questionCols, err := tableColumns(ctx, db, "questions")
+	if err != nil {
+		return fmt.Errorf("inspect questions columns: %w", err)
+	}
+	if !questionCols["responses_json"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE questions ADD COLUMN responses_json TEXT NOT NULL DEFAULT '[]'`); err != nil {
+			return fmt.Errorf("add responses_json column: %w", err)
+		}
 	}
 
 	roomCols, err := tableColumns(ctx, db, "rooms")

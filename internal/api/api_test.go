@@ -722,7 +722,7 @@ func TestQuestionAPIFlowAnswerAndCancel(t *testing.T) {
 	var ansRes domain.AnswerQuestionResult
 	_ = json.NewDecoder(rAns.Body).Decode(&ansRes)
 	_ = rAns.Body.Close()
-	if ansRes.Question.Status != domain.QuestionAnswered || ansRes.ReplyMessage.Seq != 2 {
+	if ansRes.Question.Status != domain.QuestionAnswered || ansRes.ReplyMessage.Seq != 2 || !ansRes.ReplyMessage.TimelineHidden || ansRes.ReplyMessage.QuestionID != askRes.Question.ID || len(ansRes.Question.Responses) != 1 {
 		t.Fatalf("unexpected ansRes: %+v", ansRes)
 	}
 

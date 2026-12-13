@@ -14,7 +14,7 @@ import (
 
 const messageSelectCols = `
 	id, room_slug, seq, member_id, author_name, author_is_human,
-	kind, content, reply_to_seq, mentions_json, is_decision, commit_sha, review_status, attachments_json, question_id, no_broadcast_wake, created_at
+	kind, content, reply_to_seq, mentions_json, is_decision, commit_sha, review_status, attachments_json, question_id, no_broadcast_wake, timeline_hidden, created_at
 `
 
 func scanMessage(sc scanner) (domain.Message, error) {
@@ -28,6 +28,7 @@ func scanMessage(sc scanner) (domain.Message, error) {
 		reviewStatus       string
 		attachmentsJSON    string
 		noBroadcastWakeInt int
+		timelineHiddenInt  int
 		createdAt          string
 	)
 	err := sc.Scan(
@@ -47,6 +48,7 @@ func scanMessage(sc scanner) (domain.Message, error) {
 		&attachmentsJSON,
 		&m.QuestionID,
 		&noBroadcastWakeInt,
+		&timelineHiddenInt,
 		&createdAt,
 	)
 	if err != nil {
@@ -70,6 +72,7 @@ func scanMessage(sc scanner) (domain.Message, error) {
 		}
 	}
 	m.NoBroadcastWake = noBroadcastWakeInt == 1
+	m.TimelineHidden = timelineHiddenInt == 1
 	m.CreatedAt = parseTime(createdAt)
 	return m, nil
 }
@@ -222,10 +225,8 @@ func (s *Store) ReadMessages(ctx context.Context, in domain.ReadMessagesInput) (
 // SearchMessages searches messages across one or all rooms by commit_sha (matching structured
 // commit_sha prefix OR mentions in content), review_status, decision flag, kind, author, or text query.
 func (s *Store) SearchMessages(ctx context.Context, in domain.SearchMessagesInput) (domain.SearchMessagesResult, error) {
-	var (
-		clauses []string
-		args    []any
-	)
+	clauses := []string{"timeline_hidden = 0"}
+	var args []any
 	if strings.TrimSpace(in.Room) != "" {
 		slug, err := domain.ValidateSlug(in.Room)
 		if err != nil {

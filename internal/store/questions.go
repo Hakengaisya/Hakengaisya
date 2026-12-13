@@ -14,19 +14,20 @@ import (
 
 const questionSelectCols = `
 	id, room_slug, message_seq, member_id, author_name, title, description,
-	items_json, status, answers_json, answer_note, answered_by, answer_seq,
+	items_json, status, answers_json, answer_note, answered_by, responses_json, answer_seq,
 	created_at, answered_at
 `
 
 func scanQuestion(sc scanner) (domain.Question, error) {
 	var (
-		q           domain.Question
-		itemsJSON   string
-		status      string
-		answersJSON string
-		answerSeq   sql.NullInt64
-		createdAt   string
-		answeredAt  string
+		q             domain.Question
+		itemsJSON     string
+		status        string
+		answersJSON   string
+		responsesJSON string
+		answerSeq     sql.NullInt64
+		createdAt     string
+		answeredAt    string
 	)
 	err := sc.Scan(
 		&q.ID,
@@ -41,6 +42,7 @@ func scanQuestion(sc scanner) (domain.Question, error) {
 		&answersJSON,
 		&q.AnswerNote,
 		&q.AnsweredBy,
+		&responsesJSON,
 		&answerSeq,
 		&createdAt,
 		&answeredAt,
@@ -59,6 +61,12 @@ func scanQuestion(sc scanner) (domain.Question, error) {
 			q.Answers = ans
 		}
 	}
+	if strings.TrimSpace(responsesJSON) != "" && responsesJSON != "[]" {
+		var resps []domain.QuestionResponse
+		if err := json.Unmarshal([]byte(responsesJSON), &resps); err == nil && len(resps) > 0 {
+			q.Responses = resps
+		}
+	}
 	if answerSeq.Valid {
 		v := answerSeq.Int64
 		q.AnswerSeq = &v
@@ -67,6 +75,18 @@ func scanQuestion(sc scanner) (domain.Question, error) {
 	if strings.TrimSpace(answeredAt) != "" {
 		t := parseTime(answeredAt)
 		q.AnsweredAt = &t
+	}
+	if q.Status == domain.QuestionAnswered && len(q.Responses) == 0 && len(q.Answers) > 0 {
+		ansAt := q.CreatedAt
+		if q.AnsweredAt != nil {
+			ansAt = *q.AnsweredAt
+		}
+		q.Responses = []domain.QuestionResponse{{
+			Respondent: q.AnsweredBy,
+			Answers:    q.Answers,
+			Note:       q.AnswerNote,
+			AnsweredAt: ansAt,
+		}}
 	}
 	return q, nil
 }
@@ -492,9 +512,9 @@ func (s *Store) AnswerQuestion(ctx context.Context, in domain.AnswerQuestionInpu
 			INSERT INTO messages (
 				room_slug, seq, member_id, author_name, author_is_human,
 				kind, content, reply_to_seq, mentions_json, is_decision,
-				commit_sha, review_status, attachments_json, question_id, created_at
-			) VALUES (?, ?, ?, ?, 1, 'chat', ?, ?, ?, 0, '', '', '[]', '', ?)
-		`, q.RoomSlug, replySeq, hID, hName, replyContent, replyTo, string(mentionsBytes), nowStr)
+				commit_sha, review_status, attachments_json, question_id, timeline_hidden, created_at
+			) VALUES (?, ?, ?, ?, 1, 'chat', ?, ?, ?, 0, '', '', '[]', ?, 1, ?)
+		`, q.RoomSlug, replySeq, hID, hName, replyContent, replyTo, string(mentionsBytes), q.ID, nowStr)
 		if err != nil {
 			return fmt.Errorf("insert answer reply message: %w", err)
 		}
@@ -504,11 +524,21 @@ func (s *Store) AnswerQuestion(ctx context.Context, in domain.AnswerQuestionInpu
 		if err != nil {
 			return fmt.Errorf("marshal question answers: %w", err)
 		}
+		responses := []domain.QuestionResponse{{
+			Respondent: hName,
+			Answers:    answers,
+			Note:       note,
+			AnsweredAt: nowTime,
+		}}
+		responsesBytes, err := json.Marshal(responses)
+		if err != nil {
+			return fmt.Errorf("marshal question responses: %w", err)
+		}
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE questions
-			SET status = 'answered', answers_json = ?, answer_note = ?, answered_by = ?, answer_seq = ?, answered_at = ?
+			SET status = 'answered', answers_json = ?, answer_note = ?, answered_by = ?, responses_json = ?, answer_seq = ?, answered_at = ?
 			WHERE id = ?
-		`, string(answersBytes), note, hName, replySeq, nowStr, q.ID); err != nil {
+		`, string(answersBytes), note, hName, string(responsesBytes), replySeq, nowStr, q.ID); err != nil {
 			return fmt.Errorf("update question answered: %w", err)
 		}
 
@@ -537,6 +567,7 @@ func (s *Store) AnswerQuestion(ctx context.Context, in domain.AnswerQuestionInpu
 		q.Answers = answers
 		q.AnswerNote = note
 		q.AnsweredBy = hName
+		q.Responses = responses
 		q.AnswerSeq = &replySeq
 		q.AnsweredAt = &nowTime
 		answeredQ = q
@@ -545,18 +576,22 @@ func (s *Store) AnswerQuestion(ctx context.Context, in domain.AnswerQuestionInpu
 		origM.Question = &qCopy
 		origMsg = origM
 
+		qReplyCopy := q
 		replyMsg = domain.Message{
-			ID:            replyMsgID,
-			RoomSlug:      q.RoomSlug,
-			Seq:           replySeq,
-			MemberID:      hID,
-			AuthorName:    hName,
-			AuthorIsHuman: true,
-			Kind:          domain.KindChat,
-			Content:       replyContent,
-			ReplyToSeq:    &replyTo,
-			Mentions:      replyMentions,
-			CreatedAt:     nowTime,
+			ID:             replyMsgID,
+			RoomSlug:       q.RoomSlug,
+			Seq:            replySeq,
+			MemberID:       hID,
+			AuthorName:     hName,
+			AuthorIsHuman:  true,
+			Kind:           domain.KindChat,
+			Content:        replyContent,
+			ReplyToSeq:     &replyTo,
+			Mentions:       replyMentions,
+			QuestionID:     q.ID,
+			Question:       &qReplyCopy,
+			TimelineHidden: true,
+			CreatedAt:      nowTime,
 		}
 		target, err := scanMember(tx.QueryRowContext(ctx, `SELECT `+memberSelectCols+` FROM members WHERE member_id = ?`, q.MemberID))
 		if err != nil {

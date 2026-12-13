@@ -141,7 +141,7 @@ export function isMessageMentioningHuman(
   humanMemberIds: ReadonlySet<string>,
   humanNamesLower: readonly string[],
 ): boolean {
-  if (msg.author_is_human || msg.kind === "pass") return false;
+  if (msg.author_is_human || msg.kind === "pass" || msg.timeline_hidden) return false;
   for (const rawTarget of msg.mentions ?? []) {
     const t = rawTarget.trim().toLowerCase();
     if (!t) continue;
@@ -188,6 +188,13 @@ export interface QuestionItemAnswer {
   custom_text?: string;
 }
 
+export interface QuestionResponse {
+  respondent: string;
+  answers: QuestionItemAnswer[];
+  note?: string;
+  answered_at: string;
+}
+
 export interface Question {
   id: string;
   room_slug: string;
@@ -202,6 +209,7 @@ export interface Question {
   answers?: QuestionItemAnswer[];
   answer_note?: string;
   answered_by?: string;
+  responses?: QuestionResponse[];
   answer_seq?: number;
   created_at: string;
   answered_at?: string;
@@ -224,6 +232,7 @@ export interface Message {
   attachments?: Attachment[];
   question_id?: string;
   question?: Question;
+  timeline_hidden?: boolean;
   created_at: string;
 }
 

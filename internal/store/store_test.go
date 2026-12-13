@@ -1271,6 +1271,33 @@ func TestApprovalQuestionRoundTripAndAutoWakeMCPDisconnectLifecycle(t *testing.T
 	if ansQ1.Status != domain.QuestionAnswered || !strings.Contains(reply1.Content, "**◷ 待定**") || strings.Contains(reply1.Content, "评论：") {
 		t.Fatalf("unexpected empty-comment approval reply: %q", reply1.Content)
 	}
+	if !reply1.TimelineHidden || reply1.QuestionID != q1.ID || reply1.Question == nil || len(ansQ1.Responses) != 1 || ansQ1.Responses[0].Respondent == "" {
+		t.Fatalf("expected hidden timeline reply linked to question with response entry, got reply=%+v ans=%+v", reply1, ansQ1)
+	}
+	waitMsgs, _, err := s.ReadMessagesForWaiter(ctx, asker.Member, 0, true)
+	if err != nil || len(waitMsgs) == 0 || waitMsgs[len(waitMsgs)-1].Seq != reply1.Seq || waitMsgs[len(waitMsgs)-1].Question == nil {
+		t.Fatalf("expected ReadMessagesForWaiter to deliver hidden question reply, got %+v err=%v", waitMsgs, err)
+	}
+	readRes, err := s.ReadMessages(ctx, domain.ReadMessagesInput{Room: "general", AfterSeq: 0})
+	if err != nil || len(readRes.Messages) < 2 || readRes.Messages[len(readRes.Messages)-1].Seq != reply1.Seq {
+		t.Fatalf("expected ReadMessages reconnect catchup to retain reply1, got %+v err=%v", readRes.Messages, err)
+	}
+	searchRes, err := s.SearchMessages(ctx, domain.SearchMessagesInput{Room: "general", Query: q1.Title})
+	if err != nil {
+		t.Fatalf("SearchMessages failed: %v", err)
+	}
+	for _, sm := range searchRes.Messages {
+		if sm.Seq == reply1.Seq {
+			t.Fatalf("expected SearchMessages to skip timeline_hidden reply seq %d", reply1.Seq)
+		}
+	}
+	md, err := s.ExportRoomMarkdown(ctx, "general")
+	if err != nil {
+		t.Fatalf("ExportRoomMarkdown failed: %v", err)
+	}
+	if strings.Contains(md, fmt.Sprintf("### #%d", reply1.Seq)) || strings.Count(md, "**[确认回复]") != 1 {
+		t.Fatalf("expected export to embed resolution under original question without duplicate transcript entry:\n%s", md)
+	}
 
 	// 2. DisconnectMCPSession puts auto_wake=true online members into idle (NOT offline), while non-auto_wake goes offline.
 	affected, err := s.DisconnectMCPSession(ctx, "sess_codex_1")

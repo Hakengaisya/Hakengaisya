@@ -337,7 +337,6 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(({
             question={msg.question}
             onSubmitAnswer={onAnswerQuestion}
             onCancelQuestion={onCancelQuestion}
-            onJumpToSeq={onJumpToSeq}
           />
         ) : (
           msg.content.trim().length > 0 && <MarkdownRenderer content={msg.content} theme={theme} />
@@ -544,8 +543,9 @@ export const MessageList: React.FC<MessageListProps> = React.memo(({
   const isFiltered = onlyDecisions || trimmedQuery.length > 0;
 
   const visibleMessages = useMemo(() => {
-    if (!onlyDecisions) return messages;
-    return messages.filter((m) => m.is_decision);
+    const base = messages.filter((m) => !m.timeline_hidden);
+    if (!onlyDecisions) return base;
+    return base.filter((m) => m.is_decision);
   }, [messages, onlyDecisions]);
 
   const openQuestions = useMemo(() => {

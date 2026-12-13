@@ -324,6 +324,15 @@ type QuestionItemAnswer struct {
 	CustomText        string   `json:"custom_text,omitempty"`
 }
 
+// QuestionResponse stores a single respondent's submission for a Question card,
+// supporting both single-approver workflows and future multi-respondent aggregation.
+type QuestionResponse struct {
+	Respondent string               `json:"respondent"`
+	Answers    []QuestionItemAnswer `json:"answers"`
+	Note       string               `json:"note,omitempty"`
+	AnsweredAt time.Time            `json:"answered_at"`
+}
+
 // Question is a persistent interactive questionnaire card linked to a room message.
 type Question struct {
 	ID          string               `json:"id"`
@@ -339,6 +348,7 @@ type Question struct {
 	Answers     []QuestionItemAnswer `json:"answers,omitempty"`
 	AnswerNote  string               `json:"answer_note,omitempty"`
 	AnsweredBy  string               `json:"answered_by,omitempty"`
+	Responses   []QuestionResponse   `json:"responses,omitempty"`
 	AnswerSeq   *int64               `json:"answer_seq,omitempty"`
 	CreatedAt   time.Time            `json:"created_at"`
 	AnsweredAt  *time.Time           `json:"answered_at,omitempty"`
@@ -363,6 +373,7 @@ type Message struct {
 	QuestionID      string       `json:"question_id,omitempty"`
 	Question        *Question    `json:"question,omitempty"`
 	NoBroadcastWake bool         `json:"no_broadcast_wake,omitempty"`
+	TimelineHidden  bool         `json:"timeline_hidden,omitempty"`
 	CreatedAt       time.Time    `json:"created_at"`
 }
 

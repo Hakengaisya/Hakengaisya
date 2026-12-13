@@ -669,7 +669,7 @@ export const App: React.FC = () => {
   }, [rooms, activeSlug]);
 
   const decisionCount = useMemo(
-    () => messages.filter((m) => m.is_decision).length,
+    () => messages.filter((m) => !m.timeline_hidden && m.is_decision).length,
     [messages],
   );
 
@@ -693,8 +693,8 @@ export const App: React.FC = () => {
 
   const humanMentions = useMemo(
     () =>
-      messages.filter((m) =>
-        isMessageMentioningHuman(m, humanMemberIds, humanNamesLower),
+      messages.filter(
+        (m) => !m.timeline_hidden && isMessageMentioningHuman(m, humanMemberIds, humanNamesLower),
       ),
     [messages, humanMemberIds, humanNamesLower],
   );

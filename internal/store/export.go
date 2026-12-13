@@ -33,14 +33,18 @@ func (s *Store) ExportRoomMarkdown(ctx context.Context, slug string) (string, er
 
 	var msgs []domain.Message
 	var decisions []domain.Message
+	visibleCount := 0
 	for rows.Next() {
 		m, err := scanMessage(rows)
 		if err != nil {
 			return "", err
 		}
 		msgs = append(msgs, m)
-		if m.IsDecision {
-			decisions = append(decisions, m)
+		if !m.TimelineHidden {
+			visibleCount++
+			if m.IsDecision {
+				decisions = append(decisions, m)
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -59,7 +63,7 @@ func (s *Store) ExportRoomMarkdown(ctx context.Context, slug string) (string, er
 		fmt.Fprintf(&b, "> **Topic / Brief:** %s\n\n", strings.ReplaceAll(room.Topic, "\n", "\n> "))
 	}
 	fmt.Fprintf(&b, "- **Exported At:** %s\n", time.Now().UTC().Format(time.RFC3339))
-	fmt.Fprintf(&b, "- **Messages:** %d (Latest Seq: `#%d`)\n", len(msgs), room.LatestSeq)
+	fmt.Fprintf(&b, "- **Messages:** %d (Latest Seq: `#%d`)\n", visibleCount, room.LatestSeq)
 	fmt.Fprintf(&b, "- **Status:** paused=`%v`, auto_turns=`%d/%d`\n\n", room.Paused, room.AutoTurnsUsed, room.MaxAutoTurns)
 
 	b.WriteString("## Participants & Session Bindings\n\n")
@@ -104,6 +108,9 @@ func (s *Store) ExportRoomMarkdown(ctx context.Context, slug string) (string, er
 	}
 
 	for _, m := range msgs {
+		if m.TimelineHidden {
+			continue
+		}
 		ts := m.CreatedAt.Format("2006-01-02 15:04:05 UTC")
 		badges := make([]string, 0, 3)
 		if m.AuthorIsHuman {
@@ -143,6 +150,20 @@ func (s *Store) ExportRoomMarkdown(ctx context.Context, slug string) (string, er
 			}
 			for _, att := range m.Attachments {
 				fmt.Fprintf(&b, "- Attachment: `%s` (%s, %d bytes) — `%s`\n", att.Name, att.Kind, att.Size, att.LocalPath)
+			}
+		}
+		if m.Question != nil && m.Question.Status == domain.QuestionAnswered {
+			summary := domain.FormatQuestionAnswerMarkdown(
+				m.Question.AuthorName,
+				m.Question.Title,
+				m.Question.Items,
+				m.Question.Answers,
+				m.Question.AnswerNote,
+			)
+			if m.Question.AnsweredBy != "" {
+				fmt.Fprintf(&b, "\n> **Resolved by %s:**\n>\n> %s\n", m.Question.AnsweredBy, strings.ReplaceAll(summary, "\n", "\n> "))
+			} else {
+				fmt.Fprintf(&b, "\n> %s\n", strings.ReplaceAll(summary, "\n", "\n> "))
 			}
 		}
 		b.WriteString("\n---\n\n")
