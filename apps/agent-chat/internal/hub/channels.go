@@ -138,7 +138,7 @@ func (s *Service) joinChannels(ctx context.Context, a *domain.Access, name strin
 
 // WorkFeedKeyPrefix marks channel keys the Work controller keeps for its feeds; clients
 // cannot ensure those channels themselves.
-const WorkFeedKeyPrefix = "work-feed:"
+const WorkFeedKeyPrefix = domain.WorkFeedKeyPrefix
 
 // EnsureChannel creates or reuses a keyed channel. The owner may seat anyone on the server; an
 // invited Lead creates channels on its own server, is seated itself, may seat only colleagues

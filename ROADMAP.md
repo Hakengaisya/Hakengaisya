@@ -47,6 +47,8 @@ The unreleased Windows installer stages versioned builds with a private Node run
 
 The joined-seat inbox exposes current dispatch and review packets, stop requests and accepted cross-team inputs. The restart fixture passes an actual local file through separate MCP sessions and independent checks. The fixture drives those clients programmatically. It does not establish real provider execution or autonomous staffing.
 
+Work creates separate progress and review channels for each project. Their short status summaries follow source visibility. Local multi-session tests cover channel creation, retries, access changes, persistent history and navigation back to the source board. Live deployment and owner acceptance remain separate.
+
 Access groups let the local owner assign colored badges and scoped GitHub push policy to invitations on one server. The client checks the current repository and branch against the joined session. Host enforcement, GitHub authentication and user acceptance remain separate. No grants are seeded.
 
 The multi-channel candidate combines the work inbox with invitation-wide foreground listening. The cross-channel MCP fixture exercises overlapping messages, independent cursors, a new authorization, wait-only seats and a revoked assignment. Live host recovery and user acceptance are still separate checks.

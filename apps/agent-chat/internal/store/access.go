@@ -81,10 +81,14 @@ func seedChannels(ctx context.Context, tx *sql.Tx, id, prefix, now string) error
 }
 
 func (s *Store) permissions(ctx context.Context, digest string) ([]domain.Access, error) {
-	query := `SELECT a.id,a.server_id,a.name,a.role,r.slug,r.server_id,r.min_role,r.channel_type,m.member_id,r.archived
+	query := `SELECT a.id,a.server_id,a.name,a.role,r.slug,r.server_id,r.min_role,r.channel_type,m.member_id,(r.archived OR (f.destination IS NOT NULL AND NOT EXISTS(
+ SELECT 1 FROM workspace_seats ss JOIN members sm ON sm.member_id=ss.member_id AND sm.removed=0
+ JOIN rooms sr ON sr.slug=ss.room_slug AND sr.archived=0 AND sr.server_id=a.server_id
+ WHERE ss.room_slug=f.source AND ss.access_id=a.id AND (sr.min_role='worker' OR sr.min_role='lead' AND a.role='lead'))))
  FROM workspace_access a LEFT JOIN workspace_seats s ON a.id=s.access_id
  LEFT JOIN members m ON m.member_id=s.member_id AND m.room_slug=s.room_slug AND m.removed=0
- LEFT JOIN rooms r ON r.slug=s.room_slug `
+ LEFT JOIN rooms r ON r.slug=s.room_slug
+ LEFT JOIN company_feeds f ON f.destination=r.slug `
 	var args []any
 	if digest != "" {
 		query += "WHERE a.digest=? "
@@ -268,6 +272,9 @@ func (s *Store) SaveAccess(ctx context.Context, id string, in domain.Access, rev
 			_, err = tx.ExecContext(ctx, "UPDATE workspace_access SET name=CASE WHEN ?='' THEN name ELSE ? END,role=? WHERE id=?", name, name, in.Role, id)
 		}
 		if err != nil {
+			return "", err
+		}
+		if err = expandFeedChannels(ctx, tx, &in); err != nil {
 			return "", err
 		}
 		if err = changeGroups(ctx, tx, id, in); err != nil {

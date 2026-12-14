@@ -22,6 +22,7 @@ func scanRoom(sc scanner) (domain.Room, error) {
 		r           domain.Room
 		pausedInt   int
 		archivedInt int
+		feed        domain.WorkFeed
 		createdAt   string
 		updatedAt   string
 	)
@@ -41,10 +42,13 @@ func scanRoom(sc scanner) (domain.Room, error) {
 		&updatedAt,
 		&r.OnlineCount,
 		&r.MemberCount,
-		&r.OpenQuestionCount, &r.ServerID, &r.Category, &r.ChannelType, &r.MinRole,
+		&r.OpenQuestionCount, &r.ServerID, &r.Category, &r.ChannelType, &r.MinRole, &feed.Source, &feed.Purpose,
 	)
 	if err != nil {
 		return domain.Room{}, err
+	}
+	if feed.Purpose != "" {
+		r.Feed = &feed
 	}
 	r.Paused = pausedInt == 1
 	r.Archived = archivedInt == 1
@@ -61,7 +65,9 @@ const roomSelectCols = `
 	r.latest_seq, r.human_last_read_seq, r.created_at, r.updated_at,
 	COALESCE((SELECT COUNT(*) FROM members m WHERE m.room_slug = r.slug AND m.removed = 0 AND m.is_human = 0 AND m.status IN ('online', 'listening', 'thinking', 'working')), 0) AS online_count,
 	COALESCE((SELECT COUNT(*) FROM members m WHERE m.room_slug = r.slug AND m.removed = 0 AND m.is_human = 0), 0) AS member_count,
-	COALESCE((SELECT COUNT(*) FROM questions q WHERE q.room_slug = r.slug AND q.status = 'open'), 0) AS open_question_count, r.server_id, r.category, r.channel_type, r.min_role
+	COALESCE((SELECT COUNT(*) FROM questions q WHERE q.room_slug = r.slug AND q.status = 'open'), 0) AS open_question_count, r.server_id, r.category, r.channel_type, r.min_role,
+    COALESCE((SELECT source FROM company_feeds WHERE destination=r.slug),''),
+    COALESCE((SELECT purpose FROM company_feeds WHERE destination=r.slug),'')
 `
 
 func (s *Store) hydrateRoomWorkspaces(ctx context.Context, rooms []domain.Room) error {
@@ -361,6 +367,9 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 
 	if c := in.Channel; c != nil {
 		if err := c.Validate(); err != nil {
+			return domain.Room{}, "", err
+		}
+		if err := validateFeedEdit(ctx, tx, norm, *c); err != nil {
 			return domain.Room{}, "", err
 		}
 		if err := dropIneligible(ctx, tx, norm, c.MinRole); err != nil {

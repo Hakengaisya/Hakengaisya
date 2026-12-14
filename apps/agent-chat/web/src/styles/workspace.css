@@ -988,6 +988,39 @@
   overflow-y: auto;
   max-height: 140px;
 }
+.work-notice {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--ink-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.work-notice svg, .work-feed-empty svg {
+  flex: none;
+  align-self: center;
+  color: var(--signal-accent);
+}
+.work-notice time {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--ink-tertiary);
+  white-space: nowrap;
+}
+.work-feed-empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: 48px 20px;
+}
+.work-feed-empty p {
+  font-size: 13px;
+  color: var(--ink-tertiary);
+}
 .workspace .company-desk {
   flex: 1;
   overflow: auto;

@@ -11,6 +11,12 @@ import (
 )
 
 const companySchema = `
+CREATE TABLE IF NOT EXISTS company_feeds (
+    destination TEXT PRIMARY KEY REFERENCES rooms(slug) ON DELETE CASCADE,
+    source TEXT REFERENCES rooms(slug) ON DELETE SET NULL,
+    purpose TEXT NOT NULL CHECK (purpose IN ('progress','review')),
+    UNIQUE(source,purpose)
+);
 CREATE TABLE IF NOT EXISTS company_rooms (
     room_slug TEXT PRIMARY KEY REFERENCES rooms(slug) ON DELETE CASCADE,
     revision INTEGER NOT NULL,

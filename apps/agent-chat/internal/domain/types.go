@@ -158,6 +158,7 @@ const (
 
 // Room is a persistent multi-agent discussion channel.
 type Room struct {
+	Feed *WorkFeed `json:"feed,omitempty"`
 	Channel
 	ServerID          string    `json:"server_id"`
 	Slug              string    `json:"slug"`
@@ -624,14 +625,15 @@ type PostMessageInput struct {
 }
 
 type PostMessageResult struct {
-	Posted               bool      `json:"posted"`
-	Stale                bool      `json:"stale"`
-	CurrentSeq           int64     `json:"current_seq"`
-	Message              *Message  `json:"message,omitempty"`
-	MissedMessages       []Message `json:"missed_messages"`
-	HasHumanInterjection bool      `json:"has_human_interjection"`
-	RoomState            RoomState `json:"room_state"`
-	Reason               string    `json:"reason,omitempty"`
+	FeedUpdates          []FeedUpdate `json:"-"`
+	Posted               bool         `json:"posted"`
+	Stale                bool         `json:"stale"`
+	CurrentSeq           int64        `json:"current_seq"`
+	Message              *Message     `json:"message,omitempty"`
+	MissedMessages       []Message    `json:"missed_messages"`
+	HasHumanInterjection bool         `json:"has_human_interjection"`
+	RoomState            RoomState    `json:"room_state"`
+	Reason               string       `json:"reason,omitempty"`
 }
 
 type WaitForMessagesInput struct {

@@ -1,0 +1,98 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/agent-chat/agent-chat/internal/domain"
+)
+
+func TestFeedSourceIdentityAndRevocation(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenWorkspace(ctx, filepath.Join(t.TempDir(), "feed.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	invite := domain.Access{Name: "Scout", Role: "worker", ServerID: "home", Channels: []string{"general", "delivery"}}
+	key, err := st.SaveAccess(ctx, "", invite, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(slug string, commit bool) []domain.FeedUpdate {
+		t.Helper()
+		tx, err := st.writer.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		event := &domain.CompanyCommit{ID: "T1", Revision: 1, Action: json.RawMessage(`{"op":"create"}`), Board: json.RawMessage(`{"jobs":[{"id":"T1","version":1,"title":"Export","evidence":"private"}]}`)}
+		feed, err := routeWork(ctx, tx, event, &domain.Message{RoomSlug: slug, AuthorIsHuman: true, Seq: 1, CreatedAt: time.Now().UTC()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if commit {
+			if err = tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return feed
+	}
+	first := run("delivery", false)
+	if len(first) != 2 {
+		t.Fatal("expected two feeds")
+	}
+	if _, err = st.GetRoom(ctx, first[0].Room.Slug); err == nil {
+		t.Fatal("rollback left a feed")
+	}
+	first = run("delivery", true)
+	progress := first[0].Room.Slug
+	check := func(want bool) {
+		t.Helper()
+		a, err := st.ResolveAccess(ctx, domain.KeyHash(key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (a.Seats[progress] != "") != want {
+			t.Fatalf("wrong feed visibility: %+v", a.Seats)
+		}
+	}
+	check(true)
+	if _, err = st.SaveAccess(ctx, "", domain.Access{Name: "Guest", ServerID: "home", Role: "lead", Channels: []string{progress}}, false); err == nil {
+		t.Fatal("standalone feed grant succeeded")
+	}
+	paused := true
+	if _, _, err = st.UpdateRoom(ctx, progress, domain.UpdateRoomInput{Paused: &paused}); err != nil {
+		t.Fatal(err)
+	}
+	if updates := run("delivery", true); len(updates) != 0 {
+		t.Fatal("paused feed received a notice")
+	}
+	if _, _, err = st.UpdateRoom(ctx, "delivery", domain.UpdateRoomInput{Channel: &domain.Channel{MinRole: "lead", ChannelType: "work"}}); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if _, _, err = st.UpdateRoom(ctx, "delivery", domain.UpdateRoomInput{Channel: &domain.Channel{MinRole: "worker", ChannelType: "work"}}); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err = st.DeleteRoom(ctx, "delivery"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.CreateRoom(ctx, domain.CreateRoomInput{Title: "Delivery", Slug: "delivery"}); err != nil {
+		t.Fatal(err)
+	}
+	other := run("delivery", true)
+	if other[0].Room.Slug == progress {
+		t.Fatal("reused previous project's destination")
+	}
+	var source sql.NullString
+	if err = st.reader.QueryRowContext(ctx, "SELECT source FROM company_feeds WHERE destination=?", progress).Scan(&source); err != nil || source.Valid {
+		t.Fatal("old feed still references the new source", err)
+	}
+	check(false)
+}

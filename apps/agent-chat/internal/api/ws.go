@@ -12,6 +12,20 @@ import (
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
+// Adding channels leaves every prior seat and write grant intact, so the UI can
+// keep the current board and drafts. Removals still invalidate the connection.
+func onlyAddedChannels(old, fresh *domain.Access) bool {
+	if fresh == nil || old.ID != fresh.ID || old.ServerID != fresh.ServerID || old.Role != fresh.Role || len(fresh.Seats) <= len(old.Seats) {
+		return false
+	}
+	for slug, mid := range old.Seats {
+		if fresh.Seats[slug] != mid || fresh.Writable[slug] != old.Writable[slug] {
+			return false
+		}
+	}
+	return true
+}
+
 func (h *Handlers) WebSocket(w http.ResponseWriter, r *http.Request) {
 	opts := &websocket.AcceptOptions{
 		OriginPatterns: []string{"127.0.0.1:*", "localhost:*", "[::1]:*"},
@@ -55,6 +69,10 @@ func (h *Handlers) WebSocket(w http.ResponseWriter, r *http.Request) {
 			return true
 		}
 		a, err := h.svc.ResolveAccess(readCtx, scope.Digest)
+		if err == nil && onlyAddedChannels(scope, a) {
+			scope = a
+			return writeEvent(domain.WSEvent{Type: "channels.added", TS: time.Now().UTC(), Payload: struct{}{}}) == nil
+		}
 		if err != nil || !reflect.DeepEqual(a, scope) {
 			_ = writeEvent(domain.WSEvent{Type: "workspace.changed", TS: time.Now().UTC(), Payload: struct{}{}})
 			return false
@@ -121,7 +139,7 @@ func (h *Handlers) WebSocket(w http.ResponseWriter, r *http.Request) {
 					ev.Payload = struct{}{}
 				}
 				if _, ok := ev.Payload.(domain.Room); ok {
-					room, err := h.svc.GetRoom(readCtx, ev.RoomSlug)
+					room, err := h.svc.GetRoom(domain.WithAccess(readCtx, scope), ev.RoomSlug)
 					if err != nil {
 						continue
 					}

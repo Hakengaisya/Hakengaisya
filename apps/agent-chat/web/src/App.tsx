@@ -484,6 +484,7 @@ export const App: React.FC = () => {
         case "company.updated":
           if (ev.room_slug === activeSlugRef.current) setBoardRefresh((r) => r + 1);
           break;
+        case "channels.added":
         case "groups.changed":
           void bootstrap();
           break;
@@ -802,6 +803,18 @@ export const App: React.FC = () => {
       }
     );
   }, [rooms, activeSlug]);
+
+  const selectView = (view: View) => {
+    if (view === "work" && activeRoom.feed) {
+      const source = rooms.find((r) => r.slug === activeRoom.feed?.source && !r.archived);
+      if (!source) {
+        notify("The original project channel is unavailable.");
+        return;
+      }
+      handleSelectRoom(source.slug);
+    }
+    changeView(view);
+  };
 
   const decisionCount = useMemo(
     () => messages.filter((m) => !m.timeline_hidden && !m.recalled_at && m.is_decision).length,
@@ -1348,7 +1361,7 @@ export const App: React.FC = () => {
           {...shared}
           key={"header-" + activeSlug}
           view={work ? "work" : onlyDecisions ? "decisions" : "chat"}
-          setView={changeView}
+          setView={selectView}
           nav={() => setNavOpen(true)}
           people={showPeople}
           search={searchQuery}
@@ -1375,7 +1388,7 @@ export const App: React.FC = () => {
               key={"feed-" + activeSlug}
               room={activeRoom}
               owner={owner}
-              onWork={() => changeView("work")}
+              onWork={() => selectView("work")}
               messages={displayedMessages}
               members={roster}
               openQuestions={openQuestions}

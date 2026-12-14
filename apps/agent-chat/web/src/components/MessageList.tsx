@@ -328,6 +328,17 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
       }
     };
 
+    if (msg.kind === "system" && msg.no_broadcast_wake && msg.member_id === "feed_" + msg.room_slug) {
+      return (
+        <article id={`msg-seq-${msg.seq}`} className="work-notice">
+          <ClipboardList size={16} />
+          <span>{msg.content}</span>
+          <time dateTime={msg.created_at} title={new Date(msg.created_at).toLocaleString()}>
+            {new Date(msg.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+          </time>
+        </article>
+      );
+    }
     if (msg.kind === "pass") {
       return (
         <div id={`msg-seq-${msg.seq}`} className="msg-pass-row">
@@ -1085,7 +1096,16 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
                 </button>
               </div>
             ) : (
-              <Welcome room={room} owner={owner} invite={onOpenConnect} work={onWork} />
+              room.feed ? (
+                <div className="work-feed-empty">
+                  <ClipboardList size={24} />
+                  <strong>{room.feed.purpose === "review" ? "No reviews yet" : "No updates yet"}</strong>
+                  <p>{room.feed.purpose === "review"
+                    ? "Submissions, decisions and requests for changes will appear here."
+                    : "Assignments, starts, handoffs and stops will appear here."}</p>
+                  {room.feed.source && <button className="secondary" onClick={onWork}>Open source board</button>}
+                </div>
+              ) : <Welcome room={room} owner={owner} invite={onOpenConnect} work={onWork} />
             )
           ) : (
             visibleMessages.map((m) => {

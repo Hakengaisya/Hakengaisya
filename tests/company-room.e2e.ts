@@ -864,6 +864,142 @@ test('a real file crosses joined seats through dispatch, independent review, res
   assert.deepEqual((await finalReviewer.inbox()).items, []);
 });
 
+test('Work creates scoped progress and review channels once and keeps dispatch on the source', async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-feeds-')), 'room.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Project lead');
+  const colleague = await hub.invite('Colleague', 'worker');
+  const { token: outsider } = await hub.request<{ token: string }>('access', 'POST', {
+    name: 'Outsider',
+    server_id: 'home',
+    role: 'lead',
+    channels: ['delivery'],
+  });
+  type Channel = {
+    slug: string;
+    feed?: { source: string; purpose: string };
+    latest_seq: number;
+    auto_turns_used: number;
+    channel_type: string;
+    join_code: string;
+  };
+  const channels = async (token?: string) =>
+    (await hub.request<{ rooms: Channel[] }>('rooms', 'GET', undefined, token)).rooms.filter(
+      (r) => r.feed,
+    );
+  const messages = async (slug: string, token?: string) =>
+    (
+      await hub.request<{
+        messages: {
+          seq: number;
+          content: string;
+          mentions: string[];
+          kind: string;
+          no_broadcast_wake?: boolean;
+        }[];
+      }>(`rooms/${slug}/messages`, 'GET', undefined, token)
+    ).messages;
+  const directory = async (token: string) =>
+    (
+      await hub.request<{ self: { id: string; seats: Record<string, string> } }>(
+        'directory',
+        'GET',
+        undefined,
+        token,
+      )
+    ).self;
+  const first = await lead.act(intake);
+  const task = first.board.jobs[0];
+  assert.equal((await lead.act(intake)).receipt?.reused, true);
+  const feeds = await channels(colleague.token);
+  assert.equal(feeds.length, 2);
+  const progress = feeds.find((r) => r.feed?.purpose === 'progress');
+  const review = feeds.find((r) => r.feed?.purpose === 'review');
+  assert.ok(progress && review);
+  assert.equal(progress.channel_type, 'announcement');
+  assert.equal(review.channel_type, 'review');
+  assert.ok(feeds.every((r) => r.feed?.source === 'general' && !r.join_code));
+  assert.deepEqual(await channels(outsider), []);
+  assert.equal((await messages(progress.slug, colleague.token)).length, 1);
+  assert.equal((await messages(review.slug)).length, 0);
+  await assert.rejects(messages(progress.slug, outsider), /FORBIDDEN/);
+  const untrusted = await directory(outsider);
+  await assert.rejects(
+    hub.request(`access/${untrusted.id}`, 'PATCH', {
+      name: 'Outsider',
+      server_id: 'home',
+      role: 'lead',
+      channels: ['delivery', review.slug],
+    }),
+    /source channel/,
+  );
+  await assert.rejects(
+    hub.request(`rooms/${progress.slug}/messages`, 'POST', { content: 'spoof' }, colleague.token),
+    /FORBIDDEN/,
+  );
+  const next = await hub.invite('Late arrival', 'worker');
+  assert.equal((await channels(next.token)).length, 2);
+  const added = await directory(next.token);
+  const wait = await next.tool('wait_for_messages', {
+    room: progress.slug,
+    member_id: added.seats[progress.slug],
+    after_seq: 0,
+    timeout_sec: 1,
+  });
+  assert.equal(wait.messages.length, 0);
+  await hub.request(`access/${added.id}`, 'PATCH', {
+    name: 'Late arrival',
+    server_id: 'home',
+    role: 'worker',
+    channels: ['delivery'],
+  });
+  assert.equal((await channels(next.token)).length, 0);
+  await assert.rejects(messages(review.slug, next.token), /FORBIDDEN/);
+  const start = await lead.act({ op: 'start', id: task.id, version: 1 });
+  assert.equal(start.dispatch?.actor_context, lead.member);
+  await lead.act({
+    op: 'submit',
+    id: task.id,
+    version: 2,
+    result: 'private-result.csv',
+    evidence: 'details for reviewer only',
+  });
+  assert.equal((await messages(progress.slug)).length, 2);
+  const reviewItems = await messages(review.slug);
+  assert.equal(reviewItems.length, 1);
+  assert.match(reviewItems[0].content, /Review requested.*T1.*Invoice export/);
+  assert.doesNotMatch(reviewItems[0].content, /private-result|details for reviewer/);
+  assert.ok(
+    reviewItems.every((m) => m.no_broadcast_wake && m.kind === 'system' && m.mentions.length === 0),
+  );
+  await hub.owner({
+    op: 'accept',
+    id: task.id,
+    version: 3,
+    evidence: 'Detailed review',
+    note: 'Pass',
+  });
+  assert.match((await messages(review.slug))[1].content, /Accepted/);
+  assert.ok((await channels()).every((r) => r.auto_turns_used === 0));
+  assert.ok((await messages('general')).some((m) => m.content.includes('private-result.csv')));
+  await hub.stop();
+  hub = await launch(db);
+  const restored = await hub.join('Project lead', lead.token);
+  assert.equal((await restored.act(intake)).receipt?.reused, true);
+  assert.equal((await channels()).length, 2);
+  assert.equal((await messages(progress.slug)).length, 2);
+  await hub.request(`rooms/${progress.slug}`, 'PATCH', { archived: true });
+  await restored.act({
+    ...intake,
+    title: 'Second check',
+    request_id: 'second-check',
+    writes: ['app/second'],
+  });
+  assert.equal((await messages(progress.slug)).length, 2);
+  assert.equal((await channels(lead.token)).length, 1);
+});
+
 test('joined members check current group policy without inheriting another invitation or session', async (t) => {
   const hub = await launch(':memory:');
   t.after(() => hub.stop());

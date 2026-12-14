@@ -190,7 +190,11 @@ func seatInvitation(ctx context.Context, tx *sql.Tx, accessID, slug, floor, now 
 	if name == "" {
 		name = pendingName(accessID, role)
 	}
-	return grantSeat(ctx, tx, accessID, name, role, slug, now)
+	mid, err = grantSeat(ctx, tx, accessID, name, role, slug, now)
+	if err != nil {
+		return "", err
+	}
+	return mid, grantLinkedFeeds(ctx, tx, slug, accessID, now)
 }
 
 // EnsureChannel runs EnsureChannelTx in its own write transaction.

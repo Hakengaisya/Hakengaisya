@@ -4,6 +4,7 @@ import "encoding/json"
 
 // CompanyCommit is built by the Hub after the policy engine validates a room action.
 type CompanyCommit struct {
+	ID           string
 	Revision     int64
 	Board        json.RawMessage
 	Targets      []string

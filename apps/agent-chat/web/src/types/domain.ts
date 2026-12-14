@@ -44,6 +44,7 @@ export interface Directory {
 }
 export type ChannelType = "discussion" | "work" | "review" | "announcement" | "management";
 export interface Room {
+  feed?: { source: string; purpose: "progress" | "review" };
   server_id: string;
   category: string;
   channel_type: ChannelType;
@@ -325,6 +326,7 @@ export interface WakeFailedEvent {
 
 export type WSEvent =
   | { type: "groups.changed"; ts: string }
+  | { type: "channels.added"; ts: string }
   | { type: "workspace.changed"; ts: string }
   | { type: "company.updated"; room_slug: string; ts: string; payload: {revision: number} }
   | { type: "snapshot"; ts: string; payload: { rooms: Room[] } }
@@ -459,6 +461,7 @@ export function parseWSEvent(raw: unknown): WSEvent | null {
   const payload = raw.payload;
   const roomSlug = typeof raw.room_slug === "string" ? raw.room_slug : "";
   switch (raw.type) {
+    case "channels.added": return { type: "channels.added", ts: raw.ts };
     case "groups.changed": return {type: "groups.changed", ts:raw.ts};
     case "workspace.changed": return {type: "workspace.changed", ts:raw.ts};
     case "company.updated":

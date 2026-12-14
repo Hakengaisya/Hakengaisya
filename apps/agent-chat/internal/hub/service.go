@@ -814,6 +814,21 @@ func (s *Service) PostMessageWithHook(ctx context.Context, in domain.PostMessage
 	s.emit("message.created", room.Slug, res.Message)
 	if in.Company != nil {
 		s.emit("company.updated", room.Slug, map[string]any{"revision": in.Company.Revision})
+		added := false
+		for _, feed := range res.FeedUpdates {
+			if feed.Created {
+				s.emit("room.created", feed.Room.Slug, feed.Room)
+				added = true
+			} else {
+				s.emit("room.updated", feed.Room.Slug, feed.Room)
+			}
+			if feed.Message != nil {
+				s.emit("message.created", feed.Room.Slug, feed.Message)
+			}
+		}
+		if added {
+			s.emit("workspace.changed", "", struct{}{})
+		}
 	}
 	s.emit("room.updated", room.Slug, room)
 	s.emit("member.updated", room.Slug, member)

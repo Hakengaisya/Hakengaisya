@@ -433,6 +433,8 @@ export function Header({
           Chat
         </button>
         <button
+          title={room.feed ? "Open the original Work board" : undefined}
+          disabled={!!room.feed && !room.feed.source}
           aria-pressed={view === "work"}
           onClick={() => {
             close();
@@ -440,7 +442,7 @@ export function Header({
           }}
         >
           <Layers3 />
-          Work
+          {room.feed ? "Source work" : "Work"}
         </button>
         <button aria-pressed={view === "decisions"} onClick={() => setView("decisions")}>
           <CircleCheckBig />
@@ -579,7 +581,7 @@ export function Editor({
 }) {
   const edit = panel === "settings";
   const self = directory.self;
-  const eligible = rooms.filter((r) => r.server_id === server.id && !r.archived).sort(ordered);
+  const eligible = rooms.filter((r) => r.server_id === server.id && !r.archived && !r.feed).sort(ordered);
   const people = (directory.people ?? []).filter((p) => p.server_id === server.id);
   const groups = (directory.groups ?? []).filter((g) => g.server_id === server.id);
   const [groupEdits, setGroupEdits] = useState<GroupEdit[]>([]);
@@ -625,7 +627,7 @@ export function Editor({
   const [slug, setSlug] = useState("");
   const [role, setRole] = useState<Level>(person?.role ?? "worker");
   const [selected, check] = useState<string[]>(
-    person?.channels ?? (room.min_role === "worker" && !room.archived ? [room.slug] : []),
+    person?.channels ?? (room.min_role === "worker" && !room.archived ? [room.feed?.source || room.slug] : []),
   );
   const [busy, pending] = useState(false);
   const [error, report] = useState("");
@@ -633,7 +635,9 @@ export function Editor({
   const [key, issued] = useState("");
   const [copied, copy] = useState("");
   const picked = eligible.filter((r) => selected.includes(r.slug) && level[r.min_role] <= level[role]);
-  const readonly = picked.filter((r) => r.channel_type === "announcement" && role === "worker").length;
+  const linked = rooms.filter((r) => r.feed && !r.archived && picked.some((s) => s.slug === r.feed?.source));
+  const visible = [...picked, ...linked];
+  const readonly = visible.filter((r) => r.channel_type === "announcement" && role === "worker").length;
   const prefix = server.id === "home" ? "" : server.id + "-";
   const suggested = name
     .toLowerCase()
@@ -758,8 +762,8 @@ export function Editor({
       ) : key ? (
         <div className="ws-fields">
           <p>
-            <strong>{name.trim() || "The new member"}</strong> has access to {picked.length}{" "}
-            {picked.length === 1 ? "channel" : "channels"} in {server.name}. This key is shown once. Share
+            <strong>{name.trim() || "The new member"}</strong> has access to {visible.length}{" "}
+            {visible.length === 1 ? "channel" : "channels"} in {server.name}. This key is shown once. Share
             it privately.
           </p>
           <label>
@@ -920,6 +924,7 @@ export function Editor({
                 <label>
                   Channel type
                   <select
+                    disabled={edit && !!room.feed}
                     value={kind}
                     onChange={(e) => {
                       const k = e.target.value as ChannelType;
@@ -936,7 +941,7 @@ export function Editor({
                 </label>
                 <label>
                   Minimum role
-                  <select value={floor} onChange={(e) => setFloor(e.target.value as Level)}>
+                  <select disabled={edit && !!room.feed} value={floor} onChange={(e) => setFloor(e.target.value as Level)}>
                     <option value="worker" disabled={kind === "management"}>
                       Worker
                     </option>
@@ -947,7 +952,8 @@ export function Editor({
               </div>
               <small>
                 {kinds[kind].hint}{" "}
-                {floor === "owner" ? "This channel is private." : "Other members still need an invitation."}
+                {edit && room.feed ? "Manage access in the source channel." :
+                  floor === "owner" ? "This channel is private." : "Other members still need an invitation."}
               </small>
               {edit && level[floor] > level[room.min_role] && (
                 <small role="alert">
@@ -1050,8 +1056,7 @@ export function Editor({
               <section className="channel-picker">
                 <strong>Channel access</strong>
                 <small>
-                  Only selected channels will be visible. Future channels stay private. Drag across rows to
-                  select several.
+                  Selected channels include their Work updates and reviews. Drag across rows to select several.
                 </small>
                 <div className="form-buttons">
                   <button
@@ -1129,7 +1134,7 @@ export function Editor({
               </section>
               <div className="preview" aria-live="polite">
                 <ShieldCheck size={16} />
-                {picked.length} visible · {picked.length - readonly} can post · {readonly} read only
+                {visible.length} visible · {visible.length - readonly} can post · {readonly} read only
               </div>
               {person && (
                 <button

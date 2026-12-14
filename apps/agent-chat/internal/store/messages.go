@@ -338,6 +338,7 @@ func (s *Store) ReadMessagesForWaiter(ctx context.Context, member domain.Member,
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT `+messageSelectCols+` FROM messages
 		WHERE room_slug = ? AND seq > ? AND kind != 'pass' AND recalled_at = ''
+		AND NOT (kind='system' AND no_broadcast_wake=1 AND member_id=('feed_' || room_slug))
 		ORDER BY seq ASC LIMIT ?
 	`, member.RoomSlug, afterSeq, domain.MaxReadLimit)
 	if err != nil {
@@ -761,6 +762,13 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 				}
 			}
 		}
+		var feeds []domain.FeedUpdate
+		if in.Company != nil {
+			feeds, err = routeWork(ctx, tx, in.Company, postedMsg)
+			if err != nil {
+				return err
+			}
+		}
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("commit post_message: %w", err)
 		}
@@ -768,6 +776,7 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 
 		result = domain.PostMessageResult{
 			Posted:               true,
+			FeedUpdates:          feeds,
 			Stale:                stale,
 			CurrentSeq:           newSeq,
 			Message:              postedMsg,

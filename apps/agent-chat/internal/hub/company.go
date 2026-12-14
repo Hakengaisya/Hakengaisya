@@ -194,6 +194,12 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 	if err != nil {
 		return empty, err
 	}
+	if room.ChannelType == "roadmap" {
+		return empty, domain.NewError(domain.ErrInvalidArgument, "Use the roadmap tools in this channel.", "")
+	}
+	if room.Feed != nil {
+		return empty, domain.NewError(domain.ErrInvalidArgument, "Open Work in the source channel.", "")
+	}
 	if room.Archived {
 		return empty, domain.NewError(domain.ErrRoomPaused, "Restore this archived room before making changes.", "")
 	}
@@ -250,7 +256,7 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 			return publicCompany(view)
 		}
 		commit := &domain.CompanyCommit{
-			Revision: result.Revision, Board: result.Board, Targets: result.Targets,
+			ID: result.ID, Revision: result.Revision, Board: result.Board, Targets: result.Targets,
 			Roster: members, Session: session, MemberBoard: memberBoard, Action: change, LeadSeats: view.LeadSeats,
 			InvitedSeats: view.InvitedSeats,
 		}
