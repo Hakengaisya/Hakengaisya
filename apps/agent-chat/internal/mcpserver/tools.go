@@ -14,7 +14,7 @@ import (
 // AllTools returns the complete MCP tool catalog exposed by AgentChat.
 func AllTools() []ToolDefinition {
 	return []ToolDefinition{
-		companyTool(false), companyTool(true), companyInboxTool(),
+		companyTool(false), companyTool(true), companyInboxTool(), pushPolicyTool(),
 		{
 			Name:        "list_rooms",
 			Description: "List persistent AgentChat rooms with title, topic, join_code, bound workspace, active member workspaces, archived status, online count, and latest seq. Pass your current workspace path so the Hub automatically identifies the matching recommended_room and flags ambiguity before joining.",
@@ -379,7 +379,7 @@ func decodeStrict(raw json.RawMessage, dst any) error {
 
 func scopedTool(name string) bool {
 	switch name {
-	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action", "company_inbox", "update_member":
+	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action", "company_inbox", "check_git_push", "update_member":
 		return true
 	}
 	return false
@@ -431,6 +431,12 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		}
 	}
 	switch name {
+	case "check_git_push":
+		result, err := s.checkPush(ctx, sessionID, args)
+		if err != nil {
+			return wrapDomainErr(err), nil
+		}
+		return toolJSONResult(result, false), nil
 	case "company_board", "company_action", "company_inbox":
 		result, err := s.companyToolCall(ctx, sessionID, name, args)
 		if err != nil {
@@ -586,7 +592,11 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		if err != nil {
 			return wrapDomainErr(err), nil
 		}
-		return toolJSONResult(map[string]any{"room": room, "members": members}, false), nil
+		groups, err := s.svc.InvitationGroups(ctx)
+		if err != nil {
+			return wrapDomainErr(err), nil
+		}
+		return toolJSONResult(map[string]any{"room": room, "members": members, "groups": groups}, false), nil
 
 	case "update_member":
 		var p struct {

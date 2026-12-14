@@ -24,7 +24,20 @@ export interface Access {
   seats: Record<string, string>;
   writable: Record<string, boolean>;
 }
+export type TagColor = "violet" | "blue" | "green" | "amber" | "rose";
+export interface Tag {
+  id: string;
+  name: string;
+  color: TagColor;
+}
+export interface AccessGroup extends Tag {
+  server_id: string;
+  revision: number;
+  access_ids?: string[];
+  git_push?: { repository: string; branch: string };
+}
 export interface Directory {
+  groups?: AccessGroup[];
   servers: Server[];
   people?: Access[];
   self?: Access;
@@ -129,6 +142,7 @@ export interface RoomState {
 }
 
 export interface Member {
+  tags?: Tag[];
   member_id: string;
   room_slug: string;
   agent_id: string;
@@ -304,6 +318,7 @@ export interface WakeFailedEvent {
 }
 
 export type WSEvent =
+  | { type: "groups.changed"; ts: string }
   | { type: "workspace.changed"; ts: string }
   | { type: "company.updated"; room_slug: string; ts: string; payload: {revision: number} }
   | { type: "snapshot"; ts: string; payload: { rooms: Room[] } }
@@ -438,6 +453,7 @@ export function parseWSEvent(raw: unknown): WSEvent | null {
   const payload = raw.payload;
   const roomSlug = typeof raw.room_slug === "string" ? raw.room_slug : "";
   switch (raw.type) {
+    case "groups.changed": return {type: "groups.changed", ts:raw.ts};
     case "workspace.changed": return {type: "workspace.changed", ts:raw.ts};
     case "company.updated":
       return isRecord(payload) && typeof payload.revision === "number" ? { type: "company.updated", room_slug: roomSlug, ts: raw.ts, payload: { revision: payload.revision } } : null;

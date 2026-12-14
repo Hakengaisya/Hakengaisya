@@ -161,7 +161,11 @@ func (s *Store) Directory(ctx context.Context) (domain.Directory, error) {
 	}
 	if d.Self == nil {
 		d.People, err = s.permissions(ctx, "")
+		if err != nil {
+			return d, err
+		}
 	}
+	d.Groups, err = s.accessGroups(ctx, d.Self)
 	return d, err
 }
 
@@ -208,6 +212,9 @@ func dropIneligible(ctx context.Context, tx *sql.Tx, slug, floor string) error {
 }
 
 func (s *Store) SaveAccess(ctx context.Context, id string, in domain.Access, revoke bool) (string, error) {
+	if domain.Scope(ctx) != nil {
+		return "", badInput("Only the owner can edit invitations.")
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	tx, err := s.writer.BeginTx(ctx, nil)
@@ -263,6 +270,9 @@ func (s *Store) SaveAccess(ctx context.Context, id string, in domain.Access, rev
 		if err != nil {
 			return "", err
 		}
+		if err = changeGroups(ctx, tx, id, in); err != nil {
+			return "", err
+		}
 		if err = tx.QueryRowContext(ctx, "SELECT name FROM workspace_access WHERE id=?", id).Scan(&name); err != nil {
 			return "", err
 		}
@@ -308,6 +318,9 @@ func (s *Store) SaveAccess(ctx context.Context, id string, in domain.Access, rev
 		}
 	}
 	if revoke {
+		if _, err = tx.ExecContext(ctx, "UPDATE workspace_groups SET revision=revision+1 WHERE id IN (SELECT group_id FROM workspace_group_access WHERE access_id=?)", id); err != nil {
+			return "", err
+		}
 		if _, err = tx.ExecContext(ctx, "DELETE FROM workspace_access WHERE id=?", id); err != nil {
 			return "", err
 		}

@@ -60,7 +60,7 @@ func writeDomainError(w http.ResponseWriter, err error) {
 		switch de.Code {
 		case domain.ErrRoomNotFound, domain.ErrMemberNotFound, domain.ErrReplyTargetNotFound, domain.ErrQuestionNotFound:
 			status = http.StatusNotFound
-		case domain.ErrRoomAlreadyExists, domain.ErrQuestionClosed, domain.ErrRoomMismatch, domain.ErrSeatInUse:
+		case domain.ErrGroupConflict, domain.ErrRoomAlreadyExists, domain.ErrQuestionClosed, domain.ErrRoomMismatch, domain.ErrSeatInUse:
 			status = http.StatusConflict
 		case domain.ErrRoomPaused, domain.ErrMemberMuted, domain.ErrMemberOffline, domain.ErrMemberRemoved, domain.ErrAutoTurnLimitReached:
 			status = http.StatusConflict

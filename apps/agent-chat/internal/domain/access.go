@@ -60,20 +60,22 @@ func Rank(role string) int {
 }
 
 type Access struct {
-	Digest   string            `json:"-"`
-	ID       string            `json:"id"`
-	ServerID string            `json:"server_id"`
-	Name     string            `json:"name"`
-	Role     string            `json:"role"`
-	Channels []string          `json:"channels"`
-	Seats    map[string]string `json:"seats"`
-	Writable map[string]bool   `json:"writable"`
+	GroupChanges []GroupChange     `json:"group_changes,omitempty"`
+	Digest       string            `json:"-"`
+	ID           string            `json:"id"`
+	ServerID     string            `json:"server_id"`
+	Name         string            `json:"name"`
+	Role         string            `json:"role"`
+	Channels     []string          `json:"channels"`
+	Seats        map[string]string `json:"seats"`
+	Writable     map[string]bool   `json:"writable"`
 }
 
 type Directory struct {
-	Servers []Server `json:"servers"`
-	Self    *Access  `json:"self,omitempty"`
-	People  []Access `json:"people,omitempty"`
+	Servers []Server      `json:"servers"`
+	Self    *Access       `json:"self,omitempty"`
+	People  []Access      `json:"people,omitempty"`
+	Groups  []AccessGroup `json:"groups,omitempty"`
 }
 
 func NewKey(prefix string) string {

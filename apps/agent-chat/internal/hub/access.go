@@ -39,8 +39,27 @@ func (s *Service) SaveAccess(ctx context.Context, id string, in domain.Access, r
 	token, err := s.store.SaveAccess(ctx, id, in, revoke)
 	if err == nil {
 		s.emit("workspace.changed", "", struct{}{})
+		if len(in.GroupChanges) > 0 {
+			s.emit("groups.changed", "", in.ServerID)
+		}
 	}
 	return token, err
+}
+
+func (s *Service) InvitationGroups(ctx context.Context) ([]domain.AccessGroup, error) {
+	return s.store.InvitationGroups(ctx)
+}
+
+func (s *Service) SaveGroup(ctx context.Context, id string, g domain.AccessGroup, remove bool) (domain.AccessGroup, error) {
+	saved, err := s.store.SaveGroup(ctx, id, g, remove)
+	if err == nil {
+		s.emit("groups.changed", "", g.ServerID)
+	}
+	return saved, err
+}
+
+func (s *Service) CheckPush(ctx context.Context, slug, member, session string, target domain.PushTarget) (domain.PushPolicy, error) {
+	return s.store.CheckPush(ctx, slug, member, session, target)
 }
 
 // claimName names an unclaimed invitation after the name its client reports on first join.

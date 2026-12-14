@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -14,7 +15,10 @@ import (
 const memberSelectCols = `
 	member_id, room_slug, agent_id, display_name, is_human, role, client_type,
 	conversation_ref, workspace, status, status_reason, muted, auto_wake, removed, last_read_seq, last_delivered_seq,
-	mcp_session_id, joined_at, last_seen_at
+	mcp_session_id, joined_at, last_seen_at,
+ (SELECT json_group_array(json_object('id',g.id,'name',g.name,'color',g.color) ORDER BY g.name COLLATE NOCASE)
+  FROM workspace_seats s JOIN workspace_group_access x ON x.access_id=s.access_id
+  JOIN workspace_groups g ON g.id=x.group_id WHERE s.member_id=members.member_id AND s.room_slug=members.room_slug)
 `
 
 func scanMember(sc scanner) (domain.Member, error) {
@@ -27,6 +31,7 @@ func scanMember(sc scanner) (domain.Member, error) {
 		removed    int
 		joinedAt   string
 		lastSeenAt string
+		tags       string
 	)
 	err := sc.Scan(
 		&m.MemberID,
@@ -48,9 +53,15 @@ func scanMember(sc scanner) (domain.Member, error) {
 		&m.MCPSessionID,
 		&joinedAt,
 		&lastSeenAt,
+		&tags,
 	)
 	if err != nil {
 		return domain.Member{}, err
+	}
+	if tags != "[]" {
+		if err := json.Unmarshal([]byte(tags), &m.Tags); err != nil {
+			return domain.Member{}, err
+		}
 	}
 	m.IsHuman = isHuman == 1
 	m.Status = domain.MemberStatus(status)
