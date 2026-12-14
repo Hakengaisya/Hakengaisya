@@ -156,6 +156,8 @@ export const App: React.FC = () => {
   const [members, setMembers] = useState<Member[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [openQuestions, setOpenQuestions] = useState<Question[]>([]);
+  const historyLoad = useRef(0);
+  const questionChanges = useRef<Map<string, Question> | null>(null);
   const [hasOlderMessages, setHasOlderMessages] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [ackMentionSeq, setAckMentionSeq] = useState<number>(0);
@@ -290,6 +292,8 @@ export const App: React.FC = () => {
 
   const loadRoomData = useCallback(
     async (slug: string) => {
+      const load = ++historyLoad.current;
+      questionChanges.current = new Map();
       try {
         const [{ room, members: roomMembers, typing: activeTyping }, msgRes, openQList] = await Promise.all(
           [
@@ -298,24 +302,27 @@ export const App: React.FC = () => {
             api.listQuestions(slug, "open").catch(() => [] as Question[]),
           ],
         );
-        if (activeSlugRef.current !== slug) return;
+        if (load !== historyLoad.current || activeSlugRef.current !== slug) return;
         setRooms((prev) => upsertRoom(prev, room));
         setMembers(roomMembers);
-        setOpenQuestions([...openQList].sort((a, b) => a.message_seq - b.message_seq));
-        const alreadyInRoom = messagesRef.current.length > 0 && messagesRef.current[0]?.room_slug === slug;
-        const prevLastSeq = alreadyInRoom
-          ? (messagesRef.current[messagesRef.current.length - 1]?.seq ?? 0)
-          : 0;
-        const incomingFirstSeq = msgRes.messages[0]?.seq ?? 0;
-        const contiguous = alreadyInRoom && (incomingFirstSeq === 0 || incomingFirstSeq <= prevLastSeq + 1);
-        if (contiguous) {
-          const merged = mergeMessages(messagesRef.current, msgRes.messages);
-          setMessages(merged);
-          setHasOlderMessages(msgRes.has_more && (merged[0]?.seq ?? 1) > 1);
-        } else {
-          setMessages(msgRes.messages);
-          setHasOlderMessages(msgRes.has_more);
-        }
+        const updates = questionChanges.current ?? new Map<string, Question>();
+        questionChanges.current = null;
+        const questions = new Map(openQList.map((q) => [q.id, q]));
+        for (const [id, q] of updates) questions.set(id, q);
+        setOpenQuestions([...questions.values()].filter((q) => q.status === "open").sort((a, b) => a.message_seq - b.message_seq));
+        const first = msgRes.messages[0]?.seq ?? 0;
+        setMessages((previous) => {
+          const current = previous[0]?.room_slug === slug ? previous : [];
+          const last = current[current.length - 1]?.seq ?? 0;
+          const merged = first > last + 1 ? msgRes.messages : mergeMessages(current, msgRes.messages);
+          return merged.map((m) => {
+            const question = m.question_id && updates.get(m.question_id);
+            return question ? { ...m, question } : m;
+          });
+        });
+        const oldest = messagesRef.current[0];
+        const atStart = oldest?.room_slug === slug && oldest.seq === 1 && first <= (messagesRef.current.at(-1)?.seq ?? 0) + 1;
+        setHasOlderMessages(msgRes.has_more && !atStart);
 
         const storedAck = readAckMentionSeq(slug);
         if (storedAck !== null) {
@@ -354,6 +361,8 @@ export const App: React.FC = () => {
           scheduleMarkHumanRead(slug, room.latest_seq);
         }
       } catch (err: unknown) {
+        if (load !== historyLoad.current || activeSlugRef.current !== slug) return;
+        questionChanges.current = null;
         if (err instanceof APIError && err.status === 401) {
           setNeedsToken(true);
           socketRef.current?.close();
@@ -417,7 +426,30 @@ export const App: React.FC = () => {
     return cur.some((m) => m.seq === targetSeq);
   }, []);
 
+  // The question stream and the history snapshot arrive independently. Recover
+  // the original message when only the pending card made it to this tab.
+  useEffect(() => {
+    const oldest = messages[0]?.seq ?? 0;
+    const missing = openQuestions.filter((q) =>
+      q.room_slug === activeSlug && q.message_seq >= oldest && !messages.some((m) => m.seq === q.message_seq && m.question),
+    );
+    if (!missing.length) return;
+    let cancelled = false;
+    const q = missing[0]!;
+    void api.readMessages(activeSlug, { afterSeq: q.message_seq - 1, limit: 1, includePasses: true }).then(({ messages: page }) => {
+      const item = page[0];
+      if (cancelled || activeSlugRef.current !== activeSlug || item?.question_id !== q.id || item.seq !== q.message_seq) return;
+      setMessages((previous) => upsertMessage(previous, { ...item, question: item.question ?? q }));
+      if (item.question?.status && item.question.status !== "open") {
+        setOpenQuestions((current) => current.filter((question) => question.id !== q.id));
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [activeSlug, messages, openQuestions]);
+
   const clearChannel = useCallback(() => {
+    historyLoad.current++;
+    questionChanges.current = null;
     setMembers([]);
     setMessages([]);
     messagesRef.current = [];
@@ -595,6 +627,7 @@ export const App: React.FC = () => {
           break;
         case "question.created":
           if (ev.room_slug === activeSlugRef.current) {
+            questionChanges.current?.set(ev.payload.id, ev.payload);
             setMessages((prev) =>
               prev.map((m) =>
                 m.seq === ev.payload.message_seq
@@ -610,6 +643,7 @@ export const App: React.FC = () => {
           break;
         case "question.updated":
           if (ev.room_slug === activeSlugRef.current) {
+            questionChanges.current?.set(ev.payload.id, ev.payload);
             setMessages((prev) =>
               prev.map((m) =>
                 m.seq === ev.payload.message_seq || m.question_id === ev.payload.id
@@ -893,6 +927,8 @@ export const App: React.FC = () => {
           answers,
           note: note || undefined,
         });
+        if (res.question.room_slug !== activeSlugRef.current) return;
+        questionChanges.current?.set(res.question.id, res.question);
         setMessages((prev) => {
           const withUpdatedQ = prev.map((m) =>
             m.question_id === questionId || m.seq === res.question.message_seq
@@ -919,6 +955,8 @@ export const App: React.FC = () => {
     async (questionId: string) => {
       try {
         const q = await api.cancelQuestion(questionId);
+        if (q.room_slug !== activeSlugRef.current) return;
+        questionChanges.current?.set(q.id, q);
         setMessages((prev) =>
           prev.map((m) =>
             m.question_id === questionId || m.seq === q.message_seq
