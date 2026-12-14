@@ -12,6 +12,7 @@ import {
   Hash,
   Layers3,
   ListChecks,
+  ListTodo,
   LockKeyhole,
   Megaphone,
   Menu,
@@ -58,6 +59,11 @@ const kinds = {
     hint: "Compare proposals, check evidence and record decisions.",
   },
   management: { icon: Network, title: "Management", hint: "Keep planning and handoffs between leads." },
+  roadmap: {
+    icon: ListTodo,
+    title: "Roadmap",
+    hint: "A checklist of goals instead of messages. Leads and the owner check items off; workers read it.",
+  },
 };
 export type Panel =
   | "server"
@@ -424,7 +430,7 @@ export function Header({
           )}
         </div>
       </div>
-      <div className="workspace-tabs" role="group" aria-label="Channel views">
+      <div className="workspace-tabs" role="group" aria-label="Channel views" hidden={room.channel_type === "roadmap"}>
         <button aria-pressed={view === "chat"} onClick={() => setView("chat")}>
           <MessagesSquare />
           Chat
@@ -606,7 +612,9 @@ export function Editor({
   const [key, issued] = useState("");
   const [copied, copy] = useState("");
   const picked = eligible.filter((r) => selected.includes(r.slug) && level[r.min_role] <= level[role]);
-  const readonly = picked.filter((r) => r.channel_type === "announcement" && role === "worker").length;
+  const readonly = picked.filter(
+    (r) => (r.channel_type === "announcement" || r.channel_type === "roadmap") && role === "worker",
+  ).length;
   const prefix = server.id === "home" ? "" : server.id + "-";
   const suggested = name
     .toLowerCase()
@@ -839,7 +847,9 @@ export function Editor({
             <>
               <p>Start with five channels. Each new member only sees the channels you assign.</p>
               <div className="starter">
-                {Object.entries(kinds).map(([id, c]) => (
+                {Object.entries(kinds)
+                  .filter(([id]) => id !== "roadmap")
+                  .map(([id, c]) => (
                   <div key={id}>
                     <c.icon size={17} />
                     {c.title}
@@ -1073,9 +1083,11 @@ export function Editor({
                               ? r.min_role === "owner"
                                 ? "Owner only"
                                 : "Lead only"
-                              : r.channel_type === "announcement" && role === "worker"
+                              : (r.channel_type === "announcement" || r.channel_type === "roadmap") && role === "worker"
                                 ? "Read only"
-                                : "Read & post"}
+                                : r.channel_type === "roadmap"
+                                  ? "Read & edit"
+                                  : "Read & post"}
                           </small>
                         </label>
                       );

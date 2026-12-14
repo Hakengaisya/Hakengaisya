@@ -48,6 +48,8 @@ func NewRouter(svc *hub.Service, mcp *mcpserver.Server, meta ServerMeta, sec Sec
 	mux.HandleFunc("GET /api/v1/rooms", h.ListRooms)
 	mux.HandleFunc("POST /api/v1/rooms", h.CreateRoom)
 	mux.HandleFunc("POST /api/v1/channels", h.EnsureChannel)
+	mux.HandleFunc("GET /api/v1/rooms/{slug}/roadmap", h.Roadmap)
+	mux.HandleFunc("POST /api/v1/rooms/{slug}/roadmap", h.Roadmap)
 	mux.HandleFunc("GET /api/v1/rooms/{slug}", h.GetRoom)
 	mux.HandleFunc("PATCH /api/v1/rooms/{slug}", h.UpdateRoom)
 	mux.HandleFunc("DELETE /api/v1/rooms/{slug}", h.DeleteRoom)

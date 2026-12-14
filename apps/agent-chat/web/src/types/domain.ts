@@ -29,7 +29,25 @@ export interface Directory {
   people?: Access[];
   self?: Access;
 }
-export type ChannelType = "discussion" | "work" | "review" | "announcement" | "management";
+export type ChannelType = "discussion" | "work" | "review" | "announcement" | "management" | "roadmap";
+
+export type RoadmapStatus = "pending" | "in_progress" | "done";
+
+export interface RoadmapItem {
+  id: string;
+  phase: string;
+  title: string;
+  details?: string;
+  status: RoadmapStatus;
+  position: number;
+  updated_by?: string;
+  updated_at: string;
+}
+
+export type RoadmapChange =
+  | { op: "add"; title: string; phase?: string; details?: string; status?: RoadmapStatus }
+  | { op: "update"; id: string; title?: string; phase?: string; details?: string; status?: RoadmapStatus }
+  | { op: "remove"; id: string };
 export interface Room {
   server_id: string;
   category: string;
@@ -312,6 +330,7 @@ export interface WakeFailedEvent {
 export type WSEvent =
   | { type: "workspace.changed"; ts: string }
   | { type: "company.updated"; room_slug: string; ts: string; payload: {revision: number} }
+  | { type: "roadmap.updated"; room_slug: string; ts: string; payload: RoadmapItem[] }
   | { type: "snapshot"; ts: string; payload: { rooms: Room[] } }
   | { type: "room.created"; room_slug: string; ts: string; payload: Room }
   | { type: "room.updated"; room_slug: string; ts: string; payload: Room }
@@ -437,6 +456,16 @@ function isQuestion(v: unknown): v is Question {
   );
 }
 
+function isRoadmapItem(v: unknown): v is RoadmapItem {
+  return (
+    isRecord(v) &&
+    typeof v.id === "string" &&
+    typeof v.phase === "string" &&
+    typeof v.title === "string" &&
+    (v.status === "pending" || v.status === "in_progress" || v.status === "done")
+  );
+}
+
 export function parseWSEvent(raw: unknown): WSEvent | null {
   if (!isRecord(raw) || typeof raw.type !== "string" || typeof raw.ts !== "string") {
     return null;
@@ -447,6 +476,10 @@ export function parseWSEvent(raw: unknown): WSEvent | null {
     case "workspace.changed": return {type: "workspace.changed", ts:raw.ts};
     case "company.updated":
       return isRecord(payload) && typeof payload.revision === "number" ? { type: "company.updated", room_slug: roomSlug, ts: raw.ts, payload: { revision: payload.revision } } : null;
+    case "roadmap.updated":
+      return Array.isArray(payload) && payload.every(isRoadmapItem)
+        ? { type: "roadmap.updated", room_slug: roomSlug, ts: raw.ts, payload }
+        : null;
     case "snapshot":
       if (isRecord(payload) && Array.isArray(payload.rooms) && payload.rooms.every(isRoom)) {
         return { type: "snapshot", ts: raw.ts, payload: { rooms: payload.rooms } };

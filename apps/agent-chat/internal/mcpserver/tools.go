@@ -116,6 +116,46 @@ func AllTools() []ToolDefinition {
 			},
 		},
 		{
+			Name:        "read_roadmap",
+			Description: "Read a roadmap channel: a checklist of items grouped by phase, each pending, in_progress or done, with optional details. Roadmap channels take no messages.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{"room": map[string]any{"type": "string"}},
+				"required":             []string{"room"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "update_roadmap",
+			Description: "Change a roadmap channel's checklist in one atomic batch (Leads and the owner). Each change is op=add (title required; phase, details, status optional; appended at the end), op=update (id plus the fields to change) or op=remove (id). Returns the whole checklist.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"room": map[string]any{"type": "string"},
+					"changes": map[string]any{
+						"type":     "array",
+						"minItems": 1,
+						"maxItems": 100,
+						"items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"op":      map[string]any{"type": "string", "enum": []string{"add", "update", "remove"}},
+								"id":      map[string]any{"type": "string"},
+								"phase":   map[string]any{"type": "string", "description": "Group heading, e.g. Phase 1 (up to 80 characters)."},
+								"title":   map[string]any{"type": "string", "description": "Up to 200 characters."},
+								"details": map[string]any{"type": "string", "description": "Shown when the item is opened (up to 4000 characters)."},
+								"status":  map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "done"}},
+							},
+							"required":             []string{"op"},
+							"additionalProperties": false,
+						},
+					},
+				},
+				"required":             []string{"room", "changes"},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "leave_room",
 			Description: "Leave a room, disconnect active wait/listen monitors, and mark this member offline while preserving message history and read cursor.",
 			InputSchema: map[string]any{
@@ -426,7 +466,7 @@ func decodeStrict(raw json.RawMessage, dst any) error {
 
 func scopedTool(name string) bool {
 	switch name {
-	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "edit_message", "recall_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action", "company_inbox", "update_member", "ensure_channel":
+	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "edit_message", "recall_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action", "company_inbox", "update_member", "ensure_channel", "read_roadmap", "update_roadmap":
 		return true
 	}
 	return false
@@ -468,7 +508,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		// invitation's own seats and server.
 		unbound := name == "ensure_channel" || name == "wait_for_messages" && p.AllChannels && p.Room == "" && p.Member == ""
 		if !scopedTool(name) || name != "list_rooms" && !unbound && (a.Seats[p.Room] == "" || p.Member != "" && p.Member != a.Seats[p.Room] ||
-			(name == "post_message" || name == "company_action" || name == "ask_user" || name == "edit_message" || name == "recall_message") && !a.Writable[p.Room] ||
+			(name == "post_message" || name == "company_action" || name == "ask_user" || name == "edit_message" || name == "recall_message" || name == "update_roadmap") && !a.Writable[p.Room] ||
 			name == "post_message" && strings.EqualFold(strings.TrimSpace(p.Kind), "decision") && a.Role != "lead") {
 			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "Channel, identity or action outside this invitation.", "")), nil
 		}
@@ -563,6 +603,28 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			return wrapDomainErr(err), nil
 		}
 		return toolJSONResult(map[string]any{"ok": true, "deleted_room": p.Room}, false), nil
+
+	case "read_roadmap", "update_roadmap":
+		var p struct {
+			Room    string                 `json:"room"`
+			Changes []domain.RoadmapChange `json:"changes"`
+		}
+		if err := decodeStrict(args, &p); err != nil {
+			return wrapDomainErr(err), nil
+		}
+		var (
+			items []domain.RoadmapItem
+			err   error
+		)
+		if name == "read_roadmap" {
+			items, err = s.svc.Roadmap(ctx, p.Room)
+		} else {
+			items, err = s.svc.UpdateRoadmap(ctx, p.Room, p.Changes)
+		}
+		if err != nil {
+			return wrapDomainErr(err), nil
+		}
+		return toolJSONResult(map[string]any{"items": items}, false), nil
 
 	case "ensure_channel":
 		var p struct {

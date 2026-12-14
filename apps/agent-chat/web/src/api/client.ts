@@ -7,6 +7,8 @@ import {
   type PostableKind,
   type Question,
   type QuestionItemAnswer,
+  type RoadmapChange,
+  type RoadmapItem,
   type Room,
   type ServerMeta,
   type WSEvent,
@@ -145,6 +147,19 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
 }
 
 export const api = {
+  async roadmap(slug: string): Promise<RoadmapItem[]> {
+    const res = await request<{ items: RoadmapItem[] }>(`/api/v1/rooms/${encodeURIComponent(slug)}/roadmap`);
+    return res.items;
+  },
+
+  async updateRoadmap(slug: string, changes: RoadmapChange[]): Promise<RoadmapItem[]> {
+    const res = await request<{ items: RoadmapItem[] }>(`/api/v1/rooms/${encodeURIComponent(slug)}/roadmap`, {
+      method: "POST",
+      body: JSON.stringify({ changes }),
+    });
+    return res.items;
+  },
+
   async checkHealth(): Promise<{ status: string; version: string; token_required: boolean }> {
     return request("/healthz");
   },

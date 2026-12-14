@@ -442,6 +442,36 @@ type EnsureChannelResult struct {
 	Seat string `json:"seat,omitempty"`
 }
 
+// A roadmap channel holds a checklist grouped by phase instead of a conversation.
+const (
+	RoadmapPending    = "pending"
+	RoadmapInProgress = "in_progress"
+	RoadmapDone       = "done"
+	MaxRoadmapItems   = 500
+)
+
+type RoadmapItem struct {
+	ID        string    `json:"id"`
+	Phase     string    `json:"phase"`
+	Title     string    `json:"title"`
+	Details   string    `json:"details,omitempty"`
+	Status    string    `json:"status"`
+	Position  int       `json:"position"`
+	UpdatedBy string    `json:"updated_by,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// RoadmapChange is one edit: "add" a new item at the end, "update" the given fields of item ID,
+// or "remove" item ID. Omitted fields keep their value.
+type RoadmapChange struct {
+	Op      string  `json:"op"`
+	ID      string  `json:"id,omitempty"`
+	Phase   *string `json:"phase,omitempty"`
+	Title   *string `json:"title,omitempty"`
+	Details *string `json:"details,omitempty"`
+	Status  *string `json:"status,omitempty"`
+}
+
 type UpdateRoomInput struct {
 	Channel            *Channel `json:"channel,omitempty"`
 	Title              *string  `json:"title,omitempty"`

@@ -20,6 +20,7 @@ import {
   type PostableKind,
   type Question,
   type QuestionItemAnswer,
+  type RoadmapItem,
   type Room,
   type ServerMeta,
   type ThemeMode,
@@ -28,6 +29,7 @@ import {
   isMessageMentioningHuman,
 } from "./types/domain";
 import { CompanyDesk } from "./components/CompanyDesk";
+import { RoadmapView } from "./components/RoadmapView";
 import { Navigation, Header, Editor, type Panel, type View, type Present } from "./components/Workspace";
 import { MembersPanel } from "./components/MembersPanel";
 
@@ -145,6 +147,7 @@ export const App: React.FC = () => {
   });
   const [humanNickname, setHumanNickname] = useState<string>(() => getStoredNickname());
   const [boardRefresh, setBoardRefresh] = useState(0);
+  const [roadmapUpdate, setRoadmapUpdate] = useState<{ slug: string; items: RoadmapItem[] }>();
   const [rooms, setRooms] = useState<Room[]>([]);
   const [activeSlug, setActiveSlug] = useState<string>(
     () => window.sessionStorage.getItem("last_channel") || "general",
@@ -477,6 +480,9 @@ export const App: React.FC = () => {
       switch (ev.type) {
         case "company.updated":
           if (ev.room_slug === activeSlugRef.current) setBoardRefresh((r) => r + 1);
+          break;
+        case "roadmap.updated":
+          setRoadmapUpdate({ slug: ev.room_slug, items: ev.payload });
           break;
         case "workspace.changed":
           setBoardRefresh((r) => r + 1);
@@ -1350,7 +1356,15 @@ export const App: React.FC = () => {
           download={handleExportMarkdown}
           pause={handleTogglePause}
         />
-        {work ? (
+        {activeRoom.channel_type === "roadmap" ? (
+          <RoadmapView
+            key={"roadmap-" + activeSlug}
+            room={activeRoom}
+            editable={!activeRoom.archived && (owner || !!self?.writable[activeSlug])}
+            update={roadmapUpdate?.slug === activeSlug ? roadmapUpdate.items : undefined}
+            notify={notify}
+          />
+        ) : work ? (
           <CompanyDesk
             key={"board-" + activeRoom.slug}
             room={activeRoom}
