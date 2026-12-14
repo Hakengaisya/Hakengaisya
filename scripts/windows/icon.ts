@@ -12,7 +12,9 @@ export function buildWindowsIcon(svg: string, bin: string) {
     const image = new Resvg(source, { fitTo: { mode: 'width', value: size } }).render();
     if (image.width !== size || image.height !== size)
       throw new Error('Expected a square brand icon');
-    const data = Data.RawIconItem.from(image.asPng(), size, size, 32);
+    const png = image.asPng();
+    if (size === 128) writeFileSync(path.join(path.dirname(bin), 'setup-logo.png'), png);
+    const data = Data.RawIconItem.from(png, size, size, 32);
     file.icons.push({ data, planes: 1, bitCount: 32, width: size, height: size });
   }
   const ico = path.join(path.dirname(bin), 'hakengaisya.ico');

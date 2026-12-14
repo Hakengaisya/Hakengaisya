@@ -154,6 +154,7 @@ if (action === 'build' || action === 'test' || action === 'package' || action ==
           '/target:winexe',
           `/win32icon:${path.join(outDir, 'hakengaisya.ico')}`,
           `/resource:${path.join(outDir, 'hakengaisya.ico')},brand.ico`,
+          `/resource:${path.join(outDir, 'setup-logo.png')},brand.png`,
           '/platform:x64',
           '/optimize+',
           '/reference:System.Windows.Forms.dll',

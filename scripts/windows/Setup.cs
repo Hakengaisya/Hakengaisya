@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.IO.Compression;
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -32,6 +34,86 @@ internal sealed class Setup : Form
     readonly Label intro;
     readonly Label keyHeader;
     bool running, done;
+    string installedBuild;
+
+    enum HubState { Stopped, Current, Previous, Unavailable }
+
+    static HubState Identify(string json, string selected)
+    {
+        var data = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+        object service, health, id;
+        if (data == null || !data.TryGetValue("service", out service) ||
+            (service as string) != "hakengaisya-room" || !data.TryGetValue("status", out health) ||
+            (health as string) != "ok") return HubState.Unavailable;
+        if (String.IsNullOrEmpty(selected) || selected.Length != 64) return HubState.Unavailable;
+        return data.TryGetValue("build_id", out id) && selected == id as string ? HubState.Current : HubState.Previous;
+    }
+
+    static HubState InspectHub(string selected)
+    {
+        try
+        {
+            var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:47292/healthz");
+            req.Proxy = null;
+            req.Timeout = req.ReadWriteTimeout = 1400;
+            req.AllowAutoRedirect = false;
+            req.KeepAlive = false;
+            using (var response = (HttpWebResponse)req.GetResponse())
+            using (var reader = new StreamReader(response.GetResponseStream()))
+            {
+                char[] body = new char[8192];
+                int n = reader.ReadBlock(body, 0, body.Length);
+                if (response.StatusCode != HttpStatusCode.OK || n == body.Length) return HubState.Unavailable;
+                return Identify(new string(body, 0, n), selected);
+            }
+        }
+        catch (WebException ex)
+        {
+            var socket = ex.InnerException as SocketException;
+            if (socket != null && socket.SocketErrorCode == SocketError.ConnectionRefused) return HubState.Stopped;
+            return HubState.Unavailable;
+        }
+        catch (Exception) { return HubState.Unavailable; }
+    }
+
+    void ShowHubState(HubState state)
+    {
+        bool blocked = state == HubState.Previous || state == HubState.Unavailable;
+        heading.Text = state == HubState.Previous ? "Restart the running Hub" :
+            state == HubState.Unavailable ? "Check the local Hub" : "Your workspace is ready";
+        intro.Text = state == HubState.Previous
+            ? "The new files are installed. Close the old Hub, then click Check again. If it has no window, restart Windows and open Hakengaisya."
+            : state == HubState.Unavailable
+                ? "Setup cannot verify the service on port 47292. Close the other service or check again when the Hub is ready."
+                : "Open Hakengaisya to use this build. Restart selected clients to load their new connections.";
+        status.Text = "Installed build " + installedBuild.Substring(0, 10) + (blocked ? " · Not active" : "");
+        submit.Text = blocked ? "Check again" : "Open Hakengaisya";
+        cancel.Text = "Close";
+    }
+
+    async void CheckAndOpen()
+    {
+        if (running) return;
+        running = true;
+        submit.Enabled = cancel.Enabled = false;
+        try
+        {
+            HubState state = await Task.Run(() => InspectHub(installedBuild));
+            ShowHubState(state);
+            if (state == HubState.Previous || state == HubState.Unavailable) return;
+            Process.Start(new ProcessStartInfo(Launcher, "serve --addr 127.0.0.1:47292 --open") {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = BaseDir
+            });
+            running = false;
+            Close();
+        }
+        catch (Exception err) { MessageBox.Show(this, err.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        finally
+        {
+            running = false;
+            if (!IsDisposed) submit.Enabled = cancel.Enabled = true;
+        }
+    }
 
     static void Unpack(string folder)
     {
@@ -120,9 +202,9 @@ internal sealed class Setup : Form
         var logo = new PictureBox {
             Bounds = new Rectangle(32, 26, 44, 44), SizeMode = PictureBoxSizeMode.Zoom
         };
-        using (var stream = assembly.GetManifestResourceStream("brand.ico"))
-        using (var icon = new Icon(stream, 48, 48))
-            logo.Image = icon.ToBitmap();
+        using (var stream = assembly.GetManifestResourceStream("brand.png"))
+        using (var image = Image.FromStream(stream, false, true))
+            logo.Image = new Bitmap(image);
         var windowIcon = Icon;
         var headerImage = logo.Image;
         Disposed += delegate { windowIcon.Dispose(); headerImage.Dispose(); };
@@ -164,12 +246,7 @@ internal sealed class Setup : Form
     {
         if (done)
         {
-            try
-            {
-                Process.Start(new ProcessStartInfo(Launcher, "serve --open") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = BaseDir });
-                Close();
-            }
-            catch (Exception err) { MessageBox.Show(this, err.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            CheckAndOpen();
             return;
         }
         var chosen = new List<string>();
@@ -191,11 +268,17 @@ internal sealed class Setup : Form
         submit.Enabled = cancel.Enabled = false;
         status.Text = "Verifying and installing files...";
         string selection = chosen.Count == 0 ? "none" : String.Join(",", chosen);
-        Task.Run(() => Install(selection, invitations)).ContinueWith(task =>
+        Task.Run(() => {
+            Install(selection, invitations);
+            installedBuild = File.ReadAllText(Path.Combine(BaseDir, "active-version")).Trim();
+            if (!System.Text.RegularExpressions.Regex.IsMatch(installedBuild, "^[a-f0-9]{64}$"))
+                throw new InvalidDataException("Unable to verify the selected build.");
+            return InspectHub(installedBuild);
+        }).ContinueWith(task =>
             BeginInvoke(new Action(() => Finish(task, invitations))));
     }
 
-    void Finish(Task task, string[] invitations)
+    void Finish(Task<HubState> task, string[] invitations)
     {
         try
         {
@@ -213,11 +296,7 @@ internal sealed class Setup : Form
                 row.Controls.Add(summary);
             }
             done = true;
-            heading.Text = "Your workspace is ready";
-            intro.Text = "Restart selected clients to load their connections. A running Hub keeps its current version until you restart it.";
-            status.Text = "Installed for your Windows account.";
-            submit.Text = "Open Hakengaisya";
-            cancel.Text = "Close";
+            ShowHubState(task.Result);
         }
         catch (Exception err)
         {
