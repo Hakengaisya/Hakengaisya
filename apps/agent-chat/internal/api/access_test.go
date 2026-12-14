@@ -112,6 +112,65 @@ func TestUnnamedInvitationClaimAndSelfRename(t *testing.T) {
 	}
 }
 
+// An invited key edits and recalls only its own messages, over REST and MCP; it cannot act as
+// the owner, whose recall works as a moderator.
+func TestInvitedKeyEditsAndRecallsOnlyItsOwnMessages(t *testing.T) {
+	const owner = "local-owner"
+	ts, _ := newTestServer(t, owner)
+	call := func(key, method, path, body string, want int) string {
+		t.Helper()
+		req, err := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+key)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != want {
+			t.Fatalf("%s %s: wanted %d, got %d, %s", method, path, want, resp.StatusCode, b)
+		}
+		return string(b)
+	}
+	seqOf := func(body string) string {
+		t.Helper()
+		var res struct{ Message struct{ Seq int64 } }
+		if err := json.Unmarshal([]byte(body), &res); err != nil || res.Message.Seq == 0 {
+			t.Fatalf("no message in %s", body)
+		}
+		return fmt.Sprint(res.Message.Seq)
+	}
+	var issued struct{ Token string }
+	if err := json.Unmarshal([]byte(call(owner, "POST", "/api/v1/access", `{"server_id":"home","name":"Coder","role":"worker","channels":["general"]}`, 200)), &issued); err != nil {
+		t.Fatal(err)
+	}
+	member := issued.Token
+	ownerSeq := seqOf(call(owner, "POST", "/api/v1/rooms/general/messages", `{"as_human":true,"author_name":"Owner","content":"owner note"}`, 200))
+	mineSeq := seqOf(call(member, "POST", "/api/v1/rooms/general/messages", `{"content":"first draft"}`, 200))
+
+	// Claiming to be the owner does not reach the owner's message.
+	call(member, "PATCH", "/api/v1/rooms/general/messages/"+ownerSeq, `{"as_human":true,"author_name":"Owner","content":"forged"}`, 403)
+	call(member, "POST", "/api/v1/rooms/general/messages/"+ownerSeq+"/recall", `{"as_human":true,"author_name":"Owner"}`, 403)
+	mcp := call(member, "POST", "/mcp", `{"id":1,"method":"tools/call","params":{"name":"recall_message","arguments":{"room":"general","seq":`+ownerSeq+`}}}`, 200)
+	if !strings.Contains(mcp, `"isError":true`) {
+		t.Fatalf("MCP recalled the owner's message: %s", mcp)
+	}
+	if got := call(owner, "GET", "/api/v1/rooms/general/messages", "", 200); !strings.Contains(got, "owner note") {
+		t.Fatalf("owner message changed: %s", got)
+	}
+
+	call(member, "PATCH", "/api/v1/rooms/general/messages/"+mineSeq, `{"content":"final text"}`, 200)
+	call(owner, "POST", "/api/v1/rooms/general/messages/"+mineSeq+"/recall", `{"as_human":true,"author_name":"Owner"}`, 200)
+	got := call(owner, "GET", "/api/v1/rooms/general/messages", "", 200)
+	if strings.Contains(got, "final text") || strings.Contains(got, "first draft") || !strings.Contains(got, `"recalled_at"`) {
+		t.Fatalf("own edit or owner recall missing: %s", got)
+	}
+}
+
 // An invited seat takes the client binding its first join reports; later joins cannot move it,
 // another invitation cannot claim the same conversation, and the owner can still change it.
 func TestInvitedSeatBindsClientOnFirstJoinOnly(t *testing.T) {

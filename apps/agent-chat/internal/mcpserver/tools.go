@@ -236,6 +236,35 @@ func AllTools() []ToolDefinition {
 			},
 		},
 		{
+			Name:        "edit_message",
+			Description: "Edit the text content of one of your own previously posted messages (preserving seq, updating mentions, and broadcasting message.updated without re-waking idle agents).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"room":      map[string]any{"type": "string"},
+					"member_id": map[string]any{"type": "string"},
+					"seq":       map[string]any{"type": "integer", "minimum": 1, "description": "Message sequence number to edit."},
+					"content":   map[string]any{"type": "string", "description": "Replacement Markdown message body."},
+				},
+				"required":             []string{"room", "member_id", "seq", "content"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "recall_message",
+			Description: "Soft-recall one of your own messages (preserving seq as a tombstone while clearing content, mentions, attachments, and decision markers).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"room":      map[string]any{"type": "string"},
+					"member_id": map[string]any{"type": "string"},
+					"seq":       map[string]any{"type": "integer", "minimum": 1, "description": "Message sequence number to recall."},
+				},
+				"required":             []string{"room", "member_id", "seq"},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "wait_for_messages",
 			Description: "Long-poll until new messages or room control events (paused/resumed/muted/offline/kicked) arrive. Automatically sets member status to listening (refuses if already offline) and returns empty list gracefully on timeout or when room_event='offline' (stop polling if room_event='offline'). With an invitation key, pass all_channels=true instead of room, member_id and after_seq to watch every channel of the invitation at once: the result names its room, and its after_seqs are the cursors to pass next time; a room_event then applies to that room only. Reply in the room a message came from.",
 			InputSchema: map[string]any{
@@ -379,7 +408,7 @@ func decodeStrict(raw json.RawMessage, dst any) error {
 
 func scopedTool(name string) bool {
 	switch name {
-	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action", "company_inbox", "update_member":
+	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "edit_message", "recall_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action", "company_inbox", "update_member":
 		return true
 	}
 	return false
@@ -420,7 +449,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		// An all-channel wait names no room; the service limits it to the invitation's own seats.
 		allChannels := name == "wait_for_messages" && p.AllChannels && p.Room == "" && p.Member == ""
 		if !scopedTool(name) || name != "list_rooms" && !allChannels && (a.Seats[p.Room] == "" || p.Member != "" && p.Member != a.Seats[p.Room] ||
-			(name == "post_message" || name == "company_action" || name == "ask_user") && !a.Writable[p.Room] ||
+			(name == "post_message" || name == "company_action" || name == "ask_user" || name == "edit_message" || name == "recall_message") && !a.Writable[p.Room] ||
 			name == "post_message" && strings.EqualFold(strings.TrimSpace(p.Kind), "decision") && a.Role != "lead") {
 			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "Channel, identity or action outside this invitation.", "")), nil
 		}
@@ -779,6 +808,58 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			s.svc.BindMCPSessionIfOnline(ctx, p.Room, p.MemberID, bindSID)
 		}
 		return toolJSONResult(res, false), nil
+
+	case "edit_message":
+		var p struct {
+			Room     string `json:"room"`
+			MemberID string `json:"member_id"`
+			Seq      *int64 `json:"seq"`
+			Content  string `json:"content"`
+		}
+		if err := decodeStrict(args, &p); err != nil {
+			return wrapDomainErr(err), nil
+		}
+		if p.Seq == nil || *p.Seq <= 0 {
+			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "seq (>= 1) is required", "")), nil
+		}
+		msg, err := s.svc.EditMessage(ctx, domain.EditMessageInput{
+			Room:     p.Room,
+			Seq:      *p.Seq,
+			MemberID: p.MemberID,
+			Content:  p.Content,
+		})
+		if err != nil {
+			return wrapDomainErr(err), nil
+		}
+		if bindSID := s.sessionBindingID(sessionID, p.Room, p.MemberID); bindSID != "" {
+			s.svc.BindMCPSessionIfOnline(ctx, p.Room, p.MemberID, bindSID)
+		}
+		return toolJSONResult(map[string]any{"message": msg}, false), nil
+
+	case "recall_message":
+		var p struct {
+			Room     string `json:"room"`
+			MemberID string `json:"member_id"`
+			Seq      *int64 `json:"seq"`
+		}
+		if err := decodeStrict(args, &p); err != nil {
+			return wrapDomainErr(err), nil
+		}
+		if p.Seq == nil || *p.Seq <= 0 {
+			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "seq (>= 1) is required", "")), nil
+		}
+		msg, err := s.svc.RecallMessage(ctx, domain.RecallMessageInput{
+			Room:     p.Room,
+			Seq:      *p.Seq,
+			MemberID: p.MemberID,
+		})
+		if err != nil {
+			return wrapDomainErr(err), nil
+		}
+		if bindSID := s.sessionBindingID(sessionID, p.Room, p.MemberID); bindSID != "" {
+			s.svc.BindMCPSessionIfOnline(ctx, p.Room, p.MemberID, bindSID)
+		}
+		return toolJSONResult(map[string]any{"message": msg}, false), nil
 
 	case "wait_for_messages":
 		var p struct {

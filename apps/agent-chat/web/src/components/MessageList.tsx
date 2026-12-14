@@ -22,6 +22,8 @@ import {
   GitCommitHorizontal,
   MessageSquarePlus,
   Music,
+  Pencil,
+  Undo2,
   X,
 } from "lucide-react";
 import {
@@ -65,6 +67,8 @@ interface MessageListProps {
   onAckMentionSeq: (seq: number) => void;
   onReply: (msg: Message) => void;
   onToggleDecision: (msg: Message) => Promise<void>;
+  onEditMessage: (msg: Message, content: string) => Promise<void>;
+  onRecallMessage: (msg: Message) => Promise<void>;
   onAnswerQuestion: (questionId: string, answers: QuestionItemAnswer[], note: string) => Promise<void>;
   onCancelQuestion: (questionId: string) => Promise<void>;
   onFilterCommit: (sha: string) => void;
@@ -220,6 +224,8 @@ interface MessageRowProps {
   theme: ThemeMode;
   onReply: (msg: Message) => void;
   onToggleDecision: (msg: Message) => Promise<void>;
+  onEditMessage: (msg: Message, content: string) => Promise<void>;
+  onRecallMessage: (msg: Message) => Promise<void>;
   onAnswerQuestion: (questionId: string, answers: QuestionItemAnswer[], note: string) => Promise<void>;
   onCancelQuestion: (questionId: string) => Promise<void>;
   onFilterCommit: (sha: string) => void;
@@ -242,6 +248,8 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
     theme,
     onReply,
     onToggleDecision,
+    onEditMessage,
+    onRecallMessage,
     onAnswerQuestion,
     onCancelQuestion,
     onFilterCommit,
@@ -250,7 +258,64 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
     onNotify,
   }) => {
     const [copied, setCopied] = useState(false);
+    const [editing, setEditing] = useState(false);
+    const [draft, setDraft] = useState("");
+    const [savingEdit, setSavingEdit] = useState(false);
+    const [confirmingRecall, setConfirmingRecall] = useState(false);
+    const [recalling, setRecalling] = useState(false);
     const vis = getClientVisual(clientType, msg.author_is_human);
+    const isRecalled = Boolean(msg.recalled_at);
+    // Editing and recalling are owner actions here; an invited member key gets read access.
+    const canMutate =
+      !isRecalled &&
+      !getStoredToken().startsWith("hkw_") &&
+      !msg.question &&
+      !msg.question_id &&
+      !msg.no_broadcast_wake &&
+      !msg.timeline_hidden &&
+      msg.kind !== "system" &&
+      msg.kind !== "pass";
+    const canEdit = canMutate && msg.author_is_human;
+
+    useEffect(() => {
+      if (isRecalled) {
+        setEditing(false);
+        setConfirmingRecall(false);
+      }
+    }, [isRecalled]);
+
+    const startEditing = () => {
+      setConfirmingRecall(false);
+      setDraft(msg.content);
+      setEditing(true);
+    };
+
+    const saveEdit = async () => {
+      if (draft.trim().length === 0 || savingEdit) return;
+      setSavingEdit(true);
+      try {
+        await onEditMessage(msg, draft);
+        setEditing(false);
+      } catch {
+        // The App handler shows the error; the editor stays open for a correction.
+      } finally {
+        setSavingEdit(false);
+      }
+    };
+
+    const confirmRecall = async () => {
+      if (recalling) return;
+      setRecalling(true);
+      try {
+        await onRecallMessage(msg);
+        setConfirmingRecall(false);
+        setEditing(false);
+      } catch {
+        // The App handler shows the error.
+      } finally {
+        setRecalling(false);
+      }
+    };
 
     const copyMarkdown = async () => {
       try {
@@ -282,9 +347,10 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
 
     const rowClasses = [
       "msg-row",
-      msg.kind === "proposal" ? "kind-proposal" : "",
-      msg.is_decision ? "is-decision" : "",
-      isMentionMe ? "is-mention-me" : "",
+      isRecalled ? "is-recalled" : "",
+      !isRecalled && msg.kind === "proposal" ? "kind-proposal" : "",
+      !isRecalled && msg.is_decision ? "is-decision" : "",
+      !isRecalled && isMentionMe ? "is-mention-me" : "",
       flashed ? "flash" : "",
     ]
       .filter(Boolean)
@@ -309,9 +375,14 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
               {clientType === "invited" ? "Member" : vis.label}
             </span>
             {role && !msg.author_is_human && <span className="msg-tag client">{role}</span>}
-            {msg.kind === "proposal" && <span className="msg-tag proposal">Proposal</span>}
-            {msg.is_decision && <span className="msg-tag decision">Decision</span>}
-            {msg.commit_sha && (
+            {!isRecalled && msg.kind === "proposal" && <span className="msg-tag proposal">Proposal</span>}
+            {!isRecalled && msg.is_decision && <span className="msg-tag decision">Decision</span>}
+            {!isRecalled && msg.edited_at && (
+              <span className="msg-tag edited" title={msg.edited_at}>
+                Edited
+              </span>
+            )}
+            {!isRecalled && msg.commit_sha && (
               <button
                 type="button"
                 className="msg-tag commit mono"
@@ -322,7 +393,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
                 {msg.commit_sha.slice(0, 10)}
               </button>
             )}
-            {msg.review_status && (
+            {!isRecalled && msg.review_status && (
               <span className={reviewBadgeClass(msg.review_status)}>{msg.review_status}</span>
             )}
             <time className="msg-time mono tabular" dateTime={msg.created_at} title={msg.created_at}>
@@ -330,7 +401,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
             </time>
           </div>
 
-          {msg.reply_to_seq !== undefined && (
+          {!isRecalled && msg.reply_to_seq !== undefined && (
             <button type="button" className="reply-quote" onClick={() => onJumpToSeq(msg.reply_to_seq!)}>
               <CornerUpLeft size={11} style={{ flexShrink: 0 }} />
               <span className="mono tabular">#{msg.reply_to_seq}</span>
@@ -342,7 +413,47 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
             </button>
           )}
 
-          {msg.question ? (
+          {isRecalled ? (
+            <div className="msg-recalled">
+              {msg.recalled_by && msg.recalled_by !== msg.member_id
+                ? "Message recalled by the owner"
+                : "Message recalled"}
+            </div>
+          ) : editing ? (
+            <div className="msg-edit-form">
+              <textarea
+                className="msg-edit-textarea"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    void saveEdit();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setEditing(false);
+                  }
+                }}
+                rows={Math.min(10, Math.max(3, draft.split("\n").length))}
+                disabled={savingEdit}
+                autoFocus
+              />
+              <div className="msg-edit-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={savingEdit || draft.trim().length === 0}
+                  onClick={() => void saveEdit()}
+                >
+                  {savingEdit ? "Saving…" : "Save"}
+                </button>
+                <button type="button" className="btn btn-ghost" disabled={savingEdit} onClick={() => setEditing(false)}>
+                  Cancel
+                </button>
+                <span className="msg-edit-hint">Ctrl+Enter saves · Esc cancels</span>
+              </div>
+            </div>
+          ) : msg.question ? (
             <fieldset className="question-scope" disabled={!!getStoredToken().startsWith("hkw_")}>
               <QuestionCard
                 question={msg.question}
@@ -354,7 +465,31 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
             msg.content.trim().length > 0 && <MarkdownRenderer content={msg.content} theme={theme} names={names} recipients={msg.mentions} />
           )}
 
-          {msg.attachments && msg.attachments.length > 0 && (
+          {!isRecalled && confirmingRecall && (
+            <div className="msg-recall-confirm">
+              <span>Recall this message? Its text, attachments and mentions are removed; its number stays.</span>
+              <div className="msg-recall-confirm-btns">
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  disabled={recalling}
+                  onClick={() => void confirmRecall()}
+                >
+                  {recalling ? "Recalling…" : "Recall"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  disabled={recalling}
+                  onClick={() => setConfirmingRecall(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!isRecalled && msg.attachments && msg.attachments.length > 0 && (
             <div className="msg-attachments">
               {msg.attachments.map((file) => (
                 <FileSource key={file.id} file={file}>
@@ -458,35 +593,62 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
           )}
         </div>
 
-        <div className="msg-actions">
-          <button
-            type="button"
-            className="icon-btn"
-            title={`Reply to #${msg.seq}`}
-            aria-label={`Reply to message #${msg.seq}`}
-            onClick={() => onReply(msg)}
-          >
-            <CornerUpLeft size={14} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            title={msg.is_decision ? "Unmark Decision" : "Mark as Decision"}
-            aria-label={msg.is_decision ? "Unmark Decision" : "Mark as Decision"}
-            onClick={() => void onToggleDecision(msg)}
-          >
-            <CheckCircle2 size={14} color={msg.is_decision ? "var(--signal-decision)" : undefined} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            title="Copy Markdown"
-            aria-label="Copy message Markdown"
-            onClick={() => void copyMarkdown()}
-          >
-            {copied ? <Check size={14} /> : <Copy size={14} />}
-          </button>
-        </div>
+        {!isRecalled && (
+          <div className="msg-actions">
+            <button
+              type="button"
+              className="icon-btn"
+              title={`Reply to #${msg.seq}`}
+              aria-label={`Reply to message #${msg.seq}`}
+              onClick={() => onReply(msg)}
+            >
+              <CornerUpLeft size={14} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              title={msg.is_decision ? "Unmark Decision" : "Mark as Decision"}
+              aria-label={msg.is_decision ? "Unmark Decision" : "Mark as Decision"}
+              onClick={() => void onToggleDecision(msg)}
+            >
+              <CheckCircle2 size={14} color={msg.is_decision ? "var(--signal-decision)" : undefined} />
+            </button>
+            {canEdit && (
+              <button
+                type="button"
+                className="icon-btn"
+                title={`Edit #${msg.seq}`}
+                aria-label={`Edit message #${msg.seq}`}
+                onClick={startEditing}
+              >
+                <Pencil size={14} />
+              </button>
+            )}
+            {canMutate && (
+              <button
+                type="button"
+                className="icon-btn"
+                title={`Recall #${msg.seq}`}
+                aria-label={`Recall message #${msg.seq}`}
+                onClick={() => {
+                  setEditing(false);
+                  setConfirmingRecall((prev) => !prev);
+                }}
+              >
+                <Undo2 size={14} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="icon-btn"
+              title="Copy Markdown"
+              aria-label="Copy message Markdown"
+              onClick={() => void copyMarkdown()}
+            >
+              {copied ? <Check size={14} /> : <Copy size={14} />}
+            </button>
+          </div>
+        )}
       </article>
     );
   },
@@ -512,6 +674,8 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
     onAckMentionSeq,
     onReply,
     onToggleDecision,
+    onEditMessage,
+    onRecallMessage,
     onAnswerQuestion,
     onCancelQuestion,
     onFilterCommit,
@@ -938,12 +1102,16 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
                   clientType={meta?.clientType ?? ""}
                   role={meta?.role ?? ""}
                   replyTargetAuthor={replyTarget?.author_name}
-                  replyTargetPreview={replyTarget ? replyTarget.content.slice(0, 90) : undefined}
+                  replyTargetPreview={
+                    replyTarget ? (replyTarget.recalled_at ? "Message recalled" : replyTarget.content.slice(0, 90)) : undefined
+                  }
                   isMentionMe={humanMentionSeqSet.has(m.seq)}
                   flashed={flashSeq === m.seq}
                   theme={theme}
                   onReply={onReply}
                   onToggleDecision={onToggleDecision}
+                  onEditMessage={onEditMessage}
+                  onRecallMessage={onRecallMessage}
                   onAnswerQuestion={onAnswerQuestion}
                   onCancelQuestion={onCancelQuestion}
                   onFilterCommit={onFilterCommit}

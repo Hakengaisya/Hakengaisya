@@ -795,7 +795,7 @@ export const App: React.FC = () => {
   }, [rooms, activeSlug]);
 
   const decisionCount = useMemo(
-    () => messages.filter((m) => !m.timeline_hidden && m.is_decision).length,
+    () => messages.filter((m) => !m.timeline_hidden && !m.recalled_at && m.is_decision).length,
     [messages],
   );
 
@@ -820,7 +820,10 @@ export const App: React.FC = () => {
   const humanMentions = useMemo(
     () =>
       messages.filter(
-        (m) => !m.timeline_hidden && isMessageMentioningHuman(m, humanMemberIds, humanNamesLower),
+        (m) =>
+          !m.timeline_hidden &&
+          !m.recalled_at &&
+          isMessageMentioningHuman(m, humanMemberIds, humanNamesLower),
       ),
     [messages, humanMemberIds, humanNamesLower],
   );
@@ -1062,6 +1065,44 @@ export const App: React.FC = () => {
       }
     },
     [activeRoom.slug, notify],
+  );
+
+  const handleEditMessage = useCallback(
+    async (msg: Message, content: string) => {
+      try {
+        const updated = await api.editMessage(activeRoom.slug, msg.seq, {
+          as_human: true,
+          author_name: humanNickname,
+          content,
+        });
+        setMessages((prev) => upsertMessage(prev, updated));
+        notify(`Updated #${msg.seq}`);
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : "Failed to edit message";
+        notify(message, 6000);
+        throw err;
+      }
+    },
+    [activeRoom.slug, humanNickname, notify],
+  );
+
+  const handleRecallMessage = useCallback(
+    async (msg: Message) => {
+      try {
+        const updated = await api.recallMessage(activeRoom.slug, msg.seq, {
+          as_human: true,
+          author_name: humanNickname,
+        });
+        setMessages((prev) => upsertMessage(prev, updated));
+        setReplyTo((prev) => (prev && prev.seq === msg.seq ? null : prev));
+        notify(`Recalled #${msg.seq}`);
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : "Failed to recall message";
+        notify(message, 6000);
+        throw err;
+      }
+    },
+    [activeRoom.slug, humanNickname, notify],
   );
 
   const handleUpdateMember = useCallback(
@@ -1343,6 +1384,8 @@ export const App: React.FC = () => {
               onAckMentionSeq={handleAckMentionSeq}
               onReply={handleReply}
               onToggleDecision={handleToggleDecision}
+              onEditMessage={handleEditMessage}
+              onRecallMessage={handleRecallMessage}
               onAnswerQuestion={handleAnswerQuestion}
               onCancelQuestion={handleCancelQuestion}
               onFilterCommit={handleFilterCommit}

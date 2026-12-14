@@ -748,6 +748,9 @@ func AnalyzeMessageMentions(msg Message, member Member) MessageMentionSummary {
 
 // MessageMentionsMember reports whether msg strictly targets member (or @all).
 func MessageMentionsMember(msg Message, member Member) bool {
+	if msg.RecalledAt != nil {
+		return false
+	}
 	sum := AnalyzeMessageMentions(msg, member)
 	return sum.MentionsMember || sum.MentionsAll
 }
@@ -756,6 +759,9 @@ func MessageMentionsMember(msg Message, member Member) bool {
 // always true on @member or @all, true on human messages that do not target other specific @members,
 // and never true on messages authored by member itself.
 func MessageWakesMember(msg Message, member Member) bool {
+	if msg.RecalledAt != nil {
+		return false
+	}
 	if member.MemberID != "" && msg.MemberID == member.MemberID {
 		return false
 	}

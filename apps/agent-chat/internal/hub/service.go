@@ -1014,6 +1014,51 @@ func (s *Service) SetMessageDecision(ctx context.Context, slug string, seq int64
 	return msg, nil
 }
 
+func (s *Service) EditMessage(ctx context.Context, in domain.EditMessageInput) (domain.Message, error) {
+	msg, err := s.store.EditMessage(ctx, in)
+	if err != nil {
+		return domain.Message{}, err
+	}
+	s.emit("message.updated", msg.RoomSlug, msg)
+	return msg, nil
+}
+
+func (s *Service) EditHumanMessage(ctx context.Context, slug string, seq int64, authorName, content string) (domain.Message, error) {
+	human, err := s.store.EnsureHumanMember(ctx, slug, authorName)
+	if err != nil {
+		return domain.Message{}, err
+	}
+	s.emit("member.updated", human.RoomSlug, human)
+	return s.EditMessage(ctx, domain.EditMessageInput{
+		Room:     slug,
+		Seq:      seq,
+		MemberID: human.MemberID,
+		Content:  content,
+	})
+}
+
+func (s *Service) RecallMessage(ctx context.Context, in domain.RecallMessageInput) (domain.Message, error) {
+	msg, err := s.store.RecallMessage(ctx, in)
+	if err != nil {
+		return domain.Message{}, err
+	}
+	s.emit("message.updated", msg.RoomSlug, msg)
+	return msg, nil
+}
+
+func (s *Service) RecallHumanMessage(ctx context.Context, slug string, seq int64, authorName string) (domain.Message, error) {
+	human, err := s.store.EnsureHumanMember(ctx, slug, authorName)
+	if err != nil {
+		return domain.Message{}, err
+	}
+	s.emit("member.updated", human.RoomSlug, human)
+	return s.RecallMessage(ctx, domain.RecallMessageInput{
+		Room:     slug,
+		Seq:      seq,
+		MemberID: human.MemberID,
+	})
+}
+
 func (s *Service) ExportRoomMarkdown(ctx context.Context, slug string) (string, error) {
 	return s.store.ExportRoomMarkdown(ctx, slug)
 }

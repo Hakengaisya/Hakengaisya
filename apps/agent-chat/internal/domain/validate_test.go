@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestResolveMentionsUnicodeAndMarkdownCodeExclusion(t *testing.T) {
@@ -239,6 +240,20 @@ func TestMessageWakesMemberAndDirectedHumanFiltering(t *testing.T) {
 	}
 	if !MessageMentionsMember(Message{MemberID: "mem_codex", Content: "@Bug Reporter 请看"}, bugReporter) {
 		t.Fatalf("expected empty-Mentions fallback to resolve spaced @Bug Reporter")
+	}
+
+	// Recalled messages must never match mentions or trigger wakes (even undirected human messages).
+	recalledAt := time.Now().UTC()
+	recalledHuman := Message{
+		MemberID:      human.MemberID,
+		AuthorIsHuman: true,
+		Content:       "@Codex-Reviewer urgent please inspect",
+		Mentions:      []string{codex.MemberID},
+		RecalledAt:    &recalledAt,
+		RecalledBy:    human.MemberID,
+	}
+	if MessageMentionsMember(recalledHuman, codex) || MessageWakesMember(recalledHuman, codex) || MessageWakesMember(recalledHuman, hydro) {
+		t.Fatalf("expected recalled message never to match mentions or trigger wakes")
 	}
 }
 

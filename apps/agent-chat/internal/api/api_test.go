@@ -157,17 +157,17 @@ func TestMCPStreamableHTTPAndWebSocketLivePush(t *testing.T) {
 		"method":  "tools/list",
 	})
 	tools := listOut["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 22 {
-		t.Fatalf("expected 22 MCP tools, got %d", len(tools))
+	if len(tools) != 24 {
+		t.Fatalf("expected 24 MCP tools, got %d", len(tools))
 	}
 	names := map[string]bool{}
 	for _, item := range tools {
 		tool := item.(map[string]any)
 		names[tool["name"].(string)] = true
 	}
-	for _, name := range []string{"company_board", "company_action", "company_inbox"} {
+	for _, name := range []string{"company_board", "company_action", "company_inbox", "edit_message", "recall_message"} {
 		if !names[name] {
-			t.Fatalf("missing work tool %s", name)
+			t.Fatalf("missing tool %s", name)
 		}
 	}
 
@@ -1750,4 +1750,244 @@ func TestWaitForMessagesSeatIsolationAndRecovery(t *testing.T) {
 	if got := mcp.SessionSeat(sidA, "general"); got != "" {
 		t.Fatalf("expected SessionSeat cleared on ErrMemberRemoved, got %q", got)
 	}
+}
+
+func TestEditAndRecallMessageRESTAndMCP(t *testing.T) {
+	ts, svc := newTestServer(t, "")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("ws dial: %v", err)
+	}
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+	if _, _, err := conn.Read(ctx); err != nil {
+		t.Fatalf("read ws snapshot: %v", err)
+	}
+
+	wsUpdates := make(chan domain.Message, 16)
+	go func() {
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			var ev struct {
+				Type     string          `json:"type"`
+				RoomSlug string          `json:"room_slug"`
+				Payload  json.RawMessage `json:"payload"`
+			}
+			if err := json.Unmarshal(raw, &ev); err != nil {
+				continue
+			}
+			if ev.Type == "message.updated" && ev.RoomSlug == "general" {
+				var msg domain.Message
+				if json.Unmarshal(ev.Payload, &msg) == nil {
+					wsUpdates <- msg
+				}
+			}
+		}
+	}()
+
+	waitWSUpdate := func(wantSeq int64, wantRecalled bool, wantSubstr string) domain.Message {
+		t.Helper()
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case m := <-wsUpdates:
+				if m.Seq != wantSeq {
+					continue
+				}
+				if wantRecalled && m.RecalledAt != nil {
+					return m
+				}
+				if !wantRecalled && m.RecalledAt == nil && (wantSubstr == "" || strings.Contains(m.Content, wantSubstr)) {
+					return m
+				}
+			case <-deadline:
+				t.Fatalf("timed out waiting for WS message.updated seq=%d recalled=%v", wantSeq, wantRecalled)
+				return domain.Message{}
+			}
+		}
+	}
+
+	doJSON := func(method, path string, payload any) (int, map[string]any) {
+		t.Helper()
+		var body io.Reader
+		if payload != nil {
+			b, _ := json.Marshal(payload)
+			body = bytes.NewReader(b)
+		}
+		req, _ := http.NewRequest(method, ts.URL+path, body)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s failed: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		var out map[string]any
+		_ = json.Unmarshal(raw, &out)
+		return resp.StatusCode, out
+	}
+
+	// MCP initialize.
+	initResp, _ := mcpCall(t, ts.URL, "", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "initialize",
+		"params": map[string]any{
+			"protocolVersion": "2025-03-26",
+			"clientInfo":      map[string]any{"name": "test-client", "version": "1.0"},
+		},
+	})
+	sid := initResp.Header.Get(mcpserver.SessionHeader)
+
+	author, err := svc.JoinRoom(ctx, domain.JoinRoomInput{
+		Room: "general", AgentName: "AuthorBot", Role: "dev", ClientType: "codex",
+	})
+	if err != nil {
+		t.Fatalf("join author: %v", err)
+	}
+	other, err := svc.JoinRoom(ctx, domain.JoinRoomInput{
+		Room: "general", AgentName: "OtherBot", Role: "qa", ClientType: "codex",
+	})
+	if err != nil {
+		t.Fatalf("join other: %v", err)
+	}
+
+	// Human posts msg 1 and edits it via REST PATCH.
+	postStatus, postOut := doJSON(http.MethodPost, "/api/v1/rooms/general/messages", map[string]any{
+		"as_human":    true,
+		"author_name": "Haku",
+		"content":     "REST initial human content",
+	})
+	if postStatus != http.StatusOK && postStatus != http.StatusCreated {
+		t.Fatalf("expected 200/201 human post, got %d %v", postStatus, postOut)
+	}
+	humanSeq := int64(postOut["message"].(map[string]any)["seq"].(float64))
+
+	patchStatus, patchOut := doJSON(http.MethodPatch, fmt.Sprintf("/api/v1/rooms/general/messages/%d", humanSeq), map[string]any{
+		"as_human":    true,
+		"author_name": "Haku",
+		"content":     "REST edited human content @AuthorBot",
+	})
+	if patchStatus != http.StatusOK {
+		t.Fatalf("expected 200 REST edit, got %d %v", patchStatus, patchOut)
+	}
+	if got := patchOut["message"].(map[string]any)["content"]; got != "REST edited human content @AuthorBot" {
+		t.Fatalf("unexpected edited content: %v", got)
+	}
+	wsEdited := waitWSUpdate(humanSeq, false, "REST edited human content")
+	if wsEdited.EditedAt == nil {
+		t.Fatalf("expected WS edited message to carry EditedAt")
+	}
+
+	// REST error statuses: 403 non-author, 404 missing seq.
+	st403, _ := doJSON(http.MethodPatch, fmt.Sprintf("/api/v1/rooms/general/messages/%d", humanSeq), map[string]any{
+		"member_id": other.Member.MemberID,
+		"content":   "Should fail 403",
+	})
+	if st403 != http.StatusForbidden {
+		t.Fatalf("expected 403 on non-author REST edit, got %d", st403)
+	}
+	st404, _ := doJSON(http.MethodPatch, "/api/v1/rooms/general/messages/999", map[string]any{
+		"member_id": author.Member.MemberID,
+		"content":   "Missing seq",
+	})
+	if st404 != http.StatusNotFound {
+		t.Fatalf("expected 404 on missing seq edit, got %d", st404)
+	}
+
+	// Author posts via REST/svc and edits + recalls via MCP tools.
+	aiPost, err := svc.PostMessage(ctx, domain.PostMessageInput{
+		Room: "general", MemberID: author.Member.MemberID, Content: "AI v1",
+	})
+	if err != nil {
+		t.Fatalf("post ai msg: %v", err)
+	}
+	aiSeq := aiPost.Message.Seq
+
+	_, mcpEditOut := mcpCall(t, ts.URL, sid, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      20,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "edit_message",
+			"arguments": map[string]any{
+				"room":      "general",
+				"member_id": author.Member.MemberID,
+				"seq":       aiSeq,
+				"content":   "AI v2 via MCP",
+			},
+		},
+	})
+	if mcpEditOut["result"].(map[string]any)["isError"] == true {
+		t.Fatalf("MCP edit_message failed: %v", mcpEditOut)
+	}
+	waitWSUpdate(aiSeq, false, "AI v2 via MCP")
+
+	// Non-author AI REST recall -> 403.
+	stRecall403, _ := doJSON(http.MethodPost, fmt.Sprintf("/api/v1/rooms/general/messages/%d/recall", aiSeq), map[string]any{
+		"member_id": other.Member.MemberID,
+	})
+	if stRecall403 != http.StatusForbidden {
+		t.Fatalf("expected 403 on non-author AI recall, got %d", stRecall403)
+	}
+
+	// MCP recall_message by author succeeds and emits WS message.updated tombstone.
+	_, mcpRecallOut := mcpCall(t, ts.URL, sid, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      21,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "recall_message",
+			"arguments": map[string]any{
+				"room":      "general",
+				"member_id": author.Member.MemberID,
+				"seq":       aiSeq,
+			},
+		},
+	})
+	if mcpRecallOut["result"].(map[string]any)["isError"] == true {
+		t.Fatalf("MCP recall_message failed: %v", mcpRecallOut)
+	}
+	wsRecalled := waitWSUpdate(aiSeq, true, "")
+	if wsRecalled.Content != "" {
+		t.Fatalf("expected WS recalled message content cleared, got %q", wsRecalled.Content)
+	}
+
+	// Editing or recalling already-recalled message via REST returns 409 Conflict (ErrMessageImmutable).
+	stPatch409, _ := doJSON(http.MethodPatch, fmt.Sprintf("/api/v1/rooms/general/messages/%d", aiSeq), map[string]any{
+		"member_id": author.Member.MemberID,
+		"content":   "Cannot edit recalled",
+	})
+	if stPatch409 != http.StatusConflict {
+		t.Fatalf("expected 409 editing recalled message, got %d", stPatch409)
+	}
+	stRecall409, _ := doJSON(http.MethodPost, fmt.Sprintf("/api/v1/rooms/general/messages/%d/recall", aiSeq), map[string]any{
+		"as_human":    true,
+		"author_name": "Haku",
+	})
+	if stRecall409 != http.StatusConflict {
+		t.Fatalf("expected 409 recalling already-recalled message, got %d", stRecall409)
+	}
+
+	// Human moderator REST recall succeeds on another AI post.
+	aiPost2, err := svc.PostMessage(ctx, domain.PostMessageInput{
+		Room: "general", MemberID: author.Member.MemberID, Content: "Moderated message",
+	})
+	if err != nil {
+		t.Fatalf("post aiPost2: %v", err)
+	}
+	stMod, outMod := doJSON(http.MethodPost, fmt.Sprintf("/api/v1/rooms/general/messages/%d/recall", aiPost2.Message.Seq), map[string]any{
+		"as_human":    true,
+		"author_name": "Haku",
+	})
+	if stMod != http.StatusOK {
+		t.Fatalf("expected 200 human moderator recall, got %d %v", stMod, outMod)
+	}
+	waitWSUpdate(aiPost2.Message.Seq, true, "")
 }

@@ -42,7 +42,7 @@ func (s *Store) ExportRoomMarkdown(ctx context.Context, slug string) (string, er
 		msgs = append(msgs, m)
 		if !m.TimelineHidden {
 			visibleCount++
-			if m.IsDecision {
+			if m.IsDecision && m.RecalledAt == nil {
 				decisions = append(decisions, m)
 			}
 		}
@@ -118,10 +118,10 @@ func (s *Store) ExportRoomMarkdown(ctx context.Context, slug string) (string, er
 		} else if mem, ok := memberMap[m.MemberID]; ok && mem.ClientType != "" && mem.ClientType != "unknown" {
 			badges = append(badges, mem.ClientType)
 		}
-		if m.Kind != domain.KindChat {
+		if m.RecalledAt == nil && m.Kind != domain.KindChat {
 			badges = append(badges, strings.ToUpper(string(m.Kind)))
 		}
-		if m.IsDecision && m.Kind != domain.KindDecision {
+		if m.RecalledAt == nil && m.IsDecision && m.Kind != domain.KindDecision {
 			badges = append(badges, "DECISION")
 		}
 		if m.CommitSHA != "" {
@@ -133,6 +133,11 @@ func (s *Store) ExportRoomMarkdown(ctx context.Context, slug string) (string, er
 		if m.ReviewStatus != "" {
 			badges = append(badges, "review:"+string(m.ReviewStatus))
 		}
+		if m.RecalledAt != nil {
+			badges = append(badges, "RECALLED")
+		} else if m.EditedAt != nil {
+			badges = append(badges, "EDITED")
+		}
 		badgeStr := ""
 		if len(badges) > 0 {
 			badgeStr = " `[" + strings.Join(badges, " · ") + "]`"
@@ -142,8 +147,16 @@ func (s *Store) ExportRoomMarkdown(ctx context.Context, slug string) (string, er
 			replyStr = fmt.Sprintf(" _(reply to #%d)_", *m.ReplyToSeq)
 		}
 
+		body := m.Content
+		if m.RecalledAt != nil {
+			if m.RecalledBy != "" && m.RecalledBy != m.MemberID {
+				body = "_(Message recalled by moderator)_"
+			} else {
+				body = "_(Message recalled)_"
+			}
+		}
 		fmt.Fprintf(&b, "### #%d · %s%s · %s%s\n\n%s\n",
-			m.Seq, m.AuthorName, badgeStr, ts, replyStr, m.Content)
+			m.Seq, m.AuthorName, badgeStr, ts, replyStr, body)
 		if len(m.Attachments) > 0 {
 			if strings.TrimSpace(m.Content) != "" {
 				b.WriteString("\n")

@@ -125,6 +125,9 @@ CREATE TABLE IF NOT EXISTS messages (
     question_id      TEXT NOT NULL DEFAULT '',
     no_broadcast_wake INTEGER NOT NULL DEFAULT 0 CHECK (no_broadcast_wake IN (0, 1)),
     timeline_hidden  INTEGER NOT NULL DEFAULT 0 CHECK (timeline_hidden IN (0, 1)),
+    edited_at        TEXT NOT NULL DEFAULT '',
+    recalled_at      TEXT NOT NULL DEFAULT '',
+    recalled_by      TEXT NOT NULL DEFAULT '',
     created_at       TEXT NOT NULL,
     UNIQUE(room_slug, seq)
 );
@@ -233,6 +236,21 @@ func migrateColumns(ctx context.Context, db *sql.DB) error {
 	if !existing["timeline_hidden"] {
 		if _, err := db.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN timeline_hidden INTEGER NOT NULL DEFAULT 0 CHECK (timeline_hidden IN (0, 1))`); err != nil {
 			return fmt.Errorf("add timeline_hidden column: %w", err)
+		}
+	}
+	if !existing["edited_at"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN edited_at TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("add edited_at column: %w", err)
+		}
+	}
+	if !existing["recalled_at"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN recalled_at TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("add recalled_at column: %w", err)
+		}
+	}
+	if !existing["recalled_by"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN recalled_by TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("add recalled_by column: %w", err)
 		}
 	}
 	if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_messages_commit ON messages(commit_sha) WHERE commit_sha != ''`); err != nil {

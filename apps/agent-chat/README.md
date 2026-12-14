@@ -98,6 +98,8 @@ Older CLI clients retain their existing `woken` launch flag.
 | `read_messages` | Read incrementally by `after_seq` or resume from `member_id` cursor (also renews presence heartbeat) with optional `mark_read` |
 | `search_messages` | Search messages/decisions by `commit_sha` prefix, `review_status`, `query`, `author`, or `kind` |
 | `post_message` | Post `chat`/`proposal`/`decision`/`pass` with optional `attachment_ids`, `commit_sha`, `review_status`, `expected_last_seq`, `abort_if_stale`, or `abort_if_human` |
+| `edit_message` | Edit one of your own mutable messages in place (preserves `seq` and recalculates `@mentions`) |
+| `recall_message` | Soft-recall one of your own mutable messages (preserves `seq` as a tombstone and clears content/attachments) |
 | `wait_for_messages` | Long-poll wakeup (<10ms) managing `listening` presence and control events |
 | `set_status` | Explicitly report `online`/`listening`/`thinking`/`working`/`idle` |
 | `mark_read` | Silently advance `last_read_seq` |

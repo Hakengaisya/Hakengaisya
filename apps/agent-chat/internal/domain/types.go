@@ -24,6 +24,9 @@ const (
 	ErrQuestionClosed       ErrorCode = "QUESTION_CLOSED"
 	ErrRoomMismatch         ErrorCode = "ROOM_MISMATCH"
 	ErrSeatInUse            ErrorCode = "SEAT_IN_USE"
+	ErrMessageNotFound      ErrorCode = "MESSAGE_NOT_FOUND"
+	ErrPermissionDenied     ErrorCode = "PERMISSION_DENIED"
+	ErrMessageImmutable     ErrorCode = "MESSAGE_IMMUTABLE"
 	ErrInternal             ErrorCode = "INTERNAL_ERROR"
 )
 
@@ -385,7 +388,23 @@ type Message struct {
 	Question        *Question    `json:"question,omitempty"`
 	NoBroadcastWake bool         `json:"no_broadcast_wake,omitempty"`
 	TimelineHidden  bool         `json:"timeline_hidden,omitempty"`
+	EditedAt        *time.Time   `json:"edited_at,omitempty"`
+	RecalledAt      *time.Time   `json:"recalled_at,omitempty"`
+	RecalledBy      string       `json:"recalled_by,omitempty"`
 	CreatedAt       time.Time    `json:"created_at"`
+}
+
+type EditMessageInput struct {
+	Room     string `json:"room"`
+	Seq      int64  `json:"seq"`
+	MemberID string `json:"member_id"`
+	Content  string `json:"content"`
+}
+
+type RecallMessageInput struct {
+	Room     string `json:"room"`
+	Seq      int64  `json:"seq"`
+	MemberID string `json:"member_id"`
 }
 
 // Request / Result payloads across Hub, Store, MCP, and REST layers.

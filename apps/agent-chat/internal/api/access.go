@@ -108,6 +108,10 @@ func granted(r *http.Request, a *domain.Access) bool {
 			return true
 		}
 	}
+	if seq, recall := strings.CutSuffix(strings.TrimPrefix(action, "messages/"), "/recall"); strings.HasPrefix(action, "messages/") && isSeq(seq) {
+		// Edit and recall act on the member's own messages only; the handler pins the seat.
+		return a.Writable[slug] && (r.Method == "PATCH" && !recall || r.Method == "POST" && recall)
+	}
 	if r.Method == "POST" {
 		switch action {
 		case "members", "members/" + id + "/heartbeat", "members/" + id + "/read", "members/" + id + "/status", "members/" + id + "/leave":
@@ -120,4 +124,8 @@ func granted(r *http.Request, a *domain.Access) bool {
 	}
 	// Own name and position only; the service rejects any other member field.
 	return r.Method == "PATCH" && action == "members/"+id
+}
+
+func isSeq(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
 }
