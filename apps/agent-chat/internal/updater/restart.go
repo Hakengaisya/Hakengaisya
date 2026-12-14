@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/agent-chat/agent-chat/internal/installer"
@@ -79,8 +80,10 @@ func RunRestart(args []string) error {
 // keepVersions is the owner's limit: the running build, the previous one and one before it.
 const keepVersions = 3
 
-// prune removes older installed versions. A version with a running program (an MCP bridge
-// started before the update, for example) cannot be renamed on Windows, so it stays intact.
+// prune removes older installed versions. Windows refuses to delete a running program, so a
+// version still in use (an MCP bridge started before the update, for example) stays intact
+// until a later update. A removed version is moved aside first so that a partly deleted
+// folder never looks installed.
 func prune(root string, keep ...string) {
 	dir := filepath.Join(root, "versions")
 	entries, err := os.ReadDir(dir)
@@ -93,6 +96,10 @@ func prune(root string, keep ...string) {
 	}
 	var older []version
 	for _, e := range entries {
+		if rest, ok := strings.CutPrefix(e.Name(), ".remove-"); ok && e.IsDir() && hex64(rest) {
+			_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+			continue
+		}
 		if !e.IsDir() || !hex64(e.Name()) || slices.Contains(keep, e.Name()) {
 			continue
 		}
@@ -103,6 +110,13 @@ func prune(root string, keep ...string) {
 	slices.SortFunc(older, func(a, b version) int { return b.mod.Compare(a.mod) })
 	for i, v := range older {
 		if i < keepVersions-len(keep) {
+			continue
+		}
+		program, err := installer.VersionProgram(root, v.name)
+		if err != nil {
+			continue
+		}
+		if err := os.Remove(program); err != nil && !os.IsNotExist(err) {
 			continue
 		}
 		trash := filepath.Join(dir, ".remove-"+v.name)
