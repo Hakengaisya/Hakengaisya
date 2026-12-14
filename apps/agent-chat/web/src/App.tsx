@@ -28,7 +28,7 @@ import {
   isMessageMentioningHuman,
 } from "./types/domain";
 import { CompanyDesk } from "./components/CompanyDesk";
-import { Navigation, Header, Editor, type Panel, type View, type Present } from "./components/Workspace";
+import { Navigation, Header, Editor, type MemberListPosition, type Panel, type View, type Present } from "./components/Workspace";
 import { MembersPanel } from "./components/MembersPanel";
 
 import { MessageList } from "./components/MessageList";
@@ -179,7 +179,12 @@ export const App: React.FC = () => {
 
   const [showConnect, setShowConnect] = useState(false);
   const [directory, setDirectory] = useState<Directory>();
-  const [dialog, setDialog] = useState<{ panel: Panel; person?: Access; category?: string }>();
+  const [dialog, setDialog] = useState<{
+    panel: Panel;
+    person?: Access;
+    category?: string;
+    list?: MemberListPosition;
+  }>();
   const [navOpen, setNavOpen] = useState(false);
   const [hidePeople, setHidePeople] = useState(false);
   const [work, setWork] = useState(false);
@@ -201,8 +206,8 @@ export const App: React.FC = () => {
   }, [activeSlug, activeSeat]);
   const owner = !!directory && !self && !memberKey;
   const directoryRef = useRef(directory);
-  const present: Present = (panel, person, category) => {
-    setDialog({ panel, person, category });
+  const present: Present = (panel, person, category, list) => {
+    setDialog({ panel, person, category, list });
     setMobileMembersOpen(false);
     setNavOpen(false);
   };

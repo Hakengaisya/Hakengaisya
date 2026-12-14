@@ -169,6 +169,7 @@ export function AccessGroups({
   const push = !!draft.git_push;
   const stale = editing && groups.find((g) => g.id === draft.id)?.revision !== draft.revision;
   function update(changes: Partial<AccessGroup>) {
+    setError("");
     setConfirm(false);
     setDraft({ ...draft!, ...changes });
   }
@@ -201,9 +202,10 @@ export function AccessGroups({
   return (
     <form
       className="ws-fields group-admin"
+      onInput={() => setError("")}
       onSubmit={(e) => {
         e.preventDefault();
-        void save();
+        if (!confirm) void save();
       }}
     >
       <div className="group-heading">
