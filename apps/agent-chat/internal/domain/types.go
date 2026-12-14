@@ -156,8 +156,16 @@ const (
 	RoomEventKicked     RoomEventKind = "kicked"
 )
 
+type Attention struct {
+	Conversations int `json:"conversations"`
+	Urgent        int `json:"urgent"`
+	Pending       int `json:"pending"`
+	Updates       int `json:"updates"`
+}
+
 // Room is a persistent multi-agent discussion channel.
 type Room struct {
+	Attention    Attention `json:"attention"`
 	FollowServer bool      `json:"follow_server"`
 	Feed         *WorkFeed `json:"feed,omitempty"`
 	Channel

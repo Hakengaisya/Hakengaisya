@@ -62,7 +62,9 @@ export type RoadmapChange =
   | { op: "add"; title: string; phase?: string; details?: string; status?: RoadmapStatus }
   | { op: "update"; id: string; title?: string; phase?: string; details?: string; status?: RoadmapStatus }
   | { op: "remove"; id: string };
+export type Attention = { conversations: number; urgent: number; pending: number; updates: number };
 export interface Room {
+  attention?: Attention;
   follow_server?: boolean;
   feed?: { source: string; purpose: "progress" | "review" };
   server_id: string;

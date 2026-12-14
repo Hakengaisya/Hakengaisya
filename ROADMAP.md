@@ -49,6 +49,8 @@ The joined-seat inbox exposes current dispatch and review packets, stop requests
 
 Invited clients can ask the owner through open, choice and approval cards in writable channels. The local CLI uses the paired invitation without replacing an existing MCP session. The browser accepts multiline answers. Local tests separate asking from answering and cancellation.
 
+The server rail distinguishes unread conversation from approvals, pending reviews and progress. The room list reports counts for the current viewer. Unanswered cards keep their indicators until resolved.
+
 Roadmap channels show a phased checklist with expandable details. Owners and invited Leads can update items. Workers have read access. The integrated candidate keeps chat, questions and Work dispatch out of these channels and refreshes on reconnect.
 
 Server turn limits default to 50 on creation. The owner can apply a new limit to all channels in one server, keep custom limits or affect only future channels. Local tests cover persistence, rollback, keyed channels and preserved counters.

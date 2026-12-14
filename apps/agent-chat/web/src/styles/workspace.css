@@ -197,7 +197,7 @@
   align-items: center;
   overflow: auto;
   flex: 1;
-  gap: 12px;
+  gap: 8px;
   padding: 12px 0 20px;
   scrollbar-width: none;
 }
@@ -230,13 +230,7 @@
 .tone-4 {
   --tone: #7198eb;
 }
-.server-dot[aria-current="true"] {
-  box-shadow:
-    0 0 0 2px var(--rail),
-    0 0 0 3px var(--tone);
-}
-.server-dot[aria-current="true"]::before,
-.server-dot i {
+.server-dot[aria-current="true"]::before {
   content: "";
   position: absolute;
   left: -14px;
@@ -244,9 +238,6 @@
   height: 20px;
   background: var(--tone);
   border-radius: 0 4px 4px 0;
-}
-.server-dot i {
-  height: 7px;
 }
 .server-dot.add {
   color: var(--ink-tertiary);
@@ -464,10 +455,14 @@
   font-style: normal;
   padding: 1px 6px;
 }
-.channel-link b {
-  background: var(--signal-decision-bg);
-  color: var(--signal-decision);
+.channel-link .channel-signal {
+  background: var(--dot);
+  color: var(--dot-ink);
+  padding: 1px 5px;
+  font-size: 10px;
+  font-weight: 750;
 }
+.channel-link .channel-signal + :is(.channel-signal, em) { margin-left: -5px; }
 .add-channel,
 .roster-add button {
   color: var(--ink-tertiary);

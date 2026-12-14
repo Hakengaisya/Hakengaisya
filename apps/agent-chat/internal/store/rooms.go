@@ -70,9 +70,14 @@ const roomSelectCols = `
     COALESCE((SELECT purpose FROM company_feeds WHERE destination=r.slug),'')
 `
 
-func (s *Store) hydrateRoomWorkspaces(ctx context.Context, rooms []domain.Room) error {
+func (s *Store) hydrateRooms(ctx context.Context, rooms []domain.Room) error {
 	if len(rooms) == 0 {
 		return nil
+	}
+	for i := range rooms {
+		if err := roomAttention(ctx, s.reader, &rooms[i]); err != nil {
+			return fmt.Errorf("count channel activity: %w", err)
+		}
 	}
 	bySlug := make(map[string]int, len(rooms))
 	seen := make(map[string]map[string]bool, len(rooms))
@@ -185,7 +190,7 @@ func (s *Store) ListRooms(ctx context.Context, includeArchived bool) ([]domain.R
 			}
 		}
 	}
-	if err := s.hydrateRoomWorkspaces(ctx, rooms); err != nil {
+	if err := s.hydrateRooms(ctx, rooms); err != nil {
 		return nil, err
 	}
 	return rooms, nil
@@ -213,7 +218,7 @@ func (s *Store) GetRoom(ctx context.Context, slug string) (domain.Room, error) {
 		}
 	}
 	slice := []domain.Room{r}
-	if err := s.hydrateRoomWorkspaces(ctx, slice); err != nil {
+	if err := s.hydrateRooms(ctx, slice); err != nil {
 		return domain.Room{}, err
 	}
 	return slice[0], nil
@@ -244,7 +249,7 @@ func (s *Store) GetRoomByJoinCode(ctx context.Context, rawCode string) (domain.R
 		}
 	}
 	slice := []domain.Room{r}
-	if err := s.hydrateRoomWorkspaces(ctx, slice); err != nil {
+	if err := s.hydrateRooms(ctx, slice); err != nil {
 		return domain.Room{}, err
 	}
 	return slice[0], nil

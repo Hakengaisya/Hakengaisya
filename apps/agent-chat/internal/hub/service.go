@@ -791,6 +791,11 @@ func (s *Service) ReadMessages(ctx context.Context, in domain.ReadMessagesInput)
 	}
 	if strings.TrimSpace(in.MemberID) != "" {
 		s.TouchMember(ctx, in.Room, in.MemberID, "")
+		if in.MarkRead && domain.Scope(ctx) != nil {
+			if room, err := s.store.GetRoom(ctx, in.Room); err == nil {
+				s.emit("room.updated", room.Slug, room)
+			}
+		}
 	}
 	return res, nil
 }
@@ -1026,12 +1031,19 @@ func (s *Service) SetHumanNickname(ctx context.Context, slug, nickname string) (
 	return primary, nil
 }
 
+func (s *Service) publishMessageChange(ctx context.Context, msg domain.Message) {
+	s.emit("message.updated", msg.RoomSlug, msg)
+	if room, err := s.store.GetRoom(ctx, msg.RoomSlug); err == nil {
+		s.emit("room.updated", room.Slug, room)
+	}
+}
+
 func (s *Service) SetMessageDecision(ctx context.Context, slug string, seq int64, isDecision bool, commitSHAOpt *string, reviewStatusOpt *domain.ReviewStatus) (domain.Message, error) {
 	msg, err := s.store.SetMessageDecision(ctx, slug, seq, isDecision, commitSHAOpt, reviewStatusOpt)
 	if err != nil {
 		return domain.Message{}, err
 	}
-	s.emit("message.updated", msg.RoomSlug, msg)
+	s.publishMessageChange(ctx, msg)
 	return msg, nil
 }
 
@@ -1040,7 +1052,7 @@ func (s *Service) EditMessage(ctx context.Context, in domain.EditMessageInput) (
 	if err != nil {
 		return domain.Message{}, err
 	}
-	s.emit("message.updated", msg.RoomSlug, msg)
+	s.publishMessageChange(ctx, msg)
 	return msg, nil
 }
 
@@ -1063,7 +1075,7 @@ func (s *Service) RecallMessage(ctx context.Context, in domain.RecallMessageInpu
 	if err != nil {
 		return domain.Message{}, err
 	}
-	s.emit("message.updated", msg.RoomSlug, msg)
+	s.publishMessageChange(ctx, msg)
 	return msg, nil
 }
 

@@ -31,6 +31,7 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
+import { ServerButton, activity, compactCount } from "./ServerButton";
 import { AccessGroups, Badges, GroupDetails, GroupPicker, type GroupEdit } from "./AccessGroups";
 import { api, request, setStoredToken } from "../api/client";
 import { DEFAULT_TURN_LIMIT } from "../types/domain";
@@ -112,6 +113,7 @@ export function Navigation({
   directory,
   present,
   select,
+  reveal,
   theme,
   toggle,
   state,
@@ -119,6 +121,7 @@ export function Navigation({
   close,
 }: Props & {
   select: (slug: string) => void;
+  reveal: (slug: string) => void;
   theme: ThemeMode;
   toggle: () => void;
   state: ConnectionState;
@@ -155,24 +158,16 @@ export function Navigation({
         <div className="server-stack">
           {directory.servers.map((s, i) => {
             const channels = rooms.filter((r) => r.server_id === s.id).sort(ordered);
-            const current = server.id === s.id;
             return (
-              <button
-                className={"server-dot tone-" + (i % 5)}
-                key={s.id}
-                title={s.name}
-                aria-label={s.name}
-                aria-current={current}
-                onClick={() => {
-                  if (!channels[0]) return;
-                  const prior = window.sessionStorage.getItem("server_channel_" + s.id);
-                  const target = channels.find((c) => c.slug === prior && !c.archived) ?? channels[0];
-                  choose(current ? room.slug : target.slug);
-                }}
-              >
-                {initials(s.name)}
-                {!current && channels.some((r) => !r.archived && r.unread_count > 0) && <i />}
-              </button>
+              <ServerButton key={s.id} server={s} channels={channels} current={server.id === s.id}
+                active={room.slug} tone={i % 5} initials={initials(s.name)} choose={choose}
+                reveal={(slug) => {
+                  setCollapsed((groups) => groups.filter((g) => g !== channels.find((r) => r.slug === slug)?.category));
+                  setFilter("");
+                  setOpen(false);
+                  close();
+                  reveal(slug);
+                }} />
             );
           })}
           {owner && (
@@ -297,10 +292,13 @@ export function Navigation({
                       <span>{r.title}</span>
                       {r.paused && <Pause size={12} />}
                       {r.min_role !== "worker" && <LockKeyhole size={13} />}
-                      {!!r.open_question_count && <b title="Open questions">{r.open_question_count}</b>}
-                      {r.unread_count > 0 && r.slug !== room.slug && !r.archived && (
-                        <em>{r.unread_count}</em>
+                      {(["urgent", "pending", "updates"] as const).map((key) =>
+                        activity(r)[key] ? (
+                          <b className="channel-signal" data-activity={key} key={key}
+                            title={key + " (" + activity(r)[key] + ")"}>{compactCount(activity(r)[key])}</b>
+                        ) : null,
                       )}
+                      {!!activity(r).conversations && <em>{compactCount(activity(r).conversations)}</em>}
                     </button>
                   ))}
               </section>
