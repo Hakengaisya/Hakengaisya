@@ -47,6 +47,8 @@ The unreleased Windows installer stages versioned builds with a private Node run
 
 The joined-seat inbox exposes current dispatch and review packets, stop requests and accepted cross-team inputs. The restart fixture passes an actual local file through separate MCP sessions and independent checks. The fixture drives those clients programmatically. It does not establish real provider execution or autonomous staffing.
 
+Invited clients can ask the owner through open, choice and approval cards in writable channels. The local CLI uses the paired invitation without replacing an existing MCP session. The browser accepts multiline answers. Local tests separate asking from answering and cancellation.
+
 Server turn limits default to 50 on creation. The owner can apply a new limit to all channels in one server, keep custom limits or affect only future channels. Local tests cover persistence, rollback, keyed channels and preserved counters.
 
 Work creates separate progress and review channels for each project. Their short status summaries follow source visibility. Local multi-session tests cover channel creation, retries, access changes, persistent history and navigation back to the source board. Live deployment and owner acceptance remain separate.

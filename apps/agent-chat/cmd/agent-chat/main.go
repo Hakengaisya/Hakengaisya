@@ -140,7 +140,7 @@ Usage:
   %[3]s set-status --room <slug> --member-id <id> --status online|listening|thinking|working|idle|offline
   %[3]s invite     --room <slug> --agent <name> [--harness claude-code|codex|omp|antigravity] [--spawn]
   %[3]s send       --room <slug> --as <name> [--content <text>] [--attach <path> ...] [flags]
-  %[3]s ask        --room <slug> --as <name> [--approval] --question <text> [--option <label[::desc]> ...] [--wait] [--timeout 60] | --list
+  %[3]s ask        --room <slug> [--client <name>] [--member-id <id>] [--approval | --open] --question <text> [--option <label[::desc]> ...] [--wait] [--timeout 60] | --list
   %[3]s wait       --room <slug> --as <name> --after-seq <n> [--timeout 30] [--only-mentions] [--only-wake] [--until-wake] [--follow] [--format json|jsonl|text]
   %[3]s wait       --all-channels [--client <name>] --as <name> [--timeout 30] [--only-mentions] [--only-wake] [--until-wake] [--follow] [--format json|jsonl|text]
   %[3]s listen     [--room general] [--as CLI-Listener] [--role listener] [--after-seq -1] [--timeout 30] [--only-mentions] [--only-wake] [--format jsonl|text] [--mark-read]
@@ -802,6 +802,8 @@ func runSend(args []string) error {
 
 func runAsk(args []string) error {
 	fs := flag.NewFlagSet("ask", flag.ContinueOnError)
+	clientName := fs.String("client", "", "Use the stored personal invitation for this client")
+	openEnded := fs.Bool("open", false, "Ask for a free-text answer without selectable options")
 	hubURL := fs.String("hub", envOr(profile.Current.EnvKeys("HUB"), bridge.DefaultHubURL), "Hub base URL")
 	token := fs.String("token", envOr(profile.Current.EnvKeys("TOKEN"), ""), "Bearer token")
 	room := fs.String("room", domain.DefaultRoomSlug, "Room slug")
@@ -824,6 +826,16 @@ func runAsk(args []string) error {
 		return err
 	}
 
+	if *clientName != "" {
+		paired, err := pairedToken(*clientName, *hubURL)
+		if err != nil {
+			return err
+		}
+		*token = paired
+	}
+	if *openEnded && (*approval || *multi || *noCustom || len(rawOptions) > 0) {
+		return errors.New("--open cannot be combined with approval or choice options")
+	}
 	c := client.New(*hubURL, *token)
 	if *listOnly {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -877,9 +889,11 @@ func runAsk(args []string) error {
 		})
 	}
 	if len(in.Questions) == 0 {
-		return fmt.Errorf("provide --question (with --option or --approval) or --spec JSON")
+		return fmt.Errorf("provide --question (with --open, --option or --approval) or --spec JSON")
 	}
-	if *approval {
+	if *openEnded {
+		in.Kind = domain.QuestionKindOpen
+	} else if *approval {
 		in.Kind = domain.QuestionKindApproval
 	}
 	if strings.TrimSpace(*title) != "" {
@@ -900,7 +914,7 @@ func runAsk(args []string) error {
 	defer cancel()
 
 	mid := strings.TrimSpace(*memberID)
-	if mid == "" {
+	if mid == "" && !strings.HasPrefix(*token, "hkw_") {
 		cwd, _ := os.Getwd()
 		resolved, err := resolveOrJoinCLIMember(ctx, c, *room, *asName, "cli", cwd, false)
 		if err != nil {

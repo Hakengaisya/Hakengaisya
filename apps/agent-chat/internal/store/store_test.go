@@ -2237,3 +2237,57 @@ func TestEditAndRecallMessageLifecycleAndGuards(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenEndedQuestionStoreRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTestStore(t)
+
+	asker, err := s.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:       "general",
+		AgentName:  "AskerBot",
+		Role:       "dev",
+		ClientType: "codex",
+	})
+	if err != nil {
+		t.Fatalf("join asker: %v", err)
+	}
+
+	q, msg, _, _, err := s.CreateQuestion(ctx, domain.AskUserInput{
+		Room:     "general",
+		MemberID: asker.Member.MemberID,
+		Kind:     domain.QuestionKindOpen,
+		Title:    "Open Design Check",
+		Questions: []domain.QuestionItemInput{
+			{Prompt: "Who should toggle roadmap items?"},
+			{Prompt: "Any rollout constraints?"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateQuestion open: %v", err)
+	}
+	if q.Kind != domain.QuestionKindOpen || msg.Question == nil || msg.Question.Kind != domain.QuestionKindOpen ||
+		len(q.Items) != 2 || q.Items[0].Kind != domain.QuestionKindOpen || !q.Items[0].AllowCustom {
+		t.Fatalf("unexpected created open question: q=%+v msgQ=%+v", q, msg.Question)
+	}
+
+	fetched, err := s.GetQuestion(ctx, q.ID)
+	if err != nil || fetched.Kind != domain.QuestionKindOpen || fetched.Items[0].Kind != domain.QuestionKindOpen {
+		t.Fatalf("GetQuestion open mismatch: %+v err=%v", fetched, err)
+	}
+
+	ansQ, _, replyMsg, _, _, err := s.AnswerQuestion(ctx, domain.AnswerQuestionInput{
+		QuestionID: q.ID,
+		Answers: []domain.QuestionItemAnswer{
+			{QuestionID: q.Items[0].ID, CustomText: "Owner and Leads"},
+			{QuestionID: q.Items[1].ID, CustomText: "Keep zero downtime"},
+		},
+		Note: "Reviewed",
+	})
+	if err != nil {
+		t.Fatalf("AnswerQuestion open: %v", err)
+	}
+	if ansQ.Status != domain.QuestionAnswered ||
+		!strings.Contains(replyMsg.Content, "1. Who should toggle roadmap items? -> Owner and Leads") {
+		t.Fatalf("unexpected open answer result: q=%+v reply=%q", ansQ, replyMsg.Content)
+	}
+}

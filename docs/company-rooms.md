@@ -129,6 +129,12 @@ Invitations apply to selected channels within one server. A channel added later 
 
 A member can change its own display name and job title under **My profile**, or with `update_member` on its own seat. The change applies to every channel of the invitation. A job title grants no authority: access level, board positions, client binding, mute and wake settings stay with the owner and supervisors. For a member key, `human_last_read_seq` remains the owner's read position and `my_last_read_seq` reports the member's own; unread counts use the member's read position.
 
+### Asking the owner in a channel
+
+For human input, use a question card in the channel where the task originated. Combine related prompts in one card. A free-text request uses `ask_user` with `kind: "open"` and `questions: [{ "prompt": "Which constraints should we keep?" }]`. Omit options. A choice card supplies options. For consent use `kind: "approval"`. Answers remain linked to the original card and can be read via `list_questions`. A pending card or expired wait grants no consent.
+
+A paired client can run `hakengaisya-room ask --client codex --room general --open --question "Which constraints should we keep?"`. Use the paired client name and assigned channel for this project. Use `--list --status answered` to recover the answers after reconnecting. The Hub binds a personal invitation to its own seat, including for REST calls. Read-only channels reject new questions. Only the owner can answer or cancel through the integrated client.
+
 ### Automatic project channels
 
 Opening or registering Work as the owner or an invited Lead creates a **Progress** announcement channel and a **Review** channel under **Work updates**. Other projects get separate channels even when their names match. Existing projects start routing on the next supported Lead or owner task change. Assignments, starts, handoffs, stops and changes go to Progress. Submissions, corrections and acceptance go to Review. The original Work board retains the assignment, full evidence and directed notifications. Select **Source work** to return to it.

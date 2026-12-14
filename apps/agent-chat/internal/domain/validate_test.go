@@ -102,13 +102,13 @@ func TestMessageWakesMemberAndDirectedHumanFiltering(t *testing.T) {
 	roster := []Member{human, hydro, codex}
 
 	cases := []struct {
-		name       string
-		author     Member
-		content    string
-		wantHydro  bool
-		wantCodex  bool
-		strictH    bool
-		strictC    bool
+		name      string
+		author    Member
+		content   string
+		wantHydro bool
+		wantCodex bool
+		strictH   bool
+		strictC   bool
 	}{
 		{
 			name:      "undirected human question wakes all idle/only-wake agents",
@@ -320,5 +320,80 @@ func TestApprovalQuestionnaireValidationAndMarkdown(t *testing.T) {
 	}, "附带运行测试后即可合并")
 	if !strings.Contains(ansMD, "**[确认回复]") || !strings.Contains(ansMD, "**✓ 同意**") || !strings.Contains(ansMD, "评论：附带运行测试后即可合并") {
 		t.Fatalf("unexpected FormatQuestionAnswerMarkdown output:\n%s", ansMD)
+	}
+}
+
+func TestOpenEndedQuestionnaireValidationAndMarkdown(t *testing.T) {
+	// 1. Explicit kind="open" card accepts optionless questions with AllowCustom=true.
+	title, _, cardKind, items, err := ValidateQuestionSpec("Roadmap Clarifications", "", QuestionKindOpen, []QuestionItemInput{
+		{Prompt: "Who can toggle items?"},
+		{Prompt: "Should standalone mirror it?"},
+	})
+	if err != nil {
+		t.Fatalf("ValidateQuestionSpec open failed: %v", err)
+	}
+	if title != "Roadmap Clarifications" || cardKind != QuestionKindOpen || len(items) != 2 {
+		t.Fatalf("unexpected open question card: title=%q kind=%q len=%d", title, cardKind, len(items))
+	}
+	for i, it := range items {
+		if it.Kind != QuestionKindOpen || !it.AllowCustom || len(it.Options) != 0 {
+			t.Fatalf("item %d mismatch: %+v", i, it)
+		}
+	}
+
+	// 2. Unset card/item kind with empty options infers QuestionKindOpen automatically.
+	_, _, inferredKind, inferredItems, err := ValidateQuestionSpec("", "", "", []QuestionItemInput{
+		{Prompt: "Share your thoughts"},
+	})
+	if err != nil {
+		t.Fatalf("implicit open inference failed: %v", err)
+	}
+	if inferredKind != QuestionKindOpen || inferredItems[0].Kind != QuestionKindOpen || !inferredItems[0].AllowCustom {
+		t.Fatalf("expected implicit QuestionKindOpen, got kind=%q item=%+v", inferredKind, inferredItems[0])
+	}
+
+	// 3. Mixed choice + open card derives QuestionKindChoice at card level while keeping item kind="open".
+	_, _, mixedKind, mixedItems, err := ValidateQuestionSpec("Mixed Card", "", "", []QuestionItemInput{
+		{Prompt: "Pick option", Options: []QuestionOption{{Label: "Opt A"}}},
+		{Prompt: "Explain why"},
+	})
+	if err != nil {
+		t.Fatalf("mixed card failed: %v", err)
+	}
+	if mixedKind != QuestionKindChoice || mixedItems[0].Kind != QuestionKindChoice || mixedItems[1].Kind != QuestionKindOpen {
+		t.Fatalf("unexpected mixed card: kind=%q items=%+v", mixedKind, mixedItems)
+	}
+
+	// 4. Reject invalid open-ended combinations.
+	falseVal := false
+	invalidCases := []struct {
+		name string
+		item QuestionItemInput
+	}{
+		{"with_options", QuestionItemInput{Kind: QuestionKindOpen, Prompt: "Bad?", Options: []QuestionOption{{Label: "A"}}}},
+		{"with_multi_select", QuestionItemInput{Kind: QuestionKindOpen, Prompt: "Bad?", MultiSelect: true}},
+		{"with_allow_custom_false", QuestionItemInput{Kind: QuestionKindOpen, Prompt: "Bad?", AllowCustom: &falseVal}},
+	}
+	for _, tc := range invalidCases {
+		if _, _, _, _, err := ValidateQuestionSpec("", "", "", []QuestionItemInput{tc.item}); err == nil {
+			t.Fatalf("%s: expected validation error for invalid open question", tc.name)
+		}
+	}
+
+	answers, _, err := ValidateQuestionAnswers(items, []QuestionItemAnswer{
+		{QuestionID: items[0].ID, CustomText: "Owner and Leads"},
+		{QuestionID: items[1].ID, CustomText: "Yes, add standalone too"},
+	}, "")
+	if err != nil {
+		t.Fatalf("ValidateQuestionAnswers open failed: %v", err)
+	}
+	askMD := FormatQuestionMarkdown("Haku", title, "", items)
+	if !strings.Contains(askMD, "**[Open questions]") || !strings.Contains(askMD, "*(Free text)*") {
+		t.Fatalf("unexpected open FormatQuestionMarkdown:\n%s", askMD)
+	}
+	ansMD := FormatQuestionAnswerMarkdown("Antigravity", title, items, answers, "")
+	if !strings.Contains(ansMD, "1. Who can toggle items? -> Owner and Leads") ||
+		!strings.Contains(ansMD, "2. Should standalone mirror it? -> Yes, add standalone too") {
+		t.Fatalf("unexpected open FormatQuestionAnswerMarkdown:\n%s", ansMD)
 	}
 }

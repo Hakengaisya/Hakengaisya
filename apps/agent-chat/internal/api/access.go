@@ -148,7 +148,7 @@ func granted(r *http.Request, a *domain.Access) bool {
 			return true
 		case "company":
 			return a.Writable[slug] && r.Header.Get("X-Hakengaisya-Member") == "board" && r.Header.Get("X-Hakengaisya-Owner") == ""
-		case "messages", "typing", "attachments":
+		case "messages", "typing", "attachments", "questions":
 			return a.Writable[slug]
 		}
 	}

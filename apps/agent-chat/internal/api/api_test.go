@@ -1991,3 +1991,124 @@ func TestEditAndRecallMessageRESTAndMCP(t *testing.T) {
 	}
 	waitWSUpdate(aiPost2.Message.Seq, true, "")
 }
+
+func TestOpenEndedQuestionRESTAndMCP(t *testing.T) {
+	ts, svc := newTestServer(t, "")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	initResp, _ := mcpCall(t, ts.URL, "", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "initialize",
+		"params": map[string]any{
+			"protocolVersion": "2025-03-26",
+			"clientInfo":      map[string]any{"name": "open-q-test", "version": "1.0"},
+		},
+	})
+	sid := initResp.Header.Get(mcpserver.SessionHeader)
+
+	asker, err := svc.JoinRoom(ctx, domain.JoinRoomInput{
+		Room: "general", AgentName: "OpenAsker", Role: "architect", ClientType: "codex",
+	})
+	if err != nil {
+		t.Fatalf("join asker: %v", err)
+	}
+
+	doJSON := func(method, path string, payload any) (int, map[string]any) {
+		t.Helper()
+		b, _ := json.Marshal(payload)
+		req, _ := http.NewRequest(method, ts.URL+path, bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s failed: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		var out map[string]any
+		_ = json.Unmarshal(raw, &out)
+		return resp.StatusCode, out
+	}
+
+	// 1. REST POST /api/v1/rooms/general/questions with kind="open" creates an open-ended question without options.
+	stCreate, outCreate := doJSON(http.MethodPost, "/api/v1/rooms/general/questions", map[string]any{
+		"member_id": asker.Member.MemberID,
+		"kind":      "open",
+		"title":     "REST Open Questions",
+		"questions": []map[string]any{
+			{"prompt": "What naming style do you prefer?"},
+		},
+	})
+	if stCreate != http.StatusCreated && stCreate != http.StatusOK {
+		t.Fatalf("expected 200/201 creating open question, got %d %v", stCreate, outCreate)
+	}
+	qMap := outCreate["question"].(map[string]any)
+	if qMap["kind"] != "open" {
+		t.Fatalf("expected question kind='open', got %v", qMap["kind"])
+	}
+	qID := qMap["id"].(string)
+	qItems := qMap["items"].([]any)
+	qItemID := qItems[0].(map[string]any)["id"].(string)
+
+	stAns, outAns := doJSON(http.MethodPost, fmt.Sprintf("/api/v1/questions/%s/answer", qID), map[string]any{
+		"answers": []map[string]any{
+			{"question_id": qItemID, "custom_text": "Snake case everywhere"},
+		},
+		"note": "Clear",
+	})
+	if stAns != http.StatusOK {
+		t.Fatalf("expected 200 answering open question, got %d %v", stAns, outAns)
+	}
+	replyContent := outAns["reply_message"].(map[string]any)["content"].(string)
+	if !strings.Contains(replyContent, "Snake case everywhere") {
+		t.Fatalf("unexpected open-ended reply content: %q", replyContent)
+	}
+
+	// 3. MCP ask_user supports kind="open" without options and rejects open+options invalid input.
+	_, mcpAskOut := mcpCall(t, ts.URL, sid, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      30,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "ask_user",
+			"arguments": map[string]any{
+				"room":      "general",
+				"member_id": asker.Member.MemberID,
+				"kind":      "open",
+				"title":     "MCP Open Prompt",
+				"questions": []map[string]any{
+					{"prompt": "Share rollout order"},
+				},
+			},
+		},
+	})
+	mcpRes := mcpAskOut["result"].(map[string]any)
+	if mcpRes["isError"] == true {
+		t.Fatalf("expected MCP ask_user open to succeed, got %v", mcpAskOut)
+	}
+	askText := mcpRes["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(askText, `"kind": "open"`) && !strings.Contains(askText, `"kind":"open"`) {
+		t.Fatalf("expected MCP ask_user response to include kind='open', got %s", askText)
+	}
+
+	_, mcpBadOut := mcpCall(t, ts.URL, sid, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      31,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "ask_user",
+			"arguments": map[string]any{
+				"room":      "general",
+				"member_id": asker.Member.MemberID,
+				"kind":      "open",
+				"questions": []map[string]any{
+					{"prompt": "Invalid", "options": []map[string]any{{"label": "A"}}},
+				},
+			},
+		},
+	})
+	if mcpBadOut["result"].(map[string]any)["isError"] != true {
+		t.Fatalf("expected MCP ask_user open with options to fail, got %v", mcpBadOut)
+	}
+}

@@ -814,10 +814,10 @@ func stripRecommendedPrefix(label string) (string, bool) {
 func ValidateQuestionKind(raw QuestionKind) (QuestionKind, error) {
 	norm := QuestionKind(strings.ToLower(strings.TrimSpace(string(raw))))
 	switch norm {
-	case "", QuestionKindChoice, QuestionKindApproval:
+	case "", QuestionKindChoice, QuestionKindApproval, QuestionKindOpen:
 		return norm, nil
 	default:
-		return "", NewError(ErrInvalidArgument, "invalid question kind: "+string(raw), "Allowed values: choice, approval")
+		return "", NewError(ErrInvalidArgument, "invalid question kind: "+string(raw), "Allowed values: choice, approval, open")
 	}
 }
 
@@ -884,12 +884,23 @@ func DeriveQuestionKind(items []QuestionItem) QuestionKind {
 	if len(items) == 0 {
 		return QuestionKindChoice
 	}
+	allApproval := true
+	allOpen := true
 	for _, it := range items {
 		if it.Kind != QuestionKindApproval {
-			return QuestionKindChoice
+			allApproval = false
+		}
+		if it.Kind != QuestionKindOpen && !(it.Kind != QuestionKindApproval && len(it.Options) == 0 && it.AllowCustom) {
+			allOpen = false
 		}
 	}
-	return QuestionKindApproval
+	if allApproval {
+		return QuestionKindApproval
+	}
+	if allOpen {
+		return QuestionKindOpen
+	}
+	return QuestionKindChoice
 }
 
 // ValidateQuestionSpec validates and normalizes an interactive questionnaire or approval payload.
@@ -904,7 +915,7 @@ func ValidateQuestionSpec(title, description string, cardKind QuestionKind, rawI
 		return "", "", "", nil, NewError(ErrInvalidArgument, "question description too long", "Keep description under 2000 characters.")
 	}
 	if len(rawItems) == 0 {
-		return "", "", "", nil, NewError(ErrInvalidArgument, "questions must contain at least 1 item", "Provide 1..8 question items with options.")
+		return "", "", "", nil, NewError(ErrInvalidArgument, "questions must contain at least 1 item", "Provide 1..8 prompts. Omit options for open questions.")
 	}
 	if len(rawItems) > MaxQuestionsPerCard {
 		return "", "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("too many questions (max %d per card)", MaxQuestionsPerCard), "")
@@ -917,9 +928,14 @@ func ValidateQuestionSpec(title, description string, cardKind QuestionKind, rawI
 		if kErr != nil {
 			return "", "", "", nil, kErr
 		}
+		if normCardKind == QuestionKindOpen && itemKind != "" && itemKind != QuestionKindOpen {
+			return "", "", "", nil, NewError(ErrInvalidArgument, "An open card only accepts free-text items.", "")
+		}
 		if itemKind == "" {
 			if normCardKind != "" {
 				itemKind = normCardKind
+			} else if len(raw.Options) == 0 {
+				itemKind = QuestionKindOpen
 			} else {
 				itemKind = QuestionKindChoice
 			}
@@ -945,17 +961,32 @@ func ValidateQuestionSpec(title, description string, cardKind QuestionKind, rawI
 		if itemKind == QuestionKindApproval && raw.MultiSelect {
 			return "", "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("question #%d: approval question cannot use multi_select=true", i+1), "")
 		}
+		if itemKind == QuestionKindOpen && raw.MultiSelect {
+			return "", "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("question #%d: open-ended question cannot use multi_select=true", i+1), "")
+		}
 
 		rawOpts := raw.Options
 		allowCustom := true
-		if itemKind == QuestionKindApproval {
+		switch itemKind {
+		case QuestionKindApproval:
 			allowCustom = false
 			if len(rawOpts) == 0 {
 				rawOpts = DefaultApprovalOptions()
 			}
+		case QuestionKindOpen:
+			if len(rawOpts) > 0 {
+				return "", "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("question #%d: open-ended question cannot define selectable options. Use kind='choice' with allow_custom=true instead", i+1), "")
+			}
+			if raw.AllowCustom != nil && !*raw.AllowCustom {
+				return "", "", "", nil, NewError(ErrInvalidArgument, fmt.Sprintf("question #%d: open-ended question must allow free-text input", i+1), "")
+			}
+			rawOpts = nil
 		}
 		if raw.AllowCustom != nil {
 			allowCustom = *raw.AllowCustom
+		}
+		if itemKind == QuestionKindOpen {
+			allowCustom = true
 		}
 
 		if len(rawOpts) == 0 && !allowCustom {
@@ -1120,8 +1151,11 @@ func FormatQuestionMarkdown(humanMention, title, description string, items []Que
 		b.WriteString(" ")
 	}
 	headerTag := "**[问卷] "
-	if DeriveQuestionKind(items) == QuestionKindApproval {
+	switch DeriveQuestionKind(items) {
+	case QuestionKindApproval:
 		headerTag = "**[审批确认] "
+	case QuestionKindOpen:
+		headerTag = "**[Open questions] "
 	}
 	b.WriteString(headerTag)
 	b.WriteString(title)
@@ -1132,7 +1166,9 @@ func FormatQuestionMarkdown(humanMention, title, description string, items []Que
 	}
 	for i, item := range items {
 		b.WriteString(fmt.Sprintf("\n\n%d. %s", i+1, item.Prompt))
-		if item.MultiSelect {
+		if item.Kind == QuestionKindOpen || (item.Kind != QuestionKindApproval && len(item.Options) == 0) {
+			b.WriteString(" *(Free text)*")
+		} else if item.MultiSelect {
 			b.WriteString(" *(多选)*")
 		}
 		for _, opt := range item.Options {
@@ -1168,6 +1204,9 @@ func FormatQuestionAnswerMarkdown(askerName, title string, items []QuestionItem,
 	if cardKind == QuestionKindApproval {
 		replyTag = "**[确认回复] "
 	}
+	if cardKind == QuestionKindOpen {
+		replyTag = "**[Answers] "
+	}
 	b.WriteString(replyTag)
 	b.WriteString(title)
 	b.WriteString("**")
@@ -1195,7 +1234,11 @@ func FormatQuestionAnswerMarkdown(askerName, title string, items []QuestionItem,
 			parts = append(parts, "**"+formatToneLabel(lbl, tone)+"**")
 		}
 		if ans.CustomText != "" {
-			parts = append(parts, "自定义："+ans.CustomText)
+			if item.Kind == QuestionKindOpen || (item.Kind != QuestionKindApproval && len(item.Options) == 0) {
+				parts = append(parts, ans.CustomText)
+			} else {
+				parts = append(parts, "自定义："+ans.CustomText)
+			}
 		}
 		b.WriteString(fmt.Sprintf("\n%d. %s -> %s", i+1, item.Prompt, strings.Join(parts, "；")))
 	}

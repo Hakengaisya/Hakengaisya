@@ -65,6 +65,23 @@ func TestPairedStdioUsesPerClientInvitation(t *testing.T) {
 	keys := map[string]string{"codex": domain.NewKey("hkw_"), "omp": domain.NewKey("hkw_")}
 	hits := make(chan bool, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/rooms/delivery/questions" {
+			if r.Header.Get("Authorization") != "Bearer "+keys["codex"] {
+				t.Error("wrong ask invitation")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == "GET" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"questions": []any{}})
+				return
+			}
+			var in domain.AskUserInput
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Kind != domain.QuestionKindOpen || len(in.Questions) != 1 || in.MemberID != "" {
+				t.Error("unexpected paired ask payload", err)
+			}
+			w.WriteHeader(201)
+			_ = json.NewEncoder(w).Encode(domain.AskUserResult{})
+			return
+		}
 		if r.Method == "GET" && r.URL.Path == "/api/v1/wait" {
 			hits <- r.Header.Get("Authorization") == "Bearer "+keys["codex"]
 			w.Header().Set("Content-Type", "application/json")
@@ -114,6 +131,17 @@ func TestPairedStdioUsesPerClientInvitation(t *testing.T) {
 		}
 	default:
 		t.Fatal("foreground wait did not reach the Hub")
+	}
+	for _, opts := range [][]string{{"--open", "--question", "What is missing?"}, {"--list"}} {
+		if err := runAsk(append([]string{"--client", "codex", "--room", "delivery"}, opts...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := runAsk([]string{"--client", "codex", "--hub", "http://127.0.0.1:1", "--question", "Question"}); err == nil {
+		t.Fatal("wrong Hub accepted a paired question")
+	}
+	if err := runAsk([]string{"--open", "--approval", "--question", "Question"}); err == nil {
+		t.Fatal("conflicting card kinds accepted")
 	}
 	if got, err := pairedToken("codex", server.URL); err != nil || got != keys["codex"] {
 		t.Fatal("stored wait key mismatch")

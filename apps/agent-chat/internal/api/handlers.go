@@ -865,6 +865,13 @@ func (h *Handlers) AskUser(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
+	if a := domain.Scope(r.Context()); a != nil {
+		if a.Seats[slug] == "" || !a.Writable[slug] || in.MemberID != "" && in.MemberID != a.Seats[slug] || in.Room != "" && in.Room != slug {
+			denied(w)
+			return
+		}
+		in.MemberID = a.Seats[slug]
+	}
 	in.Room = slug
 	res, err := h.svc.AskUser(r.Context(), in)
 	if err != nil {
@@ -872,6 +879,10 @@ func (h *Handlers) AskUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeDomainError(w, err)
+		return
+	}
+	if !h.svc.StillAllowed(r.Context(), slug) {
+		denied(w)
 		return
 	}
 	writeJSON(w, http.StatusCreated, res)

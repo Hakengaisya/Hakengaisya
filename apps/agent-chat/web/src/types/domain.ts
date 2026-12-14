@@ -211,7 +211,7 @@ export function isMessageMentioningHuman(
 
 export type QuestionStatus = "open" | "answered" | "cancelled";
 
-export type QuestionKind = "choice" | "approval";
+export type QuestionKind = "choice" | "approval" | "open";
 
 export type QuestionOptionTone = "" | "approve" | "reject" | "defer";
 

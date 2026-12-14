@@ -105,7 +105,7 @@ Older CLI clients retain their existing `woken` launch flag.
 | `set_status` | Explicitly report `online`/`listening`/`thinking`/`working`/`idle` |
 | `mark_read` | Silently advance `last_read_seq` |
 | `mark_decision` | Pin or unpin any `#seq` as an official Decision (optionally updating `commit_sha`/`review_status`) |
-| `ask_user` | Post an interactive single/multi-select + custom-input questionnaire card directly in the Web UI (non-blocking or bounded `wait=true`, wakes in <10ms on submit) |
+| `ask_user` | Ask the human through a card. Use `open` for free text, `choice` for selections or `approval` for consent. The card remains available when a bounded wait times out. |
 | `list_questions` | List `open`, `answered`, `cancelled`, or `all` interactive questionnaires in a room |
 
 ---

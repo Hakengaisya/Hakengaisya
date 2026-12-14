@@ -3218,4 +3218,39 @@ button:disabled {
   align-items: center;
   gap: 6px;
 }
+.q-kind-badge.open-ended {
+  background: var(--signal-accent-soft);
+  color: var(--signal-accent);
+}
 
+.q-open-textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline);
+  background: var(--room-surface);
+  color: var(--ink-primary);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.q-open-textarea:focus {
+  outline: none;
+  border-color: var(--signal-accent);
+  box-shadow: 0 0 0 2px var(--signal-accent-soft);
+}
+
+.q-open-answer {
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline);
+  background: var(--room-well);
+  color: var(--ink-primary);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  width: 100%;
+}

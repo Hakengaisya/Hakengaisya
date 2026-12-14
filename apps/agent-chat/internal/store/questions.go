@@ -263,6 +263,21 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 			return fmt.Errorf("load room for create_question: %w", err)
 		}
 		paused := pausedInt == 1
+		if a := domain.Scope(ctx); a != nil {
+			var valid bool
+			err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM workspace_access a JOIN workspace_seats s ON a.id=s.access_id
+    JOIN rooms r ON s.room_slug=r.slug AND r.server_id=a.server_id
+    JOIN members m ON m.member_id=s.member_id AND m.room_slug=s.room_slug
+    WHERE a.id=? AND a.digest=? AND s.member_id=? AND s.room_slug=? AND m.is_human=0 AND m.removed=0
+    AND r.archived=0 AND r.channel_type<>'roadmap' AND (r.min_role='worker' OR (r.min_role='lead' AND a.role='lead'))
+    AND (r.channel_type<>'announcement' OR a.role='lead'))`, a.ID, a.Digest, in.MemberID, slug).Scan(&valid)
+			if err != nil {
+				return err
+			}
+			if !valid || a.Seats[slug] != in.MemberID || !a.Writable[slug] {
+				return domain.NewError(domain.ErrPermissionDenied, "Use your own writable channel seat.", "")
+			}
+		}
 
 		row := tx.QueryRowContext(ctx, `
 			SELECT `+memberSelectCols+` FROM members WHERE room_slug = ? AND member_id = ?

@@ -864,6 +864,80 @@ test('a real file crosses joined seats through dispatch, independent review, res
   assert.deepEqual((await finalReviewer.inbox()).items, []);
 });
 
+test('invited CLI asks for open feedback without taking over an MCP seat or answering for the owner', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Producer');
+  const approver = await hub.invite('Reviewer', 'worker');
+  const cli = (...args: string[]) =>
+    JSON.parse(
+      execFileSync(
+        path.resolve('dist', process.platform === 'win32' ? 'hakengaisya.exe' : 'hakengaisya'),
+        ['ask', '--hub', hub.base, '--room', 'general', ...args],
+        {
+          env: { ...process.env, HAKENGAISYA_TOKEN: lead.token },
+          windowsHide: true,
+          encoding: 'utf8',
+          timeout: 10000,
+        },
+      ),
+    );
+  const question = cli('--open', '--question', 'What should we keep?').question;
+  assert.equal(question.kind, 'open');
+  assert.equal(question.member_id, lead.member);
+  assert.deepEqual(question.items[0].options, []);
+  assert.equal(question.status, 'open');
+  assert.equal(cli('--list').questions[0].id, question.id);
+  const qpath = 'rooms/general/questions';
+  const open = { kind: 'open', questions: [{ prompt: 'What needs a change?' }] };
+  await assert.rejects(
+    hub.request(qpath, 'POST', { ...open, member_id: approver.member }, lead.token),
+    /FORBIDDEN/,
+  );
+  await assert.rejects(
+    hub.request(qpath, 'POST', { ...open, room: 'other' }, lead.token),
+    /FORBIDDEN/,
+  );
+  const { token } = await hub.request<{ token: string }>('access', 'POST', {
+    name: 'Read only',
+    server_id: 'home',
+    role: 'worker',
+    channels: ['updates'],
+  });
+  await assert.rejects(hub.request('rooms/updates/questions', 'POST', open, token), /FORBIDDEN/);
+  await assert.rejects(
+    hub.request('rooms/review/questions', 'POST', open, lead.token),
+    /FORBIDDEN/,
+  );
+  const answers = {
+    answers: [{ question_id: question.items[0].id, custom_text: 'Keep both\nchannels.' }],
+  };
+  const answer = `questions/${question.id}/answer`;
+  await assert.rejects(hub.request(answer, 'POST', answers, lead.token), /FORBIDDEN/);
+  await assert.rejects(
+    hub.request(`questions/${question.id}/cancel`, 'POST', {}, lead.token),
+    /FORBIDDEN/,
+  );
+  await hub.request(answer, 'POST', answers);
+  const answered = cli('--list', '--status', 'answered').questions[0];
+  assert.equal(answered.id, question.id);
+  assert.equal(answered.answers[0].custom_text, answers.answers[0].custom_text);
+  const reply = await lead.tool('wait_for_messages', {
+    member_id: lead.member,
+    after_seq: question.message_seq,
+    timeout_sec: 2,
+  });
+  assert.ok(reply.messages.some((m: { question_id: string }) => m.question_id === question.id));
+  const next = await lead.tool('ask_user', { member_id: lead.member, ...open });
+  assert.equal(next.question.kind, 'open');
+  assert.equal(next.question.member_id, lead.member);
+  const approval = cli('--approval', '--question', 'Accept the proposed change?').question;
+  assert.equal(approval.kind, 'approval');
+  assert.equal(approval.items[0].options.length, 3);
+  await lead.act(intake);
+  assert.ok((await lead.inbox()).items.length > 0);
+});
+
 test('Work creates scoped progress and review channels once and keeps dispatch on the source', async (t) => {
   const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-feeds-')), 'room.db');
   let hub = await launch(db);
