@@ -328,8 +328,7 @@ func (s *Store) SearchMessages(ctx context.Context, in domain.SearchMessagesInpu
 	}, nil
 }
 
-// ReadMessagesForWaiter returns messages with seq > afterSeq excluding pass events and self-authored messages,
-// optionally filtering strictly to mentions targeting the member (or @all).
+// ReadMessagesForWaiter returns actionable messages, optionally restricted to mentions.
 func (s *Store) ReadMessagesForWaiter(ctx context.Context, member domain.Member, afterSeq int64, onlyMentions bool) ([]domain.Message, domain.RoomState, error) {
 	room, err := s.GetRoom(ctx, member.RoomSlug)
 	if err != nil {
@@ -338,7 +337,7 @@ func (s *Store) ReadMessagesForWaiter(ctx context.Context, member domain.Member,
 
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT `+messageSelectCols+` FROM messages
-		WHERE room_slug = ? AND seq > ? AND kind != 'pass' AND recalled_at = ''
+		WHERE room_slug = ? AND seq > ? AND kind != 'pass' AND recalled_at = '' AND announcement = ''
 		AND NOT (kind='system' AND no_broadcast_wake=1 AND member_id=('feed_' || room_slug))
 		ORDER BY seq ASC LIMIT ?
 	`, member.RoomSlug, afterSeq, domain.MaxReadLimit)
@@ -368,8 +367,7 @@ func (s *Store) ReadMessagesForWaiter(ctx context.Context, member domain.Member,
 	return out, room.State(), nil
 }
 
-// WaiterScanEnd returns the highest seq that ReadMessagesForWaiter after afterSeq covers (it
-// reads at most MaxReadLimit non-pass messages), or afterSeq when nothing follows.
+// Count silent rows here so a timed-out cursor can advance past them even without a delivery.
 func (s *Store) WaiterScanEnd(ctx context.Context, slug string, afterSeq int64) (int64, error) {
 	var end sql.NullInt64
 	err := s.reader.QueryRowContext(ctx, `
@@ -572,7 +570,7 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 						"Call wait_for_messages to wait until the human finishes summarizing and resumes the room.",
 					)
 				}
-				if maxAutoTurns > 0 && autoTurnsUsed >= maxAutoTurns {
+				if announcement == "" && maxAutoTurns > 0 && autoTurnsUsed >= maxAutoTurns {
 					return domain.NewError(
 						domain.ErrAutoTurnLimitReached,
 						fmt.Sprintf("auto-turn limit reached (%d/%d consecutive AI turns without human input)", autoTurnsUsed, maxAutoTurns),
@@ -732,7 +730,7 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 		//    - AI non-pass message increments auto_turns_used.
 		//    - AI pass message or SkipAutoTurnCount keeps auto_turns_used unchanged.
 		nextAutoTurns := autoTurnsUsed
-		if !skipAutoTurnCount {
+		if !skipAutoTurnCount && announcement == "" {
 			if member.IsHuman {
 				nextAutoTurns = 0
 			} else if kind != domain.KindPass {

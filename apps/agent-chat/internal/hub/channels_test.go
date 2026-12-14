@@ -112,6 +112,62 @@ func TestInvitationJoinBringsEveryChannelOnline(t *testing.T) {
 	}
 }
 
+func TestAnnouncementThreadsDoNotWakeWaiters(t *testing.T) {
+	h := newChannelHub(t)
+	owner := context.Background()
+	_, err := h.svc.CreateRoom(owner, domain.CreateRoomInput{
+		Slug: "notice", Title: "Notices", Channel: domain.Channel{ChannelType: "announcement"}, CommentsEnabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	leadCtx, lead := h.grant("", "Lead", "lead", "notice", "general")
+	ctx, coder := h.grant("", "Coder", "worker", "notice", "general")
+	if _, err = h.svc.JoinRoom(ctx, domain.JoinRoomInput{Room: "general", AgentName: "Coder"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.svc.JoinRoom(leadCtx, domain.JoinRoomInput{Room: "general", AgentName: "Lead"}); err != nil {
+		t.Fatal(err)
+	}
+	post := func(kind domain.MessageKind, parent *int64) int64 {
+		res, err := h.svc.PostMessage(leadCtx, domain.PostMessageInput{
+			Room: "notice", MemberID: lead.Seats["notice"], Content: "@all @Coder release window", Kind: kind, ReplyToSeq: parent,
+		})
+		if err != nil || res.Message == nil {
+			t.Fatalf("post %s: %v", kind, err)
+		}
+		return res.Message.Seq
+	}
+	limit := 1
+	if _, err := h.svc.UpdateRoom(owner, "notice", domain.UpdateRoomInput{MaxAutoTurns: &limit}); err != nil {
+		t.Fatal(err)
+	}
+	root := post(domain.KindAnnouncement, nil)
+	last := post(domain.KindComment, &root)
+	if room, err := h.svc.GetRoom(owner, "notice"); err != nil || room.AutoTurnsUsed != 0 {
+		t.Fatalf("a publication consumed chat turns: %d, err=%v", room.AutoTurnsUsed, err)
+	}
+	for _, mentions := range []bool{false, true} {
+		for _, all := range []bool{false, true} {
+			result, err := h.svc.WaitForMessages(ctx, domain.WaitForMessagesInput{
+				Room: "notice", MemberID: coder.Seats["notice"], OnlyMentions: mentions, TimeoutSec: 1,
+				AllChannels: all, AfterSeqs: map[string]int64{"notice": 0, "general": 0},
+			})
+			if err != nil || !result.TimedOut || len(result.Messages) != 0 {
+				t.Fatalf("mentions=%t all=%t: timedOut=%t count=%d err=%v", mentions, all, result.TimedOut, len(result.Messages), err)
+			}
+			if all && result.AfterSeqs["notice"] != last {
+				t.Fatalf("cursor did not pass the announcement thread: %v", result.AfterSeqs)
+			}
+		}
+	}
+	sent := h.post(leadCtx, lead, "general", "@Coder start the export")
+	result, err := h.svc.WaitForMessages(ctx, domain.WaitForMessagesInput{AllChannels: true, TimeoutSec: 1, OnlyMentions: true})
+	if err != nil || len(result.Messages) != 1 || result.Messages[0].RoomSlug != "general" || result.Messages[0].Seq != sent.Seq {
+		t.Fatalf("normal channel mention lost: %+v %v", result, err)
+	}
+}
+
 func TestAllChannelWaitWatchesEveryChannel(t *testing.T) {
 	h := newChannelHub(t)
 	leadCtx, lead := h.grant("", "Lead", "lead", "general", "delivery")

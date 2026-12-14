@@ -652,6 +652,7 @@ export function Editor({
     target?.scrollIntoView({ block: "nearest" });
   }, [list]);
   const [kind, setKind] = useState<ChannelType>(edit ? room.channel_type : "work");
+  const usesChatBudget = !["roadmap", "announcement"].includes(kind);
   const [floor, setFloor] = useState<Level>(edit ? room.min_role : "worker");
   const [name, setName] = useState(
     panel === "rename"
@@ -747,14 +748,14 @@ export function Editor({
           topic: String(data.get("topic") ?? ""),
           workspace: String(data.get("workspace") ?? ""),
           comments_enabled: kind === "announcement" && !(edit && room.feed) ? data.has("comments") : undefined,
-          max_auto_turns: inherit || kind === "roadmap" ? undefined : Number(data.get("turns")),
+          max_auto_turns: inherit || !usesChatBudget ? undefined : Number(data.get("turns")),
         };
         const channel = {
           category: String(data.get("category") ?? "").trim(),
           channel_type: kind,
           min_role: floor,
         };
-        if (edit) await api.updateRoom(room.slug, { ...base, channel, follow_server: kind !== "roadmap" && inherit });
+        if (edit) await api.updateRoom(room.slug, { ...base, channel, follow_server: usesChatBudget && inherit });
         else {
           const created = await api.createRoom({
             ...base,
@@ -1055,11 +1056,11 @@ export function Editor({
                     placeholder="Optional project folder"
                   />
                 </label>
-                {kind !== "roadmap" && <label className="turn-follow">
+                {usesChatBudget && <label className="turn-follow">
                   <input type="checkbox" checked={inherit} onChange={(e) => setInherit(e.target.checked)} />
                   Follow server limit ({defaultLimit || "unlimited"})
                 </label>}
-                {kind !== "roadmap" && !inherit && (
+                {usesChatBudget && !inherit && (
                   <label>
                     Automatic turn limit
                     <input type="number" name="turns" min={0} max={1000}
@@ -1068,7 +1069,7 @@ export function Editor({
                 )}
                 {edit && (
                   <div className="form-buttons">
-                    {kind !== "roadmap" && <button
+                    {usesChatBudget && <button
                       type="button"
                       className="secondary"
                       onClick={() => {
@@ -1268,7 +1269,7 @@ function ChannelBoard({
   refresh: (slug?: string) => Promise<void>;
   close: () => void;
 }) {
-  const channels = rooms.filter((r) => r.server_id === server.id && r.channel_type !== "roadmap").sort(ordered);
+  const channels = rooms.filter((r) => r.server_id === server.id && !["roadmap", "announcement"].includes(r.channel_type)).sort(ordered);
   const active = channels.filter((r) => !r.archived);
   const [limit, setLimit] = useState(String(server.max_auto_turns ?? DEFAULT_TURN_LIMIT));
   const [scope, setScope] = useState("all");
