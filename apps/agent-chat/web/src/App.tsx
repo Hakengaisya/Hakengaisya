@@ -245,8 +245,9 @@ export const App: React.FC = () => {
   humanNicknameRef.current = humanNickname;
   const socketRef = useRef<RoomSocket | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-  const markReadTimerRef = useRef<number | null>(null);
-  const pendingReadRef = useRef<{ slug: string; seq: number }>({ slug: "", seq: 0 });
+  const markReadTimers = useRef(new Map<string, number>());
+  const readingChat = useRef(false);
+  readingChat.current = !work && !onlyDecisions && !searchQuery.trim();
   const lastSyncedReadRef = useRef<Record<string, number>>({});
 
   const notify = useCallback((msg: string, durationMs = 2400) => {
@@ -266,33 +267,45 @@ export const App: React.FC = () => {
     }
   }, [theme]);
 
-  // Debounced cursor update so message bursts don't storm SQLite writes or WebSocket events.
+  // Do not acknowledge chat behind a Work view, a filter or a hidden tab.
   const scheduleMarkHumanRead = useCallback((slug: string, seq: number) => {
-    if (seq <= 0) return;
-    if ((lastSyncedReadRef.current[slug] ?? 0) >= seq) return;
-    pendingReadRef.current = { slug, seq };
-    if (markReadTimerRef.current !== null) {
-      window.clearTimeout(markReadTimerRef.current);
-    }
-    markReadTimerRef.current = window.setTimeout(() => {
-      markReadTimerRef.current = null;
-      const target = pendingReadRef.current;
-      if (!target.slug || target.seq <= 0) return;
-      if ((lastSyncedReadRef.current[target.slug] ?? 0) >= target.seq) return;
-      lastSyncedReadRef.current[target.slug] = target.seq;
-      const seat = directoryRef.current?.self?.seats[target.slug];
+    if (!readingChat.current || document.hidden || seq <= (lastSyncedReadRef.current[slug] ?? 0)) return;
+    window.clearTimeout(markReadTimers.current.get(slug));
+    const timer = window.setTimeout(() => {
+      markReadTimers.current.delete(slug);
+      if (!readingChat.current || document.hidden || slug !== activeSlugRef.current) return;
+      const stream = document.querySelector(".stream-scroll");
+      if (!stream || stream.scrollHeight - stream.clientHeight - stream.scrollTop >= 80) return;
+      const seat = directoryRef.current?.self?.seats[slug];
       if (memberKey && !seat) return;
       const update = seat
-        ? request("/api/v1/rooms/" + target.slug + "/members/" + seat + "/read", {
-            method: "POST",
-            body: JSON.stringify({ last_read_seq: target.seq }),
+        ? request("/api/v1/rooms/" + slug + "/members/" + seat + "/read", {
+            method: "POST", body: JSON.stringify({ last_read_seq: seq }),
           })
-        : api.updateRoom(target.slug, { human_last_read_seq: target.seq });
-      void update.catch(() => {
-        // Non-critical cursor update.
-      });
+        : api.updateRoom(slug, { human_last_read_seq: seq });
+      void update.then(() => {
+        lastSyncedReadRef.current[slug] = Math.max(lastSyncedReadRef.current[slug] ?? 0, seq);
+      }).catch(() => {});
     }, 350);
-  }, []);
+    markReadTimers.current.set(slug,timer);
+  }, [memberKey]);
+
+  useEffect(() => {
+    const read = () => {
+      const tail = messagesRef.current.at(-1);
+      if (tail && tail.room_slug === activeSlug) scheduleMarkHumanRead(activeSlug, tail.seq);
+    };
+    const scroll = (e: Event) => {
+      if (e.target instanceof Element && e.target.matches(".stream-scroll")) read();
+    };
+    read();
+    document.addEventListener("visibilitychange", read);
+    document.addEventListener("scroll", scroll, true);
+    return () => {
+      document.removeEventListener("visibilitychange", read);
+      document.removeEventListener("scroll", scroll, true);
+    };
+  }, [activeSlug, work, onlyDecisions, searchQuery, scheduleMarkHumanRead]);
 
   const loadRoomData = useCallback(
     async (slug: string) => {
@@ -361,9 +374,8 @@ export const App: React.FC = () => {
           });
         }
         const readSeq = memberKey ? (room.my_last_read_seq ?? 0) : room.human_last_read_seq;
-        if (room.latest_seq > readSeq) {
-          scheduleMarkHumanRead(slug, room.latest_seq);
-        }
+        const loaded = msgRes.messages.at(-1)?.seq ?? 0;
+        if (loaded > readSeq) scheduleMarkHumanRead(slug, loaded);
       } catch (err: unknown) {
         if (load !== historyLoad.current || activeSlugRef.current !== slug) return;
         questionChanges.current = null;
@@ -374,7 +386,7 @@ export const App: React.FC = () => {
         }
       }
     },
-    [scheduleMarkHumanRead],
+    [memberKey, scheduleMarkHumanRead],
   );
 
   const handleLoadOlderMessages = useCallback(async (): Promise<number> => {
@@ -532,6 +544,7 @@ export const App: React.FC = () => {
         case "workspace.changed":
           setBoardRefresh((r) => r + 1);
           if (memberKey) {
+            lastSyncedReadRef.current = {};
             setDirectory(undefined);
             setRooms([]);
             clearChannel();
@@ -550,6 +563,7 @@ export const App: React.FC = () => {
           setRooms((prev) => upsertRoom(prev, ev.payload));
           break;
         case "room.deleted":
+          delete lastSyncedReadRef.current[ev.payload.slug];
           setRooms((prev) => prev.filter((r) => r.slug !== ev.payload.slug));
           if (activeSlugRef.current === ev.payload.slug) {
             void bootstrap();
@@ -678,9 +692,8 @@ export const App: React.FC = () => {
     return () => {
       socket.close();
       socketRef.current = null;
-      if (markReadTimerRef.current !== null) {
-        window.clearTimeout(markReadTimerRef.current);
-      }
+      for (const timer of markReadTimers.current.values()) window.clearTimeout(timer);
+      markReadTimers.current.clear();
     };
   }, [bootstrap, loadRoomData, notify, scheduleMarkHumanRead]);
 
@@ -1361,6 +1374,14 @@ export const App: React.FC = () => {
         {...shared}
         key={"nav-" + server.id}
         select={handleSelectRoom}
+        reveal={(slug) => {
+          handleSelectRoom(slug);
+          changeView("chat");
+          setSearchQuery("");
+          setSearchResults(null);
+          const feed = document.querySelector(".stream-scroll");
+          if (feed && slug === activeSlug) feed.scrollTop = feed.scrollHeight;
+        }}
         theme={theme}
         toggle={toggleTheme}
         state={connectionState}

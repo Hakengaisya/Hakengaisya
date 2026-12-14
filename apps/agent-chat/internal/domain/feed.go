@@ -24,14 +24,18 @@ type WorkNotice struct {
 	Label   string
 }
 
-func (c *CompanyCommit) Notice() WorkNotice {
+func (c *CompanyCommit) operation() string {
 	var action struct {
 		Op string `json:"op"`
 	}
 	if json.Unmarshal(c.Action, &action) != nil {
-		return WorkNotice{}
+		return ""
 	}
-	switch action.Op {
+	return action.Op
+}
+
+func (c *CompanyCommit) Notice() WorkNotice {
+	switch c.operation() {
 	case "open":
 		return WorkNotice{"progress", "Project opened"}
 	case "intake", "create":
@@ -56,6 +60,18 @@ func (c *CompanyCommit) Notice() WorkNotice {
 		return WorkNotice{"review", "Returned for correction"}
 	}
 	return WorkNotice{}
+}
+
+func (c *CompanyCommit) FeedReviewStatus() ReviewStatus {
+	switch c.operation() {
+	case "submit":
+		return ReviewPending
+	case "accept":
+		return ReviewApproved
+	case "return":
+		return ReviewChangesRequested
+	}
+	return ReviewNone
 }
 
 // Keep evidence, dispatch payloads and free-form instructions in the source room.

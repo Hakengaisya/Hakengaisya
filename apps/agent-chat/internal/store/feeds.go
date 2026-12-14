@@ -219,7 +219,7 @@ func syncWorkFeeds(ctx context.Context, tx *sql.Tx, slug string) error {
 	return nil
 }
 
-func appendFeedNotice(ctx context.Context, tx *sql.Tx, room *domain.Room, body string, now time.Time) (*domain.Message, error) {
+func appendFeedNotice(ctx context.Context, tx *sql.Tx, room *domain.Room, body string, review domain.ReviewStatus, now time.Time) (*domain.Message, error) {
 	// System notices have a non-joinable author and never consume chat turns.
 	id := "feed_" + room.Slug
 	when := formatTime(now)
@@ -235,8 +235,8 @@ func appendFeedNotice(ctx context.Context, tx *sql.Tx, room *domain.Room, body s
 	if err != nil {
 		return nil, err
 	}
-	row, err := tx.ExecContext(ctx, `INSERT INTO messages(room_slug,seq,member_id,author_name,kind,content,no_broadcast_wake,created_at)
- VALUES(?,?,?,'Work','system',?,1,?)`, room.Slug, room.LatestSeq, id, body, when)
+	row, err := tx.ExecContext(ctx, `INSERT INTO messages(room_slug,seq,member_id,author_name,kind,content,no_broadcast_wake,review_status,created_at)
+ VALUES(?,?,?,'Work','system',?,1,?,?)`, room.Slug, room.LatestSeq, id, body, review, when)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +244,7 @@ func appendFeedNotice(ctx context.Context, tx *sql.Tx, room *domain.Room, body s
 	if err != nil {
 		return nil, err
 	}
-	return &domain.Message{ID: msgID, RoomSlug: room.Slug, Seq: room.LatestSeq, MemberID: id, AuthorName: "Work", Kind: domain.KindSystem, Content: body, Mentions: []string{}, NoBroadcastWake: true, CreatedAt: now}, nil
+	return &domain.Message{ID: msgID, RoomSlug: room.Slug, Seq: room.LatestSeq, MemberID: id, AuthorName: "Work", Kind: domain.KindSystem, Content: body, ReviewStatus: review, Mentions: []string{}, NoBroadcastWake: true, CreatedAt: now}, nil
 }
 
 // Project revision, dispatch, primary receipt and summary share a transaction.
@@ -296,10 +296,13 @@ func routeWork(ctx context.Context, tx *sql.Tx, c *domain.CompanyCommit, origin 
 		}
 		update := domain.FeedUpdate{Room: room, Created: created}
 		if purpose == notice.Purpose {
-			update.Message, err = appendFeedNotice(ctx, tx, &update.Room, c.Summary(notice, src.Slug, origin.Seq), origin.CreatedAt)
+			update.Message, err = appendFeedNotice(ctx, tx, &update.Room, c.Summary(notice, src.Slug, origin.Seq), c.FeedReviewStatus(), origin.CreatedAt)
 			if err != nil {
 				return nil, err
 			}
+		}
+		if err = roomAttention(ctx, tx, &update.Room); err != nil {
+			return nil, err
 		}
 		updates = append(updates, update)
 	}
