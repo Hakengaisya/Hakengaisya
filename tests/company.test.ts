@@ -125,6 +125,18 @@ test('a free employee claims a queued task once and its own supervisor reviews i
     /Already claimed by producer/,
   );
 
+  const overlap = apply('manager', {
+    op: 'create',
+    department: 'D2',
+    title: 'Nested write',
+    acceptance: 'Check row',
+    writes: ['SRC/export/row'],
+  }).board.jobs.at(-1);
+  assert.ok(overlap);
+  assert.throws(
+    () => apply('manager', { op: 'claim', id: overlap.id, version: overlap.version }),
+    /Write scope overlaps/,
+  );
   // A busy employee is neither woken for new work nor able to claim a second task.
   const next = {
     op: 'create',
@@ -146,6 +158,51 @@ test('a free employee claims a queued task once and its own supervisor reviews i
     () => apply('director', { op: 'claim', id: queued.id, version: queued.version }),
     /own department/,
   );
+});
+
+test('an empty channel opens one department and queues the first task without self-assigning', () => {
+  const { input } = fixture();
+  const create = { ...scope, op: 'create', request_id: 'roadmap:card:0' };
+  const result = changeCompany({ ...input, board: null, change: create });
+  assert.equal(result.board.director, 'director');
+  assert.equal(result.board.departments.length, 1);
+  assert.equal(result.board.jobs[0].worker, '');
+  assert.equal(result.board.jobs[0].state, 'queued');
+  assert.equal(changeCompany({ ...input, board: result.board, change: create }).reused, true);
+  assert.throws(
+    () =>
+      changeCompany({
+        ...input,
+        board: null,
+        actor: 'producer',
+        lead: false,
+        workerOnly: true,
+        change: create,
+      }),
+    /Only a Lead/,
+  );
+  assert.throws(
+    () =>
+      changeCompany({
+        ...input,
+        board: null,
+        actor: 'director',
+        change: { ...create, member: 'manager' },
+      }),
+    /themselves/,
+  );
+  assert.throws(
+    () => changeCompany({ ...input, board: null, human: true, change: create }),
+    /Choose a room employee/,
+  );
+  const owner = changeCompany({
+    ...input,
+    board: null,
+    human: true,
+    change: { ...create, member: 'manager' },
+  });
+  assert.equal(owner.board.director, 'manager');
+  assert.equal(owner.board.jobs[0].state, 'queued');
 });
 
 test('an intake retry remains bound to its original department as more teams join', () => {

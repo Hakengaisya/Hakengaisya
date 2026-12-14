@@ -66,6 +66,7 @@ const labels: Record<string, string> = {
   intake: "Register my task",
   rename_department: "Rename department",
   remove_department: "Remove department",
+  claim: "Claim task",
   start: "Start work",
   submit: "Submit for review",
   accept: "Accept delivery",
@@ -98,6 +99,7 @@ const isLive = (job: Task) => job.state !== "accepted" && job.state !== "cancell
 export function CompanyDesk({
   room,
   refresh,
+  focus,
   members,
   onInvite,
   owner,
@@ -107,6 +109,7 @@ export function CompanyDesk({
   self?: Access;
   room: Room;
   refresh: number;
+  focus?: string;
   members: Member[];
   onInvite: () => void;
 }) {
@@ -141,6 +144,11 @@ export function CompanyDesk({
     if (!draft) dialog.current?.close();
   }, [draft]);
   const board = view?.board;
+  useEffect(() => {
+    if (!focus || !board || !show) return;
+    const node = document.querySelector<HTMLElement>(".company-job[data-focused=true]");
+    node?.scrollIntoView({ block: "nearest" });
+  }, [focus, !!board, show]);
   const employees = members.filter((m) => !m.is_human && !m.removed);
   const name = (id: string) =>
     id === "human_" + room.slug
@@ -321,7 +329,7 @@ export function CompanyDesk({
         {work
           .filter((j) => j.state !== "cancelled")
           .map((j) => (
-            <div className="company-job" key={j.id}>
+            <div className="company-job" key={j.id} data-focused={j.id === focus}>
               <div className="company-row">
                 <span className="mono company-id">{j.id}</span>
                 <strong>{j.title}</strong>
@@ -387,6 +395,10 @@ export function CompanyDesk({
                       </button>
                     </>
                   )}
+                {!readonly && !owner && actor && !locked && j.state === "queued" && !isBusy(actor)
+                  && (actor === d.lead || d.staff.includes(actor)) && (
+                   <button className="btn btn-primary" onClick={() => begin({ op:"claim",team:d,job:j })}>Claim</button>
+                )}
                 {manage && !locked && j.state === "queued" && (
                   <button className="btn" onClick={() => begin({ op: "assign", team: d, job: j })}>
                     Assign
@@ -599,6 +611,7 @@ export function CompanyDesk({
             {op === "open" && !owner && (
               <p className="company-note">You will direct this project from your current seat.</p>
             )}
+            {op === "claim" && <p>Claim {draft.job?.title}? Start work separately after the assignment is confirmed.</p>}
             {op === "intake" && (
               <p className="company-note">
                 Create a Delivery team and assign the task to yourself. The project owner reviews your

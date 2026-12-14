@@ -157,6 +157,15 @@ function taskKey(scope: Pick<Scope, 'title' | 'acceptance' | 'writes'>) {
   ]);
 }
 
+function claimBlocker(board: Board, job: Job) {
+  return board.jobs.find(
+    (other) =>
+      other.id !== job.id &&
+      ['assigned', 'working', 'stopping', 'review'].includes(other.state) &&
+      scopesConflict(job.writes, other.writes),
+  );
+}
+
 export function nextCompanyWork(input: CompanyRequest) {
   const { room, actor, roster, board, held, workerOnly } = input;
   const seat = roster.find((m) => m.member_id === actor && !m.is_human);
@@ -250,6 +259,7 @@ export function nextCompanyWork(input: CompanyRequest) {
       j.state === 'queued' &&
       d.staff.includes(actor) &&
       !busy(board, actor) &&
+      !claimBlocker(board, j) &&
       originalTask(board, j) === j
     ) {
       // A free employee of the department may take a queued task itself.
@@ -476,6 +486,20 @@ export function changeCompany(input: CompanyRequest) {
     department(board, job.department).name +
     ' / ' +
     job.title;
+  // A first queued task can create its project and team in the same transition.
+  if (c.op === 'create' && !c.department && !board.departments.length) {
+    check(human || canOpen, 'Only the owner or an invited Lead can organize a project');
+    if (!board.director) {
+      check(
+        human || !c.member || c.member === actor,
+        'A Lead can only open a project as themselves',
+      );
+      board.director = manager(human ? c.member : actor);
+      board.objective = label(c.title, 'project objective');
+    }
+    check(human || actor === board.director, 'Ask the director to organize departments first');
+    newTeam(manager(board.director), 'Delivery', 1);
+  }
   check(c.op === 'open' || c.op === 'intake' || board.director, 'Open a project first');
   check(typeof c.op === 'string', 'Supply a company action');
   if (c.worker !== undefined) check(typeof c.worker === 'string', 'Employee ID must be text');
@@ -679,7 +703,13 @@ export function changeCompany(input: CompanyRequest) {
     }
     case 'create':
     case 'handoff': {
-      const d = department(board, c.department);
+      const replay = requestID ? board.jobs.find((j) => j.request_id === requestID) : undefined;
+      const implied =
+        c.op === 'create' && !c.department
+          ? (replay?.department ??
+            (board.departments.length === 1 ? board.departments[0]?.id : undefined))
+          : undefined;
+      const d = department(board, c.department ?? implied);
       let source: Job | undefined;
       if (c.op === 'handoff') {
         source = board.jobs.find((j) => j.id === c.id);
@@ -750,6 +780,8 @@ export function changeCompany(input: CompanyRequest) {
       );
       const original = originalTask(board, j);
       check(original === j, `Duplicate task. Claim the existing card ${original.id}.`);
+      const blocker = claimBlocker(board, j);
+      check(!blocker, `Write scope overlaps ${blocker?.id}`);
       j.worker = actor;
       j.version++;
       assignment(j);

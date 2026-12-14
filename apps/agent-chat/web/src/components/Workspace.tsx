@@ -31,7 +31,7 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
-import { ServerButton, activity, compactCount } from "./ServerButton";
+import { ServerButton, activity, activityLabels, compactCount } from "./ServerButton";
 import { AccessGroups, Badges, GroupDetails, GroupPicker, type GroupEdit } from "./AccessGroups";
 import { api, request, setStoredToken } from "../api/client";
 import { DEFAULT_TURN_LIMIT } from "../types/domain";
@@ -114,6 +114,8 @@ export function Navigation({
   present,
   select,
   reveal,
+  tasks,
+  onTasks,
   theme,
   toggle,
   state,
@@ -122,6 +124,8 @@ export function Navigation({
 }: Props & {
   select: (slug: string) => void;
   reveal: (slug: string) => void;
+  tasks: boolean;
+  onTasks: () => void;
   theme: ThemeMode;
   toggle: () => void;
   state: ConnectionState;
@@ -246,6 +250,11 @@ export function Navigation({
               </button>
             )}
           </label>
+          <button className={"task-link" + (tasks ? " tasks-active" : "")} aria-current={tasks ? "page" : undefined}
+            onClick={() => { setFilter(""); close(); onTasks(); }}>
+            <ListChecks size={17} />
+            Tasks
+          </button>
           {owner && (
             <button className="manage-link" onClick={() => present("access")}>
               <ShieldCheck size={17} />
@@ -284,7 +293,7 @@ export function Navigation({
                     <button
                       key={r.slug}
                       className="channel-link"
-                      aria-current={r.slug === room.slug}
+                      aria-current={!tasks && r.slug === room.slug}
                       title={r.title + " · " + kinds[r.channel_type].title}
                       onClick={() => choose(r.slug)}
                     >
@@ -295,7 +304,7 @@ export function Navigation({
                       {(["urgent", "pending", "updates"] as const).map((key) =>
                         activity(r)[key] ? (
                           <b className="channel-signal" data-activity={key} key={key}
-                            title={key + " (" + activity(r)[key] + ")"}>{compactCount(activity(r)[key])}</b>
+                            title={activityLabels[key] + " (" + activity(r)[key] + ")"}>{compactCount(activity(r)[key])}</b>
                         ) : null,
                       )}
                       {!!activity(r).conversations && <em>{compactCount(activity(r).conversations)}</em>}

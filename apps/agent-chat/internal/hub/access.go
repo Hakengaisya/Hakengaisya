@@ -2,11 +2,9 @@ package hub
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
-	"github.com/agent-chat/agent-chat/internal/store"
 )
 
 // invitedClient marks an invited seat whose client binding has not been set yet.
@@ -181,16 +179,6 @@ func (s *Service) UpdateRoadmap(ctx context.Context, slug string, changes []doma
 			return nil, domain.NewError(domain.ErrPermissionDenied, "Only Leads and the owner change a roadmap.", "")
 		}
 		actor = fresh.Name
-	}
-	// An item turned into tasks follows them; only its text stays editable by hand.
-	links, err := s.store.RoadmapTaskLinks(ctx, room.Slug)
-	if err != nil {
-		return nil, err
-	}
-	for _, c := range changes {
-		if c.Op == "update" && c.Status != nil && slices.ContainsFunc(links, func(l store.RoadmapTaskLink) bool { return l.Item == c.ID }) {
-			return nil, domain.NewError(domain.ErrInvalidArgument, "Item "+c.ID+" follows its tasks; its status changes when they do.", "Open its tasks to change their state.")
-		}
 	}
 	items, err := s.store.UpdateRoadmap(ctx, room.Slug, actor, changes)
 	if err != nil {

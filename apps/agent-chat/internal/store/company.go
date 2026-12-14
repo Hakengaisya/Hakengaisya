@@ -148,5 +148,8 @@ func commitCompany(ctx context.Context, tx *sql.Tx, slug string, actor domain.Me
 		return err
 	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO company_events(room_slug,revision,seq,actor,action) VALUES (?,?,?,?,?)", slug, c.Revision, seq, actor.MemberID, string(c.Action))
-	return err
+	if err != nil {
+		return err
+	}
+	return updateTaskLinks(ctx, tx, slug, c)
 }

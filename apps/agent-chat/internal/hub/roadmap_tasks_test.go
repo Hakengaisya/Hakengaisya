@@ -111,6 +111,51 @@ func TestRoadmapItemsBecomeClaimableTasksAndFollowThem(t *testing.T) {
 		t.Fatal("a done item made a new task")
 	}
 
+	if it := status(); it.CompletedAt == nil || it.ArchivedAt == nil || len(it.Completions) != 1 || it.Completions[0].CompletedBy != "Work" {
+		t.Fatalf("accepted item was not archived: %+v", it)
+	}
+	if _, err = h.svc.UpdateRoadmap(owner, slug, []domain.RoadmapChange{{Op: "reopen", ID: badges}}); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := h.svc.RoadmapToTask(leadCtx, slug, badges, convert)
+	if err != nil || reopened.ID == made.ID {
+		t.Fatalf("rework reused previous round: %v %v", reopened.ID, err)
+	}
+	if it := status(); it.Status != "pending" || len(it.Tasks) != 2 || it.Tasks[0].Round != 0 || it.Tasks[1].Round != 1 || it.ID != badges || it.ReworkCount != 1 || len(it.Completions) != 1 {
+		t.Fatalf("rework inherited a closed task: %+v", it)
+	}
+	if _, err = h.svc.UpdateRoadmap(owner, slug, []domain.RoadmapChange{{Op: "update", ID: " " + badges + " ", Status: new("done")}}); err == nil {
+		t.Fatal("padded ID bypassed linked status")
+	}
+	next := convert
+	next.Title = "Check theme support"
+	sibling, err := h.svc.RoadmapToTask(leadCtx, slug, badges, next)
+	if err != nil || sibling.ID == reopened.ID {
+		t.Fatal("second linked task missing", err)
+	}
+	runToReview := func(id string) {
+		t.Helper()
+		view, err := h.svc.CompanyBoard(owner, "delivery")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, op := range []string{"claim", "start", "submit"} {
+			view = act(workerCtx, coderSeat, "s-coder", false, map[string]any{"op": op, "id": id, "version": taskVersion(t, view, id), "result": "artifact", "evidence": "verified"})
+		}
+		act(leadCtx, leadSeat, "s-lead", false, map[string]any{"op": "accept", "id": id, "version": taskVersion(t, view, id), "evidence": "independent verification", "note": "pass"})
+	}
+	runToReview(reopened.ID)
+	if it := status(); it.Status != "in_progress" || it.ArchivedAt != nil {
+		t.Fatalf("archived before all reviews: %+v", it)
+	}
+	if retried, err := h.svc.RoadmapToTask(leadCtx, slug, badges, convert); err != nil || retried.ID != reopened.ID {
+		t.Fatalf("retry duplicated accepted task: %s %v", retried.ID, err)
+	}
+	runToReview(sibling.ID)
+	if it := status(); it.Status != "done" || len(it.Completions) != 2 || it.ReworkCount != 1 || len(it.Tasks) != 3 {
+		t.Fatalf("incorrect second archive: %+v", it)
+	}
+
 	// A revised task hands its link to the replacement.
 	second, err := h.svc.RoadmapToTask(leadCtx, slug, archive, domain.RoadmapTaskInput{Room: "delivery", Department: "D2", Acceptance: "Archive works"})
 	if err != nil {

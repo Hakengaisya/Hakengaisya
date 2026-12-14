@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,14 +23,15 @@ type taskBoard struct {
 		Staff []string `json:"staff"`
 	} `json:"departments"`
 	Jobs []struct {
-		ID          string `json:"id"`
-		Version     int    `json:"version"`
-		Title       string `json:"title"`
-		Acceptance  string `json:"acceptance"`
-		Department  string `json:"department"`
-		State       string `json:"state"`
-		Worker      string `json:"worker"`
-		Reviewer    string `json:"reviewer"`
+		ID          string   `json:"id"`
+		Version     int      `json:"version"`
+		Title       string   `json:"title"`
+		Acceptance  string   `json:"acceptance"`
+		Writes      []string `json:"writes"`
+		Department  string   `json:"department"`
+		State       string   `json:"state"`
+		Worker      string   `json:"worker"`
+		Reviewer    string   `json:"reviewer"`
 		Replacement *struct {
 			Worker string `json:"worker"`
 		} `json:"replacement"`
@@ -109,6 +109,7 @@ func (s *Service) decorateRoadmap(ctx context.Context, room string, items []doma
 			return nil, err
 		}
 		if found {
+			t.Round = l.Round
 			byItem[l.Item] = append(byItem[l.Item], t)
 		}
 	}
@@ -116,108 +117,6 @@ func (s *Service) decorateRoadmap(ctx context.Context, room string, items []doma
 		items[i].Tasks = byItem[items[i].ID]
 	}
 	return items, nil
-}
-
-// linkedStatus is the status a roadmap item's tasks give it: done once every task that was not
-// cancelled is accepted, pending while none has started, otherwise in progress.
-func linkedStatus(tasks []domain.RoadmapTask) string {
-	var open, accepted, started int
-	for _, t := range tasks {
-		switch t.State {
-		case "cancelled":
-		case "accepted":
-			accepted++
-		case "queued":
-			open++
-		default:
-			open++
-			started++
-		}
-	}
-	switch {
-	case accepted > 0 && open == 0:
-		return domain.RoadmapDone
-	case started > 0 || accepted > 0:
-		return domain.RoadmapInProgress
-	}
-	return domain.RoadmapPending
-}
-
-// syncRoadmapItems records the status the tasks give each linked item, then tells open roadmap
-// views. It reads every link, whoever the caller is: the status belongs to the item.
-func (s *Service) syncRoadmapItems(ctx context.Context, room string, items []string) error {
-	ctx = domain.WithAccess(ctx, nil)
-	links, err := s.store.RoadmapTaskLinks(ctx, room)
-	if err != nil {
-		return err
-	}
-	current, err := s.store.Roadmap(ctx, room)
-	if err != nil {
-		return err
-	}
-	b := boards{s: s}
-	for _, item := range items {
-		var tasks []domain.RoadmapTask
-		for _, l := range links {
-			if l.Item != item {
-				continue
-			}
-			t, found, err := b.task(ctx, l.TaskRoom, l.TaskID)
-			if err != nil {
-				return err
-			}
-			if found {
-				tasks = append(tasks, t)
-			}
-		}
-		i := slices.IndexFunc(current, func(it domain.RoadmapItem) bool { return it.ID == item })
-		if i < 0 || len(tasks) == 0 {
-			continue
-		}
-		if want := linkedStatus(tasks); want != current[i].Status {
-			if current, err = s.store.SetRoadmapStatus(ctx, room, item, want); err != nil {
-				return err
-			}
-		}
-	}
-	s.emit("roadmap.updated", room, current)
-	return nil
-}
-
-// afterCompanyCommit carries roadmap links from a revised or stopped task to its replacement
-// and updates the items whose tasks changed.
-func (s *Service) afterCompanyCommit(ctx context.Context, room, task string, change json.RawMessage) {
-	var c struct {
-		ID string `json:"id"`
-	}
-	_ = json.Unmarshal(change, &c)
-	ctx = domain.WithAccess(ctx, nil)
-	changed := map[string][]string{}
-	for _, id := range []string{c.ID, task} {
-		if id == "" {
-			continue
-		}
-		links, err := s.store.RoadmapLinksForTask(ctx, room, id)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "roadmap links for %s/%s: %v\n", room, id, err)
-			return
-		}
-		for _, l := range links {
-			if id == c.ID && task != "" && task != c.ID {
-				if err := s.store.LinkRoadmapTask(ctx, store.RoadmapTaskLink{Room: l.Room, Item: l.Item, TaskRoom: room, TaskID: task}); err != nil {
-					fmt.Fprintf(os.Stderr, "carry roadmap link to %s/%s: %v\n", room, task, err)
-				}
-			}
-			if !slices.Contains(changed[l.Room], l.Item) {
-				changed[l.Room] = append(changed[l.Room], l.Item)
-			}
-		}
-	}
-	for roadmap, items := range changed {
-		if err := s.syncRoadmapItems(ctx, roadmap, items); err != nil {
-			fmt.Fprintf(os.Stderr, "sync roadmap %s: %v\n", roadmap, err)
-		}
-	}
 }
 
 // RoadmapToTask turns a roadmap item into a task in a Work channel's department, acting as the
@@ -269,40 +168,28 @@ func (s *Service) RoadmapToTask(ctx context.Context, slug, itemID string, in dom
 	if writes == nil {
 		writes = []string{}
 	}
-	// The request key counts the item's closed tasks, so a retry finds the task it created
-	// while a later round after a reopen creates a new one.
-	links, err := s.store.RoadmapTaskLinks(domain.WithAccess(ctx, nil), room.Slug)
-	if err != nil {
-		return empty, err
-	}
-	b := boards{s: s}
-	closed := 0
-	for _, l := range links {
-		if l.Item != item.ID {
-			continue
-		}
-		t, found, err := b.task(domain.WithAccess(ctx, nil), l.TaskRoom, l.TaskID)
-		if err != nil {
-			return empty, err
-		}
-		if found && closedTask(t.State) {
-			closed++
-		}
-	}
+	source := &domain.ChecklistSource{Room: room.Slug, Item: item.ID, Round: item.ReworkCount}
 	scope, _ := json.Marshal([]any{target.Slug, in.Department, title, strings.TrimSpace(in.Acceptance), writes})
 	sum := sha256.Sum256(scope)
-	change, err := json.Marshal(map[string]any{
-		"op": "create", "department": in.Department, "title": title, "acceptance": in.Acceptance, "writes": writes,
-		"request_id": "roadmap:" + item.ID + ":" + strconv.Itoa(closed) + ":" + hex.EncodeToString(sum[:8]),
-	})
+	payload := map[string]any{
+		"op": "create", "title": title, "acceptance": in.Acceptance, "writes": writes,
+		"request_id": "roadmap:" + item.ID + ":" + strconv.Itoa(item.ReworkCount) + ":" + hex.EncodeToString(sum[:8]),
+	}
+	if in.Department != "" {
+		payload["department"] = in.Department
+	}
+	if in.Member != "" {
+		payload["member"] = in.Member
+	}
+	change, err := json.Marshal(payload)
 	if err != nil {
 		return empty, err
 	}
 	var view domain.CompanyView
 	if a == nil {
-		view, err = s.companyAction(ctx, target.Slug, "", "", true, false, change)
+		view, err = s.companyAction(ctx, target.Slug, "", "", true, false, change, source)
 	} else {
-		view, err = s.companyAction(ctx, target.Slug, a.Seats[target.Slug], "", false, true, change)
+		view, err = s.companyAction(ctx, target.Slug, a.Seats[target.Slug], "", false, true, change, source)
 	}
 	if err != nil {
 		return empty, err
@@ -311,11 +198,8 @@ func (s *Service) RoadmapToTask(ctx context.Context, slug, itemID string, in dom
 		return empty, fmt.Errorf("work channel returned no task")
 	}
 	id := view.Receipt.ID
-	if err := s.store.LinkRoadmapTask(ctx, store.RoadmapTaskLink{Room: room.Slug, Item: item.ID, TaskRoom: target.Slug, TaskID: id}); err != nil {
-		return empty, err
-	}
-	if err := s.syncRoadmapItems(ctx, room.Slug, []string{item.ID}); err != nil {
-		return empty, err
+	if !s.StillAllowed(ctx, room.Slug) || !s.StillAllowed(ctx, target.Slug) {
+		return empty, domain.NewError(domain.ErrMemberRemoved, "Access changed.", "")
 	}
 	items, err = s.Roadmap(ctx, room.Slug)
 	if err != nil {
@@ -326,6 +210,24 @@ func (s *Service) RoadmapToTask(ctx context.Context, slug, itemID string, in dom
 		item = items[i]
 	}
 	return domain.RoadmapTaskResult{Room: target.Slug, ID: id, Item: item, Company: view}, nil
+}
+
+func (tb *taskBoard) blockedBy(index int) string {
+	task := tb.Jobs[index]
+	for _, other := range tb.Jobs {
+		if other.ID == task.ID || other.State == "queued" || closedTask(other.State) {
+			continue
+		}
+		for _, a := range task.Writes {
+			for _, b := range other.Writes {
+				left, right := strings.ToLower(a), strings.ToLower(b)
+				if left == right || strings.HasPrefix(left, right+"/") || strings.HasPrefix(right, left+"/") {
+					return other.ID
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // Tasks lists the Work tasks of a server's channels the caller may see. The owner sees every
@@ -370,7 +272,12 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 		}
 		seat := ""
 		if a != nil {
-			seat = a.Seats[r.Slug]
+			for _, m := range members {
+				if m.MemberID == a.Seats[r.Slug] && !m.Removed && !m.Muted && m.Status != domain.StatusOffline && m.ClientType != "codex-worker" {
+					seat = m.MemberID
+					break
+				}
+			}
 		}
 		busy := false
 		for _, j := range tb.Jobs {
@@ -378,16 +285,19 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 				busy = true
 			}
 		}
-		for _, j := range tb.Jobs {
+		for idx, j := range tb.Jobs {
 			e := domain.TaskEntry{
 				Room: r.Slug, RoomTitle: r.Title, ID: j.ID, Version: j.Version, Title: j.Title, Acceptance: j.Acceptance,
 				Department: j.Department, State: j.State, Worker: j.Worker, WorkerName: names[j.Worker],
 				Reviewer: j.Reviewer, ReviewerName: names[j.Reviewer],
 			}
+			if j.State == "queued" {
+				e.BlockedBy = tb.blockedBy(idx)
+			}
 			for _, d := range tb.Departments {
 				if d.ID == j.Department {
 					e.DepartmentName = d.Name
-					e.CanClaim = j.State == "queued" && seat != "" && !busy && (d.Lead == seat || slices.Contains(d.Staff, seat))
+					e.CanClaim = j.State == "queued" && e.BlockedBy == "" && seat != "" && !busy && !r.Paused && (r.MaxAutoTurns == 0 || r.AutoTurnsUsed < r.MaxAutoTurns) && a.Writable[r.Slug] && (d.Lead == seat || slices.Contains(d.Staff, seat))
 				}
 			}
 			if i := slices.IndexFunc(links, func(l store.RoadmapTaskLink) bool { return l.TaskID == j.ID }); i >= 0 {

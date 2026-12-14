@@ -190,7 +190,7 @@ func (s *Service) CompanyInbox(ctx context.Context, slug, id, session string) (j
 }
 
 func (s *Service) CompanyAction(ctx context.Context, slug, memberID, session string, owner bool, change json.RawMessage) (domain.CompanyView, error) {
-	return s.companyAction(ctx, slug, memberID, session, owner, false, change)
+	return s.companyAction(ctx, slug, memberID, session, owner, false, change, nil)
 }
 
 func (s *Service) CompanyMemberAction(ctx context.Context, slug string, change json.RawMessage) (domain.CompanyView, error) {
@@ -198,10 +198,10 @@ func (s *Service) CompanyMemberAction(ctx context.Context, slug string, change j
 	if a == nil || a.Seats[slug] == "" {
 		return domain.CompanyView{}, domain.NewError(domain.ErrInvalidArgument, "Use your own room invitation.", "")
 	}
-	return s.companyAction(ctx, slug, a.Seats[slug], "", false, true, change)
+	return s.companyAction(ctx, slug, a.Seats[slug], "", false, true, change, nil)
 }
 
-func (s *Service) companyAction(ctx context.Context, slug, memberID, session string, owner, memberBoard bool, change json.RawMessage) (domain.CompanyView, error) {
+func (s *Service) companyAction(ctx context.Context, slug, memberID, session string, owner, memberBoard bool, change json.RawMessage, source *domain.ChecklistSource) (domain.CompanyView, error) {
 	var empty domain.CompanyView
 	if !json.Valid(change) || len(change) > 32*1024 || !bytes.HasPrefix(bytes.TrimSpace(change), []byte("{")) {
 		return empty, domain.NewError(domain.ErrInvalidArgument, "Supply an action up to 32 KiB", "")
@@ -257,6 +257,14 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 		}
 		receipt := &domain.CompanyReceipt{ID: result.ID, Revision: result.Revision, Reused: result.Reused}
 		if result.Reused {
+			if source != nil {
+				if !s.StillAllowed(ctx, source.Room) {
+					return empty, domain.NewError(domain.ErrMemberRemoved, "Checklist access changed.", "")
+				}
+				if err := s.store.VerifyTaskLink(ctx, *source, room.Slug, result.ID); err != nil {
+					return empty, err
+				}
+			}
 			if !s.StillAllowed(ctx, room.Slug) {
 				return empty, domain.NewError(domain.ErrMemberRemoved, "Access changed.", "")
 			}
@@ -269,7 +277,7 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 			return publicCompany(view)
 		}
 		commit := &domain.CompanyCommit{
-			ID: result.ID, Revision: result.Revision, Board: result.Board, Targets: result.Targets,
+			Source: source, ID: result.ID, Revision: result.Revision, Board: result.Board, Targets: result.Targets,
 			Roster: members, Session: session, MemberBoard: memberBoard, Action: change, LeadSeats: view.LeadSeats,
 			InvitedSeats: view.InvitedSeats,
 		}
@@ -297,7 +305,9 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 		if !posted.Posted || posted.Message == nil {
 			return empty, fmt.Errorf("company event was not committed")
 		}
-		s.afterCompanyCommit(ctx, room.Slug, result.ID, change)
+		for _, roadmap := range commit.ChangedRoadmaps {
+			s.emit("roadmap.updated", roadmap, []domain.RoadmapItem{})
+		}
 		receipt.Seq = posted.Message.Seq
 		return publicCompany(domain.CompanyView{Revision: result.Revision, Board: result.Board, Receipt: receipt, Dispatch: result.Dispatch, LeadSeats: view.LeadSeats, InvitedSeats: view.InvitedSeats})
 	}

@@ -82,6 +82,8 @@ Older CLI clients retain their existing `woken` launch flag.
 
 | Tool | Capabilities |
 | :--- | :--- |
+| `list_tasks` | Find visible tasks across project channels and inspect claim eligibility. |
+| `roadmap_to_task` | Convert a list item into tracked work for a department. |
 | `ensure_channel` | Create or reuse a keyed channel on the current server as owner or Lead. |
 | `read_roadmap` | Read the phases and tasks of an assigned Roadmap channel. |
 | `update_roadmap` | Update a Roadmap checklist as owner or Lead. |

@@ -106,10 +106,10 @@
   font-size: 14px;
   cursor: pointer;
 }
-.roadmap-title > span:last-child {
+.roadmap-title > span:not(.roadmap-spacer) {
   overflow-wrap: anywhere;
 }
-.roadmap-item.done .roadmap-title > span:last-child {
+.roadmap-item.done .roadmap-title > span:not(.roadmap-spacer) {
   color: var(--ink-tertiary);
   text-decoration: line-through;
 }
@@ -179,4 +179,111 @@
 .roadmap-form div {
   display: flex;
   gap: 8px;
+}
+.roadmap-archive {
+  margin: 22px 0;
+  padding-top: 13px;
+  border-top: 1px solid var(--hairline);
+}
+.roadmap-archive ul,
+.completion-history {
+  list-style: none;
+  margin: 7px 0;
+  padding: 0;
+}
+.roadmap-archive .archive-heading,
+.completion-history li,
+.roadmap-undo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.roadmap-archive .archive-heading {
+  color: var(--ink-secondary);
+  font-weight: 600;
+  padding: 6px 0;
+}
+.archive-heading span {
+  border-radius: 5px;
+  background: var(--room-elevated);
+  padding: 1px 6px;
+  font-size: 11px;
+}
+.roadmap-archive .roadmap-row {
+  padding-block: 4px;
+  gap: 12px;
+}
+.roadmap-archive .roadmap-title > span {
+  text-decoration: none !important;
+  color: var(--ink-secondary);
+}
+.roadmap-archive time,
+.completion-history li {
+  font-size: 12px;
+  color: var(--ink-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.completion-history li {
+  margin-top: 5px;
+  flex-wrap: wrap;
+}
+.roadmap-archive .roadmap-row > svg,
+.completion-history svg {
+  color: var(--mint);
+}
+.roadmap-archive .archive-reopen {
+  font-size: 12px;
+  min-height: 28px;
+  padding-inline: 8px;
+}
+.rework-badge {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--gold);
+  border-radius: 5px;
+  padding: 2px 6px;
+  background: color-mix(in srgb, var(--gold) 12%, transparent);
+}
+.roadmap-undo {
+  margin: 0 18px 15px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--room-elevated);
+  box-shadow: var(--shadow);
+}
+.roadmap-undo span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.roadmap-details > small,
+.roadmap-details > button {
+  display: block;
+  margin: 6px 0;
+}
+@media (max-width: 650px) {
+  .roadmap-scroll {
+    padding: 6px 12px 18px;
+  }
+  .roadmap-archive .roadmap-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .roadmap-archive .roadmap-title {
+    flex-basis: calc(100% - 28px);
+  }
+  .roadmap-archive time {
+    margin-left: 25px;
+    margin-right: auto;
+  }
+  .roadmap-actions {
+    opacity: 1;
+  }
+  .roadmap-details {
+    padding-left: 28px;
+  }
 }

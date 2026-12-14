@@ -135,12 +135,13 @@ func AllTools() []ToolDefinition {
 					"room":        map[string]any{"type": "string", "description": "The roadmap channel."},
 					"item":        map[string]any{"type": "string", "description": "Roadmap item id."},
 					"target_room": map[string]any{"type": "string", "description": "Work channel that receives the task."},
-					"department":  map[string]any{"type": "string", "description": "Department id on that channel's board, e.g. D2."},
+					"member":      map[string]any{"type": "string", "description": "The owner selects an online lead for an empty project."},
+					"department":  map[string]any{"type": "string", "description": "Department ID. Omit for the first task or the only department."},
 					"title":       map[string]any{"type": "string", "description": "Task objective; defaults to the item title."},
 					"acceptance":  map[string]any{"type": "string", "description": "Completion check the reviewer verifies."},
 					"writes":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Workspace-relative paths the task may change."},
 				},
-				"required":             []string{"room", "item", "target_room", "department", "acceptance"},
+				"required":             []string{"room", "item", "target_room", "acceptance"},
 				"additionalProperties": false,
 			},
 		},
@@ -156,7 +157,7 @@ func AllTools() []ToolDefinition {
 		},
 		{
 			Name:        "update_roadmap",
-			Description: "Change a roadmap channel's checklist in one atomic batch (Leads and the owner). Each change is op=add (title required; phase, details, status optional; appended at the end), op=update (id plus the fields to change) or op=remove (id). Returns the whole checklist.",
+			Description: "Edit the checklist as owner or Lead. Use add, update or remove on active items. Setting status to done archives immediately. Use reopen to retain the original ID and record rework. Only the completing actor can undo with expected_completed_at within five seconds.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -168,12 +169,13 @@ func AllTools() []ToolDefinition {
 						"items": map[string]any{
 							"type": "object",
 							"properties": map[string]any{
-								"op":      map[string]any{"type": "string", "enum": []string{"add", "update", "remove"}},
-								"id":      map[string]any{"type": "string"},
-								"phase":   map[string]any{"type": "string", "description": "Group heading, e.g. Phase 1 (up to 80 characters)."},
-								"title":   map[string]any{"type": "string", "description": "Up to 200 characters."},
-								"details": map[string]any{"type": "string", "description": "Shown when the item is opened (up to 4000 characters)."},
-								"status":  map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "done"}},
+								"op":                    map[string]any{"type": "string", "enum": []string{"add", "update", "remove", "reopen", "undo"}},
+								"id":                    map[string]any{"type": "string"},
+								"expected_completed_at": map[string]any{"type": "string", "description": "For undo, copy the exact completed_at timestamp."},
+								"phase":                 map[string]any{"type": "string", "description": "Group heading, e.g. Phase 1 (up to 80 characters)."},
+								"title":                 map[string]any{"type": "string", "description": "Up to 200 characters."},
+								"details":               map[string]any{"type": "string", "description": "Shown when the item is opened (up to 4000 characters)."},
+								"status":                map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "done"}},
 							},
 							"required":             []string{"op"},
 							"additionalProperties": false,
@@ -657,6 +659,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			Room       string   `json:"room"`
 			Item       string   `json:"item"`
 			TargetRoom string   `json:"target_room"`
+			Member     string   `json:"member"`
 			Department string   `json:"department"`
 			Title      string   `json:"title"`
 			Acceptance string   `json:"acceptance"`
@@ -666,7 +669,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			return wrapDomainErr(err), nil
 		}
 		res, err := s.svc.RoadmapToTask(ctx, p.Room, p.Item, domain.RoadmapTaskInput{
-			Room: p.TargetRoom, Department: p.Department, Title: p.Title, Acceptance: p.Acceptance, Writes: p.Writes,
+			Room: p.TargetRoom, Member: p.Member, Department: p.Department, Title: p.Title, Acceptance: p.Acceptance, Writes: p.Writes,
 		})
 		if err != nil {
 			return wrapDomainErr(err), nil

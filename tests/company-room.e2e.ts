@@ -864,6 +864,113 @@ test('a real file crosses joined seats through dispatch, independent review, res
   assert.deepEqual((await finalReviewer.inbox()).items, []);
 });
 
+test('two workers race for one list task, one starts it, and rework keeps its source identity', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Project lead');
+  const one = await hub.invite('First employee', 'worker');
+  const two = await hub.invite('Second employee', 'worker');
+  const channel = await hub.request<{ room: { slug: string } }>('channels', 'POST', {
+    channel_type: 'roadmap',
+    title: 'Plan',
+    key: 'checklist',
+    members: [lead.member],
+  });
+  const slug = channel.room.slug;
+  type Item = {
+    id: string;
+    status: string;
+    rework_count?: number;
+    completed_at?: string;
+    completions?: unknown[];
+    tasks?: { room: string; id: string; state: string; round: number }[];
+  };
+  const path = `rooms/${slug}/roadmap`;
+  const read = async () => (await hub.request<{ items: Item[] }>(path)).items[0];
+  await hub.request(path, 'POST', { changes: [{ op: 'add', title: 'Ship the checklist' }] });
+  const source = await read();
+  const convert = () =>
+    hub.request<{ id: string; company: Board }>(`${path}/${source.id}/tasks`, 'POST', {
+      room: 'general',
+      member: lead.member,
+      acceptance: 'Three states persist',
+      writes: ['src/checklist'],
+    });
+  const created = await convert();
+  assert.equal(created.company.board.jobs.length, 1);
+  assert.equal(created.company.board.jobs[0].state, 'queued');
+  assert.equal((await convert()).id, created.id);
+  const department = created.company.board.departments[0].id;
+  await hub.owner({ op: 'capacity', department, capacity: 3 });
+  for (const member of [one.member, two.member])
+    await hub.owner({ op: 'staff', department, member });
+  const task = created.company.board.jobs[0];
+  const claims = await Promise.allSettled(
+    [one, two].map((worker) => worker.act({ op: 'claim', id: task.id, version: task.version })),
+  );
+  assert.equal(claims.filter((result) => result.status === 'fulfilled').length, 1);
+  const loser = claims.find((result) => result.status === 'rejected');
+  assert.ok(loser && /already claimed/i.test(String(loser.reason)));
+  const employee = claims[0].status === 'fulfilled' ? one : two;
+  const remaining = employee === one ? two : one;
+  const assignment = (await hub.owner()).board.jobs[0];
+  assert.equal(assignment.worker, employee.member);
+  assert.equal(assignment.reviewer, lead.member);
+  await lead.act({
+    op: 'create',
+    department,
+    title: 'Conflicting task',
+    acceptance: 'Check totals',
+    writes: ['SRC/Checklist/index.ts'],
+  });
+  const tasks = await hub.request<{
+    tasks: { id: string; blocked_by?: string; can_claim: boolean; roadmap?: unknown }[];
+  }>('tasks', 'GET', undefined, remaining.token);
+  assert.equal(tasks.tasks[0].roadmap, undefined);
+  assert.equal(tasks.tasks[1].blocked_by, task.id);
+  assert.equal(tasks.tasks[1].can_claim, false);
+  await assert.rejects(
+    remaining.act({ op: 'claim', id: tasks.tasks[1].id, version: 1 }),
+    /overlaps/,
+  );
+  const started = await employee.act({ op: 'start', id: task.id, version: assignment.version });
+  const submitted = await employee.act({
+    op: 'submit',
+    id: task.id,
+    version: started.board.jobs[0].version,
+    result: 'changeset',
+    evidence: 'test log',
+  });
+  await lead.act({
+    op: 'accept',
+    id: task.id,
+    version: submitted.board.jobs[0].version,
+    note: 'Checked',
+    evidence: 'replayed',
+  });
+  const done = await read();
+  assert.equal(done.status, 'done');
+  assert.ok(done.completed_at);
+  assert.equal(done.completions?.length, 1);
+  await assert.rejects(
+    hub.request(path, 'POST', {
+      changes: [{ op: 'undo', id: source.id, expected_completed_at: done.completed_at }],
+    }),
+    /complet/,
+  );
+  await hub.request(path, 'POST', { changes: [{ op: 'reopen', id: source.id }] });
+  const next = await convert();
+  assert.notEqual(next.id, task.id);
+  const restored = await read();
+  assert.equal(restored.id, source.id);
+  assert.equal(restored.status, 'pending');
+  assert.equal(restored.rework_count, 1);
+  assert.deepEqual(
+    restored.tasks?.map((x) => x.round),
+    [0, 1],
+  );
+});
+
 test('invited CLI asks for open feedback without taking over an MCP seat or answering for the owner', async (t) => {
   const hub = await launch(':memory:');
   t.after(() => hub.stop());

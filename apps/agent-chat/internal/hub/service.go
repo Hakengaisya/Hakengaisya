@@ -792,7 +792,7 @@ func (s *Service) ReadMessages(ctx context.Context, in domain.ReadMessagesInput)
 	if strings.TrimSpace(in.MemberID) != "" {
 		s.TouchMember(ctx, in.Room, in.MemberID, "")
 		if in.MarkRead && domain.Scope(ctx) != nil {
-			if room, err := s.store.GetRoom(ctx, in.Room); err == nil {
+			if room, err := s.store.GetRoom(domain.WithAccess(ctx, nil), in.Room); err == nil {
 				s.emit("room.updated", room.Slug, room)
 			}
 		}

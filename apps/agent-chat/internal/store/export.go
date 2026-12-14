@@ -3,11 +3,81 @@ package store
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
+
+func exportChecklist(room domain.Room, items []domain.RoadmapItem) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s\n\n## Roadmap\n", room.Title)
+	var phases []string
+	byPhase := map[string][]domain.RoadmapItem{}
+	var archive []domain.RoadmapItem
+	for _, item := range items {
+		if item.Status == domain.RoadmapDone || item.ArchivedAt != nil {
+			archive = append(archive, item)
+			continue
+		}
+		if item.Phase == "" {
+			item.Phase = "General"
+		}
+		if _, ok := byPhase[item.Phase]; !ok {
+			phases = append(phases, item.Phase)
+		}
+		byPhase[item.Phase] = append(byPhase[item.Phase], item)
+	}
+	printItem := func(it domain.RoadmapItem) {
+		mark := " "
+		if it.Status == domain.RoadmapDone {
+			mark = "x"
+		}
+		fmt.Fprintf(&b, "- [%s] %s (%s)", mark, it.Title, it.ID)
+		if it.Status == domain.RoadmapInProgress {
+			b.WriteString(" [In progress]")
+		}
+		if it.ReworkCount > 0 {
+			fmt.Fprintf(&b, " [Rework x%d]", it.ReworkCount)
+		}
+		if it.Status == domain.RoadmapDone {
+			date := "(unknown date)"
+			if it.CompletedAt != nil {
+				date = it.CompletedAt.UTC().Format("2006-01-02 15:04 UTC")
+			}
+			fmt.Fprintf(&b, " · %s · %s", it.Phase, date)
+		}
+		b.WriteString("\n")
+		if it.Details != "" {
+			fmt.Fprintf(&b, "  %s\n", strings.ReplaceAll(it.Details, "\n", "\n  "))
+		}
+		for _, entry := range it.Completions {
+			at := "(unknown date)"
+			if entry.CompletedAt != nil {
+				at = entry.CompletedAt.UTC().Format(time.RFC3339)
+			}
+			fmt.Fprintf(&b, "  - Completed %s %s\n", at, entry.CompletedBy)
+		}
+	}
+	for _, phase := range phases {
+		fmt.Fprintf(&b, "\n### %s\n\n", phase)
+		for _, item := range byPhase[phase] {
+			printItem(item)
+		}
+	}
+	if len(archive) > 0 {
+		b.WriteString("\n## Archived\n\n")
+		sort.SliceStable(archive, func(i, j int) bool {
+			a, z := archive[i].CompletedAt, archive[j].CompletedAt
+			return a != nil && (z == nil || a.After(*z))
+		})
+		for _, it := range archive {
+			printItem(it)
+		}
+	}
+	return b.String()
+}
 
 // ExportRoomMarkdown renders a room's metadata, bound participants, decisions summary,
 // and full conversation log into a clean Markdown document.
@@ -15,6 +85,13 @@ func (s *Store) ExportRoomMarkdown(ctx context.Context, slug string) (string, er
 	room, err := s.GetRoom(ctx, slug)
 	if err != nil {
 		return "", err
+	}
+	if room.ChannelType == "roadmap" {
+		items, err := s.Roadmap(ctx, room.Slug)
+		if err != nil {
+			return "", err
+		}
+		return exportChecklist(room, items), nil
 	}
 	members, err := s.ListMembers(ctx, room.Slug, true)
 	if err != nil {

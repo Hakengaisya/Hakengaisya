@@ -22,10 +22,9 @@ func roomAttention(ctx context.Context, db interface {
 	}
 	if r.OpenQuestionCount > 0 {
 		var approvals int
-		err := db.QueryRowContext(ctx, `SELECT count(*) FROM questions q
-   WHERE q.room_slug=? AND q.status='open' AND EXISTS (
+		err := db.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE EXISTS (
     SELECT 1 FROM json_each(CASE WHEN json_valid(q.items_json) THEN q.items_json ELSE '[]' END) item
-    WHERE json_extract(item.value,'$.kind')='approval')`, r.Slug).Scan(&approvals)
+    WHERE json_extract(item.value,'$.kind')='approval')) FROM questions q WHERE q.room_slug=? AND q.status='open'`, r.Slug).Scan(&r.OpenQuestionCount, &approvals)
 		if err != nil {
 			return err
 		}

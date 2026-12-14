@@ -29,6 +29,7 @@ import {
   isMessageMentioningHuman,
 } from "./types/domain";
 import { CompanyDesk } from "./components/CompanyDesk";
+import { TaskDesk, TaskForm, type TaskOrigin } from "./components/TaskDesk";
 import { Navigation, Header, Editor, type MemberListPosition, type Panel, type View, type Present } from "./components/Workspace";
 import { RoadmapView } from "./components/RoadmapView";
 import { MembersPanel } from "./components/MembersPanel";
@@ -194,6 +195,9 @@ export const App: React.FC = () => {
   const [navOpen, setNavOpen] = useState(false);
   const [hidePeople, setHidePeople] = useState(false);
   const [work, setWork] = useState(false);
+  const [showTasks, setShowTasks] = useState(false);
+  const [taskFocus, setTaskFocus] = useState<string>();
+  const [origin, setOrigin] = useState<TaskOrigin>();
   const [bootError, setBootError] = useState("");
   const sequence = useRef(0);
   const drafts = useRef(new Map<string, string>());
@@ -247,7 +251,7 @@ export const App: React.FC = () => {
   const toastTimerRef = useRef<number | null>(null);
   const markReadTimers = useRef(new Map<string, number>());
   const readingChat = useRef(false);
-  readingChat.current = !work && !onlyDecisions && !searchQuery.trim();
+  readingChat.current = !showTasks && !work && !onlyDecisions && !searchQuery.trim();
   const lastSyncedReadRef = useRef<Record<string, number>>({});
 
   const notify = useCallback((msg: string, durationMs = 2400) => {
@@ -305,7 +309,7 @@ export const App: React.FC = () => {
       document.removeEventListener("visibilitychange", read);
       document.removeEventListener("scroll", scroll, true);
     };
-  }, [activeSlug, work, onlyDecisions, searchQuery, scheduleMarkHumanRead]);
+  }, [activeSlug, work, showTasks, onlyDecisions, searchQuery, scheduleMarkHumanRead]);
 
   const loadRoomData = useCallback(
     async (slug: string) => {
@@ -477,6 +481,9 @@ export const App: React.FC = () => {
     setPendingAttachments([]);
     setOnlyDecisions(false);
     setWork(false);
+    setShowTasks(false);
+    setTaskFocus(undefined);
+    setOrigin(undefined);
     setTypingMap({});
     setHasOlderMessages(false);
   }, []);
@@ -531,7 +538,7 @@ export const App: React.FC = () => {
     const handleEvent = (ev: WSEvent) => {
       switch (ev.type) {
         case "company.updated":
-          if (ev.room_slug === activeSlugRef.current) setBoardRefresh((r) => r + 1);
+          setBoardRefresh((r) => r + 1);
           break;
         case "server.updated":
         case "channels.added":
@@ -861,6 +868,18 @@ export const App: React.FC = () => {
     );
   }, [rooms, activeSlug]);
 
+  const openProjectTask = (slug: string, id?: string) => {
+    if (!rooms.some((r) => r.slug === slug && !r.archived)) {
+      notify("This channel is unavailable.");
+      return;
+    }
+    handleSelectRoom(slug);
+    setShowTasks(false);
+    setTaskFocus(id);
+    changeView("work");
+    setSearchQuery("");
+    setSearchResults(null);
+  };
   const selectView = (view: View) => {
     if (view === "work" && activeRoom.feed) {
       const source = rooms.find((r) => r.slug === activeRoom.feed?.source && !r.archived);
@@ -1343,7 +1362,7 @@ export const App: React.FC = () => {
   const server = directory.servers.find((s) => s.id === activeRoom.server_id) ?? directory.servers[0]!;
   const shared = { room: activeRoom, rooms, directory, present, server };
   const profile = self?.name ?? humanNickname;
-  const canWrite = activeRoom.channel_type !== "roadmap" && !activeRoom.archived && (owner || (!!self?.writable[activeSlug] && !activeRoom.paused));
+  const canWrite = !showTasks && activeRoom.channel_type !== "roadmap" && !activeRoom.archived && (owner || (!!self?.writable[activeSlug] && !activeRoom.paused));
   const invite = () => present("invite");
   const showPeople = () => {
     if (window.matchMedia("(max-width: 1099px)").matches) setMobileMembersOpen(true);
@@ -1355,7 +1374,7 @@ export const App: React.FC = () => {
       className={
         "workspace" +
         (navOpen ? " navigating" : "") +
-        (hidePeople ? " people-hidden" : "") +
+        (hidePeople || showTasks ? " people-hidden" : "") +
         (owner ? "" : " scoped") +
         (canWrite ? "" : " read-only")
       }
@@ -1373,8 +1392,11 @@ export const App: React.FC = () => {
       <Navigation
         {...shared}
         key={"nav-" + server.id}
-        select={handleSelectRoom}
+        tasks={showTasks}
+        onTasks={() => setShowTasks(true)}
+        select={(slug) => { setShowTasks(false); handleSelectRoom(slug); }}
         reveal={(slug) => {
+          setShowTasks(false);
           handleSelectRoom(slug);
           changeView("chat");
           setSearchQuery("");
@@ -1426,6 +1448,12 @@ export const App: React.FC = () => {
             </div>
           </div>
         )}
+        {showTasks ? (
+          <TaskDesk key={server.id} server={server} rooms={rooms} self={self} active={activeSlug}
+            revision={boardRefresh + roadmapReconnect} openWork={openProjectTask} notify={notify}
+            openList={(slug) => { setShowTasks(false); handleSelectRoom(slug); }}
+            nav={() => setNavOpen(true)} close={() => setShowTasks(false)} />
+        ) : <>
         <Header
           {...shared}
           key={"header-" + activeSlug}
@@ -1448,6 +1476,8 @@ export const App: React.FC = () => {
             editable={!activeRoom.archived && (owner || !!self?.writable[activeSlug])}
             reconnect={roadmapReconnect}
             update={roadmapUpdate?.slug === activeSlug ? roadmapUpdate.items : undefined}
+            convert={(item) => setOrigin({ room: activeSlug, item })}
+            openWork={openProjectTask}
             notify={notify}
           />
         ) : work ? (
@@ -1455,6 +1485,7 @@ export const App: React.FC = () => {
             key={"board-" + activeRoom.slug}
             room={activeRoom}
             refresh={boardRefresh}
+            focus={taskFocus}
             members={roster}
             onInvite={invite}
             owner={owner}
@@ -1526,9 +1557,13 @@ export const App: React.FC = () => {
             )}
           </>
         )}
+        </>}
       </main>
 
-      <MembersPanel
+      {origin && <TaskForm origin={origin} server={server} rooms={rooms} self={self} active={activeSlug}
+        openWork={openProjectTask} close={() => setOrigin(undefined)}
+        onSaved={(room, id) => { setOrigin(undefined); notify("Task created"); openProjectTask(room, id); }} />}
+      {!showTasks && <MembersPanel
         key={"people-" + activeSlug}
         directory={directory}
         present={present}
@@ -1542,7 +1577,7 @@ export const App: React.FC = () => {
         onWakeMember={handleWakeMember}
         onRemoveMember={handleRemoveMember}
         onOpenConnect={invite}
-      />
+      />}
 
       {owner && showConnect && (
         <ConnectModal

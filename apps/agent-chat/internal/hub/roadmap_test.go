@@ -71,6 +71,7 @@ func TestRoadmapChannelIsAChecklistLeadsEdit(t *testing.T) {
 
 	items, err = h.svc.UpdateRoadmap(leadCtx, slug, []domain.RoadmapChange{
 		{Op: "update", ID: items[1].ID, Status: new("in_progress")},
+		{Op: "reopen", ID: items[0].ID},
 		{Op: "remove", ID: items[0].ID},
 	})
 	if err != nil || len(items) != 1 || items[0].Status != domain.RoadmapInProgress || items[0].Details != "ensure_channel for Leads" {

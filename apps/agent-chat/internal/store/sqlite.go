@@ -551,6 +551,14 @@ func openStore(ctx context.Context, dbPath string, starter bool, opts ...OpenOpt
 		_ = writer.Close()
 		return nil, fmt.Errorf("migrate wake state: %w", err)
 	}
+	if err := migrateLinkRounds(ctx, writer); err != nil {
+		_ = writer.Close()
+		return nil, err
+	}
+	if err := migrateRoadmapColumns(ctx, writer); err != nil {
+		_ = writer.Close()
+		return nil, err
+	}
 	for _, ddl := range cfg.extraSchemas {
 		if _, err := writer.ExecContext(ctx, ddl); err != nil {
 			_ = writer.Close()

@@ -10,7 +10,7 @@ import (
 func companyInboxTool() ToolDefinition {
 	return ToolDefinition{
 		Name:        "company_inbox",
-		Description: "Read your actionable work after joining or reconnecting. No side effects. Process stopped first. Start an assignment through company_action and wait for the working state and dispatch. Resume only an active dispatch for your own seat. A review packet requires independent verification. When held, wait except for stop acknowledgements. Recheck before writing or submitting.",
+		Description: "Read your actionable work after joining or reconnecting. No side effects. Process stopped first. To take eligible work, call company_action claim with the ID and version. Refresh after a conflict. Claiming does not authorize writes. Start an assignment through company_action and wait for the working state and dispatch. Resume only an active dispatch for your own seat. A review packet requires independent verification. When held, wait except for stop acknowledgements. Recheck before writing or submitting.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"room", "member_id"}, "properties": map[string]any{"room": map[string]string{"type": "string"}, "member_id": map[string]string{"type": "string"}}, "additionalProperties": false},
 	}
 }
@@ -26,7 +26,7 @@ func companyTool(write bool) ToolDefinition {
 			"Supply a stable request_id per source and deliverable on intake/create/handoff. Check receipt.id, seq and reused. " +
 			"A director or parent uses department(title,member,capacity,parent?), capacity(department,capacity) or remove_department(department). " +
 			"A Lead can rename_department(department,title), staff/release(department,member), create(department,title,acceptance,writes,worker?), assign(id,version,worker), revise(id,version,title,acceptance,writes,worker?), cancel(id,version) or handoff(id,version,department,title,acceptance,writes). " +
-			"A free member of a task's department may claim(id,version) a queued task; the first claim wins. " +
+			"A free department member may claim(id,version) a queued task. The first claim wins. " +
 			"The assigned worker must start(id,version) and confirm working before writes. Follow the returned dispatch or recover it from company_inbox, then submit(id,version,result,evidence,usage?). Confirm stopped(id,version,evidence) only after yielding the write scope. " +
 			"The independent reviewer uses accept/return(id,version,evidence,note). The parent or owner reviews a Lead's own delivery."
 		props["member_id"] = map[string]string{"type": "string"}

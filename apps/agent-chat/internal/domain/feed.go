@@ -42,6 +42,8 @@ func (c *CompanyCommit) Notice() WorkNotice {
 		return WorkNotice{"progress", "Task registered"}
 	case "assign":
 		return WorkNotice{"progress", "Assigned"}
+	case "claim":
+		return WorkNotice{"progress", "Claimed"}
 	case "start":
 		return WorkNotice{"progress", "Started"}
 	case "handoff":

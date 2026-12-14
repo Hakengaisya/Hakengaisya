@@ -5,7 +5,7 @@ import "../styles/server-activity.css";
 
 const priorities = ["urgent", "pending", "updates"] as const;
 const keys = ["conversations", ...priorities] as const;
-const labels = {
+export const activityLabels = {
   conversations: "Unread messages",
   urgent: "Approvals, blockers and changes requested",
   pending: "Questions and pending reviews",
@@ -61,7 +61,7 @@ export function ServerButton({
   }
   const lines = keys.filter((key) => count[key] > 0);
   const unread = count.conversations > 0;
-  const describe = (key: keyof Attention) => labels[key] + " (" + count[key] + ")";
+  const describe = (key: keyof Attention) => activityLabels[key] + " (" + count[key] + ")";
   const show = (node: HTMLElement) => {
     const rect = node.getBoundingClientRect();
     setTop(Math.max(8, Math.min(rect.top, window.innerHeight - 60 - lines.length * 28)));
@@ -117,7 +117,7 @@ export function ServerButton({
             {lines.map((key) => (
               <div key={key}>
                 <i data-activity={key} />
-                {labels[key]}
+                {activityLabels[key]}
                 <b>{count[key]}</b>
               </div>
             ))}

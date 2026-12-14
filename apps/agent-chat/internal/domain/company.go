@@ -4,16 +4,18 @@ import "encoding/json"
 
 // CompanyCommit is built by the Hub after the policy engine validates a room action.
 type CompanyCommit struct {
-	ID           string
-	Revision     int64
-	Board        json.RawMessage
-	Targets      []string
-	Roster       []Member
-	Session      string
-	MemberBoard  bool
-	LeadSeats    []string
-	InvitedSeats []string
-	Action       json.RawMessage
+	Source          *ChecklistSource
+	ChangedRoadmaps []string
+	ID              string
+	Revision        int64
+	Board           json.RawMessage
+	Targets         []string
+	Roster          []Member
+	Session         string
+	MemberBoard     bool
+	LeadSeats       []string
+	InvitedSeats    []string
+	Action          json.RawMessage
 }
 
 type CompanyReceipt struct {
@@ -21,6 +23,13 @@ type CompanyReceipt struct {
 	Seq      int64  `json:"seq"`
 	Revision int64  `json:"revision"`
 	Reused   bool   `json:"reused"`
+}
+
+// ChecklistSource is set by a validated conversion, never by a client action field.
+type ChecklistSource struct {
+	Room  string
+	Item  string
+	Round int
 }
 
 // TaskEntry is one Work task as the task list shows it across a server's channels.
@@ -39,7 +48,8 @@ type TaskEntry struct {
 	Reviewer       string `json:"reviewer,omitempty"`
 	ReviewerName   string `json:"reviewer_name,omitempty"`
 	// CanClaim tells the caller it may claim the task now; the claim itself decides.
-	CanClaim bool `json:"can_claim"`
+	CanClaim  bool   `json:"can_claim"`
+	BlockedBy string `json:"blocked_by,omitempty"`
 	// Roadmap is the checklist item the task came from, when the caller may see that channel.
 	Roadmap *TaskSource `json:"roadmap,omitempty"`
 }
@@ -52,6 +62,7 @@ type TaskSource struct {
 
 // RoadmapTask is a Work task made from a roadmap item, as the item shows it.
 type RoadmapTask struct {
+	Round int    `json:"round"`
 	Room  string `json:"room"`
 	ID    string `json:"id"`
 	Title string `json:"title"`
@@ -60,6 +71,7 @@ type RoadmapTask struct {
 
 // RoadmapTaskInput turns a roadmap item into a task in a Work channel's department.
 type RoadmapTaskInput struct {
+	Member     string   `json:"member,omitempty"`
 	Room       string   `json:"room"`
 	Department string   `json:"department"`
 	Title      string   `json:"title,omitempty"`
