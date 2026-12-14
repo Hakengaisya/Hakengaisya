@@ -4,12 +4,22 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 	"github.com/agent-chat/agent-chat/internal/hub"
 	"github.com/agent-chat/agent-chat/internal/store"
 )
+
+// Clients that validate arguments against the schema must be able to send a claim.
+func TestCompanyActionSchemaOffersClaim(t *testing.T) {
+	change := companyTool(true).InputSchema["properties"].(map[string]any)["change"].(map[string]any)
+	ops := change["properties"].(map[string]any)["op"].(map[string]any)["enum"].([]string)
+	if !slices.Contains(ops, "claim") {
+		t.Fatalf("company_action does not accept claim: %v", ops)
+	}
+}
 
 // Work actions check the session's join bindings: a join covers every channel it brought
 // online, while an all-channel wait only binds the channels as waits.

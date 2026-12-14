@@ -26,10 +26,11 @@ func companyTool(write bool) ToolDefinition {
 			"Supply a stable request_id per source and deliverable on intake/create/handoff. Check receipt.id, seq and reused. " +
 			"A director or parent uses department(title,member,capacity,parent?), capacity(department,capacity) or remove_department(department). " +
 			"A Lead can rename_department(department,title), staff/release(department,member), create(department,title,acceptance,writes,worker?), assign(id,version,worker), revise(id,version,title,acceptance,writes,worker?), cancel(id,version) or handoff(id,version,department,title,acceptance,writes). " +
+			"A free member of a task's department may claim(id,version) a queued task; the first claim wins. " +
 			"The assigned worker must start(id,version) and confirm working before writes. Follow the returned dispatch or recover it from company_inbox, then submit(id,version,result,evidence,usage?). Confirm stopped(id,version,evidence) only after yielding the write scope. " +
 			"The independent reviewer uses accept/return(id,version,evidence,note). The parent or owner reviews a Lead's own delivery."
 		props["member_id"] = map[string]string{"type": "string"}
-		fields := map[string]any{"op": map[string]any{"type": "string", "enum": []string{"open", "intake", "rename_department", "remove_department", "department", "capacity", "staff", "release", "create", "assign", "revise", "cancel", "start", "submit", "stopped", "accept", "return", "handoff"}}}
+		fields := map[string]any{"op": map[string]any{"type": "string", "enum": []string{"open", "intake", "rename_department", "remove_department", "department", "capacity", "staff", "release", "create", "assign", "claim", "revise", "cancel", "start", "submit", "stopped", "accept", "return", "handoff"}}}
 		for _, k := range []string{"request_id", "id", "title", "department", "parent", "member", "worker", "acceptance", "result", "evidence", "note"} {
 			fields[k] = map[string]string{"type": "string"}
 		}
