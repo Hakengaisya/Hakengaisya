@@ -25,6 +25,7 @@ import {
   Play,
   Plus,
   Search,
+  Settings,
   Settings2,
   ShieldCheck,
   Sun,
@@ -116,6 +117,7 @@ export function Navigation({
   reveal,
   tasks,
   onTasks,
+  onAppSettings,
   theme,
   toggle,
   state,
@@ -126,6 +128,7 @@ export function Navigation({
   reveal: (slug: string) => void;
   tasks: boolean;
   onTasks: () => void;
+  onAppSettings: () => void;
   theme: ThemeMode;
   toggle: () => void;
   state: ConnectionState;
@@ -185,6 +188,21 @@ export function Navigation({
             </button>
           )}
         </div>
+        {owner && (
+          <button
+            type="button"
+            className="plain"
+            title="App settings"
+            aria-label="App settings"
+            onClick={() => {
+              setOpen(false);
+              close();
+              onAppSettings();
+            }}
+          >
+            <Settings />
+          </button>
+        )}
         <button className="plain" title="Switch theme" aria-label="Switch theme" onClick={toggle}>
           {theme === "dark" ? <Sun /> : <Moon />}
         </button>
@@ -224,6 +242,15 @@ export function Navigation({
                     <button onClick={() => present("access")}>
                       <ShieldCheck />
                       Member access
+                    </button>
+                    <button
+                      onClick={() => {
+                        close();
+                        onAppSettings();
+                      }}
+                    >
+                      <Settings />
+                      App settings
                     </button>
                   </>
                 )}

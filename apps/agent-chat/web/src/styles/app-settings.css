@@ -1,0 +1,239 @@
+.ws-dialog:has(.app-settings) {
+  width: min(510px, calc(100vw - 28px));
+}
+.app-settings {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+  padding: 21px 22px;
+}
+.app-settings :is(h3, p) {
+  margin: 0;
+}
+.app-settings h3 {
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.15px;
+}
+.app-settings p,
+.app-settings small {
+  color: var(--ink-tertiary);
+  font-size: 13px;
+  line-height: 1.52;
+  overflow-wrap: anywhere;
+}
+.app-settings .app-ident,
+.app-settings .app-appearance,
+.app-settings .app-actions,
+.app-settings .app-legal,
+.app-settings .app-options,
+.app-settings .app-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.app-settings .app-ident {
+  gap: 13px;
+}
+.app-ident .app-logo {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  background: #14151b;
+  border-radius: 13px;
+  box-shadow: inset 0 0 0 1px #ffffff1a;
+}
+.app-ident > div {
+  min-width: 0;
+}
+.app-settings .app-ident strong {
+  display: block;
+  font-size: 17px;
+  letter-spacing: -0.3px;
+}
+.app-settings .app-ident p {
+  font-size: 12px;
+  margin-top: 1px;
+  font-variant-numeric: tabular-nums;
+}
+.app-appearance {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-top: 18px;
+  border-top: 1px solid var(--hairline);
+}
+.app-settings .app-options {
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--room-well);
+  border: 1px solid var(--hairline);
+}
+.app-options button {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+  color: var(--ink-tertiary);
+}
+.app-options button:hover {
+  color: var(--ink-primary);
+}
+.app-options button[aria-pressed="true"] {
+  color: var(--ink-primary);
+  background: var(--room-elevated);
+  box-shadow:
+    inset 0 0 0 1px var(--hairline),
+    0 1px 4px #0001;
+}
+[data-theme="light"] .app-options button[aria-pressed="true"] {
+  background: white;
+}
+.app-settings .app-updates {
+  display: grid;
+  gap: 13px;
+  border-top: 1px solid var(--hairline);
+  padding-top: 19px;
+  min-width: 0;
+}
+.app-banner {
+  color: var(--signal-accent);
+  min-width: 0;
+}
+.app-banner > svg {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+}
+.app-banner h3 {
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+.app-settings .app-check-again {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 5px;
+  padding: 4px 0 4px 4px;
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--signal-accent);
+}
+.app-check-again:hover {
+  color: var(--signal-accent-hover);
+}
+.app-banner[data-tone="ok"] {
+  color: var(--mint);
+}
+.app-banner[data-tone="attention"] {
+  color: var(--gold);
+}
+.app-release {
+  min-width: 0;
+  background: var(--soft);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 11px;
+  padding: 13px 14px;
+}
+.app-release > strong {
+  color: var(--ink-primary);
+  display: block;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.app-release > small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+}
+.app-release .app-notes {
+  max-height: min(184px, 25vh);
+  overflow: auto;
+  white-space: pre-wrap;
+  color: var(--ink-secondary);
+  margin: 10px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+  overscroll-behavior: contain;
+}
+.app-download {
+  display: grid;
+  gap: 6px;
+}
+.app-download progress {
+  width: 100%;
+  height: 8px;
+  border-radius: 6px;
+  overflow: hidden;
+  accent-color: var(--primary);
+}
+.app-download progress::-webkit-progress-bar {
+  background: var(--room-well);
+}
+.app-download progress::-webkit-progress-value {
+  background: var(--primary);
+}
+.app-download small {
+  font-variant-numeric: tabular-nums;
+}
+.app-settings .app-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.app-settings .app-actions > small {
+  flex: 1 1 124px;
+  font-size: 12px;
+}
+.app-settings .app-legal {
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-top: 15px;
+  border-top: 1px solid var(--hairline);
+}
+.app-legal a {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-tertiary);
+  text-decoration: none;
+}
+.app-legal a:hover {
+  color: var(--signal-accent);
+  text-decoration: underline;
+}
+.app-settings :is(button, a):focus-visible {
+  outline: 2px solid var(--signal-accent);
+  outline-offset: 3px;
+}
+.app-settings button:disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .app-busy {
+    animation: app-checking 1.15s linear infinite;
+  }
+}
+@keyframes app-checking {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (max-width: 480px) {
+  .app-settings {
+    padding: 17px;
+    gap: 17px;
+  }
+  .app-settings .app-actions > small {
+    flex-basis: 100%;
+  }
+  .app-settings .app-actions .primary {
+    flex-grow: 1;
+  }
+}

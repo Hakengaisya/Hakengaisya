@@ -28,7 +28,11 @@ export const TokenGateModal: React.FC<TokenGateModalProps> = ({ appName, onSubmi
         >
           <div className="modal-body">
             {getStoredToken() && (
-              <p role="alert">This key is no longer valid. Ask the owner for a new invitation.</p>
+              <p role="alert">
+                {getStoredToken().startsWith("hkd_")
+                  ? "This desktop session has expired. Open Hakengaisya from the desktop to sign in again."
+                  : "This key is no longer valid. Ask the owner for a new invitation."}
+              </p>
             )}
             <p style={{ marginTop: 0, fontSize: 13, color: "var(--ink-secondary)" }}>
               Enter your personal access key. Owners can open the desktop app or use the key in the

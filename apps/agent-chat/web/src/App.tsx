@@ -32,6 +32,7 @@ import { CompanyDesk } from "./components/CompanyDesk";
 import { TaskDesk, TaskForm, type TaskOrigin } from "./components/TaskDesk";
 import { Navigation, Header, Editor, type MemberListPosition, type Panel, type View, type Present } from "./components/Workspace";
 import { RoadmapView } from "./components/RoadmapView";
+import { AppSettings } from "./components/AppSettings";
 import { MembersPanel } from "./components/MembersPanel";
 
 import { MessageList } from "./components/MessageList";
@@ -185,6 +186,7 @@ export const App: React.FC = () => {
   const dragDepthRef = useRef(0);
 
   const [showConnect, setShowConnect] = useState(false);
+  const [showAppSettings, setShowAppSettings] = useState(false);
   const [directory, setDirectory] = useState<Directory>();
   const [dialog, setDialog] = useState<{
     panel: Panel;
@@ -1394,6 +1396,7 @@ export const App: React.FC = () => {
         key={"nav-" + server.id}
         tasks={showTasks}
         onTasks={() => setShowTasks(true)}
+        onAppSettings={() => setShowAppSettings(true)}
         select={(slug) => { setShowTasks(false); handleSelectRoom(slug); }}
         reveal={(slug) => {
           setShowTasks(false);
@@ -1579,6 +1582,23 @@ export const App: React.FC = () => {
         onOpenConnect={invite}
       />}
 
+      {owner && showAppSettings && (
+        <AppSettings
+          version={meta?.version}
+          theme={theme}
+          onTheme={setTheme}
+          close={() => setShowAppSettings(false)}
+          transferring={sending || uploadingFiles}
+          hasDrafts={() =>
+            !!pendingAttachments.length || !!replyTo ||
+            !!document.querySelector(".msg-edit-form, .roadmap-form") ||
+            Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+              ".q-open-textarea, .q-note-textarea, .q-custom-input",
+            )).some((field) => field.value.trim().length > 0) ||
+            Array.from(drafts.current.values()).some((draft) => draft.trim().length > 0)
+          }
+        />
+      )}
       {owner && showConnect && (
         <ConnectModal
           room={activeRoom}
