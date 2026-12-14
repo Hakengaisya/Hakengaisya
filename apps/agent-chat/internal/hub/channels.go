@@ -148,7 +148,8 @@ func (s *Service) EnsureChannel(ctx context.Context, in domain.EnsureChannelInpu
 		return domain.EnsureChannelResult{}, domain.NewError(domain.ErrInvalidArgument, "Keys starting with "+WorkFeedKeyPrefix+" belong to Work feeds.", "Choose another key.")
 	}
 	in.Creator, in.Within = "", nil
-	if a := domain.Scope(ctx); a != nil {
+	a := domain.Scope(ctx)
+	if a != nil {
 		fresh, err := s.store.ResolveAccess(ctx, a.Digest)
 		if err != nil {
 			return domain.EnsureChannelResult{}, domain.NewError(domain.ErrMemberRemoved, "Access changed.", "")
@@ -163,16 +164,32 @@ func (s *Service) EnsureChannel(ctx context.Context, in domain.EnsureChannelInpu
 	} else if in.ServerID == "" {
 		in.ServerID = "home"
 	}
-	res, err := s.store.EnsureChannel(ctx, in)
+	slug, created, seat, err := s.store.EnsureChannel(ctx, in)
 	if err != nil {
 		return domain.EnsureChannelResult{}, err
 	}
-	if res.Created {
-		s.emit("room.created", res.Room.Slug, res.Room)
+	readCtx := ctx
+	if a != nil {
+		// Read the channel as the caller now sees it, with its new seat in scope.
+		fresh, err := s.store.ResolveAccess(ctx, a.Digest)
+		if err != nil {
+			return domain.EnsureChannelResult{}, domain.NewError(domain.ErrMemberRemoved, "Access changed.", "")
+		}
+		fresh.Digest = a.Digest
+		readCtx = domain.WithAccess(ctx, fresh)
 	}
-	// New seats change invitations' channels, which ends their all-channel waits.
+	room, err := s.store.GetRoom(readCtx, slug)
+	if err != nil {
+		return domain.EnsureChannelResult{}, err
+	}
+	if created {
+		s.emit("room.created", room.Slug, room)
+	}
+	// New seats end the seated invitations' all-channel waits. The event carries no server, so
+	// member tabs on the server are not all reloaded; a seated member's tab notices its own
+	// change.
 	s.emit("workspace.changed", "", struct{}{})
-	return res, nil
+	return domain.EnsureChannelResult{Room: room, Created: created, Seat: seat}, nil
 }
 
 type channelOutcome struct {
