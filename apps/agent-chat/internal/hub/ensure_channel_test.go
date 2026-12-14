@@ -22,6 +22,10 @@ func TestLeadEnsuresAKeyedChannelForColleagues(t *testing.T) {
 	if err != nil || !res.Created || res.Seat == "" || res.Room.ChannelType != "work" {
 		t.Fatalf("lead could not create the channel: %+v %v", res, err)
 	}
+	// The lead sees the channel as a member: no join code, its own read position.
+	if res.Room.JoinCode != "" || res.Room.MyLastReadSeq == nil {
+		t.Fatalf("lead got the owner's view of the channel: %+v", res.Room)
+	}
 	slug := res.Room.Slug
 	for name, a := range map[string]*domain.Access{"lead": lead, "coder": coder} {
 		fresh, err := h.svc.ResolveAccess(context.Background(), a.Digest)
@@ -41,6 +45,42 @@ func TestLeadEnsuresAKeyedChannelForColleagues(t *testing.T) {
 	spec.Members = []string{stranger.Seats["review"]}
 	if _, err := h.svc.EnsureChannel(leadCtx, spec); err == nil {
 		t.Fatal("a colleague from an unshared channel was seated")
+	}
+
+	// A seat the owner removed from a channel counts for nothing: neither as the lead's way
+	// back into it nor as a colleague to name.
+	if _, err := h.svc.RemoveMember(context.Background(), "general", coder.Seats["general"]); err != nil {
+		t.Fatal(err)
+	}
+	spec.Key, spec.Members = "project-y:progress", []string{coder.Seats["general"]}
+	if _, err := h.svc.EnsureChannel(leadCtx, spec); err == nil {
+		t.Fatal("a colleague removed from the shared channel was seated")
+	}
+	if _, err := h.svc.RemoveMember(context.Background(), slug, res.Seat); err != nil {
+		t.Fatal(err)
+	}
+	spec.Key, spec.Members = "project-x:progress", nil
+	if _, err := h.svc.EnsureChannel(leadCtx, spec); err == nil {
+		t.Fatal("a lead removed from the channel reused it by key")
+	}
+}
+
+// A lead whose channels are all gone holds no shared channel to seat colleagues from.
+func TestEnsureChannelWithoutSharedChannelsSeatsNobody(t *testing.T) {
+	h := newChannelHub(t)
+	leadCtx, lead := h.grant("", "Lead", "lead", "general", "delivery")
+	_, coder := h.grant("", "Coder", "worker", "review")
+	for _, room := range []string{"general", "delivery"} {
+		if _, err := h.svc.UpdateRoom(context.Background(), room, domain.UpdateRoomInput{Channel: &domain.Channel{ChannelType: "management", MinRole: "owner"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fresh, err := h.svc.ResolveAccess(context.Background(), lead.Digest); err != nil || len(fresh.Seats) != 0 {
+		t.Fatalf("the lead still holds channels: %+v %v", fresh, err)
+	}
+	_, err := h.svc.EnsureChannel(leadCtx, domain.EnsureChannelInput{Key: "solo", Title: "Solo", Members: []string{coder.Seats["review"]}})
+	if err == nil {
+		t.Fatal("a lead without channels seated a colleague")
 	}
 }
 

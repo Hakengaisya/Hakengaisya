@@ -69,11 +69,11 @@ func EnsureChannelTx(ctx context.Context, tx *sql.Tx, in domain.EnsureChannelInp
 		}
 		if in.Creator != "" {
 			// Reusing a channel by key never seats an outsider: only its members may add others.
-			if err = tx.QueryRowContext(ctx, "SELECT member_id FROM workspace_seats WHERE access_id=? AND room_slug=?", in.Creator, slug).Scan(&seat); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					return "", false, "", badInput("A channel with this key exists and you are not in it. Ask its members or the owner.")
-				}
+			if seat, err = liveSeat(ctx, tx, in.Creator, slug); err != nil {
 				return "", false, "", err
+			}
+			if seat == "" {
+				return "", false, "", badInput("A channel with this key exists and you are not in it. Ask its members or the owner.")
 			}
 		}
 	case errors.Is(err, sql.ErrNoRows):
@@ -92,7 +92,7 @@ func EnsureChannelTx(ctx context.Context, tx *sql.Tx, in domain.EnsureChannelInp
 		}
 	}
 	for _, mid := range in.Members {
-		access, err := memberInvitation(ctx, tx, mid, in.ServerID, in.Within)
+		access, err := memberInvitation(ctx, tx, mid, in.ServerID, in.Creator != "", in.Within)
 		if err != nil {
 			return "", false, "", err
 		}
@@ -130,12 +130,28 @@ func createKeyedChannel(ctx context.Context, tx *sql.Tx, key string, in *domain.
 	return slug, err
 }
 
-// memberInvitation resolves a member ID to the invitation holding that seat on the server,
-// limited to seats in the given channels when any are given.
-func memberInvitation(ctx context.Context, tx *sql.Tx, memberID, serverID string, within []string) (string, error) {
-	query := "SELECT s.access_id FROM workspace_seats s JOIN workspace_access a ON a.id=s.access_id WHERE s.member_id=? AND a.server_id=?"
+// liveSeat returns the invitation's seat in the channel, or "" when it has none or the owner
+// removed it from the channel.
+func liveSeat(ctx context.Context, tx *sql.Tx, accessID, slug string) (string, error) {
+	var mid string
+	err := tx.QueryRowContext(ctx, `SELECT s.member_id FROM workspace_seats s JOIN members m ON m.member_id=s.member_id AND m.removed=0
+ WHERE s.access_id=? AND s.room_slug=?`, accessID, slug).Scan(&mid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return mid, err
+}
+
+// memberInvitation resolves a member ID to the invitation holding that live seat on the
+// server. A restricted caller may name only seats in the given channels, and none without any.
+func memberInvitation(ctx context.Context, tx *sql.Tx, memberID, serverID string, restricted bool, within []string) (string, error) {
+	query := `SELECT s.access_id FROM workspace_seats s JOIN workspace_access a ON a.id=s.access_id
+ JOIN members m ON m.member_id=s.member_id AND m.removed=0 WHERE s.member_id=? AND a.server_id=?`
 	args := []any{memberID, serverID}
-	if len(within) > 0 {
+	if restricted {
+		if len(within) == 0 {
+			return "", badInput("Seat only colleagues from channels you share; you hold none.")
+		}
 		query += " AND s.room_slug IN (?" + strings.Repeat(",?", len(within)-1) + ")"
 		for _, room := range within {
 			args = append(args, room)
@@ -150,10 +166,17 @@ func memberInvitation(ctx context.Context, tx *sql.Tx, memberID, serverID string
 }
 
 // seatInvitation returns the invitation's seat in the channel, granting one when it has none
-// and its level meets the channel's.
+// and its level meets the channel's. A seat the owner removed from the channel stays removed.
 func seatInvitation(ctx context.Context, tx *sql.Tx, accessID, slug, floor, now string) (string, error) {
-	var mid string
-	err := tx.QueryRowContext(ctx, "SELECT member_id FROM workspace_seats WHERE access_id=? AND room_slug=?", accessID, slug).Scan(&mid)
+	var (
+		mid     string
+		removed bool
+	)
+	err := tx.QueryRowContext(ctx, `SELECT s.member_id, m.removed FROM workspace_seats s JOIN members m ON m.member_id=s.member_id
+ WHERE s.access_id=? AND s.room_slug=?`, accessID, slug).Scan(&mid, &removed)
+	if err == nil && removed {
+		return "", badInput("The owner removed a member from this channel; only the owner can seat it again.")
+	}
 	if err == nil || !errors.Is(err, sql.ErrNoRows) {
 		return mid, err
 	}
@@ -171,23 +194,19 @@ func seatInvitation(ctx context.Context, tx *sql.Tx, accessID, slug, floor, now 
 }
 
 // EnsureChannel runs EnsureChannelTx in its own write transaction.
-func (s *Store) EnsureChannel(ctx context.Context, in domain.EnsureChannelInput) (domain.EnsureChannelResult, error) {
+func (s *Store) EnsureChannel(ctx context.Context, in domain.EnsureChannelInput) (slug string, created bool, seat string, err error) {
 	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
-		s.writeMu.Unlock()
-		return domain.EnsureChannelResult{}, err
+		return "", false, "", err
 	}
-	slug, created, seat, err := EnsureChannelTx(ctx, tx, in)
-	if err == nil {
+	defer tx.Rollback()
+	if slug, created, seat, err = EnsureChannelTx(ctx, tx, in); err == nil {
 		err = tx.Commit()
 	}
-	_ = tx.Rollback()
-	s.writeMu.Unlock()
 	if err != nil {
-		return domain.EnsureChannelResult{}, s.translateErr(err)
+		return "", false, "", s.translateErr(err)
 	}
-	// Read without the caller's scope: a channel it was just seated in is not in it yet.
-	room, err := s.GetRoom(domain.WithAccess(ctx, nil), slug)
-	return domain.EnsureChannelResult{Room: room, Created: created, Seat: seat}, err
+	return slug, created, seat, nil
 }
