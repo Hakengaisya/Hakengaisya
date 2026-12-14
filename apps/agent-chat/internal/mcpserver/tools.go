@@ -98,6 +98,24 @@ func AllTools() []ToolDefinition {
 			},
 		},
 		{
+			Name:        "ensure_channel",
+			Description: "Create or reuse the channel kept under a stable key on your server, for a purpose such as a project's progress or review feed, and seat colleagues in it. Leads and the owner only. The same key always returns the same channel; you are seated, members must come from channels you share, and a channel you are not in cannot be reused by key. Join the returned room before working in it.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"key":          map[string]any{"type": "string", "description": "Stable purpose name, unique per server, e.g. work:<project>:progress. Titles may change; keys do not."},
+					"title":        map[string]any{"type": "string", "description": "Channel title shown in the sidebar (used when the channel is created)."},
+					"topic":        map[string]any{"type": "string", "description": "Optional channel brief (used when the channel is created)."},
+					"category":     map[string]any{"type": "string", "description": "Sidebar group, e.g. Projects (default Team)."},
+					"channel_type": map[string]any{"type": "string", "enum": []string{"discussion", "announcement", "work", "review", "management"}},
+					"min_role":     map[string]any{"type": "string", "enum": []string{"worker", "lead"}, "description": "Lowest access level that may hold a seat (default worker; management needs lead)."},
+					"members":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Member IDs of colleagues to seat, taken from the rosters of channels you share."},
+				},
+				"required":             []string{"key", "title"},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "leave_room",
 			Description: "Leave a room, disconnect active wait/listen monitors, and mark this member offline while preserving message history and read cursor.",
 			InputSchema: map[string]any{
@@ -408,7 +426,7 @@ func decodeStrict(raw json.RawMessage, dst any) error {
 
 func scopedTool(name string) bool {
 	switch name {
-	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "edit_message", "recall_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action", "company_inbox", "update_member":
+	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "edit_message", "recall_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action", "company_inbox", "update_member", "ensure_channel":
 		return true
 	}
 	return false
@@ -446,9 +464,10 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		if len(args) > 0 && json.Unmarshal(args, &p) != nil {
 			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "Invalid arguments.", "")), nil
 		}
-		// An all-channel wait names no room; the service limits it to the invitation's own seats.
-		allChannels := name == "wait_for_messages" && p.AllChannels && p.Room == "" && p.Member == ""
-		if !scopedTool(name) || name != "list_rooms" && !allChannels && (a.Seats[p.Room] == "" || p.Member != "" && p.Member != a.Seats[p.Room] ||
+		// An all-channel wait and ensure_channel name no room; the service limits them to the
+		// invitation's own seats and server.
+		unbound := name == "ensure_channel" || name == "wait_for_messages" && p.AllChannels && p.Room == "" && p.Member == ""
+		if !scopedTool(name) || name != "list_rooms" && !unbound && (a.Seats[p.Room] == "" || p.Member != "" && p.Member != a.Seats[p.Room] ||
 			(name == "post_message" || name == "company_action" || name == "ask_user" || name == "edit_message" || name == "recall_message") && !a.Writable[p.Room] ||
 			name == "post_message" && strings.EqualFold(strings.TrimSpace(p.Kind), "decision") && a.Role != "lead") {
 			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "Channel, identity or action outside this invitation.", "")), nil
@@ -544,6 +563,28 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			return wrapDomainErr(err), nil
 		}
 		return toolJSONResult(map[string]any{"ok": true, "deleted_room": p.Room}, false), nil
+
+	case "ensure_channel":
+		var p struct {
+			Key         string   `json:"key"`
+			Title       string   `json:"title"`
+			Topic       string   `json:"topic"`
+			Category    string   `json:"category"`
+			ChannelType string   `json:"channel_type"`
+			MinRole     string   `json:"min_role"`
+			Members     []string `json:"members"`
+		}
+		if err := decodeStrict(args, &p); err != nil {
+			return wrapDomainErr(err), nil
+		}
+		res, err := s.svc.EnsureChannel(ctx, domain.EnsureChannelInput{
+			Channel: domain.Channel{Category: p.Category, ChannelType: p.ChannelType, MinRole: p.MinRole},
+			Key:     p.Key, Title: p.Title, Topic: p.Topic, Members: p.Members,
+		})
+		if err != nil {
+			return wrapDomainErr(err), nil
+		}
+		return toolJSONResult(res, false), nil
 
 	case "join_room":
 		var p struct {

@@ -179,6 +179,24 @@ func (h *Handlers) CreateRoom(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"room": room})
 }
 
+func (h *Handlers) EnsureChannel(w http.ResponseWriter, r *http.Request) {
+	var in domain.EnsureChannelInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	res, err := h.svc.EnsureChannel(r.Context(), in)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	status := http.StatusOK
+	if res.Created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, res)
+}
+
 func (h *Handlers) GetRoom(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	room, members, err := h.svc.WhoIsOnline(r.Context(), slug)
