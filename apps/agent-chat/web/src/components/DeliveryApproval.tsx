@@ -14,6 +14,7 @@ export type DeliveryRef = {
 };
 type Receipt = {
   request_id: string;
+  expired_at?: string;
   actor: string;
   at: string;
   decision: string;
@@ -149,6 +150,7 @@ export function DeliveryRequest({
 
 const label: Record<string, string> = {
   allow: "Local merge allowed",
+  expired: "Earlier permission expired",
   deny: "Local merge denied",
   defer: "Deferred",
   accept: "Delivery accepted",
@@ -338,8 +340,9 @@ export function DeliveryApproval({ question }: { question: Question }) {
               )}
               {card.merge && (
                 <p>
-                  Workspace owner · {label[card.merge.decision]} ·{" "}
+                  Workspace owner · {card.merge.decision === "expired" ? "Previously allowed" : label[card.merge.decision]} ·{" "}
                   {new Date(card.merge.at).toLocaleString()}
+                  {card.merge.expired_at && <> · Expired {new Date(card.merge.expired_at).toLocaleString()}</>}
                 </p>
               )}
               {card.merge?.decision === "allow" && !card.stale && (

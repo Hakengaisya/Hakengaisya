@@ -54,21 +54,51 @@ func deliveryForbidden() error {
 }
 
 type workDelivery struct {
-	ID, Title, State, Worker, Reviewer, Acceptance, Result, Evidence string
-	Version                                                          int
+	ID, Title, State, Worker, Reviewer, Acceptance, Result, Evidence, Department string
+	Version                                                                      int
+}
+
+func parseDeliveries(raw []byte) ([]workDelivery, error) {
+	var board struct {
+		Jobs        []workDelivery
+		Departments []struct{ ID, Lead string }
+	}
+	if err := json.Unmarshal(raw, &board); err != nil {
+		return nil, err
+	}
+	leads := make(map[string]string, len(board.Departments))
+	for _, d := range board.Departments {
+		leads[d.ID] = d.Lead
+	}
+	for i := range board.Jobs {
+		j := &board.Jobs[i]
+		if j.Reviewer == "" && j.State == "review" {
+			j.Reviewer = leads[j.Department]
+		}
+	}
+	return board.Jobs, nil
 }
 
 func lookupJob(raw []byte, task string) (workDelivery, error) {
-	var board struct{ Jobs []workDelivery }
-	if err := json.Unmarshal(raw, &board); err != nil {
+	jobs, err := parseDeliveries(raw)
+	if err != nil {
 		return workDelivery{}, err
 	}
-	for _, j := range board.Jobs {
+	for _, j := range jobs {
 		if j.ID == task {
 			return j, nil
 		}
 	}
 	return workDelivery{}, staleDelivery()
+}
+
+func bindJob(c domain.DeliveryCard, slug string, opened int64, j workDelivery) domain.DeliveryCard {
+	c.ProjectOpening = opened
+	c.Task, c.Project, c.Title, c.Version, c.CurrentVersion, c.State = j.ID, slug, j.Title, j.Version, j.Version, j.State
+	c.Worker, c.Reviewer, c.Acceptance, c.Result, c.Evidence = j.Worker, j.Reviewer, j.Acceptance, j.Result, j.Evidence
+	identity, _ := json.Marshal([]any{c.Server, slug, opened, j})
+	c.Fingerprint = domain.KeyHash(string(identity))
+	return c
 }
 
 // Include the immutable opening event to distinguish a project deleted and recreated at the same slug.
@@ -89,9 +119,7 @@ func deliverySnapshot(ctx context.Context, db historyReader, slug, task string) 
 	if err != nil {
 		return c, err
 	}
-	c.ProjectOpening = opened
-	c.Task, c.Project, c.Title, c.Version, c.CurrentVersion, c.State = task, slug, j.Title, j.Version, j.Version, j.State
-	c.Worker, c.Reviewer, c.Acceptance, c.Result, c.Evidence = j.Worker, j.Reviewer, j.Acceptance, j.Result, j.Evidence
+	c = bindJob(c, slug, opened, j)
 	for id, dest := range map[string]*string{j.Worker: &c.WorkerName, j.Reviewer: &c.ReviewerName} {
 		if id == "human_"+slug {
 			*dest = "Workspace owner"
@@ -104,8 +132,6 @@ func deliverySnapshot(ctx context.Context, db historyReader, slug, task string) 
 			return c, err
 		}
 	}
-	identity, _ := json.Marshal([]any{c.Server, slug, opened, j})
-	c.Fingerprint = domain.KeyHash(string(identity))
 	return c, nil
 }
 
@@ -199,19 +225,23 @@ func readDelivery(ctx context.Context, db historyReader, chat, qid string) (doma
 	if err != nil {
 		return domain.DeliveryCard{}, "", err
 	}
+	live, err := deliverySnapshot(ctx, db, c.Project, c.Task)
+	if err != nil {
+		return domain.DeliveryCard{}, "", err
+	}
+	return completeDelivery(ctx, c, live, actor, status, review, merge)
+}
+
+func completeDelivery(ctx context.Context, c, live domain.DeliveryCard, actor, status, review, merge string) (domain.DeliveryCard, string, error) {
 	if review != "" {
-		if err = json.Unmarshal([]byte(review), &c.Review); err != nil {
+		if err := json.Unmarshal([]byte(review), &c.Review); err != nil {
 			return c, "", err
 		}
 	}
 	if merge != "" {
-		if err = json.Unmarshal([]byte(merge), &c.Merge); err != nil {
+		if err := json.Unmarshal([]byte(merge), &c.Merge); err != nil {
 			return c, "", err
 		}
-	}
-	live, err := deliverySnapshot(ctx, db, c.Project, c.Task)
-	if err != nil {
-		return domain.DeliveryCard{}, "", err
 	}
 	if live.ProjectOpening != c.ProjectOpening || live.Server != c.Server {
 		return domain.DeliveryCard{}, "", staleDelivery()
@@ -224,6 +254,9 @@ func readDelivery(ctx context.Context, db historyReader, chat, qid string) (doma
 	}
 	if c.Closed && status == "cancelled" {
 		c.Stale = true
+	}
+	if c.Stale && c.Merge != nil && c.Merge.Decision == "allow" {
+		c.Merge.Decision = "expired"
 	}
 	owner := domain.Scope(ctx) == nil
 	c.CanReview = !c.Closed && !c.Stale && live.State == "review" && actor == c.Reviewer && actor != c.Worker && (owner || domain.Scope(ctx).Role == "lead")
@@ -334,6 +367,10 @@ func saveDecision(ctx context.Context, tx *sql.Tx, id string, review, merge *dom
 			}
 		}
 	}
+	if review != nil && review.Decision == "return" && merge != nil && merge.Decision == "allow" {
+		merge.Decision = "expired"
+		merge.ExpiredAt = at
+	}
 	encode := func(v *domain.DecisionReceipt) string {
 		if v == nil {
 			return ""
@@ -433,53 +470,109 @@ func syncDeliveryCommit(ctx context.Context, tx *sql.Tx, slug, actor string, com
 	return nil
 }
 
+// Read the board once and check cross-channel access once per discussion.
 func (s *Store) DeliveryBoard(ctx context.Context, slug string, raw json.RawMessage) (map[string]domain.DeliveryCard, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
-	var board struct{ Jobs []workDelivery }
-	if err := json.Unmarshal(raw, &board); err != nil {
-		return nil, err
-	}
-	rows, err := s.reader.QueryContext(ctx, `SELECT d.task,d.question_id,q.room_slug FROM delivery_cards d JOIN questions q ON q.id=d.question_id WHERE d.project=? AND q.status<>'cancelled' ORDER BY q.rowid`, slug)
+	jobs, err := parseDeliveries(raw)
 	if err != nil {
 		return nil, err
 	}
-	type link struct{ id, chat string }
+	var meta domain.DeliveryCard
+	var opened int64
+	if err := s.reader.QueryRowContext(ctx, `SELECT r.server_id,r.title,m.id FROM rooms r
+ JOIN company_events e ON e.room_slug=r.slug AND e.revision=1 JOIN messages m ON m.room_slug=e.room_slug AND m.seq=e.seq
+ WHERE r.slug=? AND r.archived=0`, slug).Scan(&meta.Server, &meta.ProjectTitle, &opened); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	names := map[string]string{}
+	people, err := s.reader.QueryContext(ctx, "SELECT member_id,display_name FROM members WHERE room_slug=? AND removed=0", slug)
+	if err != nil {
+		return nil, err
+	}
+	for people.Next() {
+		var id, name string
+		if err := people.Scan(&id, &name); err != nil {
+			people.Close()
+			return nil, err
+		}
+		names[id] = name
+	}
+	people.Close()
+	if err := people.Err(); err != nil {
+		return nil, err
+	}
+	names["human_"+slug] = "Workspace owner"
+	rows, err := s.reader.QueryContext(ctx, `SELECT d.task,q.room_slug,q.message_seq,q.status,d.snapshot,d.review,d.local_merge
+ FROM delivery_cards d JOIN questions q ON q.id=d.question_id JOIN messages m ON m.room_slug=q.room_slug AND m.seq=q.message_seq
+ WHERE d.project=? AND q.status<>'cancelled' AND m.history_cleared=0 ORDER BY q.rowid`, slug)
+	if err != nil {
+		return nil, err
+	}
+	type link struct {
+		chat, status, snapshot, review, merge string
+		seq                                   int64
+	}
 	latest := map[string]link{}
 	for rows.Next() {
-		var task string
-		var item link
-		if err := rows.Scan(&task, &item.id, &item.chat); err != nil {
+		var id string
+		var l link
+		if err := rows.Scan(&id, &l.chat, &l.seq, &l.status, &l.snapshot, &l.review, &l.merge); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		latest[task] = item
+		latest[id] = l
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	grants := map[string]string{}
 	cards := map[string]domain.DeliveryCard{}
-	for _, j := range board.Jobs {
-		if j.State != "review" && j.State != "accepted" && j.State != "queued" {
+	for _, j := range jobs {
+		item, linked := latest[j.ID]
+		if !linked && j.State != "review" {
 			continue
 		}
-		if item, ok := latest[j.ID]; ok {
-			card, err := s.Delivery(ctx, item.chat, item.id)
-			if err == nil && (card.Version == j.Version || card.Review != nil && card.Review.Version == j.Version) {
-				cards[j.ID] = card
-				continue
+		live := bindJob(meta, slug, opened, j)
+		if linked {
+			actor, ok := grants[item.chat]
+			if !ok {
+				actor, err = maySeeDelivery(ctx, s.reader, item.chat, slug)
+				if err != nil {
+					if de, ok := domain.AsError(err); !ok || de.Code != domain.ErrPermissionDenied {
+						return nil, err
+					}
+					actor = ""
+				}
+				grants[item.chat] = actor
+			}
+			if actor != "" {
+				var c domain.DeliveryCard
+				if err := json.Unmarshal([]byte(item.snapshot), &c); err != nil {
+					return nil, err
+				}
+				c.MessageSeq = item.seq
+				if c.ProjectOpening == opened && c.Server == meta.Server {
+					resolved, _, err := completeDelivery(ctx, c, live, actor, item.status, item.review, item.merge)
+					if err != nil {
+						return nil, err
+					}
+					if c.Version == j.Version || resolved.Review != nil && resolved.Review.Version == j.Version {
+						cards[j.ID] = resolved
+						continue
+					}
+				}
 			}
 		}
-		if j.State != "review" {
-			continue
+		if j.State == "review" {
+			live.WorkerName, live.ReviewerName = names[j.Worker], names[j.Reviewer]
+			cards[j.ID] = live
 		}
-		c, err := deliverySnapshot(ctx, s.reader, slug, j.ID)
-		if err != nil {
-			return nil, fmt.Errorf("delivery metadata: %w", err)
-		}
-		cards[j.ID] = c
 	}
 	return cards, nil
 }

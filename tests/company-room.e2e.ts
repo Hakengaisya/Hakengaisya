@@ -552,7 +552,7 @@ type DecisionCard = {
   can_review: boolean;
   can_merge: boolean;
   review?: { decision: string; version: number; seq: number; actor: string };
-  merge?: { decision: string; actor: string };
+  merge?: { decision: string; actor: string; at: string; expired_at?: string };
   reused?: boolean;
 };
 
@@ -747,6 +747,41 @@ test('delivery choices defer, return or accept without unintended permission', a
     assert.equal(result.closed, true);
     assert.equal(result.review?.decision, review);
     assert.equal(result.merge?.decision, review === 'accept' ? 'allow' : 'defer');
+  }
+});
+
+test('a delivery card expires earlier permission after return through either path', async (t) => {
+  for (const viaBoard of [true, false]) {
+    const h = await launch(':memory:');
+    t.after(() => h.stop());
+    const { director, producer, read, decide, id, ref } = await submittedDelivery(h, true);
+    const allowed = await decide({ merge: 'allow', request_id: 'before-return' });
+    assert.equal(allowed.merge?.decision, 'allow');
+    const review = { ...decision, review: 'return', note: 'Correct the last line' };
+    if (viaBoard)
+      await director.act({
+        op: 'return',
+        id,
+        version: ref.version,
+        note: review.note,
+        evidence: review.evidence,
+      });
+    else await decide(review, director.token);
+    const result = await read();
+    assert.equal(result.state, 'queued');
+    assert.equal(result.review?.decision, 'return');
+    assert.equal(result.merge?.decision, 'expired');
+    assert.equal(result.merge?.actor, allowed.merge?.actor);
+    assert.equal(result.merge?.at, allowed.merge?.at);
+    assert.ok(result.merge?.expired_at);
+    assert.equal((await producer.inbox()).approvals[id].merge.decision, 'expired');
+    const board = await h.request<{ approvals: Record<string, DecisionCard> }>(
+      'rooms/general/company',
+    );
+    assert.equal(board.approvals[id].merge?.decision, 'expired');
+    const retry = await decide({ merge: 'allow', request_id: 'before-return' });
+    assert.equal(retry.merge?.decision, 'expired');
+    assert.equal(retry.reused, true);
   }
 });
 

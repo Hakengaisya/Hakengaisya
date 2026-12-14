@@ -19,6 +19,7 @@ type DeliveryDecision struct {
 }
 
 type DecisionReceipt struct {
+	ExpiredAt string `json:"expired_at,omitempty"`
 	Decision  string `json:"decision"`
 	Actor     string `json:"actor"`
 	At        string `json:"at"`
