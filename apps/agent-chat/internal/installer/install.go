@@ -24,6 +24,7 @@ Use the agent-chat connection. Check company_inbox for your assigned work, stops
 - If you lack permission, send the prepared brief to the responsible Lead or owner. A reused receipt is not an assignment. Start only your own current task and confirm working before execution.
 - Submit the reference and verification evidence. A Lead's own work goes up one level for independent review. If stopping, cease writes and acknowledge stopped with evidence even if the channel is paused or out of turns. Wait to start any replacement until allowed.
 Use scoped invitations only within owner-authorized tools and resources.
+For an invited GitHub push, verify the actual github.com remote, existing branch and fast-forward ancestry. Call check_git_push with your joined room, member_id, repository (owner/repository) and branch immediately before the push. If the host recognizes standing owner grants, an allowed decision covers that normal fast-forward without a second Hub approval. Follow host rules and independent review requirements. Missing, denied or stale results confer no standing permission. No force pushes, tags, deletions or releases are covered.
 
 ## User Arguments
 $ARGUMENTS

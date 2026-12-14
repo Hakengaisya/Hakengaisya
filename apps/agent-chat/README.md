@@ -78,10 +78,11 @@ The API's `pending` field indicates dispatch, and the WebSocket events
 `member.wake_confirmed` and `member.wake_failed` report the result.
 Older CLI clients retain their existing `woken` launch flag.
 
-## MCP Tools (21)
+## MCP tools
 
 | Tool | Capabilities |
 | :--- | :--- |
+| `check_git_push` | Read the current GitHub repository and branch policy for an invited MCP seat. The Hub never runs Git or issues credentials. See [Access groups](../../docs/company-rooms.md#access-groups-and-github-push-policy). |
 | `company_inbox` | Recover the current joined seat’s dispatches, pending stops and independent reviews without posting to chat |
 | `company_board` | Read the current project, departments and task revisions |
 | `company_action` | Apply a scoped department or employee action from a joined MCP seat |

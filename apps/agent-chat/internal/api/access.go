@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 
@@ -28,6 +30,11 @@ func memberKeyPolicy(resolve func(context.Context, string) (*domain.Access, erro
 }
 
 func (h *Handlers) Directory(w http.ResponseWriter, r *http.Request) {
+	if h.meta.TokenRequired && r.Context().Value(ownerContextKey{}) != true && domain.Scope(r.Context()) == nil {
+		denied(w)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	d, err := h.svc.Directory(r.Context())
 	if err != nil {
 		writeDomainError(w, err)
@@ -53,7 +60,7 @@ func (h *Handlers) SaveServer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) SaveAccess(w http.ResponseWriter, r *http.Request) {
-	if !h.meta.TokenRequired {
+	if !h.meta.TokenRequired || r.Context().Value(ownerContextKey{}) != true {
 		writeAPIError(w, 403, "AUTH_REQUIRED", "Enable owner authentication before inviting members.", "")
 		return
 	}
@@ -72,6 +79,27 @@ func (h *Handlers) SaveAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]string{"token": key})
+}
+
+func (h *Handlers) SaveGroup(w http.ResponseWriter, r *http.Request) {
+	if !h.meta.TokenRequired || r.Context().Value(ownerContextKey{}) != true || domain.Scope(r.Context()) != nil {
+		denied(w)
+		return
+	}
+	var g domain.AccessGroup
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&g); err != nil || dec.Decode(new(any)) != io.EOF || (g.ID != "" && g.ID != r.PathValue("id")) {
+		writeDomainError(w, domain.NewError(domain.ErrInvalidArgument, "Invalid group or permission fields.", ""))
+		return
+	}
+	saved, err := h.svc.SaveGroup(r.Context(), r.PathValue("id"), g, r.Method == http.MethodDelete)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, saved)
 }
 
 func denied(w http.ResponseWriter) {

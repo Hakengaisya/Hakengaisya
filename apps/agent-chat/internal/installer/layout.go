@@ -3,6 +3,8 @@ package installer
 import (
 	"context"
 	"crypto/sha256"
+	"debug/pe"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -48,6 +50,33 @@ func StableEntry(exe string) string {
 		return filepath.Join(root, programName())
 	}
 	return exe
+}
+
+func hasIcon(path string) bool {
+	f, err := pe.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	section := f.Section(".rsrc")
+	if section == nil {
+		return false
+	}
+	data, err := section.Data()
+	if err != nil || len(data) < 16 {
+		return false
+	}
+	named := int(binary.LittleEndian.Uint16(data[12:14]))
+	ids := int(binary.LittleEndian.Uint16(data[14:16]))
+	if 16+(named+ids)*8 > len(data) {
+		return false
+	}
+	for i := named; i < named+ids; i++ {
+		if binary.LittleEndian.Uint32(data[16+i*8:]) == 14 {
+			return true
+		}
+	}
+	return false
 }
 
 func programName() string {

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"fmt"
 	"net"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/agent-chat/agent-chat/internal/profile"
 )
+
+type ownerContextKey struct{}
 
 // AuthDecision represents the outcome of evaluating a non-owner request against AccessPolicy.
 type AuthDecision int
@@ -135,7 +138,9 @@ func SecurityMiddleware(cfg SecurityConfig, next http.Handler) http.Handler {
 			got := extractToken(r)
 			w.Header().Set("Cache-Control", "private, no-store")
 			desktop := (r.URL.Path == "/ws" || strings.HasPrefix(r.URL.Path, "/api/")) && cfg.desktop.valid(got)
-			if !desktop && subtle.ConstantTimeCompare([]byte(got), []byte(cfg.Token)) != 1 {
+			if desktop || subtle.ConstantTimeCompare([]byte(got), []byte(cfg.Token)) == 1 {
+				r = r.WithContext(context.WithValue(r.Context(), ownerContextKey{}, true))
+			} else {
 				if cfg.AccessPolicy != nil {
 					res := cfg.AccessPolicy.Authorize(r, got)
 					switch res.Decision {

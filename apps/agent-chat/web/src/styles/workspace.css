@@ -535,6 +535,22 @@
   font-size: 13.5px;
   color: var(--ink-primary);
 }
+.access-list {
+  max-height: clamp(142px, calc(100dvh - 330px), 55dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.access-list button:focus-visible {
+  outline-offset: -2px;
+}
+.access-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--mint);
+  font-size: 12px;
+  font-weight: 600;
+}
 .profile small,
 .person small,
 .access-list small {

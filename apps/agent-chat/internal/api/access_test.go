@@ -145,7 +145,8 @@ func TestInvitedKeyEditsAndRecallsOnlyItsOwnMessages(t *testing.T) {
 		return fmt.Sprint(res.Message.Seq)
 	}
 	var issued struct{ Token string }
-	if err := json.Unmarshal([]byte(call(owner, "POST", "/api/v1/access", `{"server_id":"home","name":"Coder","role":"worker","channels":["general"]}`, 200)), &issued); err != nil {
+	call(owner, "POST", "/api/v1/rooms", `{"slug":"bulletin","title":"Bulletin","channel_type":"announcement"}`, 201)
+	if err := json.Unmarshal([]byte(call(owner, "POST", "/api/v1/access", `{"server_id":"home","name":"Coder","role":"worker","channels":["general","bulletin"]}`, 200)), &issued); err != nil {
 		t.Fatal(err)
 	}
 	member := issued.Token
@@ -155,9 +156,21 @@ func TestInvitedKeyEditsAndRecallsOnlyItsOwnMessages(t *testing.T) {
 	// Claiming to be the owner does not reach the owner's message.
 	call(member, "PATCH", "/api/v1/rooms/general/messages/"+ownerSeq, `{"as_human":true,"author_name":"Owner","content":"forged"}`, 403)
 	call(member, "POST", "/api/v1/rooms/general/messages/"+ownerSeq+"/recall", `{"as_human":true,"author_name":"Owner"}`, 403)
-	mcp := call(member, "POST", "/mcp", `{"id":1,"method":"tools/call","params":{"name":"recall_message","arguments":{"room":"general","seq":`+ownerSeq+`}}}`, 200)
-	if !strings.Contains(mcp, `"isError":true`) {
-		t.Fatalf("MCP recalled the owner's message: %s", mcp)
+	var directory domain.Directory
+	if err := json.Unmarshal([]byte(call(member, "GET", "/api/v1/directory", "", 200)), &directory); err != nil || directory.Self == nil {
+		t.Fatal("missing member directory", err)
+	}
+	seats := directory.Self.Seats
+	for _, tc := range []struct{ room, seat, want string }{
+		{"general", seats["general"], "PERMISSION_DENIED"},
+		{"general", "human_general", "outside this invitation"},
+		{"bulletin", seats["bulletin"], "outside this invitation"},
+	} {
+		args := fmt.Sprintf(`{"id":1,"method":"tools/call","params":{"name":"recall_message","arguments":{"room":%q,"member_id":%q,"seq":%s}}}`, tc.room, tc.seat, ownerSeq)
+		mcp := call(member, "POST", "/mcp", args, 200)
+		if tc.seat == "" || !strings.Contains(mcp, `"isError":true`) || !strings.Contains(mcp, tc.want) {
+			t.Fatalf("wrong recall guard for %s: %s", tc.room, mcp)
+		}
 	}
 	if got := call(owner, "GET", "/api/v1/rooms/general/messages", "", 200); !strings.Contains(got, "owner note") {
 		t.Fatalf("owner message changed: %s", got)

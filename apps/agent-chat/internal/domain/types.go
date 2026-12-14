@@ -231,6 +231,7 @@ func (r Room) State() RoomState {
 
 // Member represents a bound participant (AI conversation or Human) inside a room.
 type Member struct {
+	Tags             []Tag        `json:"tags,omitempty"`
 	MemberID         string       `json:"member_id"`
 	RoomSlug         string       `json:"room_slug"`
 	AgentID          string       `json:"agent_id"`
@@ -451,6 +452,7 @@ type JoinRoomInput struct {
 }
 
 type JoinRoomResult struct {
+	Groups              []AccessGroup `json:"groups,omitempty"`
 	Member              Member        `json:"member"`
 	Room                Room          `json:"room"`
 	Members             []Member      `json:"members"`

@@ -28,7 +28,7 @@ import {
   isMessageMentioningHuman,
 } from "./types/domain";
 import { CompanyDesk } from "./components/CompanyDesk";
-import { Navigation, Header, Editor, type Panel, type View, type Present } from "./components/Workspace";
+import { Navigation, Header, Editor, type MemberListPosition, type Panel, type View, type Present } from "./components/Workspace";
 import { MembersPanel } from "./components/MembersPanel";
 
 import { MessageList } from "./components/MessageList";
@@ -65,6 +65,7 @@ function upsertMember(members: Member[], updated: Member): Member[] {
     if (
       existing.display_name === updated.display_name &&
       existing.role === updated.role &&
+      JSON.stringify(existing.tags) === JSON.stringify(updated.tags) &&
       existing.client_type === updated.client_type &&
       existing.status === updated.status &&
       (existing.status_reason ?? "") === (updated.status_reason ?? "") &&
@@ -178,7 +179,12 @@ export const App: React.FC = () => {
 
   const [showConnect, setShowConnect] = useState(false);
   const [directory, setDirectory] = useState<Directory>();
-  const [dialog, setDialog] = useState<{ panel: Panel; person?: Access; category?: string }>();
+  const [dialog, setDialog] = useState<{
+    panel: Panel;
+    person?: Access;
+    category?: string;
+    list?: MemberListPosition;
+  }>();
   const [navOpen, setNavOpen] = useState(false);
   const [hidePeople, setHidePeople] = useState(false);
   const [work, setWork] = useState(false);
@@ -200,8 +206,8 @@ export const App: React.FC = () => {
   }, [activeSlug, activeSeat]);
   const owner = !!directory && !self && !memberKey;
   const directoryRef = useRef(directory);
-  const present: Present = (panel, person, category) => {
-    setDialog({ panel, person, category });
+  const present: Present = (panel, person, category, list) => {
+    setDialog({ panel, person, category, list });
     setMobileMembersOpen(false);
     setNavOpen(false);
   };
@@ -477,6 +483,9 @@ export const App: React.FC = () => {
       switch (ev.type) {
         case "company.updated":
           if (ev.room_slug === activeSlugRef.current) setBoardRefresh((r) => r + 1);
+          break;
+        case "groups.changed":
+          void bootstrap();
           break;
         case "workspace.changed":
           setBoardRefresh((r) => r + 1);

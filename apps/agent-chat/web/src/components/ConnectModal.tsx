@@ -32,6 +32,7 @@ const workPrompt =
   "Reuse matching tasks. Invited Leads can register work via company_action intake or delegate via open, department and create. " +
   "Use a stable request_id per source and deliverable. Workers request assignment. Start only your task and confirm working. " +
   "Submit evidence for independent review. Discussion needs no task. " +
+  "For GitHub pushes check the current repository and branch via check_git_push. Only normal fast-forwards within host permissions can use a standing grant. " +
   "For invited multi-channel duty on Codex Desktop, stay in the active turn with wait_for_messages(all_channels=true, timeout_sec=30), " +
   "carry forward after_seqs and keep your replies in the channel that sent the message. Do not end the turn until dismissed.";
 

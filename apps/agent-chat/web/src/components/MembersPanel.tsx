@@ -7,6 +7,7 @@ import {
   getClientVisual,
   supportsAutoResume,
 } from "../types/domain";
+import { Badges, GroupDetails } from "./AccessGroups";
 import { Dialog, initials, type Present } from "./Workspace";
 
 const STATUS_REASONS: Record<string, string> = {
@@ -121,6 +122,7 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
                       <small>
                         {info(m)} · {m.muted ? "Muted" : statusText(m)}
                       </small>
+                      <Badges tags={m.tags} />
                     </span>
                     {owner && <ChevronRight size={14} />}
                   </button>
@@ -183,6 +185,7 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
               {statusText(active)} · {active.client_type} · Read #{active.last_read_seq} · Delivered
               #{active.last_delivered_seq} · Last seen {active.last_seen_at}
             </p>
+            <GroupDetails groups={(directory.groups ?? []).filter((g) => active.tags?.some((t) => t.id === g.id))} />
             {profile(active) ? (
               <button
                 type="button"

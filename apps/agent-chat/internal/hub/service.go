@@ -504,6 +504,10 @@ func (s *Service) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain
 	s.emit("room.updated", res.Room.Slug, res.Room)
 	if a != nil {
 		res.Channels = s.joinChannels(ctx, a, name, reported, res.Member)
+		res.Groups, err = s.store.InvitationGroups(ctx)
+		if err != nil {
+			return domain.JoinRoomResult{}, err
+		}
 	}
 	return res, nil
 }

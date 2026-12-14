@@ -30,6 +30,7 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
+import { AccessGroups, Badges, GroupDetails, GroupPicker, type GroupEdit } from "./AccessGroups";
 import { api, request, setStoredToken } from "../api/client";
 import { DEFAULT_TURN_LIMIT } from "../types/domain";
 import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
@@ -66,10 +67,12 @@ export type Panel =
   | "settings"
   | "channels"
   | "access"
+  | "groups"
   | "invite"
   | "member"
   | "profile";
-export type Present = (panel: Panel, person?: Access, category?: string) => void;
+export type MemberListPosition = { top: number; index: number; id?: string; notice?: string };
+export type Present = (panel: Panel, person?: Access, category?: string, list?: MemberListPosition) => void;
 type Props = { room: Room; server: Server; rooms: Room[]; directory: Directory; present: Present };
 const level = { worker: 1, lead: 2, owner: 3 };
 const order = ["Team", "Projects", "Leadership"];
@@ -537,6 +540,7 @@ const actions = {
   settings: "Channel settings",
   channels: "All channel settings",
   access: "Member access",
+  groups: "Access groups",
   invite: "Invite member",
   member: "Edit access",
   profile: "My profile",
@@ -545,6 +549,7 @@ export function Editor({
   panel,
   person,
   category,
+  list,
   server,
   room,
   rooms,
@@ -562,6 +567,7 @@ export function Editor({
   panel: Panel;
   person?: Access;
   category?: string;
+  list?: MemberListPosition;
   close: () => void;
   refresh: (slug?: string) => Promise<void>;
   nickname: string;
@@ -575,6 +581,27 @@ export function Editor({
   const self = directory.self;
   const eligible = rooms.filter((r) => r.server_id === server.id && !r.archived).sort(ordered);
   const people = (directory.people ?? []).filter((p) => p.server_id === server.id);
+  const groups = (directory.groups ?? []).filter((g) => g.server_id === server.id);
+  const [groupEdits, setGroupEdits] = useState<GroupEdit[]>([]);
+  const accessList = useRef<HTMLDivElement>(null);
+  const drillDown = (next: Panel, selected?: Access, index = -1) => {
+    const top = accessList.current?.scrollTop ?? 0;
+    present(next, selected, undefined, { top, index, id: selected?.id });
+  };
+  const showList = (notice?: string) => {
+    if (list) present("access", undefined, undefined, { ...list, notice });
+    else close();
+  };
+  useEffect(() => {
+    const root = accessList.current;
+    if (!list || !root) return;
+    const rows = Array.from(root.querySelectorAll("button"));
+    const row = rows.find((b) => b.dataset.access === list.id) ?? rows[Math.min(list.index, rows.length - 1)];
+    const target = row ?? root.parentElement?.querySelector<HTMLButtonElement>(".group-nav button:last-child");
+    root.scrollTop = list.top;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "nearest" });
+  }, [list]);
   const [kind, setKind] = useState<ChannelType>(edit ? room.channel_type : "work");
   const [floor, setFloor] = useState<Level>(edit ? room.min_role : "worker");
   const [name, setName] = useState(
@@ -648,7 +675,10 @@ export function Editor({
             method: revoke ? "DELETE" : person ? "PATCH" : "POST",
             body: revoke
               ? undefined
-              : JSON.stringify({ name, role, server_id: server.id, channels: picked.map((r) => r.slug) }),
+              : JSON.stringify({
+                  name, role, server_id: server.id, channels: picked.map((r) => r.slug),
+                  group_changes: groupEdits,
+                }),
           },
         );
         if (result.token) {
@@ -680,7 +710,8 @@ export function Editor({
         }
       }
       await refresh(target);
-      close();
+      if (panel === "member" && list) showList(revoke ? "Invitation revoked" : "Changes saved");
+      else close();
     } catch (e) {
       report(e instanceof Error ? e.message : "Unable to save changes.");
     } finally {
@@ -754,31 +785,43 @@ export function Editor({
           </small>
           {error && <p role="alert">{error}</p>}
           <footer>
-            <button className="secondary" onClick={dismiss}>
+            <button className="secondary" disabled={busy} onClick={() => showList("Invitation created")}>
               Done
             </button>
           </footer>
         </div>
+      ) : panel === "groups" && !self ? (
+        <AccessGroups server={server} groups={groups} people={people} back={() => showList()} refresh={refresh} />
       ) : panel === "access" ? (
         <div className="ws-fields">
           <p>Invitations for {server.name}. Each member has their own key and assigned channels.</p>
-          <div className="access-list">
-            {people.map((p) => (
-              <button key={p.id} onClick={() => present("member", p)}>
+          <div className="access-list" ref={accessList}>
+            {people.map((p, index) => (
+              <button key={p.id} data-access={p.id} onClick={() => drillDown("member", p, index)}>
                 <span className="face">{initials(personName(p))}</span>
                 <span>
                   <strong>{personName(p)}</strong>
                   <small>
-                    {p.role} · {p.channels.length} channels
+                    {p.role} · {p.channels.length} {p.channels.length === 1 ? "channel" : "channels"}
                   </small>
+                  <Badges tags={groups.filter((g) => g.access_ids?.includes(p.id))} />
                 </span>
-                <Pencil size={15} />
+                {list?.notice && list.id === p.id ? (
+                  <span className="access-saved" role="status"><Check size={14} />Saved</span>
+                ) : <Pencil size={15} />}
               </button>
             ))}
             {!people.length && <p>No invitations yet.</p>}
           </div>
-          <footer>
-            <button className="primary" onClick={() => present("invite")}>
+          {list?.notice && !people.some((p) => p.id === list.id) && (
+            <span role="status" className="access-saved"><Check size={14} />{list.notice}</span>
+          )}
+          <footer className="group-nav">
+            <button className="secondary" onClick={() => drillDown("groups")}>
+              <ShieldCheck />
+              Access groups
+            </button>
+            <button className="primary" onClick={() => drillDown("invite")}>
               <UserPlus />
               Invite member
             </button>
@@ -795,6 +838,7 @@ export function Editor({
           {field}
           {panel === "profile" && self && (
             <>
+              <GroupDetails groups={groups} />
               <label>
                 Position
                 <input
@@ -1002,6 +1046,7 @@ export function Editor({
                   </button>
                 ))}
               </div>
+              <GroupPicker groups={groups} member={person} edits={groupEdits} setEdits={setGroupEdits} />
               <section className="channel-picker">
                 <strong>Channel access</strong>
                 <small>
@@ -1118,7 +1163,7 @@ export function Editor({
           )}
           {error && <p role="alert">{error}</p>}
           <footer>
-            <button type="button" className="secondary" onClick={dismiss}>
+            <button type="button" className="secondary" disabled={busy} onClick={() => showList()}>
               Cancel
             </button>
             <button className="primary" disabled={busy || (!invite && !name.trim()) || (invite && !picked.length)}>

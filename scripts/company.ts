@@ -82,8 +82,13 @@ if (action === 'build' || action === 'test' || action === 'package') {
   for (const name of ['LICENSE', 'NOTICE']) {
     copyFileSync(path.join(hub, name), path.join(path.dirname(bin), name));
   }
-  invoke('go', ['build', '-trimpath', '-o', bin, './cmd/agent-chat'], hub);
-  if (process.platform === 'win32') await stageWindowsRuntime();
+  const linker = process.platform === 'win32' ? ['-ldflags=-s -w'] : [];
+  invoke('go', ['build', '-trimpath', ...linker, '-o', bin, './cmd/agent-chat'], hub);
+  if (process.platform === 'win32') {
+    const { buildWindowsIcon } = await import('./windows/icon.ts');
+    buildWindowsIcon(path.join(web, 'public', 'hakengaisya.svg'), bin);
+    await stageWindowsRuntime();
+  }
   if (action === 'package') {
     if (process.platform !== 'win32')
       throw new Error('The desktop installer requires a Windows build host.');
@@ -109,6 +114,8 @@ if (action === 'build' || action === 'test' || action === 'package') {
         [
           '/nologo',
           '/target:winexe',
+          `/win32icon:${path.join(outDir, 'hakengaisya.ico')}`,
+          `/resource:${path.join(outDir, 'hakengaisya.ico')},brand.ico`,
           '/platform:x64',
           '/optimize+',
           '/reference:System.Windows.Forms.dll',
@@ -120,6 +127,8 @@ if (action === 'build' || action === 'test' || action === 'package') {
         ],
         root,
       );
+      const { verifyWindowsIcon } = await import('./windows/icon.ts');
+      verifyWindowsIcon(path.join(outDir, 'Hakengaisya-Setup.exe'));
     } finally {
       rmSync(payloadDir, { recursive: true, force: true });
     }

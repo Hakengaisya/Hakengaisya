@@ -464,6 +464,11 @@ test('Windows install survives moving the source and rejects broken updates with
   const entry = installed.binary_path;
   assert.equal(entry, dry.binary_path);
   assert.equal(entry, path.join(path.dirname(active), 'hakengaisya-room.exe'));
+  const { verifyWindowsIcon } = await import('../scripts/windows/icon.ts');
+  verifyWindowsIcon(entry);
+  await writeFile(entry, 'legacy launcher without an icon');
+  assert.equal(JSON.parse(run(app, ['install'])).binary_path, entry);
+  verifyWindowsIcon(entry);
   const first = await readFile(active, 'utf8');
   const before = await readFile(codex, 'utf8');
   assert.ok(
@@ -506,6 +511,7 @@ test('Windows install survives moving the source and rejects broken updates with
   await rename(source, path.join(fixture, 'Moved download'));
   assert.match(run(entry, ['version']), /hakengaisya-room/);
   const binary = path.join(path.dirname(active), 'versions', first.trim(), 'hakengaisya-room.exe');
+  verifyWindowsIcon(binary);
   const hub = await launch(':memory:', { binary, env });
   try {
     const meta = await hub.request<{ executable: string }>('meta');
@@ -856,6 +862,96 @@ test('a real file crosses joined seats through dispatch, independent review, res
     ['accepted', 'accepted'],
   );
   assert.deepEqual((await finalReviewer.inbox()).items, []);
+});
+
+test('joined members check current group policy without inheriting another invitation or session', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const worker = await hub.invite('Producer', 'worker');
+  const lead = await hub.invite('Publisher');
+  const self = async (key: string) =>
+    hub.request<{
+      self: { id: string };
+      groups?: { name: string; git_push?: object; access_ids?: string[] }[];
+    }>('directory', 'GET', undefined, key);
+  const access = (await self(worker.token)).self.id;
+  const target = { repository: 'studio/project', branch: 'release/current' };
+  const check = (changes = {}) =>
+    worker.tool('check_git_push', { member_id: worker.member, ...target, ...changes });
+  assert.equal((await check()).allowed, false);
+  const group = {
+    server_id: 'home',
+    name: 'Maintainers',
+    color: 'blue',
+    git_push: target,
+    access_ids: [access],
+  };
+  for (const actor of [lead, worker]) {
+    await assert.rejects(hub.request('groups', 'POST', group, actor.token), /FORBIDDEN/);
+  }
+  const saved = await hub.request<typeof group & { id: string; revision: number }>(
+    'groups',
+    'POST',
+    group,
+  );
+  const route = `groups/${saved.id}`;
+  await assert.rejects(hub.request(route, 'DELETE', saved, lead.token), /FORBIDDEN/);
+  await assert.rejects(hub.request(route, 'PATCH', saved, worker.token), /FORBIDDEN/);
+  const rejoined = await worker.tool('join_room', { agent_name: 'Producer' });
+  assert.equal(rejoined.member.tags[0].name, group.name);
+  assert.deepEqual(rejoined.groups[0].git_push, target);
+  const roster = await lead.tool('who_is_online', {});
+  assert.ok(!roster.groups?.length);
+  assert.equal(JSON.stringify(roster.members).includes('git_push'), false);
+  const grants = (await self(worker.token)).groups;
+  assert.ok(grants);
+  assert.deepEqual(grants[0].git_push, target);
+  assert.equal(grants[0].access_ids, undefined);
+  assert.equal((await self(lead.token)).groups, undefined);
+  const members = await hub.request<{
+    members: { member_id: string; tags: { name: string; git_push?: object }[] }[];
+  }>('rooms/general/members', 'GET', undefined, lead.token);
+  const badge = members.members.find((m) => m.member_id === worker.member)?.tags[0];
+  assert.ok(badge);
+  assert.equal(badge.name, group.name);
+  assert.equal(badge.git_push, undefined);
+  assert.equal((await check()).allowed, true);
+  assert.equal((await check()).fast_forward_only, true);
+  assert.equal((await check({ repository: 'Studio/Project' })).allowed, true);
+  assert.equal((await check({ repository: 'studio/other' })).allowed, false);
+  assert.equal((await check({ branch: 'Release/current' })).allowed, false);
+  await assert.rejects(check({ force: true }), /unknown field|invalid/i);
+  await assert.rejects(check({ branch: '*' }), /branch/);
+  await assert.rejects(check({ member_id: lead.member }), /outside this invitation/);
+  const other = await hub.session(worker.token);
+  await assert.rejects(
+    other('check_git_push', { member_id: worker.member, ...target }),
+    /acting session/,
+  );
+  await hub.request(
+    `rooms/general/members/${lead.member}`,
+    'PATCH',
+    {
+      display_name: 'Producer',
+      role: 'Maintainers',
+    },
+    lead.token,
+  );
+  assert.equal(
+    (await lead.tool('check_git_push', { member_id: lead.member, ...target })).allowed,
+    false,
+  );
+  const updated = await hub.request<typeof saved>(route, 'PATCH', { ...saved, git_push: null });
+  assert.equal((await check()).allowed, false);
+  await assert.rejects(hub.request(route, 'PATCH', saved), /GROUP_CONFLICT/);
+  const restored = await hub.request<typeof saved>(route, 'PATCH', {
+    ...updated,
+    git_push: target,
+  });
+  assert.equal((await check()).allowed, true);
+  await hub.request(route, 'DELETE', restored);
+  assert.equal((await check()).allowed, false);
+  assert.equal((await self(worker.token)).groups, undefined);
 });
 
 test('one invited session can receive work in a second channel without mixing queues or grants', {
