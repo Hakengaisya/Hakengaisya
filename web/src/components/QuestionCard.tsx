@@ -8,6 +8,7 @@ import {
   ChevronRight,
   ClipboardList,
   Clock,
+  MessageSquareText,
   Send,
   Sparkles,
   X,
@@ -46,6 +47,11 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
   const isApprovalCard =
     question.kind === "approval" ||
     (question.items.length > 0 && question.items.every((it) => it.kind === "approval"));
+  const isOpenEndedCard =
+    !isApprovalCard &&
+    (question.kind === "open" ||
+      (question.items.length > 0 &&
+        question.items.every((it) => it.kind === "open" || (it.kind !== "approval" && it.options.length === 0))));
 
   const renderToneIcon = (tone: QuestionOptionTone | undefined, size = 14) => {
     switch (tone) {
@@ -193,9 +199,23 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
     >
       <div className="q-card-head">
         <div className="q-card-title-row">
-          <span className={isApprovalCard ? "q-kind-badge approval" : "q-kind-badge"}>
-            {isApprovalCard ? <CheckCheck size={12} /> : <ClipboardList size={12} />}
-            <span>{isApprovalCard ? "审批确认" : "互动问卷"}</span>
+          <span
+            className={
+              isApprovalCard
+                ? "q-kind-badge approval"
+                : isOpenEndedCard
+                  ? "q-kind-badge open-ended"
+                  : "q-kind-badge"
+            }
+          >
+            {isApprovalCard ? (
+              <CheckCheck size={12} />
+            ) : isOpenEndedCard ? (
+              <MessageSquareText size={12} />
+            ) : (
+              <ClipboardList size={12} />
+            )}
+            <span>{isApprovalCard ? "审批确认" : isOpenEndedCard ? "开放问卷" : "互动问卷"}</span>
           </span>
           <span className="q-card-title">{question.title}</span>
         </div>
@@ -234,13 +254,21 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
             const selected = selectedByQ[item.id] ?? [];
             const customVal = customByQ[item.id] ?? "";
             const isApprovalItem = item.kind === "approval" || isApprovalCard;
+            const isOpenEndedItem =
+              !isApprovalItem && (item.kind === "open" || item.options.length === 0);
             return (
               <div key={item.id} className="q-item">
                 <div className="q-item-prompt">
                   <span className="q-item-num mono">{idx + 1}.</span>
                   <span>{item.prompt}</span>
                   <span className="q-mode-tag">
-                    {isApprovalItem ? "确认项" : item.multi_select ? "多选" : "单选"}
+                    {isApprovalItem
+                      ? "确认项"
+                      : isOpenEndedItem
+                        ? "开放回答"
+                        : item.multi_select
+                          ? "多选"
+                          : "单选"}
                   </span>
                 </div>
 
@@ -312,19 +340,40 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
                   </div>
                 ) : null}
 
-                {item.allow_custom && (
+                {isOpenEndedItem ? (
                   <div className="q-custom-row">
-                    <input
-                      type="text"
-                      className="q-custom-input"
+                    <textarea
+                      className="q-open-textarea"
+                      rows={3}
                       value={customVal}
                       disabled={submitting}
-                      placeholder="其他 / 自定义回答（可选，直接输入即可提交）..."
+                      placeholder="请填写回答（支持多行，Ctrl+Enter 提交）..."
                       onChange={(e) =>
                         setCustomByQ((prev) => ({ ...prev, [item.id]: e.target.value }))
                       }
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                          e.preventDefault();
+                          void submitNow();
+                        }
+                      }}
                     />
                   </div>
+                ) : (
+                  item.allow_custom && (
+                    <div className="q-custom-row">
+                      <input
+                        type="text"
+                        className="q-custom-input"
+                        value={customVal}
+                        disabled={submitting}
+                        placeholder="其他 / 自定义回答（可选，直接输入即可提交）..."
+                        onChange={(e) =>
+                          setCustomByQ((prev) => ({ ...prev, [item.id]: e.target.value }))
+                        }
+                      />
+                    </div>
+                  )
                 )}
               </div>
             );
@@ -391,6 +440,10 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
             }
             const custom = ans?.custom_text ?? "";
             const itemTally = isMultiRespondent ? talliesByItem.get(item.id) : undefined;
+            const isOpenEndedItem =
+              item.kind !== "approval" &&
+              !isApprovalCard &&
+              (item.kind === "open" || item.options.length === 0);
             return (
               <div key={item.id} className="q-summary-row">
                 <div className="q-summary-prompt">
@@ -418,11 +471,17 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
                               </span>
                             );
                           })}
-                        {itemTally.customs.map((cText, ci) => (
-                          <span key={`${item.id}-c-${ci}`} className="q-choice-chip custom">
-                            <span>自定义：{cText}</span>
-                          </span>
-                        ))}
+                        {itemTally.customs.map((cText, ci) =>
+                          isOpenEndedItem ? (
+                            <div key={`${item.id}-c-${ci}`} className="q-open-answer">
+                              {cText}
+                            </div>
+                          ) : (
+                            <span key={`${item.id}-c-${ci}`} className="q-choice-chip custom">
+                              <span>自定义：{cText}</span>
+                            </span>
+                          ),
+                        )}
                       </>
                     ) : (
                       <>
@@ -441,11 +500,14 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
                             </span>
                           );
                         })}
-                        {custom && (
-                          <span className="q-choice-chip custom">
-                            <span>自定义：{custom}</span>
-                          </span>
-                        )}
+                        {custom &&
+                          (isOpenEndedItem ? (
+                            <div className="q-open-answer">{custom}</div>
+                          ) : (
+                            <span className="q-choice-chip custom">
+                              <span>自定义：{custom}</span>
+                            </span>
+                          ))}
                       </>
                     )}
                   </div>
@@ -479,7 +541,15 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
                         {resp.answers
                           .map((a) => {
                             const parts = [...(a.selected_labels ?? [])];
-                            if (a.custom_text) parts.push(`自定义: ${a.custom_text}`);
+                            const itemMeta = question.items.find((it) => it.id === a.question_id);
+                            const openItem =
+                              itemMeta !== undefined &&
+                              itemMeta.kind !== "approval" &&
+                              !isApprovalCard &&
+                              (itemMeta.kind === "open" || itemMeta.options.length === 0);
+                            if (a.custom_text) {
+                              parts.push(openItem ? a.custom_text : `自定义: ${a.custom_text}`);
+                            }
                             return parts.join("、");
                           })
                           .filter(Boolean)
