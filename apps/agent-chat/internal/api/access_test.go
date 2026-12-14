@@ -237,6 +237,10 @@ func TestEnsureChannelOverMCPNeedsALeadKey(t *testing.T) {
 	if res := call(lead, "POST", "/mcp", strings.ReplaceAll(ensure, "review", "roadmap")); strings.Contains(res, `"isError":true`) || !strings.Contains(res, `\"channel_type\": \"roadmap\"`) {
 		t.Fatalf("Lead could not create a roadmap: %s", res)
 	}
+	badRead := `{"id":3,"method":"tools/call","params":{"name":"read_roadmap","arguments":{"room":"general","changes":[]}}}`
+	if res := call(lead, "POST", "/mcp", badRead); !strings.Contains(res, `"isError":true`) || !strings.Contains(res, "unknown field") {
+		t.Fatalf("read_roadmap did not reject changes in the decoder: %s", res)
+	}
 }
 
 // An invited seat takes the client binding its first join reports; later joins cannot move it,
