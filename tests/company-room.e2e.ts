@@ -916,7 +916,7 @@ test('two workers race for one list task, one starts it, and rework keeps its so
   const assignment = (await hub.owner()).board.jobs[0];
   assert.equal(assignment.worker, employee.member);
   assert.equal(assignment.reviewer, lead.member);
-  await lead.act({
+  const blocked = await lead.act({
     op: 'create',
     department,
     title: 'Conflicting task',
@@ -929,6 +929,24 @@ test('two workers race for one list task, one starts it, and rework keeps its so
   assert.equal(tasks.tasks[0].roadmap, undefined);
   assert.equal(tasks.tasks[1].blocked_by, task.id);
   assert.equal(tasks.tasks[1].can_claim, false);
+  assert.deepEqual((await remaining.inbox()).items, []);
+  const event = async (seq: number) => {
+    const result = await remaining.tool('wait_for_messages', {
+      member_id: remaining.member,
+      after_seq: seq - 1,
+      timeout_sec: 2,
+    });
+    const message = result.messages.find((m: { seq: number }) => m.seq === seq);
+    assert.ok(message);
+    return message;
+  };
+  assert.ok(blocked.receipt);
+  assert.ok(!(await event(blocked.receipt.seq)).mentions?.includes(remaining.member));
+  const won = claims.find((result) => result.status === 'fulfilled');
+  assert.ok(won?.status === 'fulfilled' && won.value.receipt);
+  const retry = await employee.act({ op: 'claim', id: task.id, version: task.version });
+  assert.deepEqual(retry.receipt, { ...won.value.receipt, reused: true });
+  assert.equal(retry.revision, blocked.revision);
   await assert.rejects(
     remaining.act({ op: 'claim', id: tasks.tasks[1].id, version: 1 }),
     /overlaps/,
@@ -941,13 +959,17 @@ test('two workers race for one list task, one starts it, and rework keeps its so
     result: 'changeset',
     evidence: 'test log',
   });
-  await lead.act({
+  const accepted = await lead.act({
     op: 'accept',
     id: task.id,
     version: submitted.board.jobs[0].version,
     note: 'Checked',
     evidence: 'replayed',
   });
+  assert.ok(accepted.receipt);
+  assert.ok((await event(accepted.receipt.seq)).mentions.includes(remaining.member));
+  assert.equal((await remaining.inbox()).items[0].action, 'claim');
+  assert.equal((await remaining.inbox()).items[0].id, tasks.tasks[1].id);
   const done = await read();
   assert.equal(done.status, 'done');
   assert.ok(done.completed_at);
@@ -969,6 +991,21 @@ test('two workers race for one list task, one starts it, and rework keeps its so
     restored.tasks?.map((x) => x.round),
     [0, 1],
   );
+
+  await lead.act({ op: 'cancel', id: next.id, version: 1 });
+  const retryRequest = {
+    room: slug,
+    item: source.id,
+    target_room: 'general',
+    acceptance: 'Three states persist',
+    writes: ['src/checklist'],
+  };
+  await assert.rejects(lead.tool('roadmap_to_task', retryRequest), /TASK_CANCELLED/);
+  const replace = () => lead.tool('roadmap_to_task', { ...retryRequest, after_cancel: next.id });
+  const fresh = await replace();
+  assert.notEqual(fresh.id, next.id);
+  assert.equal((await replace()).id, fresh.id);
+  assert.equal((await read()).tasks?.length, 3);
 });
 
 test('invited CLI asks for open feedback without taking over an MCP seat or answering for the owner', async (t) => {

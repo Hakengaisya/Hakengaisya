@@ -71,12 +71,13 @@ type RoadmapTask struct {
 
 // RoadmapTaskInput turns a roadmap item into a task in a Work channel's department.
 type RoadmapTaskInput struct {
-	Member     string   `json:"member,omitempty"`
-	Room       string   `json:"room"`
-	Department string   `json:"department"`
-	Title      string   `json:"title,omitempty"`
-	Acceptance string   `json:"acceptance"`
-	Writes     []string `json:"writes,omitempty"`
+	AfterCancel string   `json:"after_cancel,omitempty"`
+	Member      string   `json:"member,omitempty"`
+	Room        string   `json:"room"`
+	Department  string   `json:"department"`
+	Title       string   `json:"title,omitempty"`
+	Acceptance  string   `json:"acceptance"`
+	Writes      []string `json:"writes,omitempty"`
 }
 
 type RoadmapTaskResult struct {

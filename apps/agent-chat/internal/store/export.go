@@ -57,7 +57,11 @@ func exportChecklist(room domain.Room, items []domain.RoadmapItem) string {
 			if entry.CompletedAt != nil {
 				at = entry.CompletedAt.UTC().Format(time.RFC3339)
 			}
-			fmt.Fprintf(&b, "  - Completed %s %s\n", at, entry.CompletedBy)
+			fmt.Fprintf(&b, "  - Completed %s", at)
+			if entry.CompletedBy != "" {
+				fmt.Fprintf(&b, " %s", entry.CompletedBy)
+			}
+			b.WriteByte('\n')
 		}
 	}
 	for _, phase := range phases {

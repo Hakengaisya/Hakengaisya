@@ -140,4 +140,53 @@ func TestArchiveUndoReopenAndUpgrade(t *testing.T) {
 	if err != nil || !strings.Contains(export, "## Archived") || !strings.Contains(export, "Rework x2") || !strings.Contains(export, "legacy") {
 		t.Fatal("export lost item", export, err)
 	}
+	if strings.Contains(export, "(unknown date) \n") {
+		t.Fatal("empty author left trailing whitespace in exported history")
+	}
+	testInitialCompletionStamp(t, ctx, st)
+}
+
+func testInitialCompletionStamp(t *testing.T, ctx context.Context, st *Store) {
+	t.Helper()
+	list, err := st.UpdateRoadmap(ctx, "plan", "Owner", []domain.RoadmapChange{{Op: "add", Title: new("Already done"), Status: new("done")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := list[len(list)-1]
+	if last.CompletedAt == nil {
+		t.Fatal("missing initial completion")
+	}
+	checkStamp := func() {
+		t.Helper()
+		var stamp string
+		if err := st.reader.QueryRowContext(ctx, "SELECT last_completion_stamp FROM roadmap_items WHERE id=?", last.ID).Scan(&stamp); err != nil || stamp != formatTime(*last.CompletedAt) {
+			t.Fatalf("missing initial or restored stamp: %q %v", stamp, err)
+		}
+	}
+	checkStamp()
+	if _, err := st.writer.ExecContext(ctx, "UPDATE roadmap_items SET last_completion_stamp='' WHERE id=?", last.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateRoadmapColumns(ctx, st.writer); err != nil {
+		t.Fatal(err)
+	}
+	checkStamp()
+	tx, err := st.writer.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for _, change := range []domain.RoadmapChange{{Op: "reopen", ID: last.ID}, {Op: "update", ID: last.ID, Status: new("done")}} {
+		if err := applyRoadmapChange(ctx, tx, "plan", "Owner", "owner", *last.CompletedAt, formatTime(*last.CompletedAt), change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items, err := roadmapItems(ctx, tx, "plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := items[len(items)-1]
+	if again.CompletedAt == nil || !again.CompletedAt.After(*last.CompletedAt) || len(again.Completions) != 2 {
+		t.Fatalf("initial completion reused after reopen: %+v", again)
+	}
 }

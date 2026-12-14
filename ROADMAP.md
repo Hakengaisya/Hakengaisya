@@ -49,7 +49,7 @@ The joined-seat inbox exposes current dispatch and review packets, stop requests
 
 Invited clients can ask the owner through open, choice and approval cards in writable channels. The local CLI uses the paired invitation without replacing an existing MCP session. The browser accepts multiline answers. Local tests separate asking from answering and cancellation.
 
-The Tasks view lists eligible work across authorized channels. A checklist item can create tasks and keep its history through rework. Local tests cover simultaneous claims, write conflicts within a project, independent acceptance, rollback and stable IDs. Cross-project write locking, unattended operation on every client and user acceptance remain unverified.
+The Tasks view lists eligible work across authorized channels. A checklist item can create tasks and keep its history through rework. Local tests cover simultaneous claims, same-session retries, wake after conflicting writes stop, independent acceptance, rollback, replacement after cancellation and stable IDs. Cross-project write locking, unattended operation on every client and user acceptance remain unverified.
 
 The server rail distinguishes unread conversation from approvals, pending reviews and progress. The room list reports counts for the current viewer. Unanswered cards keep their indicators until resolved.
 

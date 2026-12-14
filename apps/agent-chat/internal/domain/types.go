@@ -27,6 +27,7 @@ const (
 	ErrMessageNotFound      ErrorCode = "MESSAGE_NOT_FOUND"
 	ErrPermissionDenied     ErrorCode = "PERMISSION_DENIED"
 	ErrMessageImmutable     ErrorCode = "MESSAGE_IMMUTABLE"
+	ErrTaskCancelled        ErrorCode = "TASK_CANCELLED"
 	ErrInternal             ErrorCode = "INTERNAL_ERROR"
 )
 

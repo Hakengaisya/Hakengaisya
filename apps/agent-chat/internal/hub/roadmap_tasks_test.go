@@ -176,6 +176,55 @@ func TestRoadmapItemsBecomeClaimableTasksAndFollowThem(t *testing.T) {
 	if len(got[1].Tasks) != 2 || got[1].Tasks[1].Title != "Archive and restore items" || got[1].Status != domain.RoadmapPending {
 		t.Fatalf("the replacement task lost the item: %+v", got[1])
 	}
+	replaceID := got[1].Tasks[1].ID
+	cancel := func(id string) {
+		t.Helper()
+		v, err := h.svc.CompanyBoard(owner, "delivery")
+		if err != nil {
+			t.Fatal(err)
+		}
+		act(leadCtx, leadSeat, "s-lead", false, map[string]any{"op": "cancel", "id": id, "version": taskVersion(t, v, id)})
+	}
+	manual := func(allowed bool) {
+		t.Helper()
+		items, err := h.svc.UpdateRoadmap(leadCtx, slug, []domain.RoadmapChange{{Op: "update", ID: archive, Status: new("in_progress")}})
+		if (err == nil) != allowed || allowed && items[1].Status != "in_progress" {
+			t.Fatalf("manual status allowed=%v: %v", allowed, err)
+		}
+	}
+	manual(false)
+	cancel(replaceID)
+	manual(true)
+	if _, err := h.svc.UpdateRoadmap(owner, slug, []domain.RoadmapChange{{Op: "remove", ID: archive}}); err == nil {
+		t.Fatal("removal discarded cancelled task history")
+	}
+	retry := domain.RoadmapTaskInput{Room: "delivery", Department: "D2", Acceptance: "Archive works"}
+	if original, err := h.svc.RoadmapToTask(leadCtx, slug, archive, retry); err == nil || original.ID != "" {
+		t.Fatal("a delayed retry silently returned or recreated cancelled work")
+	}
+	retry.AfterCancel = made.ID
+	if _, err := h.svc.RoadmapToTask(leadCtx, slug, archive, retry); err == nil {
+		t.Fatal("accepted a task outside this item as the cancellation")
+	}
+	retry.AfterCancel = second.ID
+	fresh, err := h.svc.RoadmapToTask(leadCtx, slug, archive, retry)
+	if err != nil || fresh.ID == second.ID || len(fresh.Item.Tasks) != 3 || fresh.Item.Tasks[2].State != "queued" {
+		t.Fatalf("new card after cancellation: %+v %v", fresh.Item, err)
+	}
+	manual(false)
+	same, err := h.svc.RoadmapToTask(leadCtx, slug, archive, retry)
+	if err != nil || same.ID != fresh.ID || len(same.Item.Tasks) != 3 {
+		t.Fatal("replacement retry was not idempotent", err)
+	}
+	cancel(fresh.ID)
+	if _, err = h.svc.RoadmapToTask(leadCtx, slug, archive, retry); err == nil {
+		t.Fatal("stale retry restored a later cancellation")
+	}
+	retry.AfterCancel = fresh.ID
+	renewed, err := h.svc.RoadmapToTask(leadCtx, slug, archive, retry)
+	if err != nil || renewed.ID == fresh.ID || len(renewed.Item.Tasks) != 4 {
+		t.Fatal("second replacement failed", err)
+	}
 }
 
 func taskVersion(t *testing.T, view domain.CompanyView, id string) int {

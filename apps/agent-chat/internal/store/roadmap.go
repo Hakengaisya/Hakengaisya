@@ -59,7 +59,9 @@ func migrateRoadmapColumns(ctx context.Context, db *sql.DB) error {
 			}
 		}
 	}
-	return nil
+	_, err = db.ExecContext(ctx, `UPDATE roadmap_items SET last_completion_stamp=completed_at
+		WHERE last_completion_stamp='' AND completed_at<>''`)
+	return err
 }
 
 func validateRoadmapText(field, v string, minLen, maxLen int) (string, error) {
@@ -196,7 +198,10 @@ func (s *Store) UpdateRoadmap(ctx context.Context, slug, actor string, changes [
 		if (c.Op == "update" && c.Status != nil) || c.Op == "remove" {
 			var linked bool
 			err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM roadmap_task_links l JOIN roadmap_items i ON l.item_id=i.id
-    WHERE i.room_slug=? AND i.id=? AND (l.round=i.rework_count OR ?='remove'))`, slug, strings.TrimSpace(c.ID), c.Op).Scan(&linked)
+    WHERE i.room_slug=? AND i.id=? AND (?='remove' OR (l.round=i.rework_count AND NOT EXISTS (
+      SELECT 1 FROM company_rooms r JOIN json_each(r.board,'$.jobs') j
+      WHERE r.room_slug=l.task_room AND json_extract(j.value,'$.id')=l.task_id AND json_extract(j.value,'$.state')='cancelled'
+    ))))`, slug, strings.TrimSpace(c.ID), c.Op).Scan(&linked)
 			if err != nil {
 				return nil, err
 			}
@@ -298,10 +303,10 @@ func applyRoadmapChange(ctx context.Context, tx *sql.Tx, slug, actor, actorKey s
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO roadmap_items (
 				id, room_slug, phase, title, details, status, position, updated_by, updated_at,
-				completed_at, archived_at, rework_count, completions_json, previous_status, completed_actor_key
+				completed_at, archived_at, rework_count, completions_json, previous_status, completed_actor_key, last_completion_stamp
 			)
-			VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM roadmap_items WHERE room_slug = ?), ?, ?, ?, ?, 0, ?, '', '')
-		`, domain.NewID("rm"), slug, item.Phase, item.Title, item.Details, item.Status, slug, actor, nowStr, completedAtStr, archivedAtStr, compJSON)
+			VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM roadmap_items WHERE room_slug = ?), ?, ?, ?, ?, 0, ?, '', '', ?)
+		`, domain.NewID("rm"), slug, item.Phase, item.Title, item.Details, item.Status, slug, actor, nowStr, completedAtStr, archivedAtStr, compJSON, completedAtStr)
 		return err
 
 	case "update":
@@ -322,11 +327,17 @@ func applyRoadmapChange(ctx context.Context, tx *sql.Tx, slug, actor, actorKey s
 			if err = tx.QueryRowContext(ctx, "SELECT last_completion_stamp FROM roadmap_items WHERE room_slug=? AND id=?", slug, id).Scan(&stamp); err != nil {
 				return err
 			}
-			if last := parseTime(stamp); !nowTime.After(last) {
+			comps := decodeCompletions(curCompJSON)
+			last := parseTime(stamp)
+			for _, entry := range comps {
+				if entry.CompletedAt != nil && entry.CompletedAt.After(last) {
+					last = *entry.CompletedAt
+				}
+			}
+			if !nowTime.After(last) {
 				nowTime = last.Add(time.Nanosecond)
 				nowStr = formatTime(nowTime)
 			}
-			comps := decodeCompletions(curCompJSON)
 			t := nowTime
 			comps = append(comps, domain.RoadmapCompletion{CompletedAt: &t, CompletedBy: actor})
 			_, err = tx.ExecContext(ctx, `

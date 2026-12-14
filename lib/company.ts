@@ -39,6 +39,7 @@ interface Job extends Scope {
   state: 'queued' | 'assigned' | 'working' | 'stopping' | 'review' | 'accepted' | 'cancelled';
   reviewer?: string;
   request_id?: string;
+  claim_revision?: number;
   from?: string;
   source?: string;
   replacement?: Scope;
@@ -166,6 +167,10 @@ function claimBlocker(board: Board, job: Job) {
   );
 }
 
+function availableForClaim(board: Board, job: Job) {
+  return job.state === 'queued' && !claimBlocker(board, job) && originalTask(board, job) === job;
+}
+
 export function nextCompanyWork(input: CompanyRequest) {
   const { room, actor, roster, board, held, workerOnly } = input;
   const seat = roster.find((m) => m.member_id === actor && !m.is_human);
@@ -259,8 +264,7 @@ export function nextCompanyWork(input: CompanyRequest) {
       j.state === 'queued' &&
       d.staff.includes(actor) &&
       !busy(board, actor) &&
-      !claimBlocker(board, j) &&
-      originalTask(board, j) === j
+      availableForClaim(board, j)
     ) {
       // A free employee of the department may take a queued task itself.
       items.push({
@@ -379,16 +383,11 @@ export function changeCompany(input: CompanyRequest) {
       writes,
     };
   };
-  // A claimable task reaches its department lead and every free employee who may claim it.
-  const offer = (d: Department) => {
-    tell(d.lead);
-    for (const member of d.staff) if (!busy(board, member)) tell(member);
-  };
   const assignment = (job: Job) => {
     const d = department(board, job.department);
     if (!job.worker) {
       job.state = 'queued';
-      offer(d);
+      tell(d.lead);
       return;
     }
     const s = seat(job.worker);
@@ -767,6 +766,14 @@ export function changeCompany(input: CompanyRequest) {
       check(!human, 'The owner assigns work. Claim from an employee seat.');
       const j = board.jobs.find((job) => job.id === c.id);
       check(j, 'Unknown task in this room');
+      if (
+        j.state === 'assigned' &&
+        j.worker === actor &&
+        j.claim_revision &&
+        c.version === j.version - 1 &&
+        j.binding === context(seat(actor))
+      )
+        return reuse(j.id, j.claim_revision);
       if (j.state !== 'queued' && j.worker) {
         const holder = roster.find((s) => s.member_id === j.worker)?.display_name ?? j.worker;
         check(false, `Already claimed by ${holder}. Pick another task.`);
@@ -783,6 +790,7 @@ export function changeCompany(input: CompanyRequest) {
       const blocker = claimBlocker(board, j);
       check(!blocker, `Write scope overlaps ${blocker?.id}`);
       j.worker = actor;
+      j.claim_revision = revision;
       j.version++;
       assignment(j);
       tell(d.lead);
@@ -887,6 +895,7 @@ export function changeCompany(input: CompanyRequest) {
       const j = current();
       asWorker(j);
       check(j.state === 'assigned', 'Only an assigned task can start');
+      delete j.claim_revision;
       for (const other of board.jobs) {
         if (other.id !== j.id && ['working', 'stopping', 'review'].includes(other.state))
           check(!scopesConflict(j.writes, other.writes), `Write scope overlaps ${other.id}`);
@@ -1068,7 +1077,7 @@ export function changeCompany(input: CompanyRequest) {
         delete j.binding;
         delete j.result;
         delete j.evidence;
-        offer(d);
+        tell(d.lead);
       }
       message =
         (accepted ? 'Department accepted · ' : 'Returned for correction · ') +
@@ -1082,6 +1091,33 @@ export function changeCompany(input: CompanyRequest) {
     default:
       throw new Error('Unknown company action');
   }
+  // Recheck after replacements are installed. A stop request alone releases no writes.
+  const released =
+    ['accept', 'return', 'stopped', 'revise', 'cancel'].includes(c.op) &&
+    input.board?.jobs.find((job) => job.id === c.id && job.state !== 'queued');
+  let unlocked = false;
+  for (const job of board.jobs) {
+    if (job.state !== 'queued') continue;
+    if (job.id !== id && !(released && scopesConflict(released.writes, job.writes))) continue;
+    if (!availableForClaim(board, job)) continue;
+    const team = department(board, job.department);
+    if (job.id !== id) {
+      tell(team.lead);
+      unlocked = true;
+    }
+    for (const member of team.staff) {
+      const s = roster.find((entry) => entry.member_id === member);
+      if (
+        s &&
+        !s.muted &&
+        s.status !== 'offline' &&
+        s.client_type !== 'codex-worker' &&
+        !busy(board, member)
+      )
+        tell(member);
+    }
+  }
+  if (unlocked) message += ' · More work available in company_inbox';
   reporting(board);
   board.revision = revision;
   const notifications = [...targets].filter((id) =>

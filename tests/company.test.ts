@@ -160,6 +160,71 @@ test('a free employee claims a queued task once and its own supervisor reviews i
   );
 });
 
+test('queued work wakes free employees when the last conflicting reservation ends', () => {
+  const { input, apply } = fixture();
+  apply('director', { op: 'department', member: 'manager', title: 'Export', capacity: 1 });
+  apply('manager', { op: 'staff', department: 'D2', member: 'producer' });
+  const create = { op: 'create', department: 'D2', ...scope };
+  const first = apply('manager', { ...create, worker: 'manager' }).board.jobs[0];
+  const blocked = apply('manager', { ...create, title: 'Check row', writes: ['SRC/export/row'] });
+  assert.deepEqual(blocked.targets, []);
+  const available = () => nextCompanyWork({ ...input, actor: 'producer', workerOnly: true });
+  assert.deepEqual(available().items, []);
+  const unrelated = apply('manager', { ...create, title: 'Other', writes: ['docs'] });
+  assert.deepEqual(unrelated.targets, ['producer']);
+  const cancel = (index: number) => {
+    const task = input.board?.jobs[index];
+    assert.ok(task);
+    return apply('manager', { op: 'cancel', id: task.id, version: task.version });
+  };
+  assert.deepEqual(cancel(2).targets, []);
+  const release = cancel(0);
+  assert.equal(release.id, first.id);
+  assert.deepEqual(release.targets, ['producer']);
+  assert.equal(available().items[0].action, 'claim');
+  assert.equal(available().items[0].id, blocked.id);
+});
+
+test('a stop request keeps the conflicting queue quiet until writes actually stop', () => {
+  const { apply } = fixture();
+  apply('director', { op: 'department', member: 'manager', title: 'Export', capacity: 1 });
+  apply('manager', { op: 'staff', department: 'D2', member: 'producer' });
+  const create = { op: 'create', department: 'D2', ...scope };
+  const { id } = apply('manager', { ...create, worker: 'manager' });
+  apply('manager', { op: 'start', id, version: 1 });
+  const queued = apply('manager', { ...create, title: 'Check row' });
+  assert.deepEqual(queued.targets, []);
+  const stopping = apply('manager', { op: 'cancel', id, version: 2 });
+  assert.equal(stopping.board.jobs[0].state, 'stopping');
+  assert.deepEqual(stopping.targets, []);
+  const stopped = apply('manager', { op: 'stopped', id, version: 3, evidence: 'Writes ceased' });
+  assert.deepEqual(stopped.targets, ['producer']);
+});
+
+test('a claim retry only reuses the original receipt for the same seat and version', () => {
+  const { input, apply } = fixture();
+  apply('director', { op: 'department', member: 'manager', title: 'Export', capacity: 1 });
+  apply('manager', { op: 'staff', department: 'D2', member: 'producer' });
+  const { id } = apply('manager', { op: 'create', department: 'D2', ...scope });
+  const claim = { op: 'claim', id, version: 1 };
+  const first = apply('producer', claim);
+  const other = apply('manager', { op: 'create', department: 'D2', ...scope, title: 'Other' });
+  const retry = apply('producer', claim);
+  assert.equal(retry.reused, true);
+  assert.deepEqual(retry.targets, []);
+  assert.equal(retry.revision, first.revision);
+  assert.deepEqual(retry.board, other.board);
+  assert.throws(() => apply('producer', { ...claim, version: 2 }), /Already claimed/);
+  assert.throws(() => apply('manager', claim), /Already claimed/);
+  const seat = input.roster.find((s) => s.member_id === 'producer');
+  assert.ok(seat);
+  seat.conversation_ref = 'different';
+  assert.throws(() => apply('producer', claim), /Already claimed|session/);
+  seat.conversation_ref = 'producer';
+  apply('producer', { op: 'start', id, version: 2 });
+  assert.throws(() => apply('producer', claim), /Already claimed/);
+});
+
 test('an empty channel opens one department and queues the first task without self-assigning', () => {
   const { input } = fixture();
   const create = { ...scope, op: 'create', request_id: 'roadmap:card:0' };

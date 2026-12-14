@@ -275,12 +275,12 @@ export function RoadmapView({
                       <button
                         type="button"
                         className="roadmap-status"
-                        disabled={
-                          !editable ||
-                          busy ||
-                          !!it.tasks?.some((t) => (t.round ?? 0) === (it.rework_count ?? 0))
+                        disabled={!editable || busy || !!currentTasks(it).length}
+                        title={
+                          currentTasks(it).length
+                            ? "This item follows its tasks"
+                            : label[it.status] + (editable ? " · click to change" : "")
                         }
-                        title={label[it.status] + (editable ? " · click to change" : "")}
                         aria-label={`${it.title}: ${label[it.status]}`}
                         onClick={() => void apply([{ op: "update", id: it.id, status: next[it.status] }])}
                       >

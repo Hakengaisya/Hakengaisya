@@ -24,6 +24,7 @@ type taskBoard struct {
 	} `json:"departments"`
 	Jobs []struct {
 		ID          string   `json:"id"`
+		RequestID   string   `json:"request_id"`
 		Version     int      `json:"version"`
 		Title       string   `json:"title"`
 		Acceptance  string   `json:"acceptance"`
@@ -121,7 +122,7 @@ func (s *Service) decorateRoadmap(ctx context.Context, room string, items []doma
 
 // RoadmapToTask turns a roadmap item into a task in a Work channel's department, acting as the
 // owner or as the caller's own seat there, so the board's rules decide who may create it. The
-// same request returns the same task; after the item's tasks close, a new request makes a new one.
+// same request returns the same task. Replacing cancelled work requires an explicit new request.
 func (s *Service) RoadmapToTask(ctx context.Context, slug, itemID string, in domain.RoadmapTaskInput) (domain.RoadmapTaskResult, error) {
 	var empty domain.RoadmapTaskResult
 	room, err := s.store.GetRoom(ctx, slug)
@@ -171,9 +172,32 @@ func (s *Service) RoadmapToTask(ctx context.Context, slug, itemID string, in dom
 	source := &domain.ChecklistSource{Room: room.Slug, Item: item.ID, Round: item.ReworkCount}
 	scope, _ := json.Marshal([]any{target.Slug, in.Department, title, strings.TrimSpace(in.Acceptance), writes})
 	sum := sha256.Sum256(scope)
+	requestID := "roadmap:" + item.ID + ":" + strconv.Itoa(item.ReworkCount) + ":" + hex.EncodeToString(sum[:8])
+	if in.AfterCancel != "" {
+		// A delayed retry must never recreate work that its lead intentionally cancelled.
+		if err := s.store.VerifyTaskLink(ctx, *source, target.Slug, in.AfterCancel); err != nil {
+			return empty, err
+		}
+		cache := boards{s: s}
+		board, err := cache.get(ctx, target.Slug)
+		if err != nil {
+			return empty, err
+		}
+		valid := false
+		for _, job := range board.Jobs {
+			if job.ID == in.AfterCancel && job.State == "cancelled" && (job.RequestID == requestID || strings.HasPrefix(job.RequestID, requestID+":")) {
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			return empty, domain.NewError(domain.ErrInvalidArgument, "Choose the cancelled task for this exact request.", "")
+		}
+		requestID += ":" + in.AfterCancel
+	}
 	payload := map[string]any{
 		"op": "create", "title": title, "acceptance": in.Acceptance, "writes": writes,
-		"request_id": "roadmap:" + item.ID + ":" + strconv.Itoa(item.ReworkCount) + ":" + hex.EncodeToString(sum[:8]),
+		"request_id": requestID,
 	}
 	if in.Department != "" {
 		payload["department"] = in.Department
@@ -200,6 +224,17 @@ func (s *Service) RoadmapToTask(ctx context.Context, slug, itemID string, in dom
 	id := view.Receipt.ID
 	if !s.StillAllowed(ctx, room.Slug) || !s.StillAllowed(ctx, target.Slug) {
 		return empty, domain.NewError(domain.ErrMemberRemoved, "Access changed.", "")
+	}
+	if view.Receipt.Reused {
+		var snapshot taskBoard
+		if err := json.Unmarshal(view.Board, &snapshot); err != nil {
+			return empty, err
+		}
+		for _, job := range snapshot.Jobs {
+			if job.ID == id && job.State == "cancelled" {
+				return empty, domain.NewError(domain.ErrTaskCancelled, "Task "+id+" was cancelled. Create a new task to replace it?", id)
+			}
+		}
 	}
 	items, err = s.Roadmap(ctx, room.Slug)
 	if err != nil {

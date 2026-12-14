@@ -15,7 +15,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { api, request } from "../api/client";
+import { APIError, api, request } from "../api/client";
 import type { Access, Member, RoadmapItem, Room, Server } from "../types/domain";
 import { Dialog } from "./Workspace";
 import "../styles/tasks.css";
@@ -401,6 +401,7 @@ export function TaskForm({
   const [lead, setLead] = useState("");
   const [leaders, setLeaders] = useState<Member[]>([]);
   const [title, setTitle] = useState(origin?.item.title ?? "");
+  const [afterCancel, setAfterCancel] = useState<string>();
   const path = "/api/v1/rooms/" + encodeURIComponent(slug) + "/company";
   useEffect(() => {
     if (!slug) return;
@@ -479,10 +480,13 @@ export function TaskForm({
       const result = await request<View & { id?: string; task?: { id: string } }>(endpoint, {
         method: "POST",
         headers: scopeHeaders(self),
-        body: JSON.stringify(origin ? { ...base, room: slug } : { ...base, op: "create" }),
+        body: JSON.stringify(
+          origin ? { ...base, room: slug, after_cancel: afterCancel } : { ...base, op: "create" },
+        ),
       });
       onSaved(slug, result.id ?? result.receipt?.id ?? result.task?.id ?? "");
     } catch (e) {
+      if (origin && e instanceof APIError && e.code === "TASK_CANCELLED") setAfterCancel(e.hint);
       setError(describe(e));
     } finally {
       setBusy(false);
@@ -495,7 +499,16 @@ export function TaskForm({
         if (!busy) close();
       }}
     >
-      <form className="ws-fields task-form" onSubmit={submit}>
+      <form
+        className="ws-fields task-form"
+        onSubmit={submit}
+        onChange={() => {
+          if (afterCancel) {
+            setAfterCancel(undefined);
+            setError("");
+          }
+        }}
+      >
         {origin && <p>From {origin.item.title}</p>}
         <label>
           Project channel
@@ -523,7 +536,7 @@ export function TaskForm({
         {needsLead && leaders.length > 0 && (
           <label>
             Project lead
-            <select value={lead} required onChange={(e) => setLead(e.target.value)}>
+            <select value={lead} required disabled={busy} onChange={(e) => setLead(e.target.value)}>
               <option value="" disabled>
                 Select a connected lead
               </option>
@@ -564,6 +577,7 @@ export function TaskForm({
           <input
             required
             value={title}
+            disabled={busy}
             onChange={(e) => setTitle(e.target.value)}
             maxLength={500}
             placeholder="Describe the deliverable"
@@ -574,6 +588,7 @@ export function TaskForm({
           <textarea
             required
             name="acceptance"
+            disabled={busy}
             maxLength={500}
             rows={3}
             placeholder="How should the reviewer verify it?"
@@ -584,6 +599,7 @@ export function TaskForm({
           <textarea
             rows={2}
             name="writes"
+            disabled={busy}
             placeholder="One path per line. Leave blank for read-only work."
           />
         </label>
@@ -597,7 +613,7 @@ export function TaskForm({
             disabled={!held || busy || locked || !view || !ready || !title.trim()}
           >
             <Check />
-            {busy ? "Saving…" : "Create task"}
+            {busy ? "Saving…" : afterCancel ? "Create replacement" : "Create task"}
           </button>
         </footer>
       </form>

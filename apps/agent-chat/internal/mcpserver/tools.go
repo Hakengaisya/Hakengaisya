@@ -128,18 +128,19 @@ func AllTools() []ToolDefinition {
 		},
 		{
 			Name:        "roadmap_to_task",
-			Description: "Turn a roadmap item into a Work task in a channel's department (Leads and the owner; the department's rules decide who may create there). An item may produce several tasks; its status then follows them and it completes once all are accepted. Repeating the same request returns the same task.",
+			Description: "Turn a roadmap item into a Work task in a channel's department (Leads and the owner; the department's rules decide who may create there). An item may produce several tasks; its status then follows them and it completes once all are accepted. Repeating the same request returns the same task. On TASK_CANCELLED the hint is the cancelled task ID. Only for an intentional replacement, repeat with after_cancel set to that ID.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"room":        map[string]any{"type": "string", "description": "The roadmap channel."},
-					"item":        map[string]any{"type": "string", "description": "Roadmap item id."},
-					"target_room": map[string]any{"type": "string", "description": "Work channel that receives the task."},
-					"member":      map[string]any{"type": "string", "description": "The owner selects an online lead for an empty project."},
-					"department":  map[string]any{"type": "string", "description": "Department ID. Omit for the first task or the only department."},
-					"title":       map[string]any{"type": "string", "description": "Task objective; defaults to the item title."},
-					"acceptance":  map[string]any{"type": "string", "description": "Completion check the reviewer verifies."},
-					"writes":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Workspace-relative paths the task may change."},
+					"room":         map[string]any{"type": "string", "description": "The roadmap channel."},
+					"item":         map[string]any{"type": "string", "description": "Roadmap item id."},
+					"target_room":  map[string]any{"type": "string", "description": "Work channel that receives the task."},
+					"after_cancel": map[string]any{"type": "string", "description": "ID of a cancelled task to replace with the same scope."},
+					"member":       map[string]any{"type": "string", "description": "The owner selects an online lead for an empty project."},
+					"department":   map[string]any{"type": "string", "description": "Department ID. Omit for the first task or the only department."},
+					"title":        map[string]any{"type": "string", "description": "Task objective; defaults to the item title."},
+					"acceptance":   map[string]any{"type": "string", "description": "Completion check the reviewer verifies."},
+					"writes":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Workspace-relative paths the task may change."},
 				},
 				"required":             []string{"room", "item", "target_room", "acceptance"},
 				"additionalProperties": false,
@@ -656,20 +657,21 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 
 	case "roadmap_to_task":
 		var p struct {
-			Room       string   `json:"room"`
-			Item       string   `json:"item"`
-			TargetRoom string   `json:"target_room"`
-			Member     string   `json:"member"`
-			Department string   `json:"department"`
-			Title      string   `json:"title"`
-			Acceptance string   `json:"acceptance"`
-			Writes     []string `json:"writes"`
+			Room        string   `json:"room"`
+			Item        string   `json:"item"`
+			TargetRoom  string   `json:"target_room"`
+			AfterCancel string   `json:"after_cancel"`
+			Member      string   `json:"member"`
+			Department  string   `json:"department"`
+			Title       string   `json:"title"`
+			Acceptance  string   `json:"acceptance"`
+			Writes      []string `json:"writes"`
 		}
 		if err := decodeStrict(args, &p); err != nil {
 			return wrapDomainErr(err), nil
 		}
 		res, err := s.svc.RoadmapToTask(ctx, p.Room, p.Item, domain.RoadmapTaskInput{
-			Room: p.TargetRoom, Member: p.Member, Department: p.Department, Title: p.Title, Acceptance: p.Acceptance, Writes: p.Writes,
+			Room: p.TargetRoom, AfterCancel: p.AfterCancel, Member: p.Member, Department: p.Department, Title: p.Title, Acceptance: p.Acceptance, Writes: p.Writes,
 		})
 		if err != nil {
 			return wrapDomainErr(err), nil
