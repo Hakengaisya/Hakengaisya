@@ -62,6 +62,33 @@ func TestFeedSourceIdentityAndRevocation(t *testing.T) {
 		}
 	}
 	check(true)
+	before, err := st.ResolveAccess(ctx, domain.KeyHash(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leadKey, err := st.SaveAccess(ctx, "", domain.Access{Name: "Manager", Role: "lead", ServerID: "home", Channels: []string{"delivery"}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead, err := st.ResolveAccess(ctx, domain.KeyHash(leadKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertGone := func(mid string) {
+		t.Helper()
+		roster, err := st.ListMembers(ctx, progress, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, member := range roster {
+			if member.MemberID == mid {
+				t.Fatal("revoked member remains in the progress roster")
+			}
+		}
+		if _, _, _, err = st.EnsureChannel(ctx, domain.EnsureChannelInput{ServerID: "home", Key: "trial", Title: "Trial", Creator: lead.ID, Within: []string{progress}, Members: []string{mid}}); err == nil {
+			t.Fatal("stale feed seat was reused")
+		}
+	}
 	if _, err = st.SaveAccess(ctx, "", domain.Access{Name: "Guest", ServerID: "home", Role: "lead", Channels: []string{progress}}, false); err == nil {
 		t.Fatal("standalone feed grant succeeded")
 	}
@@ -76,10 +103,41 @@ func TestFeedSourceIdentityAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(false)
+	assertGone(before.Seats[progress])
 	if _, _, err = st.UpdateRoom(ctx, "delivery", domain.UpdateRoomInput{Channel: &domain.Channel{MinRole: "worker", ChannelType: "work"}}); err != nil {
 		t.Fatal(err)
 	}
 	check(false)
+	archived := true
+	if _, _, err = st.UpdateRoom(ctx, progress, domain.UpdateRoomInput{Archived: &archived}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.SaveAccess(ctx, before.ID, invite, false); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	archived = false
+	if _, _, err = st.UpdateRoom(ctx, progress, domain.UpdateRoomInput{Archived: &archived}); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	restored, err := st.ResolveAccess(ctx, domain.KeyHash(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.RemoveMember(ctx, "delivery", restored.Seats["delivery"]); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	assertGone(restored.Seats[progress])
+	review := first[1].Room.Slug
+	if members, err := st.ListMembers(ctx, review, false); err != nil || len(members) != 1 || members[0].MemberID != lead.Seats[review] {
+		t.Fatalf("stale review roster: %v %v", members, err)
+	}
+	if _, err = st.SaveAccess(ctx, before.ID, invite, false); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
 	if err = st.DeleteRoom(ctx, "delivery"); err != nil {
 		t.Fatal(err)
 	}

@@ -467,6 +467,11 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 		return domain.Room{}, "", s.translateErr(fmt.Errorf("update room: %w", err))
 	}
 
+	if in.Channel != nil || in.Archived != nil {
+		if err = syncWorkFeeds(ctx, tx, norm); err != nil {
+			return domain.Room{}, "", err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return domain.Room{}, "", s.translateErr(fmt.Errorf("commit update room: %w", err))
 	}
@@ -490,13 +495,24 @@ func (s *Store) DeleteRoom(ctx context.Context, slug string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
-	res, err := s.writer.ExecContext(ctx, `DELETE FROM rooms WHERE slug = ?`, norm)
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `DELETE FROM rooms WHERE slug = ?`, norm)
 	if err != nil {
 		return s.translateErr(fmt.Errorf("delete room: %w", err))
 	}
 	affected, _ := res.RowsAffected()
 	if affected == 0 {
 		return domain.NewError(domain.ErrRoomNotFound, "room not found: "+norm, "")
+	}
+	if err = syncWorkFeeds(ctx, tx, ""); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
 	}
 	if attDir := s.AttachmentsDir(); attDir != "" {
 		_ = os.RemoveAll(filepath.Join(attDir, norm))

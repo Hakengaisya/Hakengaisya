@@ -639,6 +639,9 @@ func (s *Store) bootstrap(ctx context.Context, starter bool) error {
 		}
 	}
 
+	if err := syncWorkFeeds(ctx, tx, ""); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 

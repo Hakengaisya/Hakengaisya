@@ -51,6 +51,15 @@ func grantSeat(ctx context.Context, tx *sql.Tx, accessID, name, role, slug, now 
 // channel's slug, whether it was created, and in.Creator's seat.
 func EnsureChannelTx(ctx context.Context, tx *sql.Tx, in domain.EnsureChannelInput) (slug string, created bool, seat string, err error) {
 	key := strings.TrimSpace(in.Key)
+	if in.Creator != "" {
+		var lead bool
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM workspace_access WHERE id=? AND server_id=? AND role='lead')", in.Creator, in.ServerID).Scan(&lead); err != nil {
+			return "", false, "", err
+		}
+		if !lead {
+			return "", false, "", domain.NewError(domain.ErrPermissionDenied, "Lead access has changed.", "")
+		}
+	}
 	if key == "" || utf8.RuneCountInString(key) > 200 {
 		return "", false, "", badInput("Give the channel a key of 1 to 200 characters.")
 	}
@@ -92,7 +101,7 @@ func EnsureChannelTx(ctx context.Context, tx *sql.Tx, in domain.EnsureChannelInp
 		}
 	}
 	for _, mid := range in.Members {
-		access, err := memberInvitation(ctx, tx, mid, in.ServerID, in.Creator != "", in.Within)
+		access, err := memberInvitation(ctx, tx, mid, in.ServerID, in.Creator, in.Within)
 		if err != nil {
 			return "", false, "", err
 		}
@@ -144,11 +153,22 @@ func liveSeat(ctx context.Context, tx *sql.Tx, accessID, slug string) (string, e
 
 // memberInvitation resolves a member ID to the invitation holding that live seat on the
 // server. A restricted caller may name only seats in the given channels, and none without any.
-func memberInvitation(ctx context.Context, tx *sql.Tx, memberID, serverID string, restricted bool, within []string) (string, error) {
+func memberInvitation(ctx context.Context, tx *sql.Tx, memberID, serverID string, creator string, within []string) (string, error) {
 	query := `SELECT s.access_id FROM workspace_seats s JOIN workspace_access a ON a.id=s.access_id
- JOIN members m ON m.member_id=s.member_id AND m.removed=0 WHERE s.member_id=? AND a.server_id=?`
+ JOIN members m ON m.member_id=s.member_id AND m.room_slug=s.room_slug AND m.removed=0
+ JOIN rooms r ON r.slug=s.room_slug AND r.server_id=a.server_id
+ WHERE s.member_id=? AND a.server_id=? AND r.archived=0
+ AND (r.min_role='worker' OR (r.min_role='lead' AND a.role='lead'))`
 	args := []any{memberID, serverID}
-	if restricted {
+	if creator != "" {
+		// Check both seats again under the write lock, including the source of a linked feed.
+		query += ` AND EXISTS(SELECT 1 FROM workspace_seats own JOIN members active ON active.member_id=own.member_id AND active.removed=0
+   WHERE own.room_slug=s.room_slug AND own.access_id=?)
+   AND NOT EXISTS (SELECT 1 FROM company_feeds f WHERE f.destination=s.room_slug AND
+     (SELECT count(*) FROM workspace_seats src JOIN members sm ON sm.member_id=src.member_id AND sm.removed=0
+      JOIN rooms source ON source.slug=src.room_slug AND source.archived=0 AND source.server_id=a.server_id
+      WHERE src.room_slug=f.source AND src.access_id IN (s.access_id,?)) < CASE WHEN s.access_id=? THEN 1 ELSE 2 END)`
+		args = append(args, creator, creator, creator)
 		if len(within) == 0 {
 			return "", badInput("Seat only colleagues from channels you share; you hold none.")
 		}

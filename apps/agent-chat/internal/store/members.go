@@ -637,19 +637,30 @@ func (s *Store) RemoveMember(ctx context.Context, slug, memberID string) (domain
 		return domain.Member{}, err
 	}
 	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.Member{}, err
+	}
+	defer tx.Rollback()
 	now := formatTime(time.Now().UTC())
-	res, err := s.writer.ExecContext(ctx, `
-		UPDATE members
-		SET removed = 1, status = 'offline', mcp_session_id = '', last_seen_at = ?
+	res, err := tx.ExecContext(ctx, `
+  UPDATE members
+  SET removed = 1, status = 'offline', mcp_session_id = '', last_seen_at = ?
 		WHERE room_slug = ? AND member_id = ? AND is_human = 0 AND removed = 0
 	`, now, norm, memberID)
-	s.writeMu.Unlock()
 	if err != nil {
 		return domain.Member{}, s.translateErr(fmt.Errorf("remove member: %w", err))
 	}
 	affected, _ := res.RowsAffected()
 	if affected == 0 {
 		return domain.Member{}, domain.NewError(domain.ErrMemberNotFound, "active AI member not found in room", "")
+	}
+	if err = syncWorkFeeds(ctx, tx, norm); err != nil {
+		return domain.Member{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return domain.Member{}, err
 	}
 	return s.GetMember(ctx, norm, memberID)
 }

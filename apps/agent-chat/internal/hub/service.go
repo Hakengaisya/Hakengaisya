@@ -286,6 +286,7 @@ func (s *Service) DeleteRoom(ctx context.Context, slug string) error {
 	}
 	s.workerMu.Unlock()
 	s.emit("room.deleted", norm, map[string]string{"slug": norm})
+	s.emit("workspace.changed", "", struct{}{})
 	return nil
 }
 
@@ -587,6 +588,7 @@ func (s *Service) RemoveMember(ctx context.Context, slug, memberID string) (doma
 	s.cancelMemberPendingWake(m.MemberID)
 	s.closeWorker(m.MemberID)
 	s.emit("member.removed", m.RoomSlug, m)
+	s.emit("workspace.changed", "", struct{}{})
 	if r, err := s.store.GetRoom(ctx, m.RoomSlug); err == nil {
 		s.emit("room.updated", r.Slug, r)
 	}

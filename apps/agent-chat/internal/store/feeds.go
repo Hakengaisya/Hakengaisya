@@ -115,37 +115,108 @@ func createWorkFeed(ctx context.Context, tx *sql.Tx, src domain.Room, purpose st
 	if _, err = tx.ExecContext(ctx, "INSERT INTO company_feeds(source,destination,purpose) VALUES(?,?,?)", src.Slug, dest, purpose); err != nil {
 		return "", err
 	}
+	return dest, fillFeedSeats(ctx, tx, src, dest)
+}
+
+// Keep an explicit removal on the feed itself. Only fill invitations with no seat.
+func fillFeedSeats(ctx context.Context, tx *sql.Tx, src domain.Room, dest string) error {
 	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.name,a.role,m.role FROM workspace_seats s
  JOIN workspace_access a ON a.id=s.access_id JOIN members m ON s.member_id=m.member_id
- WHERE s.room_slug=? AND m.room_slug=s.room_slug AND m.removed=0 AND a.server_id=?`, src.Slug, src.ServerID)
+ WHERE s.room_slug=? AND m.room_slug=s.room_slug AND m.removed=0 AND a.server_id=?
+ AND NOT EXISTS (SELECT 1 FROM workspace_seats linked WHERE linked.room_slug=? AND linked.access_id=a.id)`, src.Slug, src.ServerID, dest)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer rows.Close()
-	type invite struct{ id, name, role, position string }
+	type invite struct{ id, name, position string }
 	var members []invite
 	for rows.Next() {
 		var a invite
-		if err := rows.Scan(&a.id, &a.name, &a.role, &a.position); err != nil {
-			return "", err
+		var role string
+		if err = rows.Scan(&a.id, &a.name, &role, &a.position); err != nil {
+			return err
 		}
-		if domain.Rank(a.role) >= domain.Rank(src.MinRole) {
-			members = append(members, a)
+		if domain.Rank(role) < domain.Rank(src.MinRole) {
+			continue
 		}
+		if a.name == "" {
+			a.name = pendingName(a.id, role)
+		}
+		members = append(members, a)
 	}
 	if err = rows.Err(); err != nil {
-		return "", err
+		return err
 	}
 	now := formatTime(time.Now().UTC())
 	for _, a := range members {
-		if a.name == "" {
-			a.name = pendingName(a.id, a.role)
-		}
 		if _, err = grantSeat(ctx, tx, a.id, a.name, a.position, dest, now); err != nil {
-			return "", err
+			return err
 		}
 	}
-	return dest, nil
+	return nil
+}
+
+// Reconcile linked seats in the same transaction as source membership changes.
+func syncWorkFeeds(ctx context.Context, tx *sql.Tx, slug string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT f.destination,COALESCE(f.source,''),COALESCE(r.server_id,''),COALESCE(r.min_role,'owner'),COALESCE(r.archived,1),d.archived
+ FROM company_feeds f JOIN rooms d ON f.destination=d.slug LEFT JOIN rooms r ON f.source=r.slug AND r.server_id=d.server_id
+ WHERE ?='' OR f.source=? OR f.destination=?`, slug, slug, slug)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type link struct {
+		dest     string
+		source   domain.Room
+		archived bool
+	}
+	var links []link
+	for rows.Next() {
+		var l link
+		if err = rows.Scan(&l.dest, &l.source.Slug, &l.source.ServerID, &l.source.MinRole, &l.source.Archived, &l.archived); err != nil {
+			return err
+		}
+		links = append(links, l)
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for _, l := range links {
+		// Archived source channels hide related feeds. Keep their membership for restoration.
+		ids, err := tx.QueryContext(ctx, `SELECT d.member_id FROM workspace_seats d JOIN members dm ON dm.member_id=d.member_id
+   WHERE d.room_slug=? AND dm.removed=0 AND NOT EXISTS (
+    SELECT 1 FROM workspace_seats s JOIN workspace_access a ON s.access_id=a.id
+    JOIN members m ON m.member_id=s.member_id AND m.room_slug=s.room_slug AND m.removed=0
+    WHERE s.room_slug=? AND s.access_id=d.access_id AND a.server_id=?
+    AND (?='worker' OR (?='lead' AND a.role='lead')))`, l.dest, l.source.Slug, l.source.ServerID, l.source.MinRole, l.source.MinRole)
+		if err != nil {
+			return err
+		}
+		var gone []string
+		for ids.Next() {
+			var mid string
+			if err = ids.Scan(&mid); err != nil {
+				ids.Close()
+				return err
+			}
+			gone = append(gone, mid)
+		}
+		ids.Close()
+		if err = ids.Err(); err != nil {
+			return err
+		}
+		for _, mid := range gone {
+			if err = detachSeat(ctx, tx, mid); err != nil {
+				return err
+			}
+		}
+		if !l.archived && !l.source.Archived {
+			if err = fillFeedSeats(ctx, tx, l.source, l.dest); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func appendFeedNotice(ctx context.Context, tx *sql.Tx, room *domain.Room, body string, now time.Time) (*domain.Message, error) {

@@ -103,9 +103,22 @@ func publicCompany(view domain.CompanyView) (domain.CompanyView, error) {
 	return view, nil
 }
 
+func checkWorkChannel(room domain.Room) error {
+	if room.ChannelType == "roadmap" {
+		return domain.NewError(domain.ErrInvalidArgument, "Use the roadmap tools in this channel.", "")
+	}
+	if room.Feed != nil {
+		return domain.NewError(domain.ErrInvalidArgument, "Open Work in the source channel.", room.Feed.Source)
+	}
+	return nil
+}
+
 func (s *Service) CompanyBoard(ctx context.Context, slug string) (domain.CompanyView, error) {
 	room, err := s.store.GetRoom(ctx, slug)
 	if err != nil {
+		return domain.CompanyView{}, err
+	}
+	if err = checkWorkChannel(room); err != nil {
 		return domain.CompanyView{}, err
 	}
 	view, err := s.store.Company(ctx, room.Slug)
@@ -119,6 +132,9 @@ func (s *Service) CompanyBoard(ctx context.Context, slug string) (domain.Company
 func (s *Service) CompanyInbox(ctx context.Context, slug, id, session string) (json.RawMessage, error) {
 	room, err := s.store.GetRoom(ctx, slug)
 	if err != nil {
+		return nil, err
+	}
+	if err = checkWorkChannel(room); err != nil {
 		return nil, err
 	}
 	access := domain.Scope(ctx)
@@ -194,11 +210,8 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 	if err != nil {
 		return empty, err
 	}
-	if room.ChannelType == "roadmap" {
-		return empty, domain.NewError(domain.ErrInvalidArgument, "Use the roadmap tools in this channel.", "")
-	}
-	if room.Feed != nil {
-		return empty, domain.NewError(domain.ErrInvalidArgument, "Open Work in the source channel.", "")
+	if err = checkWorkChannel(room); err != nil {
+		return empty, err
 	}
 	if room.Archived {
 		return empty, domain.NewError(domain.ErrRoomPaused, "Restore this archived room before making changes.", "")
