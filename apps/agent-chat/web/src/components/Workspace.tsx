@@ -320,21 +320,27 @@ export function Navigation({
                     <button
                       key={r.slug}
                       className="channel-link"
+                      data-unread={!!activity(r).conversations || undefined}
                       aria-current={!tasks && r.slug === room.slug}
                       title={r.title + " · " + kinds[r.channel_type].title}
                       onClick={() => choose(r.slug)}
                     >
+                      {!!activity(r).mentions && (
+                        <b className="channel-signal" data-activity="mentions"
+                          title={activityLabels.mentions + " (" + activity(r).mentions + ")"}>
+                          {compactCount(activity(r).mentions)}
+                        </b>
+                      )}
                       <Glyph kind={r.channel_type} />
                       <span>{r.title}</span>
                       {r.paused && <Pause size={12} />}
                       {r.min_role !== "worker" && <LockKeyhole size={13} />}
-                      {(["urgent", "pending", "updates"] as const).map((key) =>
+                      {(["blockers", "updates", "urgent", "pending"] as const).map((key) =>
                         activity(r)[key] ? (
                           <b className="channel-signal" data-activity={key} key={key}
                             title={activityLabels[key] + " (" + activity(r)[key] + ")"}>{compactCount(activity(r)[key])}</b>
                         ) : null,
                       )}
-                      {!!activity(r).conversations && <em>{compactCount(activity(r).conversations)}</em>}
                     </button>
                   ))}
               </section>

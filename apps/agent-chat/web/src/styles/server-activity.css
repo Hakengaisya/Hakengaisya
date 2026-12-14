@@ -13,6 +13,7 @@
 }
 .server-activity .server-dot.has-conversation {
   color: var(--ink-primary);
+  background: color-mix(in srgb, var(--tone) 41%, var(--rail));
   box-shadow:
     0 0 0 2px var(--rail),
     0 0 0 4px var(--tone),
@@ -21,13 +22,18 @@
 .server-activity .server-dot:hover {
   background-color: color-mix(in srgb, var(--tone) 30%, var(--rail));
 }
-[data-activity="conversations"] {
+[data-activity="conversations"],
+[data-activity="mentions"] {
   --dot: #7664e6;
   --dot-ink: white;
 }
 [data-activity="urgent"] {
   --dot: #fb6677;
   --dot-ink: #330512;
+}
+[data-activity="blockers"] {
+  --dot: #ff997b;
+  --dot-ink: #3b0f08;
 }
 [data-activity="pending"] {
   --dot: #ffc456;
@@ -55,19 +61,37 @@
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
-.activity-dot[data-activity="urgent"] {
+.activity-dot[data-activity="urgent"],
+.activity-dot[data-activity="blockers"] {
   top: 0;
 }
-.activity-dot[data-activity="pending"] {
-  top: calc(50% - 8px);
+.activity-dot[data-activity="pending"],
+.activity-dot[data-activity="mentions"] {
+  bottom: 0;
 }
 .activity-dot[data-activity="updates"] {
-  bottom: 0;
+  top: calc(50% - 8px);
 }
-.server-activity .activity-dot[data-activity="conversations"] {
-  left: 5px;
+.server-activity .activity-dot:is([data-activity="mentions"], [data-activity="blockers"], [data-activity="updates"]) {
+  left: 3px;
   right: auto;
-  bottom: 0;
+}
+.channel-link[data-unread="true"]:not([aria-current="true"]) {
+  color: var(--ink-primary);
+  font-weight: 650;
+  background-color: var(--soft);
+}
+.channel-link[data-unread="true"] svg:first-of-type {
+  color: var(--signal-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.activity-dot, .channel-signal)[data-activity="urgent"] {
+    animation: approval-pulse 1.6s ease-in-out infinite;
+  }
+}
+@keyframes approval-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px var(--rail), 0 0 0 3px #fb667724; }
+  50% { box-shadow: 0 0 0 2px var(--rail), 0 0 0 5px #fb66775c, 0 0 11px #fb667783; }
 }
 .server-activity .activity-dot:is(:focus-visible, :hover) {
   z-index: 2;

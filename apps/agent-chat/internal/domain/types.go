@@ -159,6 +159,8 @@ const (
 
 type Attention struct {
 	Conversations int `json:"conversations"`
+	Mentions      int `json:"mentions"`
+	Blockers      int `json:"blockers"`
 	Urgent        int `json:"urgent"`
 	Pending       int `json:"pending"`
 	Updates       int `json:"updates"`

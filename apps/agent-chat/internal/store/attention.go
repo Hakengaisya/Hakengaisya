@@ -34,19 +34,29 @@ func roomAttention(ctx context.Context, db interface {
 	if r.LatestSeq <= cursor {
 		return nil
 	}
-	var urgent, pending int
+	viewer := "human_" + r.Slug
+	if a := domain.Scope(ctx); a != nil {
+		viewer = a.Seats[r.Slug]
+	}
+	var pending int
 	err := db.QueryRowContext(ctx, `SELECT
-  count(*) FILTER (WHERE kind IN ('chat','proposal','decision') AND no_broadcast_wake=0),
+  count(*) FILTER (WHERE kind IN ('chat','proposal','decision') AND no_broadcast_wake=0 AND review_status<>'pending' AND member_id<>?),
+  count(*) FILTER (WHERE member_id<>? AND review_status<>'pending' AND (
+    EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(mentions_json) THEN mentions_json ELSE '[]' END)
+      WHERE value IN ('all',?))
+    OR EXISTS (SELECT 1 FROM messages parent WHERE parent.room_slug=m.room_slug
+      AND parent.seq=m.reply_to_seq AND parent.member_id=? AND parent.recalled_at='' AND parent.timeline_hidden=0)
+  )),
   count(*) FILTER (WHERE review_status IN ('blocked','changes_requested')),
   count(*) FILTER (WHERE review_status='pending' OR (review_status='' AND kind='system' AND ?='review')),
   count(*) FILTER (WHERE review_status='approved' OR (review_status='' AND kind='system' AND ?='progress'))
- FROM messages WHERE room_slug=? AND seq>? AND seq<=?
+ FROM messages m WHERE room_slug=? AND seq>? AND seq<=?
   AND timeline_hidden=0 AND recalled_at='' AND kind<>'pass' AND question_id=''`,
-		feedPurpose(r), feedPurpose(r), r.Slug, cursor, r.LatestSeq).Scan(&r.Attention.Conversations, &urgent, &pending, &r.Attention.Updates)
+		viewer, viewer, viewer, viewer, feedPurpose(r), feedPurpose(r), r.Slug, cursor, r.LatestSeq).Scan(
+		&r.Attention.Conversations, &r.Attention.Mentions, &r.Attention.Blockers, &pending, &r.Attention.Updates)
 	if err != nil {
 		return err
 	}
-	r.Attention.Urgent += urgent
 	r.Attention.Pending += pending
 	return nil
 }

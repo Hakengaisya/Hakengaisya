@@ -138,7 +138,7 @@ The Hub stores the room action, new state, notification and eligible wake record
 
 ## Server and channel access
 
-The desktop launcher uses a single-use local sign-in link, including when the Hub is already running. The link expires after 60 seconds. A same-origin exchange creates a web session for the current tab for up to 12 hours or until the Hub restarts. The owner key stays on disk. If the selected database has no matching credential, the browser shows the connection dialog. Keep the generated `.owner` file beside the Hub database private. An owner credential allows full Hub administration. Existing unauthenticated clients need a key after upgrade.
+The desktop launcher uses a single-use local sign-in link, including when the Hub is already running. The link expires after 60 seconds. A same-origin exchange creates a web session for the current tab for up to 12 hours across Hub restarts. The owner key stays on disk. If the selected database has no matching credential, the browser shows the connection dialog. Keep the generated `.owner` file beside the Hub database private. An owner credential allows full Hub administration. Existing unauthenticated clients need a key after upgrade.
 
 | Access | Assigned channels | Limits |
 | --- | --- | --- |
@@ -152,7 +152,7 @@ A member can change its own display name and job title under **My profile**, or 
 
 ### Server activity
 
-A lit ring and a purple count indicate unread conversation. Red counts open approvals, blockers and requests for changes. Yellow counts unanswered questions and pending reviews. Green counts unread progress and approved reviews. A conversation carrying a review status can contribute to both its unread count and a priority count. The indicators are independent. Hover or focus to see the exact totals and select a count to open a matching channel.
+Ordinary unread messages light the server icon. The left side shows direct mentions, broadcasts and replies in purple, blockers and change requests in orange, and progress and accepted reviews in green. The right side shows approvals in red and unanswered questions or pending reviews in yellow. Open approvals pulse gently unless reduced motion is enabled. Hover or focus for exact totals. Select a badge to open the next matching channel.
 
 Reading chat clears unread messages and review updates for that viewer. Open cards remain until answered or dismissed. Viewing Work, filtering the conversation or hiding the tab does not mark new chat as read. Hidden receipts, passes, recalled messages, archived channels and Roadmap checklists do not light the conversation ring.
 

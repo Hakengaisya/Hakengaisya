@@ -3,21 +3,25 @@ import { createPortal } from "react-dom";
 import type { Attention, Room, Server } from "../types/domain";
 import "../styles/server-activity.css";
 
-const priorities = ["urgent", "pending", "updates"] as const;
+const priorities = ["mentions", "blockers", "updates", "urgent", "pending"] as const;
 const keys = ["conversations", ...priorities] as const;
 export const activityLabels = {
   conversations: "Unread messages",
-  urgent: "Approvals, blockers and changes requested",
+  mentions: "Mentions and replies",
+  blockers: "Blockers and changes requested",
+  urgent: "Approvals awaiting a decision",
   pending: "Questions and pending reviews",
   updates: "Progress and approved reviews",
 };
 
 export function activity(room: Room): Attention {
   if (room.archived || room.channel_type === "roadmap")
-    return { conversations: 0, urgent: 0, pending: 0, updates: 0 };
+    return { conversations: 0, mentions: 0, blockers: 0, urgent: 0, pending: 0, updates: 0 };
   return (
     room.attention ?? {
       conversations: room.unread_count,
+      mentions: 0,
+      blockers: 0,
       urgent: 0,
       pending: room.open_question_count ?? 0,
       updates: 0,
@@ -47,12 +51,12 @@ export function ServerButton({
   reveal: (slug: string) => void;
 }) {
   const [top, setTop] = useState<number>();
-  const count: Attention = { conversations: 0, urgent: 0, pending: 0, updates: 0 };
+  const count: Attention = { conversations: 0, mentions: 0, blockers: 0, urgent: 0, pending: 0, updates: 0 };
   const destinations = new Map<keyof Attention, Room[]>();
   for (const room of channels) {
     const summary = activity(room);
     for (const key of keys) {
-      if (summary[key] <= 0) continue;
+      if (!summary[key]) continue;
       count[key] += summary[key];
       const list = destinations.get(key) ?? [];
       list.push(room);
@@ -60,7 +64,7 @@ export function ServerButton({
     }
   }
   const lines = keys.filter((key) => count[key] > 0);
-  const unread = count.conversations > 0;
+  const unread = !!(count.conversations || count.mentions || count.blockers || count.updates);
   const describe = (key: keyof Attention) => activityLabels[key] + " (" + count[key] + ")";
   const show = (node: HTMLElement) => {
     const rect = node.getBoundingClientRect();
@@ -91,6 +95,10 @@ export function ServerButton({
         aria-current={current}
         aria-description={lines.map(describe).join(". ")}
         onClick={() => {
+          if (count.conversations && (!current || !destinations.get("conversations")?.some((r) => r.slug === active))) {
+            jump("conversations");
+            return;
+          }
           const prior = window.sessionStorage.getItem("server_channel_" + server.id);
           const target = channels.find((c) => c.slug === prior && !c.archived) ?? channels[0];
           if (target) choose(current ? active : target.slug);
@@ -99,7 +107,7 @@ export function ServerButton({
       >
         {initials}
       </button>
-      {lines.map((key) => (
+      {lines.filter((key) => key !== "conversations").map((key) => (
         <button
           key={key}
           className="activity-dot"

@@ -65,17 +65,17 @@ func TestAttentionUsesVisibleRowsAndPerViewerReadState(t *testing.T) {
 	if _, _, _, err = st.PostMessage(ctx, domain.PostMessageInput{Room: "general", MemberID: mid, Kind: domain.KindPass}); err != nil {
 		t.Fatal(err)
 	}
-	check(ctx, domain.Attention{Conversations: 5, Urgent: 3, Pending: 2, Updates: 1})
+	check(ctx, domain.Attention{Conversations: 4, Blockers: 2, Urgent: 1, Pending: 2, Updates: 1})
 	if _, err = st.RecallMessage(ctx, domain.RecallMessageInput{Room: "general", MemberID: mid, Seq: blocked}); err != nil {
 		t.Fatal(err)
 	}
-	check(ctx, domain.Attention{Conversations: 4, Urgent: 2, Pending: 2, Updates: 1})
+	check(ctx, domain.Attention{Conversations: 3, Blockers: 1, Urgent: 1, Pending: 2, Updates: 1})
 	last := question.MessageSeq
 	if _, _, err = st.UpdateRoom(ctx, "general", domain.UpdateRoomInput{HumanLastReadSeq: &last}); err != nil {
 		t.Fatal(err)
 	}
 	check(ctx, domain.Attention{Urgent: 1, Pending: 1})
-	check(scoped, domain.Attention{Conversations: 4, Urgent: 2, Pending: 2, Updates: 1})
+	check(scoped, domain.Attention{Conversations: 3, Blockers: 1, Urgent: 1, Pending: 2, Updates: 1})
 	if _, err = st.MarkRead(scoped, "general", viewer.Seats["general"], rework); err != nil {
 		t.Fatal(err)
 	}
@@ -88,4 +88,41 @@ func TestAttentionUsesVisibleRowsAndPerViewerReadState(t *testing.T) {
 	}
 	check(ctx, domain.Attention{})
 	check(scoped, domain.Attention{})
+
+	human, err := st.EnsureHumanMember(ctx, "general", "Haku")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerPost, _, _, err := st.PostMessage(ctx, domain.PostMessageInput{Room: "general", MemberID: human.MemberID, Content: "Any news?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(text string, reply *int64) int64 {
+		t.Helper()
+		res, _, _, err := st.PostMessage(ctx, domain.PostMessageInput{Room: "general", MemberID: mid, Content: text, ReplyToSeq: reply})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Message.Seq
+	}
+	send("Just a normal update", nil)
+	fromReply := send("Here is the report", &ownerPost.Message.Seq)
+	send("@Partner check the package", nil)
+	send("@all please read", nil)
+	send("@Haku please check", &ownerPost.Message.Seq)
+	room, err := st.GetRoom(ctx, "general")
+	if err != nil || room.Attention.Mentions != 3 || room.Attention.Urgent != 0 || room.Attention.Pending != 0 {
+		t.Fatalf("owner addresses counted incorrectly: %+v %v", room.Attention, err)
+	}
+	room, err = st.GetRoom(scoped, "general")
+	if err != nil || room.Attention.Mentions != 2 {
+		t.Fatalf("wrong invitation targets: %+v %v", room.Attention, err)
+	}
+	if _, err = st.RecallMessage(ctx, domain.RecallMessageInput{Room: "general", MemberID: mid, Seq: fromReply}); err != nil {
+		t.Fatal(err)
+	}
+	room, err = st.GetRoom(ctx, "general")
+	if err != nil || room.Attention.Mentions != 2 {
+		t.Fatal("recall left a stale reply count")
+	}
 }

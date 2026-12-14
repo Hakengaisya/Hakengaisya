@@ -69,7 +69,14 @@ export type RoadmapChange =
   | { op: "reopen"; id: string; status?: "pending" | "in_progress" }
   | { op: "undo"; id: string; expected_completed_at: string }
   | { op: "remove"; id: string };
-export type Attention = { conversations: number; urgent: number; pending: number; updates: number };
+export type Attention = {
+  conversations: number;
+  mentions: number;
+  blockers: number;
+  updates: number;
+  urgent: number;
+  pending: number;
+};
 export interface Room {
   attention?: Attention;
   follow_server?: boolean;
