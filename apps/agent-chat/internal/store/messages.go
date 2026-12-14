@@ -469,16 +469,20 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 			maxAutoTurns  int
 			autoTurnsUsed int
 			currentSeq    int64
+			channelType   string
 		)
 		err = tx.QueryRowContext(ctx, `
-			SELECT paused, max_auto_turns, auto_turns_used, latest_seq
+			SELECT paused, max_auto_turns, auto_turns_used, latest_seq, channel_type
 			FROM rooms WHERE slug = ?
-		`, slug).Scan(&pausedInt, &maxAutoTurns, &autoTurnsUsed, &currentSeq)
+		`, slug).Scan(&pausedInt, &maxAutoTurns, &autoTurnsUsed, &currentSeq, &channelType)
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.NewError(domain.ErrRoomNotFound, "room not found: "+slug, "")
 		}
 		if err != nil {
 			return fmt.Errorf("load room in post tx: %w", err)
+		}
+		if channelType == "roadmap" {
+			return domain.NewError(domain.ErrInvalidArgument, "A roadmap channel takes no messages.", "Use update_roadmap to change its items.")
 		}
 		paused := pausedInt == 1
 

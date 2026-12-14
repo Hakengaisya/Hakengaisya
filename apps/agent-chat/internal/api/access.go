@@ -134,9 +134,12 @@ func granted(r *http.Request, a *domain.Access) bool {
 	}
 	if r.Method == "GET" {
 		switch action {
-		case "", "wait", "messages", "questions", "members", "search", "company", "export.md":
+		case "", "wait", "messages", "questions", "members", "search", "company", "export.md", "roadmap":
 			return true
 		}
+	}
+	if r.Method == "POST" && action == "roadmap" {
+		return a.Writable[slug]
 	}
 	if seq, recall := strings.CutSuffix(strings.TrimPrefix(action, "messages/"), "/recall"); strings.HasPrefix(action, "messages/") && isSeq(seq) {
 		// Edit and recall act on the member's own messages only; the handler pins the seat.

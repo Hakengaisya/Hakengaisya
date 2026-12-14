@@ -152,7 +152,7 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
           <span className="status-light" />
           {connected} active
         </span>
-        {owner ? (
+        {room.channel_type === "roadmap" ? <span>Roadmap</span> : owner ? (
           <button
             className="plain"
             title="Change turn limits"

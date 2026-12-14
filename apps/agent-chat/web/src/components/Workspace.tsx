@@ -12,6 +12,7 @@ import {
   Hash,
   Layers3,
   ListChecks,
+  ListTodo,
   LockKeyhole,
   Megaphone,
   Menu,
@@ -59,6 +60,11 @@ const kinds = {
     hint: "Compare proposals, check evidence and record decisions.",
   },
   management: { icon: Network, title: "Management", hint: "Keep planning and handoffs between leads." },
+  roadmap: {
+    icon: ListTodo,
+    title: "Roadmap",
+    hint: "The owner and leads update the checklist. Workers can read it.",
+  },
 };
 export type Panel =
   | "server"
@@ -384,7 +390,7 @@ export function Header({
         {room.min_role !== "worker" && <LockKeyhole size={14} aria-label="Restricted" />}
         {room.archived && <b className="warn">Archived</b>}
         <div className="head-actions">
-          {owner && !room.archived && (
+          {owner && !room.archived && room.channel_type !== "roadmap" && (
             <button
               className="plain pause"
               onClick={pause}
@@ -394,7 +400,7 @@ export function Header({
               {room.paused ? <Play /> : <Pause />}
             </button>
           )}
-          <button
+          {room.channel_type !== "roadmap" && <button
             className="plain"
             aria-label="Search messages"
             title="Search messages"
@@ -405,7 +411,7 @@ export function Header({
             }}
           >
             <Search />
-          </button>
+          </button>}
           {owner && (
             <button
               className="plain"
@@ -427,7 +433,7 @@ export function Header({
           )}
         </div>
       </div>
-      <div className="workspace-tabs" role="group" aria-label="Channel views">
+      <div className="workspace-tabs" role="group" aria-label="Channel views" hidden={room.channel_type === "roadmap"}>
         <button aria-pressed={view === "chat"} onClick={() => setView("chat")}>
           <MessagesSquare />
           Chat
@@ -639,7 +645,9 @@ export function Editor({
   const picked = eligible.filter((r) => selected.includes(r.slug) && level[r.min_role] <= level[role]);
   const linked = rooms.filter((r) => r.feed && !r.archived && picked.some((s) => s.slug === r.feed?.source));
   const visible = [...picked, ...linked];
-  const readonly = visible.filter((r) => r.channel_type === "announcement" && role === "worker").length;
+  const readonly = visible.filter(
+    (r) => (r.channel_type === "announcement" || r.channel_type === "roadmap") && role === "worker",
+  ).length;
   const prefix = server.id === "home" ? "" : server.id + "-";
   const suggested = name
     .toLowerCase()
@@ -697,14 +705,14 @@ export function Editor({
           title: name.trim(),
           topic: String(data.get("topic") ?? ""),
           workspace: String(data.get("workspace") ?? ""),
-          max_auto_turns: inherit ? undefined : Number(data.get("turns")),
+          max_auto_turns: inherit || kind === "roadmap" ? undefined : Number(data.get("turns")),
         };
         const channel = {
           category: String(data.get("category") ?? "").trim(),
           channel_type: kind,
           min_role: floor,
         };
-        if (edit) await api.updateRoom(room.slug, { ...base, channel, follow_server: inherit });
+        if (edit) await api.updateRoom(room.slug, { ...base, channel, follow_server: kind !== "roadmap" && inherit });
         else {
           const created = await api.createRoom({
             ...base,
@@ -893,7 +901,9 @@ export function Editor({
               </label>
               <small>Applies to the five starter channels and future channels. Set 0 for unlimited turns.</small>
               <div className="starter">
-                {Object.entries(kinds).map(([id, c]) => (
+                {Object.entries(kinds)
+                  .filter(([id]) => id !== "roadmap")
+                  .map(([id, c]) => (
                   <div key={id}>
                     <c.icon size={17} />
                     {c.title}
@@ -997,11 +1007,11 @@ export function Editor({
                     placeholder="Optional project folder"
                   />
                 </label>
-                <label className="turn-follow">
+                {kind !== "roadmap" && <label className="turn-follow">
                   <input type="checkbox" checked={inherit} onChange={(e) => setInherit(e.target.checked)} />
                   Follow server limit ({defaultLimit || "unlimited"})
-                </label>
-                {!inherit && (
+                </label>}
+                {kind !== "roadmap" && !inherit && (
                   <label>
                     Automatic turn limit
                     <input type="number" name="turns" min={0} max={1000}
@@ -1010,7 +1020,7 @@ export function Editor({
                 )}
                 {edit && (
                   <div className="form-buttons">
-                    <button
+                    {kind !== "roadmap" && <button
                       type="button"
                       className="secondary"
                       onClick={() => {
@@ -1019,7 +1029,7 @@ export function Editor({
                       }}
                     >
                       Reset turns ({room.auto_turns_used})
-                    </button>
+                    </button>}
                     {room.slug !== "general" && (
                       <button
                         type="button"
@@ -1130,9 +1140,11 @@ export function Editor({
                               ? r.min_role === "owner"
                                 ? "Owner only"
                                 : "Lead only"
-                              : r.channel_type === "announcement" && role === "worker"
+                              : (r.channel_type === "announcement" || r.channel_type === "roadmap") && role === "worker"
                                 ? "Read only"
-                                : "Read & post"}
+                                : r.channel_type === "roadmap"
+                                  ? "Read & edit"
+                                  : "Read & post"}
                           </small>
                         </label>
                       );
@@ -1206,7 +1218,7 @@ function ChannelBoard({
   refresh: (slug?: string) => Promise<void>;
   close: () => void;
 }) {
-  const channels = rooms.filter((r) => r.server_id === server.id && String(r.channel_type) !== "roadmap").sort(ordered);
+  const channels = rooms.filter((r) => r.server_id === server.id && r.channel_type !== "roadmap").sort(ordered);
   const active = channels.filter((r) => !r.archived);
   const [limit, setLimit] = useState(String(server.max_auto_turns ?? DEFAULT_TURN_LIMIT));
   const [scope, setScope] = useState("all");

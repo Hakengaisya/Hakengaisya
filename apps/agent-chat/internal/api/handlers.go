@@ -197,6 +197,32 @@ func (h *Handlers) EnsureChannel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, status, res)
 }
 
+// Roadmap reads a roadmap channel's checklist, or applies {"changes": [...]} when posted.
+func (h *Handlers) Roadmap(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	var (
+		items []domain.RoadmapItem
+		err   error
+	)
+	if r.Method == http.MethodPost {
+		var in struct {
+			Changes []domain.RoadmapChange `json:"changes"`
+		}
+		if err := decodeJSON(r, &in); err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		items, err = h.svc.UpdateRoadmap(r.Context(), slug, in.Changes)
+	} else {
+		items, err = h.svc.Roadmap(r.Context(), slug)
+	}
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
 func (h *Handlers) GetRoom(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	room, members, err := h.svc.WhoIsOnline(r.Context(), slug)

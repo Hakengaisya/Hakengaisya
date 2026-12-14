@@ -38,7 +38,7 @@ func (c *Channel) Validate() error {
 		c.ChannelType = "discussion"
 	}
 	switch c.ChannelType {
-	case "discussion", "work", "review", "announcement", "management":
+	case "discussion", "work", "review", "announcement", "management", "roadmap":
 	default:
 		return NewError(ErrInvalidArgument, "Unknown channel type.", "")
 	}
@@ -108,6 +108,8 @@ func (a *Access) Allows(r Room) bool {
 	return a.ServerID == r.ServerID && a.Seats[r.Slug] != "" && !r.Archived && Rank(a.Role) >= Rank(r.MinRole) && Rank(r.MinRole) > 0
 }
 
+// CanWrite reports whether the invitation may publish in the channel: post in a chat channel,
+// or edit a roadmap. Announcements and roadmaps are for Leads; Workers read them.
 func (a *Access) CanWrite(r Room) bool {
-	return a.Allows(r) && (r.ChannelType != "announcement" || Rank(a.Role) >= 2)
+	return a.Allows(r) && (r.ChannelType != "announcement" && r.ChannelType != "roadmap" || Rank(a.Role) >= 2)
 }

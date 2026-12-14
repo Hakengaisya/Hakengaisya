@@ -20,6 +20,7 @@ import {
   type PostableKind,
   type Question,
   type QuestionItemAnswer,
+  type RoadmapItem,
   type Room,
   type ServerMeta,
   type ThemeMode,
@@ -29,6 +30,7 @@ import {
 } from "./types/domain";
 import { CompanyDesk } from "./components/CompanyDesk";
 import { Navigation, Header, Editor, type MemberListPosition, type Panel, type View, type Present } from "./components/Workspace";
+import { RoadmapView } from "./components/RoadmapView";
 import { MembersPanel } from "./components/MembersPanel";
 
 import { MessageList } from "./components/MessageList";
@@ -146,6 +148,7 @@ export const App: React.FC = () => {
   });
   const [humanNickname, setHumanNickname] = useState<string>(() => getStoredNickname());
   const [boardRefresh, setBoardRefresh] = useState(0);
+  const [roadmapUpdate, setRoadmapUpdate] = useState<{ slug: string; items: RoadmapItem[] }>();
   const [rooms, setRooms] = useState<Room[]>([]);
   const [activeSlug, setActiveSlug] = useState<string>(
     () => window.sessionStorage.getItem("last_channel") || "general",
@@ -449,6 +452,7 @@ export const App: React.FC = () => {
 
   const clearChannel = useCallback(() => {
     historyLoad.current++;
+    setRoadmapUpdate(undefined);
     questionChanges.current = null;
     setMembers([]);
     setMessages([]);
@@ -520,6 +524,9 @@ export const App: React.FC = () => {
         case "channels.added":
         case "groups.changed":
           void bootstrap();
+          break;
+        case "roadmap.updated":
+          if (ev.room_slug === activeSlugRef.current) setRoadmapUpdate({ slug: ev.room_slug, items: ev.payload });
           break;
         case "workspace.changed":
           setBoardRefresh((r) => r + 1);
@@ -1321,7 +1328,7 @@ export const App: React.FC = () => {
   const server = directory.servers.find((s) => s.id === activeRoom.server_id) ?? directory.servers[0]!;
   const shared = { room: activeRoom, rooms, directory, present, server };
   const profile = self?.name ?? humanNickname;
-  const canWrite = !activeRoom.archived && (owner || (!!self?.writable[activeSlug] && !activeRoom.paused));
+  const canWrite = activeRoom.channel_type !== "roadmap" && !activeRoom.archived && (owner || (!!self?.writable[activeSlug] && !activeRoom.paused));
   const invite = () => present("invite");
   const showPeople = () => {
     if (window.matchMedia("(max-width: 1099px)").matches) setMobileMembersOpen(true);
@@ -1411,7 +1418,15 @@ export const App: React.FC = () => {
           download={handleExportMarkdown}
           pause={handleTogglePause}
         />
-        {work ? (
+        {activeRoom.channel_type === "roadmap" ? (
+          <RoadmapView
+            key={"roadmap-" + activeSlug}
+            room={activeRoom}
+            editable={!activeRoom.archived && (owner || !!self?.writable[activeSlug])}
+            update={roadmapUpdate?.slug === activeSlug ? roadmapUpdate.items : undefined}
+            notify={notify}
+          />
+        ) : work ? (
           <CompanyDesk
             key={"board-" + activeRoom.slug}
             room={activeRoom}

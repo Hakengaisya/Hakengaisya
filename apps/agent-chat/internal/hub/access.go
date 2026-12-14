@@ -150,6 +150,40 @@ func (s *Service) renameSelf(ctx context.Context, a *domain.Access, slug, member
 	return s.store.GetMember(ctx, slug, memberID)
 }
 
+func (s *Service) Roadmap(ctx context.Context, slug string) ([]domain.RoadmapItem, error) {
+	room, err := s.store.GetRoom(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if room.ChannelType != "roadmap" {
+		return nil, domain.NewError(domain.ErrInvalidArgument, "This channel has no roadmap.", "")
+	}
+	return s.store.Roadmap(ctx, room.Slug)
+}
+
+// UpdateRoadmap edits a roadmap channel's items: the owner, or an invited Lead that may publish
+// in the channel.
+func (s *Service) UpdateRoadmap(ctx context.Context, slug string, changes []domain.RoadmapChange) ([]domain.RoadmapItem, error) {
+	room, err := s.store.GetRoom(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	actor := "Owner"
+	if a := domain.Scope(ctx); a != nil {
+		fresh, err := s.store.ResolveAccess(ctx, a.Digest)
+		if err != nil || !fresh.Writable[room.Slug] {
+			return nil, domain.NewError(domain.ErrPermissionDenied, "Only Leads and the owner change a roadmap.", "")
+		}
+		actor = fresh.Name
+	}
+	items, err := s.store.UpdateRoadmap(ctx, room.Slug, actor, changes)
+	if err != nil {
+		return nil, err
+	}
+	s.emit("roadmap.updated", room.Slug, items)
+	return items, nil
+}
+
 func (s *Service) emitRenamed(ctx context.Context, seats map[string]string) {
 	if len(seats) == 0 {
 		return
