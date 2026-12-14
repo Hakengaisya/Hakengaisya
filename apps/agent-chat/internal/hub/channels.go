@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
@@ -133,6 +134,45 @@ func (s *Service) joinChannels(ctx context.Context, a *domain.Access, name strin
 		}
 	}
 	return out
+}
+
+// WorkFeedKeyPrefix marks channel keys the Work controller keeps for its feeds; clients
+// cannot ensure those channels themselves.
+const WorkFeedKeyPrefix = "work-feed:"
+
+// EnsureChannel creates or reuses a keyed channel. The owner may seat anyone on the server; an
+// invited Lead creates channels on its own server, is seated itself, may seat only colleagues
+// from channels it shares, and reuses a keyed channel only when it already holds a seat there.
+func (s *Service) EnsureChannel(ctx context.Context, in domain.EnsureChannelInput) (domain.EnsureChannelResult, error) {
+	if strings.HasPrefix(strings.TrimSpace(in.Key), WorkFeedKeyPrefix) {
+		return domain.EnsureChannelResult{}, domain.NewError(domain.ErrInvalidArgument, "Keys starting with "+WorkFeedKeyPrefix+" belong to Work feeds.", "Choose another key.")
+	}
+	in.Creator, in.Within = "", nil
+	if a := domain.Scope(ctx); a != nil {
+		fresh, err := s.store.ResolveAccess(ctx, a.Digest)
+		if err != nil {
+			return domain.EnsureChannelResult{}, domain.NewError(domain.ErrMemberRemoved, "Access changed.", "")
+		}
+		if domain.Rank(fresh.Role) < domain.Rank("lead") {
+			return domain.EnsureChannelResult{}, domain.NewError(domain.ErrPermissionDenied, "Only Leads and the owner create channels.", "Ask your Lead for a channel.")
+		}
+		in.ServerID, in.Creator = fresh.ServerID, fresh.ID
+		for room := range fresh.Seats {
+			in.Within = append(in.Within, room)
+		}
+	} else if in.ServerID == "" {
+		in.ServerID = "home"
+	}
+	res, err := s.store.EnsureChannel(ctx, in)
+	if err != nil {
+		return domain.EnsureChannelResult{}, err
+	}
+	if res.Created {
+		s.emit("room.created", res.Room.Slug, res.Room)
+	}
+	// New seats change invitations' channels, which ends their all-channel waits.
+	s.emit("workspace.changed", "", struct{}{})
+	return res, nil
 }
 
 type channelOutcome struct {

@@ -272,13 +272,17 @@ func migrateColumns(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("inspect rooms columns: %w", err)
 	}
 	for _, column := range []struct{ name, value string }{
-		{"server_id", "home"}, {"category", "Team"}, {"channel_type", "discussion"}, {"min_role", "worker"},
+		{"server_id", "home"}, {"category", "Team"}, {"channel_type", "discussion"}, {"min_role", "worker"}, {"channel_key", ""},
 	} {
 		if !roomCols[column.name] {
 			if _, err := db.ExecContext(ctx, "ALTER TABLE rooms ADD COLUMN "+column.name+" TEXT NOT NULL DEFAULT '"+column.value+"'"); err != nil {
 				return err
 			}
 		}
+	}
+	// A server keeps at most one channel per key; see EnsureChannelTx.
+	if _, err := db.ExecContext(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS idx_rooms_channel_key ON rooms(server_id, channel_key) WHERE channel_key != ''`); err != nil {
+		return fmt.Errorf("create channel_key index: %w", err)
 	}
 	if !roomCols["archived"] {
 		if _, err := db.ExecContext(ctx, `ALTER TABLE rooms ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))`); err != nil {

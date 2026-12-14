@@ -184,6 +184,43 @@ func TestInvitedKeyEditsAndRecallsOnlyItsOwnMessages(t *testing.T) {
 	}
 }
 
+// ensure_channel names no room, so the MCP gate passes it to the service, which admits Leads only.
+func TestEnsureChannelOverMCPNeedsALeadKey(t *testing.T) {
+	const owner = "local-owner"
+	ts, _ := newTestServer(t, owner)
+	call := func(key, method, path, body string) string {
+		t.Helper()
+		req, err := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+key)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return string(b)
+	}
+	issue := func(role string) string {
+		t.Helper()
+		var issued struct{ Token string }
+		if err := json.Unmarshal([]byte(call(owner, "POST", "/api/v1/access", `{"server_id":"home","name":"`+role+`","role":"`+role+`","channels":["general"]}`)), &issued); err != nil || issued.Token == "" {
+			t.Fatal("issue failed", err)
+		}
+		return issued.Token
+	}
+	ensure := `{"id":1,"method":"tools/call","params":{"name":"ensure_channel","arguments":{"key":"project:review","title":"Project review","channel_type":"review"}}}`
+	if res := call(issue("worker"), "POST", "/mcp", ensure); !strings.Contains(res, "PERMISSION_DENIED") {
+		t.Fatalf("a worker key created a channel: %s", res)
+	}
+	if res := call(issue("lead"), "POST", "/mcp", ensure); strings.Contains(res, `"isError":true`) || !strings.Contains(res, `\"created\": true`) {
+		t.Fatalf("a lead key could not create a channel: %s", res)
+	}
+}
+
 // An invited seat takes the client binding its first join reports; later joins cannot move it,
 // another invitation cannot claim the same conversation, and the owner can still change it.
 func TestInvitedSeatBindsClientOnFirstJoinOnly(t *testing.T) {

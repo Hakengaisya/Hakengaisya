@@ -420,6 +420,29 @@ type CreateRoomInput struct {
 	MaxAutoTurns *int   `json:"max_auto_turns,omitempty"`
 }
 
+// EnsureChannelInput creates or reuses the channel a server keeps under Key, a stable name for
+// its purpose (for example "work:<project>:progress"), and seats the listed members in it.
+type EnsureChannelInput struct {
+	Channel
+	ServerID string `json:"server_id,omitempty"`
+	Key      string `json:"key"`
+	Title    string `json:"title"`
+	Topic    string `json:"topic,omitempty"`
+	// Members are member IDs of colleagues' seats; each colleague gets a seat of its own.
+	Members []string `json:"members,omitempty"`
+	// Set by the service for an invited Lead: its invitation, which is seated and must already
+	// hold a seat to reuse a channel, and the channels the members must share with it.
+	Creator string   `json:"-"`
+	Within  []string `json:"-"`
+}
+
+type EnsureChannelResult struct {
+	Room    Room `json:"room"`
+	Created bool `json:"created"`
+	// Seat is the caller's member ID in the channel when an invitation created or reused it.
+	Seat string `json:"seat,omitempty"`
+}
+
 type UpdateRoomInput struct {
 	Channel            *Channel `json:"channel,omitempty"`
 	Title              *string  `json:"title,omitempty"`
