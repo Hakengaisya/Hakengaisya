@@ -34,6 +34,7 @@ func RunRestart(args []string) error {
 	root := fs.String("root", "", "")
 	from := fs.String("from", "", "")
 	to := fs.String("to", "", "")
+	previous := fs.String("previous", "", "")
 	result := fs.String("result", "", "")
 	console := fs.Bool("console", false, "")
 	if err := fs.Parse(args); err != nil {
@@ -44,7 +45,7 @@ func RunRestart(args []string) error {
 	}
 	serve := fs.Args()
 	record := func(status string, err error) error {
-		r := Result{Status: status, From: *from, To: *to, FinishedAt: time.Now().UTC().Format(time.RFC3339)}
+		r := Result{Status: status, From: *from, To: *to, FinishedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 		if err != nil {
 			r.Error = err.Error()
 		}
@@ -65,7 +66,7 @@ func RunRestart(args []string) error {
 		prune(*root, *to, *from)
 		return record("updated", nil)
 	}
-	if _, err := installer.Rollback(); err != nil {
+	if err := installer.Restore(*from, *previous); err != nil {
 		return record("failed", errors.Join(startErr, fmt.Errorf("select the previous build: %w", err)))
 	}
 	if err := waitPortFree(*addr, 15*time.Second); err != nil {
