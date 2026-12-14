@@ -170,6 +170,7 @@ type Attention struct {
 
 // Room is a persistent multi-agent discussion channel.
 type Room struct {
+	FirstVisibleSeq  int64     `json:"first_visible_seq,omitempty"`
 	HistoryRevision  int64     `json:"history_revision,omitempty"`
 	PreviousMessages int       `json:"previous_messages,omitempty"`
 	ClearedMessages  int       `json:"cleared_messages,omitempty"`

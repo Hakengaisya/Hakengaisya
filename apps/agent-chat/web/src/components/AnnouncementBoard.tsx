@@ -73,6 +73,10 @@ export function AnnouncementBoard({
     revision: number;
     latest_seq: number;
   }>();
+  const first = messages[0];
+  const earlier = older && (room.first_visible_seq === undefined
+    ? !room.history_revision
+    : !!first && room.first_visible_seq < first.seq);
   const previous = room.previous_messages ?? 0;
   const cleared = room.cleared_messages ?? 0;
   const canManage = owner && !room.archived;
@@ -249,14 +253,14 @@ export function AnnouncementBoard({
         )}
       </header>
       <div className="stream-scroll announcement-stream">
-        {posts.length === 0 && !older && (
+        {posts.length === 0 && !earlier && (
           <section className="notice-empty">
             <Megaphone size={30} />
             <h2>No announcements yet</h2>
             <p>{room.topic || "Published announcements will appear here."}</p>
           </section>
         )}
-        {missingParent && older && (
+        {missingParent && earlier && (
           <p className="notice-muted">
             Some comments belong to earlier announcements. Load older posts below to read them.
           </p>
@@ -366,7 +370,7 @@ export function AnnouncementBoard({
             ))}
           </details>
         )}
-        {older && (
+        {earlier && (
           <button className="secondary" disabled={loading} onClick={() => void loadOlder()}>
             Load older posts
           </button>

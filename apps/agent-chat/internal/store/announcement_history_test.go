@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
@@ -48,7 +49,7 @@ func TestAnnouncementHistoryDurableAndAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	change := domain.AnnouncementHistoryChange{Action: "clear", Count: count, Revision: &initial.HistoryRevision, Latest: &initial.LatestSeq, OpenQuestions: &initial.OpenQuestionCount}
-	if initial.PreviousMessages != count || initial.OpenQuestionCount != 1 {
+	if initial.FirstVisibleSeq != 1 || initial.PreviousMessages != count || initial.OpenQuestionCount != 1 {
 		t.Fatalf("bad count %d open %d", initial.PreviousMessages, initial.OpenQuestionCount)
 	}
 	if _, err := st.writer.ExecContext(ctx, `CREATE TEMP TRIGGER fail_history BEFORE UPDATE OF history_revision ON rooms
@@ -78,8 +79,12 @@ func TestAnnouncementHistoryDurableAndAtomic(t *testing.T) {
 	}
 	st = open()
 	cleared, err := st.GetRoom(ctx, "general")
-	if err != nil || cleared.HistoryRevision != 1 || cleared.ClearedMessages != count || cleared.ClearedQuestions != 1 || cleared.OpenQuestionCount != 0 || cleared.UnreadCount != 0 || cleared.Attention != (domain.Attention{}) {
+	if err != nil || cleared.FirstVisibleSeq != 0 || cleared.HistoryRevision != 1 || cleared.ClearedMessages != count || cleared.ClearedQuestions != 1 || cleared.OpenQuestionCount != 0 || cleared.UnreadCount != 0 || cleared.Attention != (domain.Attention{}) {
 		t.Fatalf("unexpected state after reopen: %+v %v", cleared, err)
+	}
+	markdown, err := st.ExportRoomMarkdown(ctx, "general")
+	if err != nil || !strings.Contains(markdown, "_No messages in this room._") || strings.Contains(markdown, "older text") {
+		t.Fatalf("wrong empty transcript: %v", err)
 	}
 	recent, err := st.ReadRecentMessages(ctx, "general", 20)
 	if err != nil || len(recent) > 0 {

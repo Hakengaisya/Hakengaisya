@@ -80,6 +80,7 @@ export type Attention = {
 export interface Room {
   comments_enabled?: boolean;
   history_revision?: number;
+  first_visible_seq?: number;
   previous_messages?: number;
   cleared_messages?: number;
   cleared_questions?: number;

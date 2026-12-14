@@ -31,8 +31,9 @@ func historyCounts(ctx context.Context, db historyReader, room *domain.Room) err
  count(*) FILTER (WHERE announcement='' AND kind<>'pass' AND timeline_hidden=0 AND history_cleared=0),
  count(*) FILTER (WHERE history_cleared IN (1,3)),
  count(*) FILTER (WHERE history_cleared=3),
+ coalesce(min(seq) FILTER (WHERE timeline_hidden=0 AND kind<>'pass'),0),
  count(*) FILTER (WHERE seq>? AND timeline_hidden=0 AND kind<>'pass' AND recalled_at='')
- FROM messages WHERE room_slug=?`, cursor, room.Slug).Scan(&previous, &cleared, &reopen, &room.UnreadCount)
+ FROM messages WHERE room_slug=?`, cursor, room.Slug).Scan(&previous, &cleared, &reopen, &room.FirstVisibleSeq, &room.UnreadCount)
 	if err != nil {
 		return err
 	}

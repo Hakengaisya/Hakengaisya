@@ -183,7 +183,7 @@ func (s *Store) ExportRoomMarkdown(ctx context.Context, slug string) (string, er
 	}
 
 	b.WriteString("## Transcript\n\n")
-	if len(msgs) == 0 {
+	if visibleCount == 0 {
 		b.WriteString("_No messages in this room._\n")
 		return b.String(), nil
 	}
