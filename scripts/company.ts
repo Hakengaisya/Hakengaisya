@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   copyFileSync,
   existsSync,
@@ -6,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -31,6 +33,42 @@ function invoke(command: string, argv: string[], cwd: string) {
   if (result.error) throw result.error;
   if (result.status !== 0)
     throw new Error(`${command} failed with status ${result.status ?? result.signal}`);
+}
+const digest = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
+// The update manifest pins the archive and every file the installer receives from it.
+function writeRelease(outDir: string) {
+  const release = path.join(outDir, 'release');
+  rmSync(release, { recursive: true, force: true });
+  mkdirSync(release);
+  const probe = spawnSync(bin, ['version', '--json'], { encoding: 'utf8' });
+  if (probe.status !== 0) throw new Error(`version --json failed: ${probe.stderr}`);
+  const build = JSON.parse(probe.stdout) as Record<string, string | boolean>;
+  if (build.modified || !build.commit || !build.built_at)
+    throw new Error('Release only a build of a committed, unmodified tree.');
+  const files = ['hakengaisya.exe', 'runtime/node.exe', 'runtime/LICENSE'];
+  const archive = 'hakengaisya-windows-x64.zip';
+  const tar = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+  invoke(tar, ['-a', '-c', '-f', path.join(release, archive), ...files], outDir);
+  const entry = (name: string, file: string) => ({
+    name,
+    size: statSync(file).size,
+    sha256: digest(file),
+  });
+  const manifest = {
+    schema: 1,
+    platform: 'windows-x64',
+    version: build.version,
+    commit: build.commit,
+    built_at: build.built_at,
+    build_id: build.build_id,
+    archive: entry(archive, path.join(release, archive)),
+    files: files.map((name) => entry(name, path.join(outDir, name))),
+  };
+  writeFileSync(path.join(release, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  copyFileSync(
+    path.join(outDir, 'Hakengaisya-Setup.exe'),
+    path.join(release, 'Hakengaisya-Setup.exe'),
+  );
 }
 function npm(argv: string[], cwd: string) {
   if (!process.env.npm_execpath)
@@ -64,7 +102,7 @@ async function stageWindowsRuntime() {
   writeFileSync(path.join(dir, 'LICENSE'), notice);
   copyFileSync(process.execPath, path.join(dir, 'node.exe'));
 }
-if (action === 'build' || action === 'test' || action === 'package') {
+if (action === 'build' || action === 'test' || action === 'package' || action === 'release') {
   if (!existsSync(path.join(web, 'node_modules', 'esbuild', 'bin', 'esbuild')))
     npm(['ci', '--no-audit', '--no-fund'], web);
   npm(['run', 'build'], web);
@@ -89,7 +127,7 @@ if (action === 'build' || action === 'test' || action === 'package') {
     buildWindowsIcon(path.join(web, 'public', 'hakengaisya.svg'), bin);
     await stageWindowsRuntime();
   }
-  if (action === 'package') {
+  if (action === 'package' || action === 'release') {
     if (process.platform !== 'win32')
       throw new Error('The desktop installer requires a Windows build host.');
     const outDir = path.dirname(bin);
@@ -132,6 +170,7 @@ if (action === 'build' || action === 'test' || action === 'package') {
     } finally {
       rmSync(payloadDir, { recursive: true, force: true });
     }
+    if (action === 'release') writeRelease(outDir);
   }
   if (action === 'test') {
     invoke(process.execPath, ['--test', 'scripts/verify-mentions.ts'], web);
@@ -142,4 +181,4 @@ if (action === 'build' || action === 'test' || action === 'package') {
 } else if (action === 'start') {
   if (!existsSync(bin)) throw new Error('Build first with npm run company:build');
   invoke(bin, ['serve', ...args], root);
-} else throw new Error('Use build, package, start or test.');
+} else throw new Error('Use build, package, release, start or test.');

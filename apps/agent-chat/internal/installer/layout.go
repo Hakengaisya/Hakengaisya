@@ -246,16 +246,20 @@ func verifyRuntime(dir string) error {
 	return nil
 }
 
-// Nothing points at the new directory until the entire payload passes verification.
-func stageVersion(root, current string) (string, error) {
+func bundleAssets(current string) []asset {
 	base := filepath.Dir(current)
-	files := []asset{
+	return []asset{
 		{name: programName(), source: current},
 		{name: "runtime/node.exe", source: filepath.Join(base, "runtime", "node.exe")},
 		{name: "runtime/LICENSE", source: filepath.Join(base, "runtime", "LICENSE")},
 		{name: "LICENSE", data: []byte(app.LicenseText)},
 		{name: "NOTICE", data: []byte(app.NoticeText)},
 	}
+}
+
+// Nothing points at the new directory until the entire payload passes verification.
+func stageVersion(root, current string) (string, error) {
+	files := bundleAssets(current)
 	id, err := buildID(files)
 	if err != nil {
 		return "", fmt.Errorf("use the complete Windows bundle with its runtime directory: %w", err)

@@ -89,10 +89,13 @@ func decodeJSON(r *http.Request, dst any) error {
 
 func (h *Handlers) Healthz(w http.ResponseWriter, r *http.Request) {
 	exe, _ := os.Executable()
+	build := installer.CurrentBuild()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":         "ok",
 		"service":        profile.Current.ServiceName,
 		"version":        h.meta.Version,
+		"build_id":       build.BuildID,
+		"commit":         build.Commit,
 		"pid":            os.Getpid(),
 		"addr":           h.meta.Addr,
 		"executable":     exe,
@@ -116,6 +119,7 @@ func (h *Handlers) Meta(w http.ResponseWriter, r *http.Request) {
 	if r.Host == "" {
 		baseURL = "http://" + h.meta.Addr
 	}
+	build := installer.CurrentBuild()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"service":        profile.Current.ServiceName,
 		"app_name":       profile.Current.AppName,
@@ -124,6 +128,8 @@ func (h *Handlers) Meta(w http.ResponseWriter, r *http.Request) {
 		"skill_name":     profile.Current.SkillName,
 		"token_env_var":  profile.Current.TokenEnvVar(),
 		"version":        h.meta.Version,
+		"build_id":       build.BuildID,
+		"commit":         build.Commit,
 		"addr":           h.meta.Addr,
 		"base_url":       baseURL,
 		"mcp_http_url":   baseURL + "/mcp",

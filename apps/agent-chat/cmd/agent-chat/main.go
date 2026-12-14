@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 	"github.com/agent-chat/agent-chat/internal/mcpserver"
 	"github.com/agent-chat/agent-chat/internal/profile"
 	"github.com/agent-chat/agent-chat/internal/store"
+	"github.com/agent-chat/agent-chat/internal/updater"
 )
 
 var appVersion = profile.Current.Version
@@ -104,7 +106,13 @@ func main() {
 		err = runGCAttachments(args)
 	case "license", "--license":
 		err = runLicense(args)
+	case updater.RestartCommand:
+		err = updater.RunRestart(args)
 	case "version", "--version", "-v":
+		if len(args) == 1 && args[0] == "--json" {
+			err = printBuild()
+			break
+		}
 		fmt.Printf("%s %s (%s/%s)\n", profile.Current.CLIName, appVersion, runtime.GOOS, runtime.GOARCH)
 		return
 	case "help", "--help", "-h":
@@ -131,7 +139,7 @@ Usage:
   %[3]s license    Show copyright notices and the GNU GPL version 3 [--notice] [--license]
   %[3]s serve      [--addr %[4]s] [--db <path>] [--token <secret>] [--open]
   %[3]s mcp-stdio  [--hub %[5]s] [--client <name> | --token <secret>] [--auto-start] [--db <path>]
-  %[3]s install    [--clients agy,claude,codex,omp,cursor|all|none] [--dry-run]   Install app and selected /%[6]s integrations
+  %[3]s install    [--clients agy,claude,codex,omp,cursor|all|installed|none] [--dry-run]   Install app and selected /%[6]s integrations
   %[3]s rollback   Activate the previous verified Windows build on the next launch
   %[3]s pair       --client <name>     Read the client's personal invitation from stdin
   %[3]s rooms      [list | create | update | archive | unarchive | pause | resume | export] [flags]
@@ -148,7 +156,7 @@ Usage:
   %[3]s search     [--room <slug>] [--commit <sha>] [--q <text>] [--review-status <status>]
   %[3]s who        --room <slug>
   %[3]s gc-attachments [--room <slug>] [--archived-only] [--unreferenced-only] [--orphaned] [--older-than-days <n>] [--grace-minutes <n>] [--dry-run] [--db <path>]
-  %[3]s version
+  %[3]s version    [--json]   --json adds the build ID of this program's bundle
 
 Environment variables:
   %[7]s_ADDR   Default listen address for serve (default: %[4]s)
@@ -165,6 +173,34 @@ func envOr(keys []string, fallback string) string {
 		}
 	}
 	return fallback
+}
+
+// printBuild describes this program and the build ID its bundle would install as.
+func printBuild() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	b := installer.CurrentBuild()
+	if b.BuildID == "" {
+		if b.BuildID, err = installer.BundleID(exe); err != nil {
+			return fmt.Errorf("compute the bundle build ID: %w", err)
+		}
+	}
+	return printJSON(b)
+}
+
+// restartArgs repeats the serve arguments without opening another browser window.
+func restartArgs(args []string) []string {
+	out := []string{"serve"}
+	for _, a := range args {
+		name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if strings.HasPrefix(a, "-") && name == "open" {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 func runServe(args []string) error { return serveWithBrowser(args, openURL) }
@@ -248,6 +284,14 @@ func serveWithBrowser(args []string, openBrowserURL func(string)) error {
 	exe, _ := os.Executable()
 	svc.SetRuntimeInfo(webURL, exe)
 
+	restart := make(chan struct{})
+	updates := updater.New(updater.Options{
+		DBPath:    st.Path(),
+		Addr:      actualAddr,
+		ServeArgs: restartArgs(args),
+		Shutdown:  sync.OnceFunc(func() { close(restart) }),
+	})
+
 	router := api.NewRouter(svc, mcp, api.ServerMeta{
 		Version:          appVersion,
 		Addr:             actualAddr,
@@ -257,7 +301,7 @@ func serveWithBrowser(args []string, openBrowserURL func(string)) error {
 	}, api.SecurityConfig{
 		Token:            *token,
 		AllowNonLoopback: *allowNonLoopback,
-	})
+	}, api.WithUpdater(updates))
 
 	srv := &http.Server{
 		Handler:           router,
@@ -293,6 +337,12 @@ func serveWithBrowser(args []string, openBrowserURL func(string)) error {
 	}
 
 	select {
+	case <-restart:
+		fmt.Fprintf(os.Stderr, "\nRestarting %s Hub on the updated build...\n", profile.Current.AppName)
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutCtx)
+		return nil
 	case <-ctx.Done():
 		fmt.Fprintf(os.Stderr, "\nShutting down %s Hub...\n", profile.Current.AppName)
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

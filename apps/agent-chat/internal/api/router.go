@@ -28,8 +28,8 @@ func NewRouter(svc *hub.Service, mcp *mcpserver.Server, meta ServerMeta, sec Sec
 	}
 	mux := http.NewServeMux()
 	if sec.Token != "" && !sec.AllowNonLoopback {
-		sec.desktop = &desktopLogins{}
-		mux.HandleFunc("POST /desktop-session", sec.desktop.handler(sec.Token))
+		sec.desktop = &desktopLogins{key: sec.Token}
+		mux.HandleFunc("POST /desktop-session", sec.desktop.handler())
 	}
 
 	// Health, Meta & Embedded Legal Notices

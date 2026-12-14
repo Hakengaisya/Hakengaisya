@@ -18,9 +18,23 @@ import (
 
 var clients = []string{"agy", "claude", "codex", "omp", "cursor"}
 
-func parseClients(names string) ([]string, error) {
+// parseClients accepts "installed" for the clients that already register this server.
+func parseClients(home, names string) ([]string, error) {
 	if names == "all" {
 		return slices.Clone(clients), nil
+	}
+	if names == "installed" {
+		var found []string
+		for _, name := range clients {
+			ok, err := registered(home, name)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				found = append(found, name)
+			}
+		}
+		return found, nil
 	}
 	var result []string
 	if names == "" || names == "none" {
@@ -29,7 +43,7 @@ func parseClients(names string) ([]string, error) {
 	for _, name := range strings.Split(names, ",") {
 		name = strings.TrimSpace(name)
 		if !slices.Contains(clients, name) {
-			return nil, errors.New("choose agy, claude, codex, omp, cursor, all or none")
+			return nil, errors.New("choose agy, claude, codex, omp, cursor, all, installed or none")
 		}
 		if !slices.Contains(result, name) {
 			result = append(result, name)
@@ -213,7 +227,8 @@ func (u *updates) codexRegistration(raw []byte, bin string) ([]byte, error) {
 	return result, nil
 }
 
-func (u *updates) client(home, bin, name string, res *InstallResult) error {
+// clientFiles returns a client's MCP settings file and the directories receiving the skill.
+func clientFiles(home, name string) (string, []string, error) {
 	config := map[string]string{
 		"agy": ".gemini/config/mcp_config.json", "claude": ".claude.json",
 		"codex": ".codex/config.toml", "omp": ".omp/agent/mcp.json", "cursor": ".cursor/mcp.json",
@@ -228,13 +243,58 @@ func (u *updates) client(home, bin, name string, res *InstallResult) error {
 	if name == "codex" && os.Getenv("CODEX_HOME") != "" {
 		dir := os.Getenv("CODEX_HOME")
 		if !filepath.IsAbs(dir) {
-			return errors.New("CODEX_HOME must be absolute")
+			return "", nil, errors.New("CODEX_HOME must be absolute")
 		}
 		home = dir
 		config = "config.toml"
 		paths = []string{"prompts", "skills"}
 	}
-	err := u.plan(filepath.Join(home, config), 0600, func(raw []byte) ([]byte, error) {
+	dirs := make([]string, len(paths))
+	for i, p := range paths {
+		dirs[i] = filepath.Join(home, p)
+	}
+	return filepath.Join(home, config), dirs, nil
+}
+
+// registered reports whether a client's settings already contain this server's entry.
+func registered(home, name string) (bool, error) {
+	config, _, err := clientFiles(home, name)
+	if err != nil {
+		return false, err
+	}
+	raw, err := os.ReadFile(config)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if name == "codex" {
+		var doc struct {
+			Servers map[string]any `toml:"mcp_servers"`
+		}
+		if toml.Unmarshal(raw, &doc) != nil {
+			return false, nil
+		}
+		_, ok := doc.Servers[profile.Current.ServiceName]
+		return ok, nil
+	}
+	var doc struct {
+		Servers map[string]json.RawMessage `json:"mcpServers"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return false, nil
+	}
+	_, ok := doc.Servers[profile.Current.ServiceName]
+	return ok, nil
+}
+
+func (u *updates) client(home, bin, name string, res *InstallResult) error {
+	config, paths, err := clientFiles(home, name)
+	if err != nil {
+		return err
+	}
+	err = u.plan(config, 0600, func(raw []byte) ([]byte, error) {
 		if name == "codex" {
 			return u.codexRegistration(raw, bin)
 		}
@@ -245,10 +305,10 @@ func (u *updates) client(home, bin, name string, res *InstallResult) error {
 	}
 	res.Configured = append(res.Configured, name)
 	for _, dir := range paths {
-		file := filepath.Join(home, dir, profile.Current.SkillName+".md")
+		file := filepath.Join(dir, profile.Current.SkillName+".md")
 		content := groupchatCommandDoc()
 		if filepath.Base(dir) == "skills" {
-			file = filepath.Join(home, dir, profile.Current.SkillName, "SKILL.md")
+			file = filepath.Join(dir, profile.Current.SkillName, "SKILL.md")
 			content = groupchatSkillDoc(name == "cursor")
 		}
 		if err := u.put(file, []byte(content), 0600); err != nil {
@@ -261,11 +321,11 @@ func (u *updates) client(home, bin, name string, res *InstallResult) error {
 
 func Install(current, selection string, preview bool, pairings map[string]string) (InstallResult, error) {
 	var res InstallResult
-	chosen, err := parseClients(selection)
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return res, err
 	}
-	home, err := os.UserHomeDir()
+	chosen, err := parseClients(home, selection)
 	if err != nil {
 		return res, err
 	}

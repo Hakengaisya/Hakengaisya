@@ -30,6 +30,8 @@ type Profile struct {
 	PromptName         string
 	LegacyPromptName   string
 	Version            string
+	// UpdateRepo is the GitHub owner/name whose releases carry update manifests.
+	UpdateRepo string
 }
 
 // Current holds the active runtime profile for the Hakengaisya company room hub.
@@ -55,6 +57,7 @@ var Current = Profile{
 	PromptName:        "agent_chat_etiquette",
 	LegacyPromptName:  "agentroom_etiquette",
 	Version:           "0.8.8-company.1",
+	UpdateRepo:        "Hakengaisya/Hakengaisya",
 }
 
 func (p Profile) DataDir() string {

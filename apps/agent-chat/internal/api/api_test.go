@@ -28,7 +28,7 @@ import (
 	"github.com/agent-chat/agent-chat/internal/store"
 )
 
-func newTestServer(t *testing.T, token string) (*httptest.Server, *hub.Service) {
+func newTestServer(t *testing.T, token string, opts ...api.RouterOption) (*httptest.Server, *hub.Service) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "api.db")
 	st, err := store.Open(context.Background(), dbPath)
@@ -47,7 +47,7 @@ func newTestServer(t *testing.T, token string) (*httptest.Server, *hub.Service) 
 		TokenRequired: token != "",
 	}, api.SecurityConfig{
 		Token: token,
-	})
+	}, opts...)
 	ts := httptest.NewServer(router)
 	t.Cleanup(func() {
 		cancel()

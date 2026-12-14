@@ -2,8 +2,10 @@ package api
 
 import (
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,7 +15,10 @@ import (
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
-const launchLifetime = 60 * time.Second
+const (
+	launchLifetime  = 60 * time.Second
+	sessionLifetime = 12 * time.Hour
+)
 
 func desktopSignature(key, origin, challenge string) string {
 	mac := hmac.New(sha256.New, []byte(key))
@@ -31,21 +36,42 @@ func DesktopURL(origin, key string) string {
 	return origin + "/#launch=" + challenge + "." + desktopSignature(key, origin, challenge)
 }
 
+// desktopLogins redeems single-use launch proofs. The session tokens they return are signed
+// with the owner key, so an open tab keeps working when the Hub restarts for an update.
 type desktopLogins struct {
-	mu             sync.Mutex
-	used, sessions map[string]int64
+	key  string
+	mu   sync.Mutex
+	used map[string]int64
+}
+
+func sessionSignature(key, body string) string {
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte("Hakengaisya desktop session\n" + body))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// A session token is hkd_ + 16 hex digits of expiry + 32 hex digits of nonce + 64 hex digits of signature.
+func (d *desktopLogins) session(expires int64) string {
+	nonce := make([]byte, 16)
+	_, _ = rand.Read(nonce)
+	body := fmt.Sprintf("%016x", expires) + hex.EncodeToString(nonce)
+	return "hkd_" + body + sessionSignature(d.key, body)
 }
 
 func (d *desktopLogins) valid(token string) bool {
-	if d == nil || !strings.HasPrefix(token, "hkd_") {
+	body, ok := strings.CutPrefix(token, "hkd_")
+	if d == nil || d.key == "" || !ok || len(body) != 16+32+64 {
 		return false
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.sessions[domain.KeyHash(token)] > time.Now().Unix()
+	expires, err := strconv.ParseInt(body[:16], 16, 64)
+	now := time.Now().Unix()
+	if err != nil || expires <= now || expires > now+int64(sessionLifetime/time.Second) {
+		return false
+	}
+	return hmac.Equal([]byte(sessionSignature(d.key, body[:48])), []byte(body[48:]))
 }
 
-func (d *desktopLogins) redeem(key, origin, proof string) string {
+func (d *desktopLogins) redeem(origin, proof string) string {
 	fields := strings.Split(proof, ".")
 	if len(fields) != 3 || len(fields[1]) != 64 {
 		return ""
@@ -55,7 +81,7 @@ func (d *desktopLogins) redeem(key, origin, proof string) string {
 	if err != nil || expires <= now || expires > now+int64(launchLifetime/time.Second) {
 		return ""
 	}
-	expected := desktopSignature(key, origin, fields[0]+"."+fields[1])
+	expected := desktopSignature(d.key, origin, fields[0]+"."+fields[1])
 	if !hmac.Equal([]byte(expected), []byte(fields[2])) {
 		return ""
 	}
@@ -63,25 +89,20 @@ func (d *desktopLogins) redeem(key, origin, proof string) string {
 	defer d.mu.Unlock()
 	if d.used == nil {
 		d.used = map[string]int64{}
-		d.sessions = map[string]int64{}
 	}
-	for _, entries := range []map[string]int64{d.used, d.sessions} {
-		for id, end := range entries {
-			if end <= now {
-				delete(entries, id)
-			}
+	for id, end := range d.used {
+		if end <= now {
+			delete(d.used, id)
 		}
 	}
 	if d.used[expected] != 0 {
 		return ""
 	}
 	d.used[expected] = expires
-	token := domain.NewKey("hkd_")
-	d.sessions[domain.KeyHash(token)] = time.Now().Add(12 * time.Hour).Unix()
-	return token
+	return d.session(time.Now().Add(sessionLifetime).Unix())
 }
 
-func (d *desktopLogins) handler(key string) http.HandlerFunc {
+func (d *desktopLogins) handler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		origin := "http://" + r.Host
@@ -97,7 +118,7 @@ func (d *desktopLogins) handler(key string) http.HandlerFunc {
 			denied(w)
 			return
 		}
-		token := d.redeem(key, origin, input.Proof)
+		token := d.redeem(origin, input.Proof)
 		if token == "" {
 			denied(w)
 			return

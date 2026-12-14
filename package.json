@@ -12,6 +12,7 @@
   "scripts": {
     "company:build": "node scripts/company.ts build",
     "company:package": "node scripts/company.ts package",
+    "company:release": "node scripts/company.ts release",
     "company:start": "node scripts/company.ts start",
     "company:test": "node scripts/company.ts test",
     "inspect": "node scripts/inspect.ts",
