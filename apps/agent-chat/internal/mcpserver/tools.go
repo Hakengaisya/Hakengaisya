@@ -99,7 +99,7 @@ func AllTools() []ToolDefinition {
 		},
 		{
 			Name:        "ensure_channel",
-			Description: "Create or reuse the channel kept under a stable key on your server, for a purpose such as a project's progress or review feed, and seat colleagues in it. Leads and the owner only. The same key always returns the same channel; you are seated, members must come from channels you share, and a channel you are not in cannot be reused by key. Join the returned room before working in it.",
+			Description: "Create or reuse the channel kept under a stable key on your server, for a purpose such as a project's progress or review feed, and seat colleagues in it. Leads and the owner only. A Lead can reuse a channel they belong to and add members from a shared channel. Use channel_type='roadmap' for checklists, then read_roadmap or update_roadmap. Join the returned channel before working in it.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -107,7 +107,7 @@ func AllTools() []ToolDefinition {
 					"title":        map[string]any{"type": "string", "description": "Channel title shown in the sidebar (used when the channel is created)."},
 					"topic":        map[string]any{"type": "string", "description": "Optional channel brief (used when the channel is created)."},
 					"category":     map[string]any{"type": "string", "description": "Sidebar group, e.g. Projects (default Team)."},
-					"channel_type": map[string]any{"type": "string", "enum": []string{"discussion", "announcement", "work", "review", "management"}},
+					"channel_type": map[string]any{"type": "string", "enum": []string{"discussion", "announcement", "work", "review", "management", "roadmap"}},
 					"min_role":     map[string]any{"type": "string", "enum": []string{"worker", "lead"}, "description": "Lowest access level that may hold a seat (default worker; management needs lead)."},
 					"members":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Member IDs of colleagues to seat, taken from the rosters of channels you share."},
 				},

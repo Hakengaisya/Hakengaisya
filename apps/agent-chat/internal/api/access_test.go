@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -216,8 +217,25 @@ func TestEnsureChannelOverMCPNeedsALeadKey(t *testing.T) {
 	if res := call(issue("worker"), "POST", "/mcp", ensure); !strings.Contains(res, "PERMISSION_DENIED") {
 		t.Fatalf("a worker key created a channel: %s", res)
 	}
-	if res := call(issue("lead"), "POST", "/mcp", ensure); strings.Contains(res, `"isError":true`) || !strings.Contains(res, `\"created\": true`) {
+	lead := issue("lead")
+	if res := call(lead, "POST", "/mcp", ensure); strings.Contains(res, `"isError":true`) || !strings.Contains(res, `\"created\": true`) {
 		t.Fatalf("a lead key could not create a channel: %s", res)
+	}
+	type prop struct{ Enum []string }
+	type tool struct {
+		Name        string
+		InputSchema struct{ Properties map[string]prop }
+	}
+	var list struct{ Result struct{ Tools []tool } }
+	if err := json.Unmarshal([]byte(call(lead, "POST", "/mcp", `{"id":2,"method":"tools/list"}`)), &list); err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(list.Result.Tools, func(t tool) bool { return t.Name == "ensure_channel" })
+	if i < 0 || !slices.Contains(list.Result.Tools[i].InputSchema.Properties["channel_type"].Enum, "roadmap") {
+		t.Fatal("ensure_channel does not advertise roadmap to Leads")
+	}
+	if res := call(lead, "POST", "/mcp", strings.ReplaceAll(ensure, "review", "roadmap")); strings.Contains(res, `"isError":true`) || !strings.Contains(res, `\"channel_type\": \"roadmap\"`) {
+		t.Fatalf("Lead could not create a roadmap: %s", res)
 	}
 }
 
