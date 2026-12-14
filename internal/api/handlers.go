@@ -53,9 +53,11 @@ func writeDomainError(w http.ResponseWriter, err error) {
 	if de, ok := domain.AsError(err); ok {
 		status := http.StatusBadRequest
 		switch de.Code {
-		case domain.ErrRoomNotFound, domain.ErrMemberNotFound, domain.ErrReplyTargetNotFound, domain.ErrQuestionNotFound:
+		case domain.ErrRoomNotFound, domain.ErrMemberNotFound, domain.ErrReplyTargetNotFound, domain.ErrQuestionNotFound, domain.ErrMessageNotFound:
 			status = http.StatusNotFound
-		case domain.ErrRoomAlreadyExists, domain.ErrQuestionClosed, domain.ErrRoomMismatch, domain.ErrSeatInUse:
+		case domain.ErrPermissionDenied:
+			status = http.StatusForbidden
+		case domain.ErrRoomAlreadyExists, domain.ErrQuestionClosed, domain.ErrRoomMismatch, domain.ErrSeatInUse, domain.ErrMessageImmutable:
 			status = http.StatusConflict
 		case domain.ErrRoomPaused, domain.ErrMemberMuted, domain.ErrMemberOffline, domain.ErrMemberRemoved, domain.ErrAutoTurnLimitReached:
 			status = http.StatusConflict
@@ -615,6 +617,74 @@ func (h *Handlers) ToggleDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msg, err := h.svc.SetMessageDecision(r.Context(), slug, seq, in.IsDecision, in.CommitSHA, in.ReviewStatus)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"message": msg})
+}
+
+func (h *Handlers) EditMessage(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	seq, err := strconv.ParseInt(r.PathValue("seq"), 10, 64)
+	if err != nil || seq <= 0 {
+		writeAPIError(w, http.StatusBadRequest, string(domain.ErrInvalidArgument), "invalid seq", "")
+		return
+	}
+	var in struct {
+		MemberID   string `json:"member_id"`
+		AuthorName string `json:"author_name"`
+		AsHuman    bool   `json:"as_human"`
+		Content    string `json:"content"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	var msg domain.Message
+	if in.AsHuman || (in.MemberID == "" && strings.TrimSpace(in.AuthorName) != "") {
+		msg, err = h.svc.EditHumanMessage(r.Context(), slug, seq, in.AuthorName, in.Content)
+	} else {
+		msg, err = h.svc.EditMessage(r.Context(), domain.EditMessageInput{
+			Room:     slug,
+			Seq:      seq,
+			MemberID: in.MemberID,
+			Content:  in.Content,
+		})
+	}
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"message": msg})
+}
+
+func (h *Handlers) RecallMessage(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	seq, err := strconv.ParseInt(r.PathValue("seq"), 10, 64)
+	if err != nil || seq <= 0 {
+		writeAPIError(w, http.StatusBadRequest, string(domain.ErrInvalidArgument), "invalid seq", "")
+		return
+	}
+	var in struct {
+		MemberID   string `json:"member_id"`
+		AuthorName string `json:"author_name"`
+		AsHuman    bool   `json:"as_human"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	var msg domain.Message
+	if in.AsHuman || (in.MemberID == "" && strings.TrimSpace(in.AuthorName) != "") {
+		msg, err = h.svc.RecallHumanMessage(r.Context(), slug, seq, in.AuthorName)
+	} else {
+		msg, err = h.svc.RecallMessage(r.Context(), domain.RecallMessageInput{
+			Room:     slug,
+			Seq:      seq,
+			MemberID: in.MemberID,
+		})
+	}
 	if err != nil {
 		writeDomainError(w, err)
 		return

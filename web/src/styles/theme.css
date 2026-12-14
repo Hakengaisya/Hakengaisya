@@ -3139,3 +3139,83 @@ button:disabled {
   background: var(--signal-accent-soft);
   color: var(--signal-accent);
 }
+
+.msg-tag.edited {
+  background: var(--room-hover);
+  color: var(--ink-tertiary);
+}
+
+.msg-row.is-recalled .msg-author {
+  color: var(--ink-tertiary);
+}
+
+.msg-recalled {
+  margin-top: 4px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--room-well);
+  border: 1px dashed var(--hairline);
+  color: var(--ink-tertiary);
+  font-style: italic;
+  font-size: 13px;
+}
+
+.msg-edit-form {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.msg-edit-textarea {
+  width: 100%;
+  min-height: 68px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--signal-accent);
+  background: var(--room-well);
+  color: var(--ink-primary);
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.msg-edit-textarea:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--signal-accent-soft);
+}
+
+.msg-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.msg-edit-hint {
+  margin-left: auto;
+  color: var(--ink-tertiary);
+  font-size: 11.5px;
+}
+
+.msg-recall-confirm {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(244, 63, 94, 0.35);
+  background: var(--signal-paused-bg);
+  color: var(--ink-primary);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.msg-recall-confirm-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+

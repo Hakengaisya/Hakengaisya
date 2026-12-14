@@ -144,7 +144,9 @@ export function isMessageMentioningHuman(
   humanMemberIds: ReadonlySet<string>,
   humanNamesLower: readonly string[],
 ): boolean {
-  if (msg.author_is_human || msg.kind === "pass" || msg.timeline_hidden) return false;
+  if (msg.author_is_human || msg.kind === "pass" || msg.timeline_hidden || Boolean(msg.recalled_at)) {
+    return false;
+  }
   for (const rawTarget of msg.mentions ?? []) {
     const t = rawTarget.trim().toLowerCase();
     if (!t) continue;
@@ -236,6 +238,10 @@ export interface Message {
   question_id?: string;
   question?: Question;
   timeline_hidden?: boolean;
+  no_broadcast_wake?: boolean;
+  edited_at?: string;
+  recalled_at?: string;
+  recalled_by?: string;
   created_at: string;
 }
 

@@ -1840,3 +1840,400 @@ func TestDefaultMaxAutoTurnsAndPreservation(t *testing.T) {
 		}
 	}
 }
+
+func TestEditAndRecallMessageLifecycleAndGuards(t *testing.T) {
+	ctx := context.Background()
+	s, dbPath := openTestStore(t)
+
+	requireErrCode := func(op string, err error, want domain.ErrorCode) {
+		t.Helper()
+		de, ok := domain.AsError(err)
+		if !ok || de.Code != want {
+			t.Fatalf("%s: expected error code %s, got %v", op, want, err)
+		}
+	}
+
+	alpha, err := s.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:        "general",
+		AgentName:   "Alpha",
+		Role:        "dev",
+		ClientType:  "codex",
+		AutoWake:    true,
+	})
+	if err != nil {
+		t.Fatalf("join alpha: %v", err)
+	}
+	beta, err := s.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:       "general",
+		AgentName:  "Beta",
+		Role:       "qa",
+		ClientType: "claude-code",
+	})
+	if err != nil {
+		t.Fatalf("join beta: %v", err)
+	}
+	human, err := s.EnsureHumanMember(ctx, "general", "Haku")
+	if err != nil {
+		t.Fatalf("ensure human: %v", err)
+	}
+
+	att, err := s.SaveAttachment(ctx, "general", "evidence.png", "image/png", strings.NewReader("PNGEVIDENCE"))
+	if err != nil {
+		t.Fatalf("save attachment: %v", err)
+	}
+	postRes, _, _, err := s.PostMessage(ctx, domain.PostMessageInput{
+		Room:          "general",
+		MemberID:      alpha.Member.MemberID,
+		Kind:          domain.KindProposal,
+		Content:       "Old draft targeting @Beta and `@Alpha`",
+		AttachmentIDs: []string{att.ID},
+	})
+	if err != nil {
+		t.Fatalf("post alpha msg: %v", err)
+	}
+	seq := postRes.Message.Seq
+	if _, err := s.SetMessageDecision(ctx, "general", seq, true, nil, nil); err != nil {
+		t.Fatalf("mark decision: %v", err)
+	}
+
+	// 1. Author edit preserves seq, sets edited_at, recalculates mentions (ignoring code spans), updates search & export.
+	editedMsg, err := s.EditMessage(ctx, domain.EditMessageInput{
+		Room:     "general",
+		Seq:      seq,
+		MemberID: alpha.Member.MemberID,
+		Content:  "Updated draft pinging @Alpha while `@Beta` is inside code",
+	})
+	if err != nil {
+		t.Fatalf("author EditMessage: %v", err)
+	}
+	if editedMsg.Seq != seq || editedMsg.EditedAt == nil {
+		t.Fatalf("expected preserved seq=%d and EditedAt set, got %+v", seq, editedMsg)
+	}
+	if len(editedMsg.Mentions) != 1 || editedMsg.Mentions[0] != alpha.Member.MemberID {
+		t.Fatalf("expected recalculated mentions=[%s], got %v", alpha.Member.MemberID, editedMsg.Mentions)
+	}
+	searchOld, err := s.SearchMessages(ctx, domain.SearchMessagesInput{Room: "general", Query: "Old draft"})
+	if err != nil || len(searchOld.Messages) != 0 {
+		t.Fatalf("expected old content absent from search, got %+v err=%v", searchOld, err)
+	}
+	searchNew, err := s.SearchMessages(ctx, domain.SearchMessagesInput{Room: "general", Query: "Updated draft"})
+	if err != nil || len(searchNew.Messages) != 1 || searchNew.Messages[0].Seq != seq {
+		t.Fatalf("expected edited content in search, got %+v err=%v", searchNew, err)
+	}
+	mdEdited, err := s.ExportRoomMarkdown(ctx, "general")
+	if err != nil || !strings.Contains(mdEdited, "EDITED") {
+		t.Fatalf("expected EDITED badge in markdown export, err=%v", err)
+	}
+
+	// 2. Non-author edit rejected with ErrPermissionDenied.
+	_, err = s.EditMessage(ctx, domain.EditMessageInput{
+		Room:     "general",
+		Seq:      seq,
+		MemberID: beta.Member.MemberID,
+		Content:  "Hijacked edit",
+	})
+	requireErrCode("non-author edit", err, domain.ErrPermissionDenied)
+
+	// 3. Muted AI edit rejected with ErrMemberMuted.
+	mutedTrue := true
+	mutedFalse := false
+	if _, _, err := s.UpdateMember(ctx, "general", alpha.Member.MemberID, domain.UpdateMemberInput{
+		Muted: &mutedTrue,
+	}); err != nil {
+		t.Fatalf("mute alpha: %v", err)
+	}
+	_, err = s.EditMessage(ctx, domain.EditMessageInput{
+		Room:     "general",
+		Seq:      seq,
+		MemberID: alpha.Member.MemberID,
+		Content:  "Muted edit attempt",
+	})
+	requireErrCode("muted AI edit", err, domain.ErrMemberMuted)
+	if _, _, err := s.UpdateMember(ctx, "general", alpha.Member.MemberID, domain.UpdateMemberInput{
+		Muted: &mutedFalse,
+	}); err != nil {
+		t.Fatalf("unmute alpha: %v", err)
+	}
+
+	// Non-author AI recall rejected with ErrPermissionDenied.
+	_, err = s.RecallMessage(ctx, domain.RecallMessageInput{
+		Room:     "general",
+		Seq:      seq,
+		MemberID: beta.Member.MemberID,
+	})
+	requireErrCode("non-author AI recall", err, domain.ErrPermissionDenied)
+
+	// 4. Author soft recall clears sensitive payload & metadata, preserves seq, hides from search/waiter/export decisions, reclaims attachments.
+	recalledMsg, err := s.RecallMessage(ctx, domain.RecallMessageInput{
+		Room:     "general",
+		Seq:      seq,
+		MemberID: alpha.Member.MemberID,
+	})
+	if err != nil {
+		t.Fatalf("author RecallMessage: %v", err)
+	}
+	if recalledMsg.Seq != seq || recalledMsg.Content != "" || len(recalledMsg.Mentions) != 0 ||
+		len(recalledMsg.Attachments) != 0 || recalledMsg.IsDecision || recalledMsg.CommitSHA != "" ||
+		recalledMsg.ReviewStatus != "" || recalledMsg.RecalledAt == nil || recalledMsg.RecalledBy != alpha.Member.MemberID {
+		t.Fatalf("unexpected recalled message state: %+v", recalledMsg)
+	}
+	readRes, err := s.ReadMessages(ctx, domain.ReadMessagesInput{
+		Room:     "general",
+		MemberID: beta.Member.MemberID,
+		AfterSeq: 0,
+		Limit:    50,
+	})
+	if err != nil || len(readRes.Messages) != 1 || readRes.Messages[0].Seq != seq || readRes.Messages[0].RecalledAt == nil {
+		t.Fatalf("expected tombstone preserved in ReadMessages, got %+v err=%v", readRes, err)
+	}
+	searchAfterRecall, err := s.SearchMessages(ctx, domain.SearchMessagesInput{Room: "general", Query: "Updated draft"})
+	if err != nil || len(searchAfterRecall.Messages) != 0 {
+		t.Fatalf("expected recalled message excluded from SearchMessages, got %+v err=%v", searchAfterRecall, err)
+	}
+	waiterMsgs, _, err := s.ReadMessagesForWaiter(ctx, beta.Member, 0, false)
+	if err != nil || len(waiterMsgs) != 0 {
+		t.Fatalf("expected recalled message excluded from ReadMessagesForWaiter, got %+v err=%v", waiterMsgs, err)
+	}
+	mdRecalled, err := s.ExportRoomMarkdown(ctx, "general")
+	if err != nil || !strings.Contains(mdRecalled, "_(Message recalled)_") ||
+		!strings.Contains(mdRecalled, "RECALLED") || strings.Contains(mdRecalled, "PROPOSAL") ||
+		strings.Contains(mdRecalled, "DECISION") || !strings.Contains(mdRecalled, "_No messages marked as Decision yet._") {
+		t.Fatalf("unexpected recalled markdown export:\n%s\nerr=%v", mdRecalled, err)
+	}
+	zeroGrace := 0
+	gcRes, err := s.GCAttachments(ctx, domain.GCAttachmentsInput{
+		UnreferencedOnly: true,
+		GraceMinutes:     &zeroGrace,
+	})
+	if err != nil || gcRes.DBRowsDeleted != 1 || gcRes.FilesDeleted != 1 {
+		t.Fatalf("expected recalled attachment reclaimed by GCAttachments, got %+v err=%v", gcRes, err)
+	}
+	_, err = s.EditMessage(ctx, domain.EditMessageInput{
+		Room:     "general",
+		Seq:      seq,
+		MemberID: alpha.Member.MemberID,
+		Content:  "Edit after recall",
+	})
+	requireErrCode("edit after recall", err, domain.ErrMessageImmutable)
+	_, err = s.SetMessageDecision(ctx, "general", seq, true, nil, nil)
+	requireErrCode("decision on recalled", err, domain.ErrMessageImmutable)
+
+	// 5. Moderator (IsHuman) recall of AI message records recalled_by and exports moderator notice; recalled human post avoids hasHumanInterjection.
+	aiRes2, _, _, err := s.PostMessage(ctx, domain.PostMessageInput{
+		Room:     "general",
+		MemberID: alpha.Member.MemberID,
+		Content:  "AI message moderated later",
+	})
+	if err != nil {
+		t.Fatalf("post alpha msg 2: %v", err)
+	}
+	modRecalled, err := s.RecallMessage(ctx, domain.RecallMessageInput{
+		Room:     "general",
+		Seq:      aiRes2.Message.Seq,
+		MemberID: human.MemberID,
+	})
+	if err != nil {
+		t.Fatalf("moderator recall: %v", err)
+	}
+	if modRecalled.RecalledBy != human.MemberID {
+		t.Fatalf("expected RecalledBy=%q, got %+v", human.MemberID, modRecalled)
+	}
+	mdMod, err := s.ExportRoomMarkdown(ctx, "general")
+	if err != nil || !strings.Contains(mdMod, "_(Message recalled by moderator)_") {
+		t.Fatalf("expected moderator recall notice in export, got err=%v\n%s", err, mdMod)
+	}
+
+	humanPost, _, _, err := s.PostMessage(ctx, domain.PostMessageInput{
+		Room:     "general",
+		MemberID: human.MemberID,
+		Content:  "Human message soon recalled",
+	})
+	if err != nil {
+		t.Fatalf("post human msg: %v", err)
+	}
+	if _, err := s.RecallMessage(ctx, domain.RecallMessageInput{
+		Room:     "general",
+		Seq:      humanPost.Message.Seq,
+		MemberID: human.MemberID,
+	}); err != nil {
+		t.Fatalf("recall human msg: %v", err)
+	}
+	staleCheck, _, _, err := s.PostMessage(ctx, domain.PostMessageInput{
+		Room:            "general",
+		MemberID:        alpha.Member.MemberID,
+		Content:         "Check interjection flag",
+		ExpectedLastSeq: &seq,
+	})
+	if err != nil || staleCheck.HasHumanInterjection {
+		t.Fatalf("expected HasHumanInterjection=false when missed human msg was recalled, got %+v err=%v", staleCheck, err)
+	}
+
+	// 6. Immutability guards on question, timeline_hidden, no_broadcast_wake, and pass messages.
+	q, qMsg, _, _, err := s.CreateQuestion(ctx, domain.AskUserInput{
+		Room:     "general",
+		MemberID: alpha.Member.MemberID,
+		Questions: []domain.QuestionItemInput{
+			{Prompt: "Immutable question?", Options: []domain.QuestionOption{{ID: "yes", Label: "Yes"}}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateQuestion: %v", err)
+	}
+	_, _, replyMsg, _, _, err := s.AnswerQuestion(ctx, domain.AnswerQuestionInput{
+		QuestionID: q.ID,
+		Answers:    []domain.QuestionItemAnswer{{QuestionID: q.Items[0].ID, SelectedOptionIDs: []string{"yes"}}},
+	})
+	if err != nil {
+		t.Fatalf("AnswerQuestion: %v", err)
+	}
+	noWakeMsg, _, _, err := s.PostMessage(ctx, domain.PostMessageInput{
+		Room:     "general",
+		MemberID: human.MemberID,
+		Content:  "Broadcast suppressed post",
+		Control:  &domain.PostControlOptions{SuppressBroadcastWake: true},
+	})
+	if err != nil {
+		t.Fatalf("PostMessage suppress wake: %v", err)
+	}
+	passMsg, _, _, err := s.PostMessage(ctx, domain.PostMessageInput{
+		Room:     "general",
+		MemberID: beta.Member.MemberID,
+		Kind:     domain.KindPass,
+		Content:  "no update",
+	})
+	if err != nil {
+		t.Fatalf("post pass: %v", err)
+	}
+
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	hiddenRes, _, _, err := s.PostMessage(ctx, domain.PostMessageInput{
+		Room:     "general",
+		MemberID: alpha.Member.MemberID,
+		Content:  "Standalone timeline_hidden row",
+	})
+	if err != nil {
+		_ = rawDB.Close()
+		t.Fatalf("post hidden target: %v", err)
+	}
+	if _, err := rawDB.ExecContext(ctx, `UPDATE messages SET timeline_hidden = 1 WHERE room_slug = 'general' AND seq = ?`, hiddenRes.Message.Seq); err != nil {
+		_ = rawDB.Close()
+		t.Fatalf("mark timeline_hidden: %v", err)
+	}
+	_ = rawDB.Close()
+
+	immutableCases := []struct {
+		name  string
+		seq   int64
+		actor string
+	}{
+		{"question", qMsg.Seq, alpha.Member.MemberID},
+		{"question_reply_hidden", replyMsg.Seq, human.MemberID},
+		{"standalone_timeline_hidden", hiddenRes.Message.Seq, alpha.Member.MemberID},
+		{"no_broadcast_wake", noWakeMsg.Message.Seq, human.MemberID},
+		{"pass", passMsg.Message.Seq, beta.Member.MemberID},
+	}
+	for _, tc := range immutableCases {
+		_, err := s.EditMessage(ctx, domain.EditMessageInput{
+			Room: "general", Seq: tc.seq, MemberID: tc.actor, Content: "should fail",
+		})
+		requireErrCode(tc.name+" edit", err, domain.ErrMessageImmutable)
+		_, err = s.RecallMessage(ctx, domain.RecallMessageInput{
+			Room: "general", Seq: tc.seq, MemberID: tc.actor,
+		})
+		requireErrCode(tc.name+" recall", err, domain.ErrMessageImmutable)
+	}
+
+	// 7. Legacy DB schema migration adds edited_at, recalled_at, recalled_by cleanly.
+	legacyPath := filepath.Join(t.TempDir(), "legacy.db")
+	legacyDB, err := sql.Open("sqlite", legacyPath)
+	if err != nil {
+		t.Fatalf("open legacy sqlite: %v", err)
+	}
+	_, err = legacyDB.ExecContext(ctx, `
+		CREATE TABLE rooms (
+			slug TEXT PRIMARY KEY,
+			title TEXT NOT NULL,
+			topic TEXT NOT NULL DEFAULT '',
+			paused INTEGER NOT NULL DEFAULT 0,
+			max_auto_turns INTEGER NOT NULL DEFAULT 50,
+			auto_turns_used INTEGER NOT NULL DEFAULT 0,
+			latest_seq INTEGER NOT NULL DEFAULT 0,
+			human_last_read_seq INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		);
+		CREATE TABLE members (
+			member_id TEXT PRIMARY KEY,
+			room_slug TEXT NOT NULL,
+			agent_id TEXT NOT NULL,
+			display_name TEXT NOT NULL,
+			role TEXT NOT NULL DEFAULT '',
+			is_human INTEGER NOT NULL DEFAULT 0,
+			client_type TEXT NOT NULL DEFAULT 'unknown',
+			conversation_ref TEXT NOT NULL DEFAULT '',
+			workspace TEXT NOT NULL DEFAULT '',
+			mcp_session_id TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL DEFAULT 'online',
+			muted INTEGER NOT NULL DEFAULT 0,
+			removed INTEGER NOT NULL DEFAULT 0,
+			last_read_seq INTEGER NOT NULL DEFAULT 0,
+			joined_at TEXT NOT NULL,
+			last_seen_at TEXT NOT NULL
+		);
+		CREATE TABLE messages (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			room_slug TEXT NOT NULL,
+			seq INTEGER NOT NULL,
+			member_id TEXT NOT NULL,
+			author_name TEXT NOT NULL,
+			author_is_human INTEGER NOT NULL DEFAULT 0,
+			kind TEXT NOT NULL DEFAULT 'chat',
+			content TEXT NOT NULL,
+			reply_to_seq INTEGER,
+			mentions_json TEXT NOT NULL DEFAULT '[]',
+			is_decision INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT NOT NULL,
+			UNIQUE (room_slug, seq)
+		);
+	`)
+	if err != nil {
+		_ = legacyDB.Close()
+		t.Fatalf("seed legacy tables: %v", err)
+	}
+	_ = legacyDB.Close()
+
+	migrated, err := store.Open(ctx, legacyPath)
+	if err != nil {
+		t.Fatalf("open migrated store: %v", err)
+	}
+	defer func() { _ = migrated.Close() }()
+
+	checkDB, err := sql.Open("sqlite", legacyPath)
+	if err != nil {
+		t.Fatalf("reopen legacy sqlite for pragma: %v", err)
+	}
+	defer func() { _ = checkDB.Close() }()
+	cols := map[string]bool{}
+	colRows, err := checkDB.QueryContext(ctx, `PRAGMA table_info(messages)`)
+	if err != nil {
+		t.Fatalf("pragma table_info(messages): %v", err)
+	}
+	for colRows.Next() {
+		var cid, notnull, pk int
+		var name, ctype string
+		var dflt sql.NullString
+		if err := colRows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			t.Fatalf("scan pragma: %v", err)
+		}
+		cols[name] = true
+	}
+	_ = colRows.Close()
+	for _, wantCol := range []string{"edited_at", "recalled_at", "recalled_by"} {
+		if !cols[wantCol] {
+			t.Fatalf("expected legacy migration to add column %q to messages, cols=%v", wantCol, cols)
+		}
+	}
+}

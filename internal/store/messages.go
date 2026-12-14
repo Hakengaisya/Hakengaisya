@@ -14,7 +14,7 @@ import (
 
 const messageSelectCols = `
 	id, room_slug, seq, member_id, author_name, author_is_human,
-	kind, content, reply_to_seq, mentions_json, is_decision, commit_sha, review_status, attachments_json, question_id, no_broadcast_wake, timeline_hidden, created_at
+	kind, content, reply_to_seq, mentions_json, is_decision, commit_sha, review_status, attachments_json, question_id, no_broadcast_wake, timeline_hidden, edited_at, recalled_at, recalled_by, created_at
 `
 
 func scanMessage(sc scanner) (domain.Message, error) {
@@ -29,6 +29,9 @@ func scanMessage(sc scanner) (domain.Message, error) {
 		attachmentsJSON    string
 		noBroadcastWakeInt int
 		timelineHiddenInt  int
+		editedAt           string
+		recalledAt         string
+		recalledBy         string
 		createdAt          string
 	)
 	err := sc.Scan(
@@ -49,6 +52,9 @@ func scanMessage(sc scanner) (domain.Message, error) {
 		&m.QuestionID,
 		&noBroadcastWakeInt,
 		&timelineHiddenInt,
+		&editedAt,
+		&recalledAt,
+		&recalledBy,
 		&createdAt,
 	)
 	if err != nil {
@@ -73,6 +79,15 @@ func scanMessage(sc scanner) (domain.Message, error) {
 	}
 	m.NoBroadcastWake = noBroadcastWakeInt == 1
 	m.TimelineHidden = timelineHiddenInt == 1
+	if editedAt != "" {
+		t := parseTime(editedAt)
+		m.EditedAt = &t
+	}
+	if recalledAt != "" {
+		t := parseTime(recalledAt)
+		m.RecalledAt = &t
+	}
+	m.RecalledBy = recalledBy
 	m.CreatedAt = parseTime(createdAt)
 	return m, nil
 }
@@ -225,7 +240,7 @@ func (s *Store) ReadMessages(ctx context.Context, in domain.ReadMessagesInput) (
 // SearchMessages searches messages across one or all rooms by commit_sha (matching structured
 // commit_sha prefix OR mentions in content), review_status, decision flag, kind, author, or text query.
 func (s *Store) SearchMessages(ctx context.Context, in domain.SearchMessagesInput) (domain.SearchMessagesResult, error) {
-	clauses := []string{"timeline_hidden = 0"}
+	clauses := []string{"timeline_hidden = 0", "recalled_at = ''"}
 	var args []any
 	if strings.TrimSpace(in.Room) != "" {
 		slug, err := domain.ValidateSlug(in.Room)
@@ -322,7 +337,7 @@ func (s *Store) ReadMessagesForWaiter(ctx context.Context, member domain.Member,
 
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT `+messageSelectCols+` FROM messages
-		WHERE room_slug = ? AND seq > ? AND kind != 'pass'
+		WHERE room_slug = ? AND seq > ? AND kind != 'pass' AND recalled_at = ''
 		ORDER BY seq ASC LIMIT ?
 	`, member.RoomSlug, afterSeq, domain.MaxReadLimit)
 	if err != nil {
@@ -529,7 +544,7 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 					mRows.Close()
 					return err
 				}
-				if mm.AuthorIsHuman {
+				if mm.AuthorIsHuman && mm.RecalledAt == nil {
 					hasHumanInterjection = true
 				}
 				missed = append(missed, mm)
@@ -772,6 +787,18 @@ func (s *Store) SetMessageDecision(ctx context.Context, slug string, seq int64, 
 	s.writeMu.Lock()
 	defer func() { s.writeMu.Unlock() }()
 
+	var existingRecalledAt string
+	err = s.writer.QueryRowContext(ctx, `SELECT recalled_at FROM messages WHERE room_slug = ? AND seq = ?`, norm, seq).Scan(&existingRecalledAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Message{}, domain.NewError(domain.ErrInvalidArgument, fmt.Sprintf("message #%d not found in room %s", seq, norm), "")
+	}
+	if err != nil {
+		return domain.Message{}, s.translateErr(fmt.Errorf("check message decision target: %w", err))
+	}
+	if existingRecalledAt != "" {
+		return domain.Message{}, domain.NewError(domain.ErrMessageImmutable, "recalled messages cannot be marked as decisions", "")
+	}
+
 	var (
 		setParts = []string{"is_decision = ?"}
 		args     = []any{boolToInt(isDecision)}
@@ -809,4 +836,206 @@ func (s *Store) SetMessageDecision(ctx context.Context, slug string, seq int64, 
 		}
 	}
 	return msg, nil
+}
+
+func isMessageMutable(msg domain.Message) error {
+	if msg.RecalledAt != nil ||
+		msg.TimelineHidden ||
+		msg.QuestionID != "" ||
+		msg.NoBroadcastWake ||
+		msg.Kind == domain.KindPass ||
+		msg.Kind == domain.KindSystem {
+		return domain.NewError(domain.ErrMessageImmutable, "this message cannot be edited or recalled", "")
+	}
+	return nil
+}
+
+func loadActiveRosterTx(ctx context.Context, tx *sql.Tx, slug string) ([]domain.Member, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT `+memberSelectCols+` FROM members WHERE room_slug = ? AND removed = 0`, slug)
+	if err != nil {
+		return nil, fmt.Errorf("load roster: %w", err)
+	}
+	defer rows.Close()
+
+	roster := make([]domain.Member, 0)
+	for rows.Next() {
+		rm, err := scanMember(rows)
+		if err != nil {
+			return nil, err
+		}
+		roster = append(roster, rm)
+	}
+	return roster, rows.Err()
+}
+
+func loadMessageMutationContextTx(ctx context.Context, tx *sql.Tx, slug, memberID string, seq int64) (domain.Member, domain.Message, error) {
+	var roomExists int
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM rooms WHERE slug = ?`, slug).Scan(&roomExists); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.Member{}, domain.Message{}, domain.NewError(domain.ErrRoomNotFound, "room not found: "+slug, "")
+		}
+		return domain.Member{}, domain.Message{}, fmt.Errorf("check room: %w", err)
+	}
+
+	actor, err := scanMember(tx.QueryRowContext(ctx, `SELECT `+memberSelectCols+` FROM members WHERE room_slug = ? AND member_id = ?`, slug, memberID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Member{}, domain.Message{}, domain.NewError(domain.ErrMemberNotFound, "member not found in room", "Call join_room first.")
+	}
+	if err != nil {
+		return domain.Member{}, domain.Message{}, fmt.Errorf("load actor member: %w", err)
+	}
+	if actor.Removed {
+		return domain.Member{}, domain.Message{}, domain.NewError(domain.ErrMemberRemoved, "you have been removed from this room by the owner", "")
+	}
+
+	msg, err := scanMessage(tx.QueryRowContext(ctx, `SELECT `+messageSelectCols+` FROM messages WHERE room_slug = ? AND seq = ?`, slug, seq))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Member{}, domain.Message{}, domain.NewError(domain.ErrMessageNotFound, fmt.Sprintf("message #%d not found in room %s", seq, slug), "")
+	}
+	if err != nil {
+		return domain.Member{}, domain.Message{}, fmt.Errorf("load target message: %w", err)
+	}
+	if err := isMessageMutable(msg); err != nil {
+		return domain.Member{}, domain.Message{}, err
+	}
+	return actor, msg, nil
+}
+
+// EditMessage updates an existing mutable message in place while preserving seq and recalculating mentions.
+func (s *Store) EditMessage(ctx context.Context, in domain.EditMessageInput) (domain.Message, error) {
+	slug, err := domain.ValidateSlug(in.Room)
+	if err != nil {
+		return domain.Message{}, s.translateErr(err)
+	}
+	if in.Seq <= 0 {
+		return domain.Message{}, domain.NewError(domain.ErrInvalidArgument, "seq must be >= 1", "")
+	}
+	if strings.TrimSpace(in.MemberID) == "" {
+		return domain.Message{}, domain.NewError(domain.ErrInvalidArgument, "member_id is required", "")
+	}
+
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	var updated domain.Message
+	err = func() error {
+		tx, err := s.writer.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("begin edit_message tx: %w", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+
+		actor, msg, err := loadMessageMutationContextTx(ctx, tx, slug, in.MemberID, in.Seq)
+		if err != nil {
+			return err
+		}
+		if !actor.IsHuman && actor.Muted {
+			return domain.NewError(domain.ErrMemberMuted, "you are currently muted in this room", "")
+		}
+		if msg.MemberID != actor.MemberID {
+			return domain.NewError(domain.ErrPermissionDenied, "only the original author can edit a message", "")
+		}
+
+		content, err := domain.ValidateContentWithAttachments(in.Content, msg.Kind, len(msg.Attachments) > 0)
+		if err != nil {
+			return err
+		}
+		roster, err := loadActiveRosterTx(ctx, tx, slug)
+		if err != nil {
+			return err
+		}
+		mentions := domain.ResolveMentions(content, nil, roster)
+		mentionsBytes, _ := json.Marshal(mentions)
+
+		nowTime := time.Now().UTC()
+		nowStr := formatTime(nowTime)
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE messages
+			SET content = ?, mentions_json = ?, edited_at = ?
+			WHERE room_slug = ? AND seq = ?
+		`, content, string(mentionsBytes), nowStr, slug, in.Seq); err != nil {
+			return fmt.Errorf("update edited message: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE members SET last_seen_at = ? WHERE member_id = ?`, nowStr, actor.MemberID); err != nil {
+			return fmt.Errorf("update actor last_seen_at: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit edit_message: %w", err)
+		}
+
+		msg.Content = content
+		msg.Mentions = mentions
+		msg.EditedAt = &nowTime
+		updated = msg
+		return nil
+	}()
+	if err != nil {
+		return domain.Message{}, s.translateErr(err)
+	}
+	return updated, nil
+}
+
+// RecallMessage soft-recalls a mutable message in place while keeping monotonic room seq intact.
+func (s *Store) RecallMessage(ctx context.Context, in domain.RecallMessageInput) (domain.Message, error) {
+	slug, err := domain.ValidateSlug(in.Room)
+	if err != nil {
+		return domain.Message{}, s.translateErr(err)
+	}
+	if in.Seq <= 0 {
+		return domain.Message{}, domain.NewError(domain.ErrInvalidArgument, "seq must be >= 1", "")
+	}
+	if strings.TrimSpace(in.MemberID) == "" {
+		return domain.Message{}, domain.NewError(domain.ErrInvalidArgument, "member_id is required", "")
+	}
+
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	var recalled domain.Message
+	err = func() error {
+		tx, err := s.writer.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("begin recall_message tx: %w", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+
+		actor, msg, err := loadMessageMutationContextTx(ctx, tx, slug, in.MemberID, in.Seq)
+		if err != nil {
+			return err
+		}
+		if msg.MemberID != actor.MemberID && !actor.IsHuman {
+			return domain.NewError(domain.ErrPermissionDenied, "only the author or a human owner can recall a message", "")
+		}
+
+		nowTime := time.Now().UTC()
+		nowStr := formatTime(nowTime)
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE messages
+			SET content = '', mentions_json = '[]', attachments_json = '[]', is_decision = 0, commit_sha = '', review_status = '', recalled_at = ?, recalled_by = ?
+			WHERE room_slug = ? AND seq = ?
+		`, nowStr, actor.MemberID, slug, in.Seq); err != nil {
+			return fmt.Errorf("update recalled message: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE members SET last_seen_at = ? WHERE member_id = ?`, nowStr, actor.MemberID); err != nil {
+			return fmt.Errorf("update actor last_seen_at: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit recall_message: %w", err)
+		}
+
+		msg.Content = ""
+		msg.Mentions = []string{}
+		msg.Attachments = nil
+		msg.IsDecision = false
+		msg.CommitSHA = ""
+		msg.ReviewStatus = ""
+		msg.RecalledAt = &nowTime
+		msg.RecalledBy = actor.MemberID
+		recalled = msg
+		return nil
+	}()
+	if err != nil {
+		return domain.Message{}, s.translateErr(err)
+	}
+	return recalled, nil
 }

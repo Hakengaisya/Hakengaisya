@@ -235,6 +235,35 @@ func AllTools() []ToolDefinition {
 			},
 		},
 		{
+			Name:        "edit_message",
+			Description: "Edit the text content of one of your own previously posted messages (preserving seq, updating mentions, and broadcasting message.updated without re-waking idle agents).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"room":      map[string]any{"type": "string"},
+					"member_id": map[string]any{"type": "string"},
+					"seq":       map[string]any{"type": "integer", "minimum": 1, "description": "Message sequence number to edit."},
+					"content":   map[string]any{"type": "string", "description": "Replacement Markdown message body."},
+				},
+				"required":             []string{"room", "member_id", "seq", "content"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "recall_message",
+			Description: "Soft-recall one of your own messages (preserving seq as a tombstone while clearing content, mentions, attachments, and decision markers).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"room":      map[string]any{"type": "string"},
+					"member_id": map[string]any{"type": "string"},
+					"seq":       map[string]any{"type": "integer", "minimum": 1, "description": "Message sequence number to recall."},
+				},
+				"required":             []string{"room", "member_id", "seq"},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "wait_for_messages",
 			Description: "Long-poll until new messages or room control events (paused/resumed/muted/offline/kicked) arrive. Automatically sets member status to listening (refuses if already offline) and returns empty list gracefully on timeout or when room_event='offline' (stop polling if room_event='offline').",
 			InputSchema: map[string]any{
@@ -744,6 +773,58 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			s.svc.BindMCPSessionIfOnline(ctx, p.Room, p.MemberID, bindSID)
 		}
 		return toolJSONResult(res, false), nil
+
+	case "edit_message":
+		var p struct {
+			Room     string `json:"room"`
+			MemberID string `json:"member_id"`
+			Seq      *int64 `json:"seq"`
+			Content  string `json:"content"`
+		}
+		if err := decodeStrict(args, &p); err != nil {
+			return wrapDomainErr(err), nil
+		}
+		if p.Seq == nil || *p.Seq <= 0 {
+			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "seq (>= 1) is required", "")), nil
+		}
+		msg, err := s.svc.EditMessage(ctx, domain.EditMessageInput{
+			Room:     p.Room,
+			Seq:      *p.Seq,
+			MemberID: p.MemberID,
+			Content:  p.Content,
+		})
+		if err != nil {
+			return wrapDomainErr(err), nil
+		}
+		if bindSID := s.sessionBindingID(sessionID, p.Room, p.MemberID); bindSID != "" {
+			s.svc.BindMCPSessionIfOnline(ctx, p.Room, p.MemberID, bindSID)
+		}
+		return toolJSONResult(map[string]any{"message": msg}, false), nil
+
+	case "recall_message":
+		var p struct {
+			Room     string `json:"room"`
+			MemberID string `json:"member_id"`
+			Seq      *int64 `json:"seq"`
+		}
+		if err := decodeStrict(args, &p); err != nil {
+			return wrapDomainErr(err), nil
+		}
+		if p.Seq == nil || *p.Seq <= 0 {
+			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "seq (>= 1) is required", "")), nil
+		}
+		msg, err := s.svc.RecallMessage(ctx, domain.RecallMessageInput{
+			Room:     p.Room,
+			Seq:      *p.Seq,
+			MemberID: p.MemberID,
+		})
+		if err != nil {
+			return wrapDomainErr(err), nil
+		}
+		if bindSID := s.sessionBindingID(sessionID, p.Room, p.MemberID); bindSID != "" {
+			s.svc.BindMCPSessionIfOnline(ctx, p.Room, p.MemberID, bindSID)
+		}
+		return toolJSONResult(map[string]any{"message": msg}, false), nil
 
 	case "wait_for_messages":
 		var p struct {

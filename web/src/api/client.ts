@@ -383,6 +383,36 @@ export const api = {
     return res.message;
   },
 
+  async editMessage(
+    slug: string,
+    seq: number,
+    input: { member_id?: string; as_human?: boolean; author_name?: string; content: string },
+  ): Promise<Message> {
+    const res = await request<{ message: Message }>(
+      `/api/v1/rooms/${encodeURIComponent(slug)}/messages/${seq}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(input),
+      },
+    );
+    return res.message;
+  },
+
+  async recallMessage(
+    slug: string,
+    seq: number,
+    input: { member_id?: string; as_human?: boolean; author_name?: string },
+  ): Promise<Message> {
+    const res = await request<{ message: Message }>(
+      `/api/v1/rooms/${encodeURIComponent(slug)}/messages/${seq}/recall`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    );
+    return res.message;
+  },
+
   async listQuestions(slug: string, status = "open"): Promise<Question[]> {
     const q = new URLSearchParams({ status });
     const res = await request<{ questions: Question[] }>(
