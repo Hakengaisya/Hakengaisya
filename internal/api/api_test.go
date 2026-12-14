@@ -2300,9 +2300,25 @@ func TestRoadmapRESTMCPAndWebSocket(t *testing.T) {
 		t.Fatalf("unexpected MCP read_roadmap payload: %s", readText)
 	}
 
-	_, mcpAskOut := mcpCall(t, ts.URL, sid, map[string]any{
+	_, mcpReadStrictOut := mcpCall(t, ts.URL, sid, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      4,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "read_roadmap",
+			"arguments": map[string]any{
+				"room":      "launch-plan",
+				"member_id": planner.Member.MemberID,
+			},
+		},
+	})
+	if mcpReadStrictOut["result"].(map[string]any)["isError"] != true {
+		t.Fatalf("expected MCP read_roadmap with unexpected member_id to fail strict decode, got %v", mcpReadStrictOut)
+	}
+
+	_, mcpAskOut := mcpCall(t, ts.URL, sid, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      5,
 		"method":  "tools/call",
 		"params": map[string]any{
 			"name": "ask_user",

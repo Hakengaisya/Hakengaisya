@@ -561,7 +561,20 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		}
 		return toolJSONResult(map[string]any{"ok": true, "deleted_room": p.Room}, false), nil
 
-	case "read_roadmap", "update_roadmap":
+	case "read_roadmap":
+		var p struct {
+			Room string `json:"room"`
+		}
+		if err := decodeStrict(args, &p); err != nil {
+			return wrapDomainErr(err), nil
+		}
+		items, err := s.svc.Roadmap(ctx, p.Room)
+		if err != nil {
+			return wrapDomainErr(err), nil
+		}
+		return toolJSONResult(map[string]any{"items": items}, false), nil
+
+	case "update_roadmap":
 		var p struct {
 			Room     string                 `json:"room"`
 			MemberID string                 `json:"member_id"`
@@ -570,15 +583,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		if err := decodeStrict(args, &p); err != nil {
 			return wrapDomainErr(err), nil
 		}
-		var (
-			items []domain.RoadmapItem
-			err   error
-		)
-		if name == "read_roadmap" {
-			items, err = s.svc.Roadmap(ctx, p.Room)
-		} else {
-			items, err = s.svc.UpdateRoadmap(ctx, p.Room, p.MemberID, "", p.Changes)
-		}
+		items, err := s.svc.UpdateRoadmap(ctx, p.Room, p.MemberID, "", p.Changes)
 		if err != nil {
 			return wrapDomainErr(err), nil
 		}

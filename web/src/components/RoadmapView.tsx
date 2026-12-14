@@ -118,15 +118,18 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
   const applyChanges = useCallback(
     async (changes: RoadmapChange[]) => {
       if (busy || room.archived) return;
+      const reqVersion = versionRef.current;
       setBusy(true);
       setError("");
       try {
         const next = await api.updateRoadmap(room.slug, changes, {
           author_name: authorName,
         });
-        versionRef.current += 1;
-        initialLoadedRef.current = true;
-        setItems(next);
+        if (versionRef.current === reqVersion) {
+          versionRef.current += 1;
+          initialLoadedRef.current = true;
+          setItems(next);
+        }
         return true;
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Failed to update roadmap";
