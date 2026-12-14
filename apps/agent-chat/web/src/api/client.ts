@@ -176,6 +176,7 @@ export const api = {
 
   async createRoom(
     input: Pick<Room, "server_id" | "category" | "channel_type" | "min_role"> & {
+      comments_enabled?: boolean;
       slug: string;
       title: string;
       topic: string;
@@ -193,6 +194,7 @@ export const api = {
   async updateRoom(
     slug: string,
     patch: {
+      comments_enabled?: boolean;
       channel?: Pick<Room, "category" | "channel_type" | "min_role">;
       title?: string;
       topic?: string;

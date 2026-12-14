@@ -14,7 +14,7 @@ import (
 
 const messageSelectCols = `
 	id, room_slug, seq, member_id, author_name, author_is_human,
-	kind, content, reply_to_seq, mentions_json, is_decision, commit_sha, review_status, attachments_json, question_id, no_broadcast_wake, timeline_hidden, edited_at, recalled_at, recalled_by, created_at
+	kind, content, reply_to_seq, mentions_json, is_decision, commit_sha, review_status, attachments_json, question_id, no_broadcast_wake, timeline_hidden, edited_at, recalled_at, recalled_by, created_at, announcement
 `
 
 func scanMessage(sc scanner) (domain.Message, error) {
@@ -56,6 +56,7 @@ func scanMessage(sc scanner) (domain.Message, error) {
 		&recalledAt,
 		&recalledBy,
 		&createdAt,
+		&m.Announcement,
 	)
 	if err != nil {
 		return domain.Message{}, err
@@ -422,6 +423,11 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 	if kind == "" {
 		kind = domain.KindChat
 	}
+	announcement := ""
+	if kind == domain.KindAnnouncement || kind == domain.KindComment {
+		announcement = string(kind)
+		kind = domain.KindChat
+	}
 	if !kind.ValidForPost() {
 		return domain.PostMessageResult{}, domain.Room{}, domain.Member{}, domain.NewError(
 			domain.ErrInvalidArgument,
@@ -465,16 +471,18 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 
 		// 1. Load room state.
 		var (
-			pausedInt     int
-			maxAutoTurns  int
-			autoTurnsUsed int
-			currentSeq    int64
-			channelType   string
+			pausedInt                int
+			maxAutoTurns             int
+			autoTurnsUsed            int
+			currentSeq               int64
+			channelType              string
+			comments, archived, feed bool
 		)
 		err = tx.QueryRowContext(ctx, `
-			SELECT paused, max_auto_turns, auto_turns_used, latest_seq, channel_type
+			SELECT paused, max_auto_turns, auto_turns_used, latest_seq, channel_type, comments_enabled, archived,
+			EXISTS(SELECT 1 FROM company_feeds WHERE destination=rooms.slug)
 			FROM rooms WHERE slug = ?
-		`, slug).Scan(&pausedInt, &maxAutoTurns, &autoTurnsUsed, &currentSeq, &channelType)
+		`, slug).Scan(&pausedInt, &maxAutoTurns, &autoTurnsUsed, &currentSeq, &channelType, &comments, &archived, &feed)
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.NewError(domain.ErrRoomNotFound, "room not found: "+slug, "")
 		}
@@ -485,14 +493,39 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 			return domain.NewError(domain.ErrInvalidArgument, "A roadmap channel takes no messages.", "Use update_roadmap to change its items.")
 		}
 		paused := pausedInt == 1
-
+		if channelType == "announcement" {
+			if feed || archived || announcement == "" || in.Company != nil || in.WorkerBinding != nil || in.Control != nil || in.ReviewStatus != "" || commitSHA != "" {
+				return badInput("Use Publish announcement or open a specific announcement to comment.")
+			}
+			if announcement == "comment" {
+				if !comments {
+					return domain.NewError(domain.ErrPermissionDenied, "Comments are closed.", "")
+				}
+				if in.ReplyToSeq == nil || *in.ReplyToSeq <= 0 {
+					return badInput("Select an announcement to comment on.")
+				}
+				var valid bool
+				err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE room_slug=? AND seq=? AND announcement='announcement' AND recalled_at='')`, slug, *in.ReplyToSeq).Scan(&valid)
+				if err != nil {
+					return err
+				}
+				if !valid {
+					return badInput("Select a published announcement in this channel.")
+				}
+			} else if in.ReplyToSeq != nil {
+				return badInput("Announcements cannot be replies.")
+			}
+			suppressBroadcast = true
+		} else if announcement != "" {
+			return badInput("Choose an announcement channel.")
+		}
 		if a := domain.Scope(ctx); a != nil {
 			var role, floor, kindName string
 			err := tx.QueryRowContext(ctx, `SELECT a.role,r.min_role,r.channel_type FROM workspace_seats s
  JOIN workspace_access a ON a.id=s.access_id
  JOIN rooms r ON r.slug=s.room_slug AND r.server_id=a.server_id
  WHERE a.id=? AND s.room_slug=? AND s.member_id=? AND r.archived=0`, a.ID, slug, in.MemberID).Scan(&role, &floor, &kindName)
-			if err != nil || (in.Company != nil && role != a.Role) || domain.Rank(role) < domain.Rank(floor) || role == "worker" && (kindName == "announcement" || kind == domain.KindDecision) {
+			if err != nil || (in.Company != nil && role != a.Role) || domain.Rank(role) < domain.Rank(floor) || role == "worker" && (kindName == "announcement" && announcement != "comment" || kind == domain.KindDecision) {
 				return domain.NewError(domain.ErrMemberRemoved, "Posting access has changed.", "")
 			}
 		}
@@ -504,6 +537,9 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 		}
 		if err != nil {
 			return fmt.Errorf("load member in post tx: %w", err)
+		}
+		if announcement == "announcement" && !member.IsHuman && (domain.Scope(ctx) == nil || domain.Scope(ctx).Role != "lead") {
+			return domain.NewError(domain.ErrPermissionDenied, "Only the owner and invited leads can publish announcements.", "")
 		}
 		if binding := in.WorkerBinding; binding != nil {
 			if member.Status == domain.StatusOffline || !member.AutoWake || member.ClientType != binding.ClientType ||
@@ -682,10 +718,10 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 		res, err := tx.ExecContext(ctx, `
 			INSERT INTO messages (
 				room_slug, seq, member_id, author_name, author_is_human,
-				kind, content, reply_to_seq, mentions_json, is_decision, commit_sha, review_status, attachments_json, no_broadcast_wake, created_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				kind, content, reply_to_seq, mentions_json, is_decision, commit_sha, review_status, attachments_json, no_broadcast_wake, created_at, announcement
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, slug, newSeq, member.MemberID, member.DisplayName, boolToInt(member.IsHuman),
-			string(kind), content, replyVal, string(mentionsBytes), boolToInt(isDecision), commitSHA, string(in.ReviewStatus), attachmentsJSON, boolToInt(suppressBroadcast), nowStr)
+			string(kind), content, replyVal, string(mentionsBytes), boolToInt(isDecision), commitSHA, string(in.ReviewStatus), attachmentsJSON, boolToInt(suppressBroadcast), nowStr, announcement)
 		if err != nil {
 			return fmt.Errorf("insert message: %w", err)
 		}
@@ -757,9 +793,10 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 			ReviewStatus:    in.ReviewStatus,
 			Attachments:     attachments,
 			NoBroadcastWake: suppressBroadcast,
+			Announcement:    announcement,
 			CreatedAt:       nowTime,
 		}
-		if !paused && (maxAutoTurns <= 0 || nextAutoTurns < maxAutoTurns) {
+		if announcement == "" && !paused && (maxAutoTurns <= 0 || nextAutoTurns < maxAutoTurns) {
 			for _, target := range roster {
 				if err := queueWake(ctx, tx, target, *postedMsg); err != nil {
 					return err
@@ -893,7 +930,7 @@ func isMessageMutable(msg domain.Message) error {
 	if msg.RecalledAt != nil ||
 		msg.TimelineHidden ||
 		msg.QuestionID != "" ||
-		msg.NoBroadcastWake ||
+		(msg.NoBroadcastWake && msg.Announcement == "") ||
 		msg.Kind == domain.KindPass ||
 		msg.Kind == domain.KindSystem {
 		return domain.NewError(domain.ErrMessageImmutable, "this message cannot be edited or recalled", "")
@@ -982,6 +1019,16 @@ func (s *Store) EditMessage(ctx context.Context, in domain.EditMessageInput) (do
 		}
 		if !actor.IsHuman && actor.Muted {
 			return domain.NewError(domain.ErrMemberMuted, "you are currently muted in this room", "")
+		}
+		if msg.Announcement == "comment" && !actor.IsHuman {
+			var writable bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM rooms r JOIN messages m ON r.slug=m.room_slug
+ WHERE r.slug=? AND r.comments_enabled=1 AND r.archived=0 AND m.seq=? AND m.recalled_at='')`, slug, msg.ReplyToSeq).Scan(&writable); err != nil {
+				return err
+			}
+			if !writable {
+				return domain.NewError(domain.ErrPermissionDenied, "Comments are closed.", "")
+			}
 		}
 		if msg.MemberID != actor.MemberID {
 			return domain.NewError(domain.ErrPermissionDenied, "only the original author can edit a message", "")

@@ -42,7 +42,7 @@ func scanRoom(sc scanner) (domain.Room, error) {
 		&updatedAt,
 		&r.OnlineCount,
 		&r.MemberCount,
-		&r.OpenQuestionCount, &r.ServerID, &r.Category, &r.ChannelType, &r.MinRole, &r.FollowServer, &feed.Source, &feed.Purpose,
+		&r.OpenQuestionCount, &r.ServerID, &r.Category, &r.ChannelType, &r.MinRole, &r.FollowServer, &r.CommentsEnabled, &feed.Source, &feed.Purpose,
 	)
 	if err != nil {
 		return domain.Room{}, err
@@ -65,7 +65,7 @@ const roomSelectCols = `
 	r.latest_seq, r.human_last_read_seq, r.created_at, r.updated_at,
 	COALESCE((SELECT COUNT(*) FROM members m WHERE m.room_slug = r.slug AND m.removed = 0 AND m.is_human = 0 AND m.status IN ('online', 'listening', 'thinking', 'working')), 0) AS online_count,
 	COALESCE((SELECT COUNT(*) FROM members m WHERE m.room_slug = r.slug AND m.removed = 0 AND m.is_human = 0), 0) AS member_count,
-	COALESCE((SELECT COUNT(*) FROM questions q WHERE q.room_slug = r.slug AND q.status = 'open'), 0) AS open_question_count, r.server_id, r.category, r.channel_type, r.min_role,r.follow_server,
+	COALESCE((SELECT COUNT(*) FROM questions q WHERE q.room_slug = r.slug AND q.status = 'open'), 0) AS open_question_count, r.server_id, r.category, r.channel_type, r.min_role,r.follow_server,r.comments_enabled,
     COALESCE((SELECT source FROM company_feeds WHERE destination=r.slug),''),
     COALESCE((SELECT purpose FROM company_feeds WHERE destination=r.slug),'')
 `
@@ -289,6 +289,9 @@ func (s *Store) CreateRoom(ctx context.Context, in domain.CreateRoomInput) (doma
 	if err != nil {
 		return domain.Room{}, err
 	}
+	if in.CommentsEnabled && (in.ChannelType != "announcement" || domain.Scope(ctx) != nil) {
+		return domain.Room{}, badInput("Only an owner can enable comments on announcements.")
+	}
 	if err := in.Channel.Validate(); err != nil {
 		return domain.Room{}, err
 	}
@@ -315,9 +318,9 @@ func (s *Store) CreateRoom(ctx context.Context, in domain.CreateRoomInput) (doma
 
 	now := formatTime(time.Now().UTC())
 	_, err = s.writer.ExecContext(ctx, `
-		INSERT INTO rooms (slug, title, topic, workspace, join_code, paused, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq, created_at, updated_at,server_id,category,channel_type,min_role,follow_server)
-		VALUES (?, ?, ?, ?, ?, 0, ?, 0, 0, 0, ?, ?,?,?,?,?,?)
-	`, slug, title, topic, workspace, joinCode, maxTurns, now, now, in.ServerID, in.Category, in.ChannelType, in.MinRole, in.MaxAutoTurns == nil)
+		INSERT INTO rooms (slug, title, topic, workspace, join_code, paused, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq, created_at, updated_at,server_id,category,channel_type,min_role,follow_server,comments_enabled)
+		VALUES (?, ?, ?, ?, ?, 0, ?, 0, 0, 0, ?, ?,?,?,?,?,?,?)
+	`, slug, title, topic, workspace, joinCode, maxTurns, now, now, in.ServerID, in.Category, in.ChannelType, in.MinRole, in.MaxAutoTurns == nil, in.CommentsEnabled)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(strings.ToLower(err.Error()), "primary key") {
 			return domain.Room{}, domain.NewError(domain.ErrRoomAlreadyExists, "room already exists: "+slug, "Use join_room to enter the existing room.")
@@ -358,11 +361,14 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 		autoTurnsUsed    int
 		latestSeq        int64
 		humanLastReadSeq int64
+		channelType      string
+		comments         bool
+		feed             bool
 	)
 	err = tx.QueryRowContext(ctx, `
-		SELECT title, topic, workspace, join_code, paused, archived, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq,server_id,follow_server
+		SELECT title, topic, workspace, join_code, paused, archived, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq,server_id,follow_server,channel_type,comments_enabled,EXISTS(SELECT 1 FROM company_feeds f WHERE f.destination=rooms.slug)
 		FROM rooms WHERE slug = ?
-	`, norm).Scan(&title, &topic, &workspace, &joinCode, &pausedInt, &archivedInt, &maxAutoTurns, &autoTurnsUsed, &latestSeq, &humanLastReadSeq, &serverID, &followServer)
+	`, norm).Scan(&title, &topic, &workspace, &joinCode, &pausedInt, &archivedInt, &maxAutoTurns, &autoTurnsUsed, &latestSeq, &humanLastReadSeq, &serverID, &followServer, &channelType, &comments, &feed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Room{}, "", domain.NewError(domain.ErrRoomNotFound, "room not found: "+norm, "")
 	}
@@ -374,6 +380,16 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 		if err := c.Validate(); err != nil {
 			return domain.Room{}, "", err
 		}
+		if c.ChannelType == "announcement" && channelType != "announcement" {
+			var hasBoard bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM company_rooms WHERE room_slug=?)", norm).Scan(&hasBoard); err != nil {
+				return domain.Room{}, "", err
+			}
+			if hasBoard {
+				return domain.Room{}, "", badInput("Keep the existing project channel and create a separate announcement channel.")
+			}
+		}
+		channelType = c.ChannelType
 		if err := validateFeedEdit(ctx, tx, norm, *c); err != nil {
 			return domain.Room{}, "", err
 		}
@@ -383,6 +399,15 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 		if _, err := tx.ExecContext(ctx, "UPDATE rooms SET category=?, channel_type=?, min_role=? WHERE slug=?", c.Category, c.ChannelType, c.MinRole, norm); err != nil {
 			return domain.Room{}, "", err
 		}
+	}
+	if in.CommentsEnabled != nil {
+		if domain.Scope(ctx) != nil || (channelType != "announcement" || feed) && *in.CommentsEnabled {
+			return domain.Room{}, "", badInput("Only the owner can configure comments on announcement channels.")
+		}
+		comments = *in.CommentsEnabled
+	}
+	if channelType != "announcement" || feed {
+		comments = false
 	}
 	wasPaused := pausedInt == 1
 	newPaused := wasPaused
@@ -466,9 +491,9 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 	now := formatTime(time.Now().UTC())
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE rooms
-		SET title = ?, topic = ?, workspace = ?, join_code = ?, paused = ?, archived = ?, max_auto_turns = ?, auto_turns_used = ?, human_last_read_seq = ?, follow_server=?, updated_at = ?
+		SET title = ?, topic = ?, workspace = ?, join_code = ?, paused = ?, archived = ?, max_auto_turns = ?, auto_turns_used = ?, human_last_read_seq = ?, follow_server=?, comments_enabled=?, updated_at = ?
 		WHERE slug = ?
-	`, title, topic, workspace, joinCode, boolToInt(newPaused), boolToInt(newArchived), maxAutoTurns, autoTurnsUsed, humanLastReadSeq, followServer, now, norm); err != nil {
+	`, title, topic, workspace, joinCode, boolToInt(newPaused), boolToInt(newArchived), maxAutoTurns, autoTurnsUsed, humanLastReadSeq, followServer, comments, now, norm); err != nil {
 		return domain.Room{}, "", s.translateErr(fmt.Errorf("update room: %w", err))
 	}
 

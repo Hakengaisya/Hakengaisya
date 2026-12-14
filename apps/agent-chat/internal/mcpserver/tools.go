@@ -311,7 +311,7 @@ func AllTools() []ToolDefinition {
 					"room":              map[string]any{"type": "string"},
 					"member_id":         map[string]any{"type": "string"},
 					"content":           map[string]any{"type": "string", "description": "Markdown message body (optional when kind='pass')."},
-					"kind":              map[string]any{"type": "string", "enum": []string{"chat", "proposal", "decision", "pass"}, "description": "Message intent (default 'chat'). Use 'pass' when you have nothing substantive to add."},
+					"kind":              map[string]any{"type": "string", "enum": []string{"chat", "proposal", "decision", "pass", "announcement", "comment"}, "description": "Use announcement only for deliberate publication in an announcement channel. A comment requires an enabled thread and reply_to_seq of its announcement. Never use ordinary chat in an announcement channel."},
 					"reply_to_seq":      map[string]any{"type": "integer", "minimum": 1, "description": "Optional target message seq being replied to."},
 					"mentions":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional explicit member names/IDs or 'all' (also parsed from @mentions in content)."},
 					"commit_sha":        map[string]any{"type": "string", "description": "Optional Git commit SHA (4-64 hex chars) linked to this delivery/review."},
@@ -540,7 +540,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		// invitation's own seats and server.
 		unbound := name == "ensure_channel" || name == "list_tasks" || name == "wait_for_messages" && p.AllChannels && p.Room == "" && p.Member == ""
 		if !scopedTool(name) || name != "list_rooms" && !unbound && (a.Seats[p.Room] == "" || p.Member != "" && p.Member != a.Seats[p.Room] ||
-			(name == "post_message" || name == "company_action" || name == "ask_user" || name == "edit_message" || name == "recall_message" || name == "update_roadmap" || name == "roadmap_to_task") && !a.Writable[p.Room] ||
+			(name == "post_message" && p.Kind != "comment" || name == "company_action" || name == "ask_user" || name == "edit_message" || name == "recall_message" || name == "update_roadmap" || name == "roadmap_to_task") && !a.Writable[p.Room] ||
 			name == "post_message" && strings.EqualFold(strings.TrimSpace(p.Kind), "decision") && a.Role != "lead") {
 			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "Channel, identity or action outside this invitation.", "")), nil
 		}

@@ -283,7 +283,7 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 	visibleRoadmap := map[string]bool{}
 	out := []domain.TaskEntry{}
 	for _, r := range rooms {
-		if r.ServerID != serverID || r.ChannelType == "roadmap" || r.Feed != nil {
+		if r.ServerID != serverID || r.ChannelType == "roadmap" || r.ChannelType == "announcement" || r.Feed != nil {
 			continue
 		}
 		tb, err := b.get(ctx, r.Slug)

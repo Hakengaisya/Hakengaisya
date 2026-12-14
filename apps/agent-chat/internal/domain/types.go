@@ -104,11 +104,13 @@ const (
 type MessageKind string
 
 const (
-	KindChat     MessageKind = "chat"
-	KindProposal MessageKind = "proposal"
-	KindDecision MessageKind = "decision"
-	KindPass     MessageKind = "pass"
-	KindSystem   MessageKind = "system"
+	KindAnnouncement MessageKind = "announcement"
+	KindComment      MessageKind = "comment"
+	KindChat         MessageKind = "chat"
+	KindProposal     MessageKind = "proposal"
+	KindDecision     MessageKind = "decision"
+	KindPass         MessageKind = "pass"
+	KindSystem       MessageKind = "system"
 )
 
 func (k MessageKind) ValidForPost() bool {
@@ -168,9 +170,10 @@ type Attention struct {
 
 // Room is a persistent multi-agent discussion channel.
 type Room struct {
-	Attention    Attention `json:"attention"`
-	FollowServer bool      `json:"follow_server"`
-	Feed         *WorkFeed `json:"feed,omitempty"`
+	CommentsEnabled bool      `json:"comments_enabled"`
+	Attention       Attention `json:"attention"`
+	FollowServer    bool      `json:"follow_server"`
+	Feed            *WorkFeed `json:"feed,omitempty"`
 	Channel
 	ServerID          string    `json:"server_id"`
 	Slug              string    `json:"slug"`
@@ -385,6 +388,7 @@ type Question struct {
 
 // Message is an immutable, strictly sequenced room message.
 type Message struct {
+	Announcement    string       `json:"announcement,omitempty"`
 	ID              int64        `json:"id"`
 	RoomSlug        string       `json:"room_slug"`
 	Seq             int64        `json:"seq"`
@@ -426,12 +430,13 @@ type RecallMessageInput struct {
 
 type CreateRoomInput struct {
 	Channel
-	ServerID     string `json:"server_id"`
-	Slug         string `json:"slug"`
-	Title        string `json:"title"`
-	Topic        string `json:"topic"`
-	Workspace    string `json:"workspace,omitempty"`
-	MaxAutoTurns *int   `json:"max_auto_turns,omitempty"`
+	CommentsEnabled bool   `json:"comments_enabled,omitempty"`
+	ServerID        string `json:"server_id"`
+	Slug            string `json:"slug"`
+	Title           string `json:"title"`
+	Topic           string `json:"topic"`
+	Workspace       string `json:"workspace,omitempty"`
+	MaxAutoTurns    *int   `json:"max_auto_turns,omitempty"`
 }
 
 // EnsureChannelInput creates or reuses the channel a server keeps under Key, a stable name for
@@ -500,6 +505,7 @@ type RoadmapChange struct {
 }
 
 type UpdateRoomInput struct {
+	CommentsEnabled    *bool    `json:"comments_enabled,omitempty"`
 	FollowServer       bool     `json:"follow_server,omitempty"`
 	Channel            *Channel `json:"channel,omitempty"`
 	Title              *string  `json:"title,omitempty"`

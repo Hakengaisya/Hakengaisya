@@ -759,7 +759,7 @@ func MessageMentionsMember(msg Message, member Member) bool {
 // always true on @member or @all, true on human messages that do not target other specific @members,
 // and never true on messages authored by member itself.
 func MessageWakesMember(msg Message, member Member) bool {
-	if msg.RecalledAt != nil {
+	if msg.Announcement != "" || msg.RecalledAt != nil {
 		return false
 	}
 	if member.MemberID != "" && msg.MemberID == member.MemberID {

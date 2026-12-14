@@ -104,6 +104,9 @@ func publicCompany(view domain.CompanyView) (domain.CompanyView, error) {
 }
 
 func checkWorkChannel(room domain.Room) error {
+	if room.ChannelType == "announcement" && room.Feed == nil {
+		return domain.NewError(domain.ErrInvalidArgument, "Choose a project channel for Work.", "")
+	}
 	if room.ChannelType == "roadmap" {
 		return domain.NewError(domain.ErrInvalidArgument, "Use the roadmap tools in this channel.", "")
 	}

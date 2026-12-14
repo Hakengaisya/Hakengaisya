@@ -34,6 +34,7 @@ import { TaskDesk, TaskForm, type TaskOrigin } from "./components/TaskDesk";
 import { Navigation, Header, Editor, type MemberListPosition, type Panel, type View, type Present } from "./components/Workspace";
 import { RoadmapView } from "./components/RoadmapView";
 import { AppSettings } from "./components/AppSettings";
+import { AnnouncementBoard } from "./components/AnnouncementBoard";
 import { MembersPanel } from "./components/MembersPanel";
 
 import { MessageList } from "./components/MessageList";
@@ -274,7 +275,9 @@ export const App: React.FC = () => {
       const current = messagesRef.current;
       if (current[0]?.room_slug !== slug || missingAfter(current, seq) !== null) return;
       const stream = document.querySelector(".stream-scroll");
-      if (!stream || stream.scrollHeight - stream.clientHeight - stream.scrollTop >= 80) return;
+      if (!stream || (stream.classList.contains("announcement-stream")
+        ? stream.scrollTop >= 80
+        : stream.scrollHeight - stream.clientHeight - stream.scrollTop >= 80)) return;
       const seat = directoryRef.current?.self?.seats[slug];
       if (memberKey && !seat) return;
       const update = seat
@@ -1407,7 +1410,7 @@ export const App: React.FC = () => {
       ".q-open-textarea, .q-note-textarea, .q-custom-input",
     )).some((field) => field.value.trim().length > 0) ||
     Array.from(drafts.current.values()).some((draft) => draft.trim().length > 0);
-  const canWrite = !showTasks && activeRoom.channel_type !== "roadmap" && !activeRoom.archived && (owner || (!!self?.writable[activeSlug] && !activeRoom.paused));
+  const canWrite = !showTasks && !activeRoom.feed && activeRoom.channel_type !== "roadmap" && activeRoom.channel_type !== "announcement" && !activeRoom.archived && (owner || (!!self?.writable[activeSlug] && !activeRoom.paused));
   const showPeople = () => {
     if (window.matchMedia("(max-width: 1099px)").matches) setMobileMembersOpen(true);
     else setHidePeople(!hidePeople);
@@ -1529,7 +1532,28 @@ export const App: React.FC = () => {
           download={handleExportMarkdown}
           pause={handleTogglePause}
         />
-        {activeRoom.channel_type === "roadmap" ? (
+        {activeRoom.channel_type === "announcement" && !activeRoom.feed ? (
+          <AnnouncementBoard
+            key={"announcements-" + activeSlug}
+            room={activeRoom}
+            owner={owner}
+            name={profile}
+            publish={owner || !!self?.writable[activeSlug]}
+            messages={messages}
+            theme={theme}
+            authors={authors}
+            older={hasOlderMessages}
+            loading={loadingOlder}
+            loadOlder={handleLoadOlderMessages}
+            onReceived={(item) => {
+              if (item.room_slug === activeSlugRef.current) setMessages((prev) => upsertMessage(prev, item));
+            }}
+            onRecall={handleRecallMessage}
+            onEdit={handleEditMessage}
+            drafts={drafts.current}
+            onRead={scheduleMarkHumanRead}
+          />
+        ) : activeRoom.channel_type === "roadmap" ? (
           <RoadmapView
             key={"roadmap-" + activeSlug}
             room={activeRoom}
@@ -1608,7 +1632,7 @@ export const App: React.FC = () => {
               />
             ) : (
               <div className="read-note">
-                {activeRoom.archived
+                {activeRoom.feed ? "Automatic updates · Open the source board to work on this project." : activeRoom.archived
                   ? "Archived channel"
                   : activeRoom.paused
                     ? "Agent replies are paused."

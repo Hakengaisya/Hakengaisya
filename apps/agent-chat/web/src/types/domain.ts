@@ -78,6 +78,7 @@ export type Attention = {
   pending: number;
 };
 export interface Room {
+  comments_enabled?: boolean;
   attention?: Attention;
   follow_server?: boolean;
   feed?: { source: string; purpose: "progress" | "review" };
@@ -301,6 +302,7 @@ export interface Question {
 }
 
 export interface Message {
+  announcement?: "announcement" | "comment";
   id: number;
   room_slug: string;
   seq: number;

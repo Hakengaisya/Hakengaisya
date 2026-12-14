@@ -843,7 +843,7 @@ func (s *Service) PostMessageWithHook(ctx context.Context, in domain.PostMessage
 	// CRITICAL anti-loop rule: kind="pass" notifies Web UI only and NEVER wakes AI waiters.
 	// Control-plane posts can also suppress wakeups when paused or when undirected broadcast wake is disabled.
 	ctrl := in.Control
-	suppressWake := res.Message.Kind == domain.KindPass ||
+	suppressWake := res.Message.Announcement != "" || res.Message.Kind == domain.KindPass ||
 		(ctrl != nil && ctrl.SuppressWakeWhenPaused && room.Paused) ||
 		(ctrl != nil && ctrl.SuppressBroadcastWake && len(res.Message.Mentions) == 0)
 	if !suppressWake {
@@ -1321,6 +1321,9 @@ func (s *Service) SetTyping(ctx context.Context, slug, memberID, displayName str
 	room, err := s.store.GetRoom(ctx, slug)
 	if err != nil {
 		return domain.TypingEvent{}, err
+	}
+	if room.ChannelType == "announcement" || room.ChannelType == "roadmap" {
+		return domain.TypingEvent{}, domain.NewError(domain.ErrInvalidArgument, "Typing is only available in chat channels.", "")
 	}
 	normSlug := room.Slug
 	memberID = strings.TrimSpace(memberID)

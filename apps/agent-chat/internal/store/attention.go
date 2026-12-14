@@ -40,7 +40,7 @@ func roomAttention(ctx context.Context, db interface {
 	}
 	var pending int
 	err := db.QueryRowContext(ctx, `SELECT
-  count(*) FILTER (WHERE kind IN ('chat','proposal','decision') AND no_broadcast_wake=0 AND review_status<>'pending' AND member_id<>?),
+  count(*) FILTER (WHERE kind IN ('chat','proposal','decision') AND (no_broadcast_wake=0 OR announcement<>'') AND review_status<>'pending' AND member_id<>?),
   count(*) FILTER (WHERE member_id<>? AND review_status<>'pending' AND (
     EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(mentions_json) THEN mentions_json ELSE '[]' END)
       WHERE value IN ('all',?))

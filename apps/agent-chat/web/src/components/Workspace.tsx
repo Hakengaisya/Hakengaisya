@@ -53,7 +53,7 @@ const kinds = {
   announcement: {
     icon: Megaphone,
     title: "Announcement",
-    hint: "Workers can read. Leads and the owner can publish.",
+    hint: "Only the owner and leads publish. Comments are optional and stay under each post.",
   },
   work: { icon: ListChecks, title: "Work", hint: "Organize assignments and report progress." },
   review: {
@@ -402,6 +402,7 @@ export function Header({
   pause: () => void;
 }) {
   const [finding, find] = useState(false);
+  const announcements = room.channel_type === "announcement" && !room.feed;
   const owner = !directory.self;
   const close = () => {
     find(false);
@@ -440,7 +441,7 @@ export function Header({
               {room.paused ? <Play /> : <Pause />}
             </button>
           )}
-          {room.channel_type !== "roadmap" && <button
+          {!announcements && room.channel_type !== "roadmap" && <button
             className="plain"
             aria-label="Search messages"
             title="Search messages"
@@ -473,7 +474,7 @@ export function Header({
           )}
         </div>
       </div>
-      <div className="workspace-tabs" role="group" aria-label="Channel views" hidden={room.channel_type === "roadmap"}>
+      <div className="workspace-tabs" role="group" aria-label="Channel views" hidden={announcements || room.channel_type === "roadmap"}>
         <button aria-pressed={view === "chat"} onClick={() => setView("chat")}>
           <MessagesSquare />
           Chat
@@ -514,7 +515,7 @@ export function Header({
           </button>
         </div>
       </div>
-      {(finding || search) && (
+      {!announcements && (finding || search) && (
         <label className="find-message">
           <Search size={16} />
           <input
@@ -686,7 +687,7 @@ export function Editor({
   const linked = rooms.filter((r) => r.feed && !r.archived && picked.some((s) => s.slug === r.feed?.source));
   const visible = [...picked, ...linked];
   const readonly = visible.filter(
-    (r) => (r.channel_type === "announcement" || r.channel_type === "roadmap") && role === "worker",
+    (r) => !!r.feed || ((r.channel_type === "announcement" && !r.comments_enabled || r.channel_type === "roadmap") && role === "worker"),
   ).length;
   const prefix = server.id === "home" ? "" : server.id + "-";
   const suggested = name
@@ -745,6 +746,7 @@ export function Editor({
           title: name.trim(),
           topic: String(data.get("topic") ?? ""),
           workspace: String(data.get("workspace") ?? ""),
+          comments_enabled: kind === "announcement" && !(edit && room.feed) ? data.has("comments") : undefined,
           max_auto_turns: inherit || kind === "roadmap" ? undefined : Number(data.get("turns")),
         };
         const channel = {
@@ -1011,6 +1013,12 @@ export function Editor({
                 {edit && room.feed ? "Manage access in the source channel." :
                   floor === "owner" ? "This channel is private." : "Other members still need an invitation."}
               </small>
+              {kind === "announcement" && !(edit && room.feed) && (
+                <label className="turn-follow">
+                  <input type="checkbox" name="comments" defaultChecked={edit && !!room.comments_enabled} />
+                  Allow channel members to comment on announcements
+                </label>
+              )}
               {edit && level[floor] > level[room.min_role] && (
                 <small role="alert">
                   Saving removes channel access for lower roles. Invite them again to restore access.
@@ -1180,6 +1188,8 @@ export function Editor({
                               ? r.min_role === "owner"
                                 ? "Owner only"
                                 : "Lead only"
+                              : r.channel_type === "announcement" && r.comments_enabled && role === "worker"
+                                ? "Read & comment"
                               : (r.channel_type === "announcement" || r.channel_type === "roadmap") && role === "worker"
                                 ? "Read only"
                                 : r.channel_type === "roadmap"
@@ -1193,7 +1203,7 @@ export function Editor({
               </section>
               <div className="preview" aria-live="polite">
                 <ShieldCheck size={16} />
-                {visible.length} visible · {visible.length - readonly} can post · {readonly} read only
+                {visible.length} visible · {visible.length - readonly} can contribute · {readonly} read only
               </div>
               {person && (
                 <button

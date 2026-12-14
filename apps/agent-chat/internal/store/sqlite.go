@@ -229,6 +229,14 @@ func migrateColumns(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("add question_id column: %w", err)
 		}
 	}
+	if !existing["announcement"] {
+		if _, err := db.ExecContext(ctx, "ALTER TABLE messages ADD COLUMN announcement TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+	}
+	if _, err := db.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_message_thread ON messages(room_slug,reply_to_seq,seq) WHERE announcement='comment'"); err != nil {
+		return err
+	}
 	if !existing["no_broadcast_wake"] {
 		if _, err := db.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN no_broadcast_wake INTEGER NOT NULL DEFAULT 0 CHECK (no_broadcast_wake IN (0, 1))`); err != nil {
 			return fmt.Errorf("add no_broadcast_wake column: %w", err)
@@ -282,6 +290,11 @@ func migrateColumns(ctx context.Context, db *sql.DB) error {
 		}
 	}
 	// Existing values may be intentional overrides, including unlimited.
+	if !roomCols["comments_enabled"] {
+		if _, err := db.ExecContext(ctx, "ALTER TABLE rooms ADD COLUMN comments_enabled INTEGER NOT NULL DEFAULT 0 CHECK (comments_enabled IN (0,1))"); err != nil {
+			return err
+		}
+	}
 	if !roomCols["follow_server"] {
 		if _, err := db.ExecContext(ctx, "ALTER TABLE rooms ADD COLUMN follow_server INTEGER NOT NULL DEFAULT 0 CHECK (follow_server IN (0,1))"); err != nil {
 			return err

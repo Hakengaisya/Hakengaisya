@@ -584,6 +584,13 @@ func (h *Handlers) PostMessage(w http.ResponseWriter, r *http.Request) {
 		res domain.PostMessageResult
 		err error
 	)
+	if strings.HasSuffix(r.URL.Path, "/comments") {
+		if in.Kind != "" && in.Kind != domain.KindComment {
+			denied(w)
+			return
+		}
+		in.Kind = domain.KindComment
+	}
 	if a := domain.Scope(r.Context()); a != nil {
 		if in.MemberID != "" && in.MemberID != a.Seats[slug] || in.Kind == "decision" && a.Role != "lead" {
 			denied(w)

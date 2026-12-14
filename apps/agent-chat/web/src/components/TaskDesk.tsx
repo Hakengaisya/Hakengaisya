@@ -93,7 +93,7 @@ export function TaskDesk({
   const projectRooms = useMemo(
     () =>
       rooms.filter(
-        (r) => r.server_id === server.id && !r.archived && !r.feed && r.channel_type !== "roadmap",
+        (r) => r.server_id === server.id && !r.archived && !r.feed && r.channel_type !== "roadmap" && r.channel_type !== "announcement",
       ),
     [rooms, server.id],
   );
@@ -385,7 +385,7 @@ export function TaskForm({
       r.server_id === server.id &&
       !r.archived &&
       !r.feed &&
-      r.channel_type !== "roadmap" &&
+      r.channel_type !== "roadmap" && r.channel_type !== "announcement" &&
       (!self || self.writable[r.slug]),
   );
   const [slug, choose] = useState(

@@ -263,7 +263,7 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 		if err != nil {
 			return fmt.Errorf("load room for create_question: %w", err)
 		}
-		if channelType == "roadmap" {
+		if channelType == "roadmap" || channelType == "announcement" {
 			return badInput("Ask questions in a discussion or work channel.")
 		}
 		paused := pausedInt == 1

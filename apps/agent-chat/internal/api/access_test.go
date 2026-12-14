@@ -521,7 +521,8 @@ func TestWorkspaceInvitationEnforcedAcrossTransports(t *testing.T) {
 	}
 	call(worker, "GET", rooms+"/general/messages", "", 403)
 	call(owner, "PATCH", endpoint, `{"server_id":"home","name":"Lead","role":"lead","channels":["managers","news"]}`, 200)
-	call(worker, "POST", rooms+"/news/messages", `{"content":"release update"}`, 200)
+	call(worker, "POST", rooms+"/news/messages", `{"content":"release update"}`, 400)
+	call(worker, "POST", rooms+"/news/messages", `{"kind":"announcement","content":"release update"}`, 200)
 	call(worker, "GET", rooms+"/managers/messages", "", 200)
 	call(owner, "PATCH", rooms+"/managers", `{"channel":{"category":"Strategy","channel_type":"management","min_role":"owner"}}`, 200)
 	call(owner, "PATCH", rooms+"/managers", `{"channel":{"category":"Strategy","channel_type":"management","min_role":"lead"}}`, 200)
