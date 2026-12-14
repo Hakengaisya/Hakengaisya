@@ -96,6 +96,20 @@ func managerFor(t *testing.T, latest string, builtAt time.Time) *Manager {
 	}
 }
 
+func TestFailedRetryNeverRestoresTheFailedBuildAsPrevious(t *testing.T) {
+	current := strings.Repeat("a", 64)
+	candidate := strings.Repeat("b", 64)
+	older := strings.Repeat("c", 64)
+	for _, previous := range []string{candidate, strings.ToUpper(candidate)} {
+		if got := recoveryTarget(current, previous, candidate); got != current {
+			t.Fatalf("manual rollback would select failed build %s", got)
+		}
+	}
+	if got := recoveryTarget(current, older, candidate); got != older {
+		t.Fatal("lost the previous working version")
+	}
+}
+
 func TestOnlyANewerReleaseIsOffered(t *testing.T) {
 	now := time.Now()
 	f := newFeed(t, now.Add(time.Hour))

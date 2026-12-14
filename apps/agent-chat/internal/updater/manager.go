@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -212,9 +213,17 @@ func (m *Manager) fail(err error) {
 	m.mu.Unlock()
 }
 
+// A prior manual rollback may have left the attempted build in the previous slot.
+func recoveryTarget(active, previous, candidate string) string {
+	if strings.EqualFold(previous, candidate) {
+		return active
+	}
+	return previous
+}
+
 func (m *Manager) run(release Release) {
-	// The pointer to the build before this one survives a failed update.
 	_, previous := installer.Selected()
+	previous = recoveryTarget(m.current.BuildID, previous, release.BuildID)
 	if err := m.install(release, previous); err != nil {
 		m.fail(err)
 		return

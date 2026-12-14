@@ -67,8 +67,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PUBLISHED_TAG: ${{ steps.publish.outputs.tag }}
         run: |
-          gh release list --limit 200 --exclude-drafts --exclude-pre-releases --json tagName,publishedAt,isLatest > builds.json
-          node scripts/release-retention.ts builds.json "$PUBLISHED_TAG" > retired.txt
-          while IFS= read -r tag; do
-            gh release delete "$tag" --cleanup-tag --yes
-          done < retired.txt
+          for delay in 0 5 15; do
+            sleep "$delay"
+            if gh release list --limit 200 --exclude-drafts --exclude-pre-releases --json tagName,publishedAt,isLatest > builds.json &&
+               node scripts/release-retention.ts builds.json "$PUBLISHED_TAG" > retired.txt; then
+              while IFS= read -r tag; do
+                gh release delete "$tag" --cleanup-tag --yes
+              done < retired.txt
+              exit 0
+            fi
+          done
+          echo "::warning::Could not verify the release index. Publication succeeded, cleanup skipped."
