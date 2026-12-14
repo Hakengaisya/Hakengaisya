@@ -12,6 +12,7 @@ export type ThemeMode = "dark" | "light";
 
 export type Level = "worker" | "lead" | "owner";
 export interface Server {
+  max_auto_turns: number;
   id: string;
   name: string;
 }
@@ -44,6 +45,7 @@ export interface Directory {
 }
 export type ChannelType = "discussion" | "work" | "review" | "announcement" | "management";
 export interface Room {
+  follow_server?: boolean;
   feed?: { source: string; purpose: "progress" | "review" };
   server_id: string;
   category: string;
@@ -325,6 +327,7 @@ export interface WakeFailedEvent {
 }
 
 export type WSEvent =
+  | { type: "server.updated"; ts: string }
   | { type: "groups.changed"; ts: string }
   | { type: "channels.added"; ts: string }
   | { type: "workspace.changed"; ts: string }
@@ -462,6 +465,7 @@ export function parseWSEvent(raw: unknown): WSEvent | null {
   const roomSlug = typeof raw.room_slug === "string" ? raw.room_slug : "";
   switch (raw.type) {
     case "channels.added": return { type: "channels.added", ts: raw.ts };
+    case "server.updated": return { type: "server.updated", ts: raw.ts };
     case "groups.changed": return {type: "groups.changed", ts:raw.ts};
     case "workspace.changed": return {type: "workspace.changed", ts:raw.ts};
     case "company.updated":

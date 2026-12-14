@@ -255,7 +255,7 @@ func (s *Service) UpdateRoom(ctx context.Context, slug string, in domain.UpdateR
 	if in.Channel != nil || in.Archived != nil {
 		s.emit("workspace.changed", "", struct{}{})
 	}
-	if !r.Archived && !r.Paused && (in.Paused != nil || in.Archived != nil || in.MaxAutoTurns != nil || in.ResetAutoTurns) {
+	if !r.Archived && !r.Paused && (in.Paused != nil || in.Archived != nil || in.MaxAutoTurns != nil || in.FollowServer || in.ResetAutoTurns) {
 		if err := s.restoreWakes(ctx, r.Slug); err != nil {
 			fmt.Fprintf(os.Stderr, "%s wake recovery on room update: %v\n", profile.Current.AppName, err)
 		}

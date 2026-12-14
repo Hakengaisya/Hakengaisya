@@ -17,7 +17,9 @@ func TestNewRoomBudgetPreservesExistingLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = previous.Exec(strings.Replace(schemaDDL, "DEFAULT 50 CHECK (max_auto_turns", "DEFAULT 12 CHECK (max_auto_turns", 1)); err != nil {
+	legacy := strings.Replace(schemaDDL, "DEFAULT 50 CHECK (max_auto_turns", "DEFAULT 12 CHECK (max_auto_turns", 1)
+	legacy = strings.Replace(legacy, "    follow_server       INTEGER NOT NULL DEFAULT 1 CHECK (follow_server IN (0,1)),", "", 1)
+	if _, err = previous.Exec(legacy); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = previous.Exec(`INSERT INTO rooms(slug,title,topic,join_code,created_at,updated_at) VALUES('general','Team','Original','HX4CR9','2026-01-01','2026-01-01')`); err != nil {
@@ -48,6 +50,9 @@ func TestNewRoomBudgetPreservesExistingLimits(t *testing.T) {
 	for _, r := range rooms {
 		want := 50
 		if r.Slug == "general" {
+			if r.FollowServer {
+				t.Fatal("legacy channel changed to inherited limits")
+			}
 			want = 12
 		}
 		if r.Slug == "custom" {

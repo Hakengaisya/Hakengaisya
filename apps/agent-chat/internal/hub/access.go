@@ -27,12 +27,28 @@ func (s *Service) Directory(ctx context.Context) (domain.Directory, error) {
 	return s.store.Directory(ctx)
 }
 
-func (s *Service) SaveServer(ctx context.Context, id, name string) (domain.Server, error) {
-	v, err := s.store.SaveServer(ctx, id, name)
-	if err == nil {
-		s.emit("workspace.changed", "", v.ID)
+func (s *Service) ConfigureServer(ctx context.Context, id string, in domain.ServerSettings) (domain.Server, error) {
+	v, err := s.store.ConfigureServer(ctx, id, in)
+	if err != nil {
+		return v, err
 	}
-	return v, err
+	if id != "" && in.MaxAutoTurns != nil && in.ApplyTo != "new" {
+		rooms, loadErr := s.store.ListRooms(ctx, false)
+		if loadErr != nil {
+			return v, loadErr
+		}
+		for _, r := range rooms {
+			if r.ServerID != id || !r.FollowServer || r.ChannelType == "roadmap" {
+				continue
+			}
+			s.emit("room.updated", r.Slug, r)
+			if !r.Paused && (r.MaxAutoTurns == 0 || r.AutoTurnsUsed < r.MaxAutoTurns) {
+				_ = s.restoreWakes(ctx, r.Slug)
+			}
+		}
+	}
+	s.emit("server.updated", "", v.ID)
+	return v, nil
 }
 
 func (s *Service) SaveAccess(ctx context.Context, id string, in domain.Access, revoke bool) (string, error) {

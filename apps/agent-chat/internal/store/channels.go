@@ -115,9 +115,9 @@ func createKeyedChannel(ctx context.Context, tx *sql.Tx, key string, in *domain.
 	if err != nil {
 		return "", err
 	}
-	var exists int
-	if err := tx.QueryRowContext(ctx, "SELECT 1 FROM workspace_servers WHERE id=?", in.ServerID).Scan(&exists); err != nil {
-		return "", badInput("Unknown server.")
+	limit, err := serverTurns(ctx, tx, in.ServerID)
+	if err != nil {
+		return "", err
 	}
 	code, err := allocateUniqueJoinCodeTx(ctx, tx)
 	if err != nil {
@@ -125,8 +125,8 @@ func createKeyedChannel(ctx context.Context, tx *sql.Tx, key string, in *domain.
 	}
 	slug := channelSlug(in.ServerID, title)
 	now := formatTime(time.Now().UTC())
-	_, err = tx.ExecContext(ctx, `INSERT INTO rooms(slug,title,topic,category,channel_type,min_role,server_id,join_code,max_auto_turns,channel_key,created_at,updated_at)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, slug, title, topic, in.Category, in.ChannelType, in.MinRole, in.ServerID, code, domain.DefaultMaxAutoTurns, key, now, now)
+	_, err = tx.ExecContext(ctx, `INSERT INTO rooms(slug,title,topic,category,channel_type,min_role,server_id,join_code,max_auto_turns,channel_key,created_at,updated_at,follow_server)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1)`, slug, title, topic, in.Category, in.ChannelType, in.MinRole, in.ServerID, code, limit, key, now, now)
 	return slug, err
 }
 

@@ -13,6 +13,10 @@ import (
 const workspaceSchema = `
 CREATE TABLE IF NOT EXISTS workspace_servers(id TEXT PRIMARY KEY, name TEXT NOT NULL);
 INSERT OR IGNORE INTO workspace_servers VALUES('home','Hakengaisya');
+CREATE TABLE IF NOT EXISTS workspace_turn_defaults(
+ server_id TEXT PRIMARY KEY REFERENCES workspace_servers(id) ON DELETE CASCADE,
+ max_auto_turns INTEGER NOT NULL CHECK(max_auto_turns BETWEEN 0 AND 1000)
+);
 CREATE TABLE IF NOT EXISTS workspace_access(
  id TEXT PRIMARY KEY, server_id TEXT NOT NULL REFERENCES workspace_servers(id),
  name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('worker','lead')),
@@ -29,38 +33,14 @@ CREATE TABLE IF NOT EXISTS workspace_seats(
 func badInput(msg string) error { return domain.NewError(domain.ErrInvalidArgument, msg, "") }
 
 func (s *Store) SaveServer(ctx context.Context, id, name string) (domain.Server, error) {
-	name, err := domain.ValidateDisplayName(name)
-	if err != nil {
-		return domain.Server{}, err
-	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if id != "" {
-		res, err := s.writer.ExecContext(ctx, "UPDATE workspace_servers SET name=? WHERE id=?", name, id)
-		if err != nil {
-			return domain.Server{}, err
-		}
-		if n, _ := res.RowsAffected(); n != 1 {
-			return domain.Server{}, badInput("Unknown server.")
-		}
-		return domain.Server{ID: id, Name: name}, nil
-	}
-	tx, err := s.writer.BeginTx(ctx, nil)
-	if err != nil {
-		return domain.Server{}, err
-	}
-	defer tx.Rollback()
-	id = domain.NewID("s")[2:10]
-	if _, err = tx.ExecContext(ctx, "INSERT INTO workspace_servers VALUES(?,?)", id, name); err != nil {
-		return domain.Server{}, err
-	}
-	now := formatTime(time.Now().UTC())
-	if err := seedChannels(ctx, tx, id, id+"-", now); err != nil {
-		return domain.Server{}, err
-	}
-	return domain.Server{ID: id, Name: name}, tx.Commit()
+	return s.ConfigureServer(ctx, id, domain.ServerSettings{Name: &name})
 }
+
 func seedChannels(ctx context.Context, tx *sql.Tx, id, prefix, now string) error {
+	limit, err := serverTurns(ctx, tx, id)
+	if err != nil {
+		return err
+	}
 	for _, c := range []struct{ slug, title, topic, category, kind, floor string }{
 		{"general", "General", "Discuss priorities and coordinate the team.", "Team", "discussion", "worker"},
 		{"updates", "Announcements", "Publish changes that everyone needs to know.", "Team", "announcement", "worker"},
@@ -72,8 +52,8 @@ func seedChannels(ctx context.Context, tx *sql.Tx, id, prefix, now string) error
 		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO rooms(slug,title,topic,category,channel_type,min_role,server_id,join_code,max_auto_turns,created_at,updated_at)
- VALUES(?,?,?,?,?,?,?,?,?,?,?)`, prefix+c.slug, c.title, c.topic, c.category, c.kind, c.floor, id, code, domain.DefaultMaxAutoTurns, now, now); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO rooms(slug,title,topic,category,channel_type,min_role,server_id,join_code,max_auto_turns,created_at,updated_at,follow_server)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,1)`, prefix+c.slug, c.title, c.topic, c.category, c.kind, c.floor, id, code, limit, now, now); err != nil {
 			return err
 		}
 	}
@@ -146,14 +126,14 @@ func (s *Store) ResolveAccess(ctx context.Context, digest string) (*domain.Acces
 
 func (s *Store) Directory(ctx context.Context) (domain.Directory, error) {
 	d := domain.Directory{Self: domain.Scope(ctx)}
-	rows, err := s.reader.QueryContext(ctx, "SELECT id,name FROM workspace_servers ORDER BY rowid")
+	rows, err := s.reader.QueryContext(ctx, "SELECT w.id,w.name,COALESCE(d.max_auto_turns,?) FROM workspace_servers w LEFT JOIN workspace_turn_defaults d ON d.server_id=w.id ORDER BY w.rowid", domain.DefaultMaxAutoTurns)
 	if err != nil {
 		return d, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var v domain.Server
-		if err := rows.Scan(&v.ID, &v.Name); err != nil {
+		if err := rows.Scan(&v.ID, &v.Name, &v.MaxAutoTurns); err != nil {
 			return d, err
 		}
 		if d.Self == nil || d.Self.ServerID == v.ID {

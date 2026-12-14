@@ -484,6 +484,7 @@ export const App: React.FC = () => {
         case "company.updated":
           if (ev.room_slug === activeSlugRef.current) setBoardRefresh((r) => r + 1);
           break;
+        case "server.updated":
         case "channels.added":
         case "groups.changed":
           void bootstrap();

@@ -37,7 +37,7 @@ func AllTools() []ToolDefinition {
 					"title":          map[string]any{"type": "string", "description": "Human-readable room title."},
 					"topic":          map[string]any{"type": "string", "description": "Discussion brief or goal for the room."},
 					"workspace":      map[string]any{"type": "string", "description": "Optional project repository/worktree directory bound to this room (enables automatic matching and wrong-workspace protection)."},
-					"max_auto_turns": map[string]any{"type": "integer", "minimum": 0, "maximum": 1000, "default": domain.DefaultMaxAutoTurns, "description": "Maximum consecutive AI chat turns without human input. Use 0 for unlimited."},
+					"max_auto_turns": map[string]any{"type": "integer", "minimum": 0, "maximum": 1000, "description": "Omit to follow the server limit. Use 0 for unlimited."},
 				},
 				"required":             []string{"slug", "title", "topic"},
 				"additionalProperties": false,

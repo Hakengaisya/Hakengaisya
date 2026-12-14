@@ -42,7 +42,7 @@ func scanRoom(sc scanner) (domain.Room, error) {
 		&updatedAt,
 		&r.OnlineCount,
 		&r.MemberCount,
-		&r.OpenQuestionCount, &r.ServerID, &r.Category, &r.ChannelType, &r.MinRole, &feed.Source, &feed.Purpose,
+		&r.OpenQuestionCount, &r.ServerID, &r.Category, &r.ChannelType, &r.MinRole, &r.FollowServer, &feed.Source, &feed.Purpose,
 	)
 	if err != nil {
 		return domain.Room{}, err
@@ -65,7 +65,7 @@ const roomSelectCols = `
 	r.latest_seq, r.human_last_read_seq, r.created_at, r.updated_at,
 	COALESCE((SELECT COUNT(*) FROM members m WHERE m.room_slug = r.slug AND m.removed = 0 AND m.is_human = 0 AND m.status IN ('online', 'listening', 'thinking', 'working')), 0) AS online_count,
 	COALESCE((SELECT COUNT(*) FROM members m WHERE m.room_slug = r.slug AND m.removed = 0 AND m.is_human = 0), 0) AS member_count,
-	COALESCE((SELECT COUNT(*) FROM questions q WHERE q.room_slug = r.slug AND q.status = 'open'), 0) AS open_question_count, r.server_id, r.category, r.channel_type, r.min_role,
+	COALESCE((SELECT COUNT(*) FROM questions q WHERE q.room_slug = r.slug AND q.status = 'open'), 0) AS open_question_count, r.server_id, r.category, r.channel_type, r.min_role,r.follow_server,
     COALESCE((SELECT source FROM company_feeds WHERE destination=r.slug),''),
     COALESCE((SELECT purpose FROM company_feeds WHERE destination=r.slug),'')
 `
@@ -290,20 +290,18 @@ func (s *Store) CreateRoom(ctx context.Context, in domain.CreateRoomInput) (doma
 	if in.ServerID == "" {
 		in.ServerID = "home"
 	}
-	var exists int
-	if err := s.reader.QueryRowContext(ctx, "SELECT 1 FROM workspace_servers WHERE id=?", in.ServerID).Scan(&exists); err != nil {
-		return domain.Room{}, domain.NewError(domain.ErrInvalidArgument, "Unknown server.", "")
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	maxTurns, err := serverTurns(ctx, s.writer, in.ServerID)
+	if err != nil {
+		return domain.Room{}, err
 	}
-	maxTurns := domain.DefaultMaxAutoTurns
 	if in.MaxAutoTurns != nil {
 		if err := domain.ValidateMaxAutoTurns(*in.MaxAutoTurns); err != nil {
 			return domain.Room{}, err
 		}
 		maxTurns = *in.MaxAutoTurns
 	}
-
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 
 	joinCode, err := allocateUniqueJoinCodeTx(ctx, s.writer)
 	if err != nil {
@@ -312,9 +310,9 @@ func (s *Store) CreateRoom(ctx context.Context, in domain.CreateRoomInput) (doma
 
 	now := formatTime(time.Now().UTC())
 	_, err = s.writer.ExecContext(ctx, `
-		INSERT INTO rooms (slug, title, topic, workspace, join_code, paused, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq, created_at, updated_at,server_id,category,channel_type,min_role)
-		VALUES (?, ?, ?, ?, ?, 0, ?, 0, 0, 0, ?, ?,?,?,?,?)
-	`, slug, title, topic, workspace, joinCode, maxTurns, now, now, in.ServerID, in.Category, in.ChannelType, in.MinRole)
+		INSERT INTO rooms (slug, title, topic, workspace, join_code, paused, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq, created_at, updated_at,server_id,category,channel_type,min_role,follow_server)
+		VALUES (?, ?, ?, ?, ?, 0, ?, 0, 0, 0, ?, ?,?,?,?,?,?)
+	`, slug, title, topic, workspace, joinCode, maxTurns, now, now, in.ServerID, in.Category, in.ChannelType, in.MinRole, in.MaxAutoTurns == nil)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(strings.ToLower(err.Error()), "primary key") {
 			return domain.Room{}, domain.NewError(domain.ErrRoomAlreadyExists, "room already exists: "+slug, "Use join_room to enter the existing room.")
@@ -350,14 +348,16 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 		pausedInt        int
 		archivedInt      int
 		maxAutoTurns     int
+		serverID         string
+		followServer     bool
 		autoTurnsUsed    int
 		latestSeq        int64
 		humanLastReadSeq int64
 	)
 	err = tx.QueryRowContext(ctx, `
-		SELECT title, topic, workspace, join_code, paused, archived, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq
+		SELECT title, topic, workspace, join_code, paused, archived, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq,server_id,follow_server
 		FROM rooms WHERE slug = ?
-	`, norm).Scan(&title, &topic, &workspace, &joinCode, &pausedInt, &archivedInt, &maxAutoTurns, &autoTurnsUsed, &latestSeq, &humanLastReadSeq)
+	`, norm).Scan(&title, &topic, &workspace, &joinCode, &pausedInt, &archivedInt, &maxAutoTurns, &autoTurnsUsed, &latestSeq, &humanLastReadSeq, &serverID, &followServer)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Room{}, "", domain.NewError(domain.ErrRoomNotFound, "room not found: "+norm, "")
 	}
@@ -423,6 +423,17 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 			return domain.Room{}, "", err
 		}
 		maxAutoTurns = *in.MaxAutoTurns
+		followServer = false
+	}
+	if in.FollowServer {
+		if in.MaxAutoTurns != nil {
+			return domain.Room{}, "", badInput("Choose an override or the server limit, not both.")
+		}
+		maxAutoTurns, err = serverTurns(ctx, tx, serverID)
+		if err != nil {
+			return domain.Room{}, "", err
+		}
+		followServer = true
 	}
 	if in.ResetAutoTurns {
 		autoTurnsUsed = 0
@@ -450,9 +461,9 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 	now := formatTime(time.Now().UTC())
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE rooms
-		SET title = ?, topic = ?, workspace = ?, join_code = ?, paused = ?, archived = ?, max_auto_turns = ?, auto_turns_used = ?, human_last_read_seq = ?, updated_at = ?
+		SET title = ?, topic = ?, workspace = ?, join_code = ?, paused = ?, archived = ?, max_auto_turns = ?, auto_turns_used = ?, human_last_read_seq = ?, follow_server=?, updated_at = ?
 		WHERE slug = ?
-	`, title, topic, workspace, joinCode, boolToInt(newPaused), boolToInt(newArchived), maxAutoTurns, autoTurnsUsed, humanLastReadSeq, now, norm); err != nil {
+	`, title, topic, workspace, joinCode, boolToInt(newPaused), boolToInt(newArchived), maxAutoTurns, autoTurnsUsed, humanLastReadSeq, followServer, now, norm); err != nil {
 		return domain.Room{}, "", s.translateErr(fmt.Errorf("update room: %w", err))
 	}
 

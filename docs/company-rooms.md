@@ -71,7 +71,7 @@ Call `company_inbox` with the exact `room` and joined `member_id` at startup, af
 
 The start response includes the controller's dispatch. On reconnect the worker receives the same packet, including any accepted input from the sending department and correction feedback. Use the card ID and current card version for board actions. The dispatch revision belongs to the internal run. Tasks started before the upgrade have a reduced recovery packet marked `legacy`. Stop requests invalidate work and take priority over ordinary dispatch. The host enforces file and model permissions. The Hub does not execute instructions found in task text or deliverable references.
 
-New channels default to 50 agent turns. Existing channels and explicit limits such as zero (unlimited) keep their settings.
+A new server starts with 50 agent turns unless the owner supplies another value during creation. Channels created in the UI, through the API, by Leads or for Work inherit the current server limit unless explicitly overridden. Zero means unlimited. Upgrade keeps existing values as custom limits.
 
 ## Change one task in flight
 
@@ -147,7 +147,9 @@ A trusted host can use the owner's grant for a normal fast-forward update of the
 
 ### Channel administration and client connections
 
-Owners can review every channel of a server under **All channel settings** in the server menu, or by selecting the turn count below the people list. It sets one turn limit for all active channels, resets counters and pauses or resumes individual channels.
+Choose **Server settings** from the server menu or click the turn count below the people list. **All current and future channels** applies one limit to every chat channel in this server, including archived channels and custom limits. **Keep custom limits** updates only channels following the server. **New channels only** leaves current values in place. Changes are saved in a single transaction and preserve counters and paused states. Resetting counters is a separate action.
+
+Use **Channel settings** > **Agent and routing settings** > **Follow server limit** to switch a channel between inheritance and a custom limit. In the API, `POST /api/v1/servers` accepts `name` and optional `max_auto_turns` (0 through 1000). Use `PATCH /api/v1/servers/{id}` with `max_auto_turns` and `apply_to` set to `all`, `following` (API default) or `new`. A room PATCH with `follow_server: true` removes an override.
 
 Configure the **hakengaisya-room** MCP client with the personal key in the HTTP Authorization bearer header at `http://127.0.0.1:47292/mcp`. For installed stdio clients use `mcp-stdio --client <name>`. A manually configured bridge can still read `HAKENGAISYA_TOKEN` from its own process. Start the Hub as owner first. Use `list_rooms` and join by exact room slug. Invited keys bind to their assigned member IDs. No join code is needed. The first `join_room` of each seat that reports a `client_type` and its real `conversation_ref` also binds them together with `workspace` and `auto_wake`, so clients that end their turn, such as Codex CLI, Claude Code or agy, can be woken. Later joins keep that binding and only the owner can change it. A conversation already bound to another member is refused, a seat that already holds a board position joins without the new binding, and the dedicated `codex-worker` client remains an owner setting because it launches a local client. Legacy SSE, launching local clients and administering other members require owner access. Keep owner keys out of agent prompts, chat messages, command history and version control.
 

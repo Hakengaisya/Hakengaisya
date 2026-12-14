@@ -214,7 +214,7 @@ export function Navigation({
                     </button>
                     <button onClick={() => present("channels")}>
                       <Settings2 />
-                      All channel settings
+                      Server settings
                     </button>
                     <button onClick={() => present("access")}>
                       <ShieldCheck />
@@ -540,7 +540,7 @@ const actions = {
   rename: "Rename server",
   channel: "Create channel",
   settings: "Channel settings",
-  channels: "All channel settings",
+  channels: "Server settings",
   access: "Member access",
   groups: "Access groups",
   invite: "Invite member",
@@ -616,6 +616,8 @@ export function Editor({
           : (person?.name ?? ""),
   );
   const [title, setTitle] = useState(position ?? "");
+  const [inherit, setInherit] = useState(!edit || !!room.follow_server);
+  const defaultLimit = server.max_auto_turns ?? DEFAULT_TURN_LIMIT;
   const dragging = useRef<boolean | null>(null);
   useEffect(() => {
     const stop = () => {
@@ -669,7 +671,7 @@ export function Editor({
       } else if (panel === "server" || panel === "rename") {
         const s = await request<Server>("/api/v1/servers" + (panel === "rename" ? "/" + server.id : ""), {
           method: panel === "rename" ? "PATCH" : "POST",
-          body: JSON.stringify({ name }),
+          body: JSON.stringify({ name, max_auto_turns: panel === "server" ? Number(data.get("defaultTurns")) : undefined }),
         });
         if (panel === "server") target = s.id + "-general";
       } else if (invite) {
@@ -695,14 +697,14 @@ export function Editor({
           title: name.trim(),
           topic: String(data.get("topic") ?? ""),
           workspace: String(data.get("workspace") ?? ""),
-          max_auto_turns: Number(data.get("turns")),
+          max_auto_turns: inherit ? undefined : Number(data.get("turns")),
         };
         const channel = {
           category: String(data.get("category") ?? "").trim(),
           channel_type: kind,
           min_role: floor,
         };
-        if (edit) await api.updateRoom(room.slug, { ...base, channel });
+        if (edit) await api.updateRoom(room.slug, { ...base, channel, follow_server: inherit });
         else {
           const created = await api.createRoom({
             ...base,
@@ -885,7 +887,11 @@ export function Editor({
           )}
           {panel === "server" && (
             <>
-              <p>Start with five channels. Each new member only sees the channels you assign.</p>
+              <label>
+                Server turn limit
+                <input type="number" required min={0} max={1000} name="defaultTurns" defaultValue={DEFAULT_TURN_LIMIT} />
+              </label>
+              <small>Applies to the five starter channels and future channels. Set 0 for unlimited turns.</small>
               <div className="starter">
                 {Object.entries(kinds).map(([id, c]) => (
                   <div key={id}>
@@ -991,16 +997,17 @@ export function Editor({
                     placeholder="Optional project folder"
                   />
                 </label>
-                <label>
-                  Automatic turn limit
-                  <input
-                    type="number"
-                    name="turns"
-                    min={0}
-                    defaultValue={edit ? room.max_auto_turns : DEFAULT_TURN_LIMIT}
-                    required
-                  />
+                <label className="turn-follow">
+                  <input type="checkbox" checked={inherit} onChange={(e) => setInherit(e.target.checked)} />
+                  Follow server limit ({defaultLimit || "unlimited"})
                 </label>
+                {!inherit && (
+                  <label>
+                    Automatic turn limit
+                    <input type="number" name="turns" min={0} max={1000}
+                      defaultValue={edit && !room.follow_server ? room.max_auto_turns : defaultLimit} required />
+                  </label>
+                )}
                 {edit && (
                   <div className="form-buttons">
                     <button
@@ -1199,13 +1206,19 @@ function ChannelBoard({
   refresh: (slug?: string) => Promise<void>;
   close: () => void;
 }) {
-  const channels = rooms.filter((r) => r.server_id === server.id).sort(ordered);
+  const channels = rooms.filter((r) => r.server_id === server.id && String(r.channel_type) !== "roadmap").sort(ordered);
   const active = channels.filter((r) => !r.archived);
-  const [limit, setLimit] = useState("");
+  const [limit, setLimit] = useState(String(server.max_auto_turns ?? DEFAULT_TURN_LIMIT));
+  const [scope, setScope] = useState("all");
+  const [notice, setNotice] = useState("");
+  useEffect(() => setLimit(String(server.max_auto_turns ?? DEFAULT_TURN_LIMIT)), [server.max_auto_turns]);
+  const custom = channels.filter((r) => !r.follow_server).length;
+  const count = scope === "all" ? channels.length : scope === "new" ? 0 : channels.length - custom;
   const [busy, pending] = useState(false);
   const [error, report] = useState("");
   async function apply(changes: [string, Parameters<typeof api.updateRoom>[1]][]) {
     if (busy || !changes.length) return;
+    setNotice("");
     report("");
     pending(true);
     try {
@@ -1218,44 +1231,69 @@ function ChannelBoard({
     }
   }
   const batch = Number(limit);
-  const valid = limit.trim() !== "" && Number.isInteger(batch) && batch >= 0;
+  const valid = limit.trim() !== "" && Number.isInteger(batch) && batch >= 0 && batch <= 1000;
+  async function saveServer() {
+    if (!valid || busy) return;
+    pending(true);
+    report("");
+    setNotice("");
+    try {
+      await request<Server>("/api/v1/servers/" + server.id, {
+        method: "PATCH",
+        body: JSON.stringify({ max_auto_turns: batch, apply_to: scope }),
+      });
+      await refresh();
+      setNotice("Saved for " + server.name + ". " + (count ? count + " channels updated." : "Existing limits unchanged."));
+    } catch (e) {
+      report(e instanceof Error ? e.message : "Unable to save server settings.");
+    } finally {
+      pending(false);
+    }
+  }
   return (
     <div className="ws-fields channel-board">
-      <p>Turn limits stop agents after that many replies in a row without a human message. 0 means no limit.</p>
-      <div className="two-fields">
-        <label>
-          Limit for all active channels
-          <input
-            type="number"
-            min={0}
-            value={limit}
-            placeholder={String(DEFAULT_TURN_LIMIT)}
-            onChange={(e) => setLimit(e.target.value)}
-          />
-        </label>
-        <div className="form-buttons">
-          <button
-            type="button"
-            className="secondary"
-            disabled={busy || !valid}
-            onClick={() => void apply(active.map((r) => [r.slug, { max_auto_turns: batch }]))}
-          >
-            Apply to {active.length}
-          </button>
-          <button
-            type="button"
-            className="secondary"
-            disabled={busy}
-            onClick={() =>
-              void apply(
-                active.filter((r) => r.auto_turns_used > 0).map((r) => [r.slug, { reset_auto_turns: true }]),
-              )
-            }
-          >
-            Reset all counters
-          </button>
-        </div>
+      <div className="turn-intro">
+        <span className="face">{initials(server.name)}</span>
+        <span><strong>{server.name}</strong><small>{channels.length} channels · {custom} custom limits</small></span>
       </div>
+      <div className="turn-settings">
+        <label>
+          Server turn limit
+          <input type="number" min={0} max={1000} value={limit} required
+            onChange={(e) => { setLimit(e.target.value); setNotice(""); }} />
+        </label>
+        <label>
+          Apply to
+          <select value={scope} onChange={(e) => { setScope(e.target.value); setNotice(""); }}>
+            <option value="all">All current and future channels</option>
+            <option value="following">Keep custom limits</option>
+            <option value="new">New channels only</option>
+          </select>
+        </label>
+      </div>
+      <small>
+        {scope === "all"
+          ? "Replaces custom limits, including archived channels. Counters and pauses stay unchanged."
+          : scope === "new"
+            ? "Existing limits stay fixed. Future channels use this value."
+            : "Only channels following the server and future channels use this value."}
+        {" "}0 means unlimited.
+      </small>
+      {!valid && <p role="alert">Enter a whole number from 0 to 1000.</p>}
+      <button className="primary" disabled={busy || !valid} onClick={() => void saveServer()}>
+        <Check size={16} />
+        {scope === "all" ? "Apply to all " + channels.length + " channels" : "Save server limit"}
+      </button>
+      {notice && <small role="status" className="turn-notice">{notice}</small>}
+      {error && <p role="alert">{error}</p>}
+      <div className="turn-section">
+        <strong>Channel limits</strong>
+        <button type="button" className="plain" disabled={busy || !active.some((r) => r.auto_turns_used > 0)}
+          onClick={() => void apply(active.filter((r) => r.auto_turns_used > 0).map((r) => [r.slug, { reset_auto_turns: true }]))}>
+          Reset all counters
+        </button>
+      </div>
+      <small>Turn limits count consecutive agent replies between human messages.</small>
       <div className="channel-list">
         {channels.map((r) => (
           <div key={r.slug} className="channel-row">
@@ -1263,7 +1301,7 @@ function ChannelBoard({
             <span>
               <strong>{r.title}</strong>
               <small>
-                {r.category} · Turns {r.auto_turns_used} / {r.max_auto_turns || "∞"}
+                {r.follow_server ? "Server" : "Custom"} · {r.auto_turns_used} / {r.max_auto_turns || "∞"} used
                 {r.paused ? " · Paused" : ""}
                 {r.archived ? " · Archived" : ""}
               </small>
@@ -1271,14 +1309,17 @@ function ChannelBoard({
             <input
               key={r.max_auto_turns}
               type="number"
+              max={1000}
               min={0}
               aria-label={"Turn limit for " + r.title}
               defaultValue={r.max_auto_turns}
               disabled={busy || r.archived}
               onBlur={(e) => {
                 const v = Number(e.target.value);
-                if (Number.isInteger(v) && v >= 0 && v !== r.max_auto_turns)
-                  void apply([[r.slug, { max_auto_turns: v }]]);
+                if (!e.target.value || !Number.isInteger(v) || v < 0 || v > 1000) {
+                  e.target.value = String(r.max_auto_turns);
+                  report("Enter a whole number from 0 to 1000.");
+                } else if (v !== r.max_auto_turns) void apply([[r.slug, { max_auto_turns: v }]]);
               }}
             />
             <button
@@ -1303,7 +1344,6 @@ function ChannelBoard({
           </div>
         ))}
       </div>
-      {error && <p role="alert">{error}</p>}
       <footer>
         <button type="button" className="secondary" onClick={close}>
           Done

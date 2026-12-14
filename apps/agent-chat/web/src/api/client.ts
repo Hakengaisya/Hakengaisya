@@ -165,7 +165,7 @@ export const api = {
       title: string;
       topic: string;
       workspace?: string;
-      max_auto_turns: number;
+      max_auto_turns?: number;
     },
   ): Promise<Room> {
     const res = await request<{ room: Room }>("/api/v1/rooms", {
@@ -186,6 +186,7 @@ export const api = {
       paused?: boolean;
       archived?: boolean;
       max_auto_turns?: number;
+      follow_server?: boolean;
       reset_auto_turns?: boolean;
       human_last_read_seq?: number;
     },

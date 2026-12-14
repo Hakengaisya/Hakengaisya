@@ -158,7 +158,8 @@ const (
 
 // Room is a persistent multi-agent discussion channel.
 type Room struct {
-	Feed *WorkFeed `json:"feed,omitempty"`
+	FollowServer bool      `json:"follow_server"`
+	Feed         *WorkFeed `json:"feed,omitempty"`
 	Channel
 	ServerID          string    `json:"server_id"`
 	Slug              string    `json:"slug"`
@@ -445,6 +446,7 @@ type EnsureChannelResult struct {
 }
 
 type UpdateRoomInput struct {
+	FollowServer       bool     `json:"follow_server,omitempty"`
 	Channel            *Channel `json:"channel,omitempty"`
 	Title              *string  `json:"title,omitempty"`
 	Topic              *string  `json:"topic,omitempty"`

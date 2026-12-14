@@ -44,14 +44,16 @@ func (h *Handlers) Directory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) SaveServer(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Name string `json:"name"`
+	if h.meta.TokenRequired && r.Context().Value(ownerContextKey{}) != true {
+		denied(w)
+		return
 	}
+	var in domain.ServerSettings
 	if err := decodeJSON(r, &in); err != nil {
 		writeDomainError(w, err)
 		return
 	}
-	server, err := h.svc.SaveServer(r.Context(), r.PathValue("id"), in.Name)
+	server, err := h.svc.ConfigureServer(r.Context(), r.PathValue("id"), in)
 	if err != nil {
 		writeDomainError(w, err)
 		return

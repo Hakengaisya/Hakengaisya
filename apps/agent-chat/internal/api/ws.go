@@ -125,7 +125,7 @@ func (h *Handlers) WebSocket(w http.ResponseWriter, r *http.Request) {
 				ev.Payload = fresh
 			}
 			if scope != nil {
-				serverEvent := ev.Type == "workspace.changed" || ev.Type == "groups.changed"
+				serverEvent := ev.Type == "workspace.changed" || ev.Type == "groups.changed" || ev.Type == "server.updated"
 				if !serverEvent && scope.Seats[ev.RoomSlug] == "" {
 					continue
 				}

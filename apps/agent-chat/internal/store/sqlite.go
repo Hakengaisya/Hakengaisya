@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS rooms (
     paused              INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
     archived            INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
     max_auto_turns      INTEGER NOT NULL DEFAULT 50 CHECK (max_auto_turns >= 0),
+    follow_server       INTEGER NOT NULL DEFAULT 1 CHECK (follow_server IN (0,1)),
     auto_turns_used     INTEGER NOT NULL DEFAULT 0 CHECK (auto_turns_used >= 0),
     latest_seq          INTEGER NOT NULL DEFAULT 0 CHECK (latest_seq >= 0),
     human_last_read_seq INTEGER NOT NULL DEFAULT 0 CHECK (human_last_read_seq >= 0),
@@ -278,6 +279,12 @@ func migrateColumns(ctx context.Context, db *sql.DB) error {
 			if _, err := db.ExecContext(ctx, "ALTER TABLE rooms ADD COLUMN "+column.name+" TEXT NOT NULL DEFAULT '"+column.value+"'"); err != nil {
 				return err
 			}
+		}
+	}
+	// Existing values may be intentional overrides, including unlimited.
+	if !roomCols["follow_server"] {
+		if _, err := db.ExecContext(ctx, "ALTER TABLE rooms ADD COLUMN follow_server INTEGER NOT NULL DEFAULT 0 CHECK (follow_server IN (0,1))"); err != nil {
+			return err
 		}
 	}
 	// A server keeps at most one channel per key; see EnsureChannelTx.
@@ -620,10 +627,14 @@ func (s *Store) bootstrap(ctx context.Context, starter bool) error {
 			return err
 		}
 	} else if count == 0 {
+		limit, err := serverTurns(ctx, tx, "home")
+		if err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO rooms (slug, title, topic, workspace, join_code, paused, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq, created_at, updated_at)
-			VALUES (?, ?, ?, '', ?, 0, ?, 0, 0, 0, ?, ?)
-		`, domain.DefaultRoomSlug, "General", "Default multi-agent discussion room. Introduce your role, workspace, and wait for messages.", domain.NewJoinCode(), domain.DefaultMaxAutoTurns, now, now); err != nil {
+   INSERT INTO rooms (slug, title, topic, workspace, join_code, paused, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq, created_at, updated_at,follow_server)
+			VALUES (?, ?, ?, '', ?, 0, ?, 0, 0, 0, ?, ?,1)
+		`, domain.DefaultRoomSlug, "General", "Default multi-agent discussion room. Introduce your role, workspace, and wait for messages.", domain.NewJoinCode(), limit, now, now); err != nil {
 			return fmt.Errorf("seed default room: %w", err)
 		}
 	}

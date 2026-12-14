@@ -8,9 +8,16 @@ import (
 	"strings"
 )
 
+type ServerSettings struct {
+	Name         *string `json:"name,omitempty"`
+	MaxAutoTurns *int    `json:"max_auto_turns,omitempty"`
+	ApplyTo      string  `json:"apply_to,omitempty"`
+}
+
 type Server struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	MaxAutoTurns int    `json:"max_auto_turns"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
 }
 
 type Channel struct {
