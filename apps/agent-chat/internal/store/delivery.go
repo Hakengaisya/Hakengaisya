@@ -192,6 +192,17 @@ func createDeliveryCard(ctx context.Context, tx *sql.Tx, chat, member, qid strin
 	if err != nil {
 		return err
 	}
+	// Retire an unreachable request before replacing it. Restoring its channel must never create a second live card.
+	_, err = tx.ExecContext(ctx, `UPDATE questions SET status='cancelled',answered_at=?
+ WHERE status='open' AND id IN (
+ SELECT d.question_id FROM delivery_cards d JOIN questions q ON q.id=d.question_id
+ JOIN rooms r ON r.slug=q.room_slug JOIN messages m ON m.room_slug=q.room_slug AND m.seq=q.message_seq
+ WHERE d.project=? AND d.task=? AND d.version=? AND json_extract(d.snapshot,'$.fingerprint')=?
+ AND (r.archived=1 OR r.channel_type IN ('announcement','roadmap') OR m.history_cleared<>0))`,
+		formatTime(time.Now().UTC()), ref.Project, ref.Task, ref.Version, ref.Fingerprint)
+	if err != nil {
+		return err
+	}
 	var duplicate bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_cards d JOIN questions q ON q.id=d.question_id
  WHERE d.project=? AND d.task=? AND d.version=? AND q.status='open' AND json_extract(d.snapshot,'$.fingerprint')=?)`, ref.Project, ref.Task, ref.Version, ref.Fingerprint).Scan(&duplicate)
@@ -384,7 +395,8 @@ func saveDecision(ctx context.Context, tx *sql.Tx, id string, review, merge *dom
 	}
 	done := review != nil && review.Decision != "defer" && (review.Decision == "return" || merge != nil && merge.Decision != "defer")
 	if done {
-		if _, err = tx.ExecContext(ctx, "UPDATE questions SET status='answered',answered_at=?,answered_by=? WHERE id=? AND status='open'", at, review.Actor, id); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE questions SET status='answered',answered_at=?,
+ answered_by=coalesce((SELECT display_name FROM members WHERE member_id=?), 'Reviewer') WHERE id=? AND status='open'`, at, review.Actor, id); err != nil {
 			return err
 		}
 	}

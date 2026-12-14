@@ -809,6 +809,73 @@ test('a delivery card and the board cannot both sign off the same task', async (
   assert.equal((await h.owner()).revision, 4);
 });
 
+test('a delivery card channel cannot be removed while the project has open work', async (t) => {
+  const h = await launch(':memory:');
+  t.after(() => h.stop());
+  const { token } = await h.request<{ token: string }>('access', 'POST', {
+    name: 'Owner delegate',
+    channels: ['delivery'],
+    role: 'lead',
+    server_id: 'home',
+  });
+  const room = await h.request<{ self: { seats: Record<string, string> } }>(
+    'directory',
+    'GET',
+    undefined,
+    token,
+  );
+  const mid = room.self.seats.delivery;
+  await h.request(`rooms/delivery/members/${mid}/status`, 'POST', { status: 'online' }, token);
+  await h.request('rooms/delivery/company', 'POST', intake, token);
+  const preview = await h.request<{ blocked: string; active_tasks: number }>(
+    'rooms/delivery/deletion',
+  );
+  assert.equal(preview.active_tasks, 1);
+  assert.match(preview.blocked, /active Work/);
+  await assert.rejects(h.request('rooms/delivery', 'DELETE'), /active Work/);
+  const board = await h.request<Board>('rooms/delivery/company');
+  assert.equal(board.board.jobs[0].state, 'assigned');
+});
+
+test('a delivery card can replace an archived request without reviving duplicate decisions', async (t) => {
+  const h = await launch(':memory:');
+  t.after(() => h.stop());
+  const { id, ref, director, qid } = await submittedDelivery(h);
+  const ownerPost = <T>(path: string, data: object) =>
+    h.request<T>(path, 'POST', data, undefined, 'X-Hakengaisya-Owner');
+  await h.request(`questions/${qid}/cancel`, 'POST', {});
+  const first = await ownerPost<{ question: { id: string } }>('rooms/delivery/questions', {
+    delivery: ref,
+  });
+  const preview = await h.request<{ blocked: string }>('rooms/delivery/deletion');
+  assert.match(preview.blocked, /delivery decisions/);
+  await assert.rejects(
+    h.request('rooms/delivery', 'PATCH', {
+      channel: { category: 'Updates', channel_type: 'announcement', min_role: 'worker' },
+    }),
+    /delivery decisions/,
+  );
+  await h.request('rooms/delivery', 'PATCH', { archived: true });
+  const replacement = await ownerPost<{ question: { id: string } }>('rooms/general/questions', {
+    delivery: ref,
+  });
+  await h.request('rooms/delivery', 'PATCH', { archived: false });
+  const oldPath = `rooms/delivery/delivery/${first.question.id}`;
+  assert.equal((await h.request<DecisionCard>(oldPath)).closed, true);
+  await assert.rejects(ownerPost(oldPath, { ...ref, ...decision }), /DELIVERY_CHANGED/);
+  const result = await ownerPost<DecisionCard>(
+    `rooms/general/delivery/${replacement.question.id}`,
+    { ...ref, ...decision, merge: 'deny' },
+  );
+  assert.equal(result.state, 'accepted');
+  assert.equal(result.review?.actor, 'human_general');
+  const q = await h.request<{ question: { answered_by: string } }>(
+    `questions/${replacement.question.id}`,
+  );
+  assert.notEqual(q.question.answered_by, 'human_general');
+  assert.equal((await director.inbox()).approvals[id].review.decision, 'accept');
+});
+
 test('a cross-channel approval requires both grants and matches one exact submission', async (t) => {
   const h = await launch(':memory:');
   t.after(() => h.stop());

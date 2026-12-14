@@ -385,6 +385,16 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 		if err := c.Validate(); err != nil {
 			return domain.Room{}, "", err
 		}
+		if (c.ChannelType == "announcement" || c.ChannelType == "roadmap") && c.ChannelType != channelType {
+			var pending bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_cards d JOIN questions q ON q.id=d.question_id
+ WHERE q.status='open' AND (q.room_slug=? OR d.project=?))`, norm, norm).Scan(&pending); err != nil {
+				return domain.Room{}, "", err
+			}
+			if pending {
+				return domain.Room{}, "", badInput("Resolve or cancel the delivery decisions before changing this channel type.")
+			}
+		}
 		if c.ChannelType == "announcement" && channelType != "announcement" {
 			var hasBoard bool
 			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM company_rooms WHERE room_slug=?)", norm).Scan(&hasBoard); err != nil {

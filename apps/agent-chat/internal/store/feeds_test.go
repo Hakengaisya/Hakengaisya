@@ -51,6 +51,12 @@ func TestFeedSourceIdentityAndRevocation(t *testing.T) {
 	}
 	first = run("delivery", true)
 	progress := first[0].Room.Slug
+	if p, err := st.DeletionPreview(ctx, progress); err != nil || p.Blocked == "" {
+		t.Fatalf("linked feed could be deleted: %+v %v", p, err)
+	}
+	if err := st.DeleteRoom(ctx, progress); err == nil {
+		t.Fatal("deleted an attached work feed")
+	}
 	check := func(want bool) {
 		t.Helper()
 		a, err := st.ResolveAccess(ctx, domain.KeyHash(key))
