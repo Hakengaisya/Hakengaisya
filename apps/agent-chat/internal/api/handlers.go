@@ -281,9 +281,23 @@ func (h *Handlers) UpdateRoom(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"room": room})
 }
 
+func (h *Handlers) PreviewDeletion(w http.ResponseWriter, r *http.Request) {
+	p, err := h.svc.DeletionPreview(r.Context(), r.PathValue("slug"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
 func (h *Handlers) DeleteRoom(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
-	if err := h.svc.DeleteRoom(r.Context(), slug); err != nil {
+	expected := r.Header.Get("If-Match")
+	if r.Header.Get("Origin") != "" && (expected == "" || !localBoardRequest(r, false)) {
+		denied(w)
+		return
+	}
+	if err := h.svc.DeleteRoomAt(r.Context(), slug, expected); err != nil {
 		writeDomainError(w, err)
 		return
 	}

@@ -240,8 +240,10 @@ export const api = {
     return res.member;
   },
 
-  async deleteRoom(slug: string): Promise<void> {
-    await request<void>(`/api/v1/rooms/${encodeURIComponent(slug)}`, { method: "DELETE" });
+  async deleteRoom(slug: string, fingerprint: string): Promise<void> {
+    await request<void>(`/api/v1/rooms/${encodeURIComponent(slug)}`, {
+      method: "DELETE", headers: { "If-Match": fingerprint, "X-Hakengaisya-Owner": "board" },
+    });
   },
 
   async listMembers(

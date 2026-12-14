@@ -102,6 +102,19 @@
   width: 16px;
   height: 16px;
 }
+.remove-channel { overflow-wrap: anywhere; }
+.remove-channel dl {
+  margin: 0;
+  padding: 14px 16px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 12px;
+  background: var(--room-surface);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+}
+.remove-channel dd { font-variant-numeric: tabular-nums; margin: 0; }
+.ws-fields .channel-delete { justify-self: start; align-self: flex-start; }
 :where(.workspace, .gate) .plain {
   width: 32px;
   min-height: 32px;

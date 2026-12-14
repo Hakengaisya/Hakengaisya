@@ -528,6 +528,13 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 }
 
 func (s *Store) DeleteRoom(ctx context.Context, slug string) error {
+	return s.DeleteRoomAt(ctx, slug, "")
+}
+
+func (s *Store) DeleteRoomAt(ctx context.Context, slug, expected string) error {
+	if domain.Scope(ctx) != nil {
+		return domain.NewError(domain.ErrPermissionDenied, "Only the owner can delete channels.", "")
+	}
 	norm, err := domain.ValidateSlug(slug)
 	if err != nil {
 		return err
@@ -544,6 +551,41 @@ func (s *Store) DeleteRoom(ctx context.Context, slug string) error {
 		return err
 	}
 	defer tx.Rollback()
+	preview, err := deletionPreview(ctx, tx, norm)
+	if err != nil {
+		return err
+	}
+	if expected != "" && preview.Fingerprint != expected {
+		return domain.NewError(domain.ErrRoomMismatch, "This channel changed. Review the current contents before deleting it.", "")
+	}
+	if preview.Blocked != "" {
+		return badInput(preview.Blocked)
+	}
+	// A directory can also contain files owned by another database or an upload in flight.
+	files, err := tx.QueryContext(ctx, "SELECT id,local_path FROM attachments WHERE room_slug=?", norm)
+	if err != nil {
+		return err
+	}
+	var paths []string
+	roomDir, err := filepath.Abs(filepath.Join(s.AttachmentsDir(), norm))
+	if err != nil {
+		files.Close()
+		return err
+	}
+	for files.Next() {
+		var id, path string
+		if err := files.Scan(&id, &path); err != nil {
+			files.Close()
+			return err
+		}
+		if target, ok := safeChildPathUnderRoot(roomDir, path); ok && filepath.Dir(target) == roomDir && strings.HasPrefix(filepath.Base(target), id+"-") {
+			paths = append(paths, target)
+		}
+	}
+	files.Close()
+	if err := files.Err(); err != nil {
+		return err
+	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM rooms WHERE slug = ?`, norm)
 	if err != nil {
 		return s.translateErr(fmt.Errorf("delete room: %w", err))
@@ -558,8 +600,13 @@ func (s *Store) DeleteRoom(ctx context.Context, slug string) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	if attDir := s.AttachmentsDir(); attDir != "" {
-		_ = os.RemoveAll(filepath.Join(attDir, norm))
+	for _, p := range paths {
+		if info, err := os.Lstat(p); err == nil && info.Mode().IsRegular() {
+			_ = os.Remove(p)
+		}
+	}
+	if len(paths) > 0 {
+		_ = os.Remove(roomDir)
 	}
 	return nil
 }

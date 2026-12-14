@@ -270,11 +270,19 @@ func (s *Service) UpdateRoom(ctx context.Context, slug string, in domain.UpdateR
 }
 
 func (s *Service) DeleteRoom(ctx context.Context, slug string) error {
+	return s.DeleteRoomAt(ctx, slug, "")
+}
+
+func (s *Service) DeletionPreview(ctx context.Context, slug string) (domain.DeletionPreview, error) {
+	return s.store.DeletionPreview(ctx, slug)
+}
+
+func (s *Service) DeleteRoomAt(ctx context.Context, slug, expected string) error {
 	norm, err := domain.ValidateSlug(slug)
 	if err != nil {
 		return err
 	}
-	if err := s.store.DeleteRoom(ctx, norm); err != nil {
+	if err := s.store.DeleteRoomAt(ctx, norm, expected); err != nil {
 		return err
 	}
 	s.workerMu.Lock()

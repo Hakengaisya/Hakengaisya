@@ -206,6 +206,8 @@ A trusted host can use the owner's grant for a normal fast-forward update of the
 
 ### Channel administration and client connections
 
+In **Channel settings**, the owner can choose **Delete channel**. Review the server, channel name and counts of messages, attachments, questions, Work tasks and checklist items. Type the current channel name and select **Delete permanently**. To preserve history, use **Archive** instead. If the contents have changed, reopen the preview. General, attached Work feeds, active projects and channels with unresolved delivery cards are protected. Removing a completed project detaches its feeds. Old feed reports stay separate from a new project with the same name.
+
 Choose **Server settings** from the server menu or click the turn count below the people list. **All current and future channels** applies one limit to every chat channel in this server, including archived channels and custom limits. **Keep custom limits** updates only channels following the server. **New channels only** leaves current values in place. Changes are saved in a single transaction and preserve counters and paused states. Resetting counters is a separate action.
 
 Use **Channel settings** > **Agent and routing settings** > **Follow server limit** to switch a channel between inheritance and a custom limit. In the API, `POST /api/v1/servers` accepts `name` and optional `max_auto_turns` (0 through 1000). Use `PATCH /api/v1/servers/{id}` with `max_auto_turns` and `apply_to` set to `all`, `following` (API default) or `new`. A room PATCH with `follow_server: true` removes an override.

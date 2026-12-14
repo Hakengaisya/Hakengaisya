@@ -599,8 +599,13 @@ export const App: React.FC = () => {
           break;
         case "room.deleted":
           delete lastSyncedReadRef.current[ev.payload.slug];
+          drafts.current.delete(ev.payload.slug);
+          for (const key of drafts.current.keys()) {
+            if (key.startsWith("announcement/" + ev.payload.slug + "/")) drafts.current.delete(key);
+          }
           setRooms((prev) => prev.filter((r) => r.slug !== ev.payload.slug));
           if (activeSlugRef.current === ev.payload.slug) {
+            setDialog(undefined);
             void bootstrap();
           }
           break;

@@ -594,6 +594,21 @@ const actions = {
   member: "Edit access",
   profile: "My profile",
 };
+interface RemovalPreview {
+  slug: string;
+  title: string;
+  server: string;
+  created_at: string;
+  messages: number;
+  attachments: number;
+  questions: number;
+  tasks: number;
+  checklist: number;
+  feeds: number;
+  blocked?: string;
+  fingerprint: string;
+}
+
 export function Editor({
   panel,
   person,
@@ -682,6 +697,8 @@ export function Editor({
   const [busy, pending] = useState(false);
   const [error, report] = useState("");
   const [confirm, setConfirm] = useState(false);
+  const [removal, setRemoval] = useState<RemovalPreview>();
+  const [confirmation, typeConfirmation] = useState("");
   const [key, issued] = useState("");
   const [copied, copy] = useState("");
   const picked = eligible.filter((r) => selected.includes(r.slug) && level[r.min_role] <= level[role]);
@@ -704,6 +721,35 @@ export function Editor({
   const dismiss = () => {
     if (!busy) close();
   };
+  async function previewRemoval() {
+    if (busy || self || !edit) return;
+    report("");
+    pending(true);
+    try {
+      const data = await request<RemovalPreview>("/api/v1/rooms/" + encodeURIComponent(room.slug) + "/deletion");
+      if (data.slug !== room.slug || data.server !== server.id || Date.parse(data.created_at) !== Date.parse(room.created_at)) {
+        throw new Error("The channel changed. Reopen its settings.");
+      }
+      typeConfirmation("");
+      setRemoval(data);
+    } catch (e) {
+      report(e instanceof Error ? e.message : "Unable to check this channel.");
+    } finally { pending(false); }
+  }
+  async function removeChannel() {
+    if (!removal || removal.blocked || busy || self || !edit || removal.slug !== room.slug ||
+      removal.server !== server.id || confirmation !== removal.title) return;
+    report("");
+    pending(true);
+    try {
+      await api.deleteRoom(removal.slug, removal.fingerprint);
+      close();
+      await refresh(eligible.find(r => r.slug === prefix + "general")?.slug ?? eligible.find(r => r.slug !== removal.slug)?.slug);
+    } catch (e) {
+      setRemoval(undefined);
+      report(e instanceof Error ? e.message : "Could not delete this channel.");
+    } finally { pending(false); }
+  }
   async function save(data: FormData, revoke = false) {
     if (busy) return;
     report("");
@@ -808,6 +854,37 @@ export function Editor({
       />
     </label>
   );
+  if (removal && !self && edit) {
+    return (
+      <Dialog title="Delete channel?" close={dismiss}>
+        <div className="ws-fields remove-channel">
+          <strong>{server.name} / {removal.title}</strong>
+          <p>This permanently deletes #{removal.slug} and the following channel data. Archive instead to keep the history.</p>
+          <dl>
+            <dt>Messages</dt><dd>{removal.messages}</dd>
+            <dt>Attachments</dt><dd>{removal.attachments}</dd>
+            <dt>Open questions</dt><dd>{removal.questions}</dd>
+            <dt>Work tasks</dt><dd>{removal.tasks}</dd>
+            <dt>Checklist items</dt><dd>{removal.checklist}</dd>
+          </dl>
+          {removal.feeds > 0 && <p>Linked Work feeds keep their previous reports and lose their source.</p>}
+          {removal.blocked ? <p role="alert">{removal.blocked}</p> : (
+            <label>Type “{removal.title}” to confirm
+              <input value={confirmation} autoComplete="off" disabled={busy} onChange={e => typeConfirmation(e.target.value)} />
+            </label>
+          )}
+          <footer>
+            <button className="secondary" disabled={busy} onClick={() => setRemoval(undefined)}>Cancel</button>
+            {!removal.blocked && (
+              <button className="danger" disabled={busy || confirmation !== removal.title} onClick={() => void removeChannel()}>
+                {busy ? "Deleting…" : "Delete permanently"}
+              </button>
+            )}
+          </footer>
+        </div>
+      </Dialog>
+    );
+  }
   return (
     <Dialog title={key ? "Invitation ready" : actions[panel]} close={dismiss}>
       {panel === "channels" ? (
@@ -1094,6 +1171,11 @@ export function Editor({
                   </div>
                 )}
               </details>
+              {edit && !self && room.slug !== prefix + "general" && !room.feed?.source && (
+                <button type="button" className="danger channel-delete" disabled={busy} onClick={() => void previewRemoval()}>
+                  Delete channel
+                </button>
+              )}
             </>
           )}
           {invite && (
