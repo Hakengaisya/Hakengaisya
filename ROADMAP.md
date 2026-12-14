@@ -55,6 +55,8 @@ Windows setup uses a PNG header and verifies the active process, local workspace
 
 The announcement history candidate lets an authenticated owner clear and restore pre-publication chat without deleting announcements or comments. Isolated tests cover paged history, stale confirmations, simultaneous requests, storage rollback, questions, scoped clients and real-time refresh. The change has not been applied to any live channel.
 
+The delivery decision candidate separates local merge permission from Work acceptance. The assigned reviewer and workspace owner can make their respective decisions on the same card. The Hub pins the project, version and evidence, checks access to both channels and commits a board review and its receipt together. Local tests exercise distinct reviewers, no automatic Git operation, conflicting requests, reloads and subsequent work. Owner acceptance and real project use remain open.
+
 The joined-seat inbox exposes current dispatch and review packets, stop requests and accepted cross-team inputs. The restart fixture passes an actual local file through separate MCP sessions and independent checks. The fixture drives those clients programmatically. It does not establish real provider execution or autonomous staffing.
 
 Invited clients can ask the owner through open, choice and approval cards in writable channels. The local CLI uses the paired invitation without replacing an existing MCP session. The browser accepts multiline answers. Local tests separate asking from answering and cancellation.

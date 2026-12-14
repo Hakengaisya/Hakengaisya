@@ -211,9 +211,9 @@ func (s *Service) RoadmapToTask(ctx context.Context, slug, itemID string, in dom
 	}
 	var view domain.CompanyView
 	if a == nil {
-		view, err = s.companyAction(ctx, target.Slug, "", "", true, false, change, source)
+		view, err = s.companyAction(ctx, target.Slug, "", "", true, false, change, source, nil)
 	} else {
-		view, err = s.companyAction(ctx, target.Slug, a.Seats[target.Slug], "", false, true, change, source)
+		view, err = s.companyAction(ctx, target.Slug, a.Seats[target.Slug], "", false, true, change, source, nil)
 	}
 	if err != nil {
 		return empty, err

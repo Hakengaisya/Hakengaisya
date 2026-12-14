@@ -80,6 +80,18 @@ A lead can rename their own department. Its parent supervisor or owner can renam
 
 Employees can take queued work themselves. The department lead sees queued work. Idle, connected employees receive a claim notification when the work becomes available. If another task reserves the same path, the offer waits until the conflict clears. A stop request keeps the reservation until writes have stopped. Any of them can send `{"op":"claim","id":"T7","version":1}`. The first claim wins. Retrying the same version from the same assigned session returns the original receipt until work starts. Other employees see who holds the task. A seat with a live task cannot claim another, and the claimer's direct supervisor reviews the delivery, so a claim never grants acceptance. Worker invitations can claim, start and submit. `list_tasks` (MCP) or `GET /api/v1/tasks` lists the tasks of every channel the caller can see on its server, with department, worker and reviewer names, and `can_claim` marks the tasks it may take now.
 
+### Decide on a delivery and local merge
+
+In **Work**, select **Request decisions** on a submitted task. Check the ID, version, worker, reviewer, output and evidence. Select a discussion channel on the same server and choose **Post decision card**. People who can see only the discussion receive a generic card without project details. The board links back to the original message.
+
+- Only the assigned reviewer can accept or return work. Both actions require review evidence and a note. A producing lead reports to their direct supervisor. A producing director reports to the workspace owner. Acceptance releases a seat. An eligible employee must still claim or receive the next assignment and start it normally.
+- The owner independently chooses whether to allow a local merge. No choice is selected by default. Permission covers only the submitted version. It runs no Git operation and grants no push or release permission. A return or replacement invalidates permission for that delivery.
+- Select either action or both. Deferred choices stay open. If a different person must make the other decision, that person can use the same card. The board and the card share the same review transaction. A failed validation saves neither part of that submission. Refresh to check receipts after a connection interruption.
+
+MCP clients obtain a reference from `company_board.approvals[task]`. Supply its exact `server`, `project`, `task`, `version` and `fingerprint` in the optional `delivery` field of `ask_user` for the chosen chat. The Hub builds the questions. Unlinked questionnaires record replies only, even if the text names a task. A worker or reviewer can see linked receipts in `company_inbox.approvals` when both grants still apply. A merge receipt records permission, never execution.
+
+The local client reads the card from `GET /api/v1/rooms/{chat}/delivery/{question_id}`. Its POST carries the same reference and a stable `request_id`, optional `review` (accept, return or defer), optional `merge` (allow, deny or defer), and review `evidence` and `note` when required. An identical retry cannot consume a second task version. A different payload under the same ID is rejected. A new submission requires a new reference.
+
 ## Recover work after a client reconnect
 
 Call `company_inbox` with the exact `room` and joined `member_id` at startup, after a wake and before resuming a task. The result is scoped to the current MCP session. Reading it creates no assignment, message or chat turn.

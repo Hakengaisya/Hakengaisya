@@ -426,6 +426,11 @@ func AllTools() []ToolDefinition {
 					"kind":        map[string]any{"type": "string", "enum": []string{"choice", "approval", "open"}, "description": "Questionnaire card type. Use 'approval' whenever asking the human to approve/reject/defer a proposal, fix, merge, or decision (options automatically default to 同意 / 不同意 / 待定 with ✓ / ✗ / ◷ buttons + optional comment box)."},
 					"title":       map[string]any{"type": "string", "description": "Concise questionnaire headline shown in the card and top attention banner."},
 					"description": map[string]any{"type": "string", "description": "Optional brief context shown above the questions."},
+					"delivery": map[string]any{
+						"type": "object", "description": "Optional delivery reference from company_board.approvals[task]. Use the five exact fields instead of questions. Creates a separate review and local merge decision card.",
+						"properties": map[string]any{"server": map[string]string{"type": "string"}, "project": map[string]string{"type": "string"}, "task": map[string]string{"type": "string"}, "version": map[string]string{"type": "integer"}, "fingerprint": map[string]string{"type": "string"}},
+						"required":   []string{"server", "project", "task", "version", "fingerprint"}, "additionalProperties": false,
+					},
 					"questions": map[string]any{
 						"type":        "array",
 						"minItems":    1,
@@ -463,7 +468,7 @@ func AllTools() []ToolDefinition {
 					"wait":        map[string]any{"type": "boolean", "description": "If true, wait up to timeout_sec for the human to submit (default false so you can keep working without blocking)."},
 					"timeout_sec": map[string]any{"type": "integer", "minimum": domain.MinAskTimeoutSec, "maximum": domain.MaxAskTimeoutSec, "description": "Bounded wait timeout in seconds when wait=true (default 60)."},
 				},
-				"required":             []string{"room", "member_id", "questions"},
+				"required":             []string{"room", "member_id"},
 				"additionalProperties": false,
 			},
 		},

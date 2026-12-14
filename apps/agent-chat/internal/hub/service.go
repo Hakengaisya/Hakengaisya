@@ -896,6 +896,16 @@ func (s *Service) GCAttachments(ctx context.Context, in domain.GCAttachmentsInpu
 // When in.Wait is true, it waits cleanly up to timeout_sec (never hanging indefinitely)
 // and wakes in <10ms as soon as the human submits or cancels.
 func (s *Service) AskUser(ctx context.Context, in domain.AskUserInput) (domain.AskUserResult, error) {
+	if in.Delivery != nil && domain.Scope(ctx) == nil {
+		if in.MemberID != "human_"+in.Room {
+			return domain.AskUserResult{}, domain.NewError(domain.ErrPermissionDenied, "Use the owner's board to request a review.", "")
+		}
+		if _, err := s.store.GetMember(ctx, in.Room, in.MemberID); err != nil {
+			if _, err = s.store.EnsureHumanMember(ctx, in.Room, "Owner"); err != nil {
+				return domain.AskUserResult{}, err
+			}
+		}
+	}
 	q, msg, room, member, err := s.store.CreateQuestion(ctx, in)
 	if err != nil {
 		return domain.AskUserResult{}, err
@@ -904,6 +914,11 @@ func (s *Service) AskUser(ctx context.Context, in domain.AskUserInput) (domain.A
 	s.ClearTyping(room.Slug, member.MemberID)
 	s.emit("message.created", room.Slug, msg)
 	s.emit("question.created", room.Slug, q)
+	if in.Delivery != nil {
+		if view, e := s.store.Company(ctx, in.Delivery.Project); e == nil {
+			s.emit("company.updated", in.Delivery.Project, map[string]any{"revision": view.Revision})
+		}
+	}
 	s.emit("room.updated", room.Slug, room)
 	s.emit("member.updated", room.Slug, member)
 	s.broker.NotifyRoom(room.Slug, WaitSignal{IsControl: false})

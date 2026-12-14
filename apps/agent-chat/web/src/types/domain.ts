@@ -287,6 +287,7 @@ export interface QuestionResponse {
 }
 
 export interface Question {
+  delivery?: boolean;
   id: string;
   room_slug: string;
   message_seq: number;

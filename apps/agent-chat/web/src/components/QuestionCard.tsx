@@ -244,6 +244,9 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
         </div>
       </div>
 
+      {isApprovalCard && (
+        <p className="q-card-desc">This poll records a response only. It does not accept a Work task or run a merge.</p>
+      )}
       {question.description && (
         <div className="q-card-desc">{question.description}</div>
       )}

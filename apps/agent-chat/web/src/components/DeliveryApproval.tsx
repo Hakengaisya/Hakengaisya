@@ -1,0 +1,445 @@
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { ArrowUpRight, ClipboardCheck, GitMerge, RotateCw } from "lucide-react";
+import { APIError, request } from "../api/client";
+import type { Question, Room } from "../types/domain";
+import { Dialog } from "./Workspace";
+import "../styles/delivery-approval.css";
+
+export type DeliveryRef = {
+  server: string;
+  project: string;
+  task: string;
+  version: number;
+  fingerprint: string;
+};
+type Receipt = {
+  request_id: string;
+  actor: string;
+  at: string;
+  decision: string;
+  seq?: number;
+  version: number;
+  evidence?: string;
+  note?: string;
+};
+export type Delivery = DeliveryRef & {
+  question_id?: string;
+  message_seq?: number;
+  chat: string;
+  project_title: string;
+  worker: string;
+  worker_name: string;
+  reviewer: string;
+  reviewer_name: string;
+  result: string;
+  evidence: string;
+  acceptance: string;
+  title: string;
+  state: string;
+  current_version: number;
+  review?: Receipt;
+  merge?: Receipt;
+  stale: boolean;
+  closed: boolean;
+  can_review: boolean;
+  can_merge: boolean;
+};
+
+export const DeliveryContext = createContext<{
+  open: (slug: string, id?: string) => void;
+  refresh: number;
+  owner: boolean;
+}>({ open: () => {}, refresh: 0, owner: false });
+
+function reference(c: Delivery): DeliveryRef {
+  const { server, project, task, version, fingerprint } = c;
+  return { server, project, task, version, fingerprint };
+}
+
+export function DeliveryRequest({
+  task,
+  rooms,
+  owner,
+  done,
+  close,
+}: {
+  task: Delivery;
+  rooms: Room[];
+  owner: boolean;
+  done: (chat: string, seq: number) => void;
+  close: () => void;
+}) {
+  const [chat, setChat] = useState(task.project);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function create() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const posted = await request<{ question: Question }>(
+        "/api/v1/rooms/" + encodeURIComponent(chat) + "/questions",
+        {
+          method: "POST",
+          headers: owner ? { "X-Hakengaisya-Owner": "board" } : { "X-Hakengaisya-Member": "board" },
+          body: JSON.stringify({ delivery: reference(task) }),
+        },
+      );
+      done(chat, posted.question.message_seq);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Card could not be created.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog
+      title="Request delivery decisions"
+      close={() => {
+        if (!busy) close();
+      }}
+    >
+      <div className="ws-fields delivery-request">
+        <strong>
+          {task.task} · v{task.version} · {task.title}
+        </strong>
+        <p>
+          {task.project_title} · {task.worker_name} → {task.reviewer_name}
+        </p>
+        <dl>
+          <dt>Delivery</dt>
+          <dd>{task.result}</dd>
+          <dt>Evidence</dt>
+          <dd>{task.evidence}</dd>
+        </dl>
+        <label>
+          Post the card in
+          <select value={chat} onChange={(e) => setChat(e.target.value)}>
+            {rooms
+              .filter(
+                (r) =>
+                  r.server_id === task.server &&
+                  !r.archived &&
+                  !r.feed &&
+                  !["announcement", "roadmap"].includes(r.channel_type),
+              )
+              .map((r) => (
+                <option key={r.slug} value={r.slug}>
+                  {r.title} · #{r.slug}
+                </option>
+              ))}
+          </select>
+        </label>
+        <p>
+          Only people with access to both channels can see the delivery details. The assigned
+          reviewer decides acceptance. The owner decides local merge permission.
+        </p>
+        {error && <p role="alert">{error}</p>}
+        <footer>
+          <button className="secondary" disabled={busy} onClick={close}>
+            Cancel
+          </button>
+          <button className="primary" disabled={busy} onClick={() => void create()}>
+            Post decision card
+          </button>
+        </footer>
+      </div>
+    </Dialog>
+  );
+}
+
+const label: Record<string, string> = {
+  allow: "Local merge allowed",
+  deny: "Local merge denied",
+  defer: "Deferred",
+  accept: "Delivery accepted",
+  return: "Returned for changes",
+  accepted: "Accepted",
+  queued: "Queued",
+  review: "Awaiting review",
+  cancelled: "Cancelled",
+};
+export function DeliveryStatus({ card }: { card: Delivery }) {
+  return (
+    <div className="delivery-results">
+      {card.review && (
+        <p>
+          <ClipboardCheck size={15} />
+          {label[card.review.decision]} · v{card.review.version}
+          {card.review.seq && <span>#{card.review.seq}</span>}
+        </p>
+      )}
+      {card.merge && (
+        <p>
+          <GitMerge size={15} />
+          {card.stale && card.merge.decision === "allow"
+            ? "Earlier permission expired"
+            : label[card.merge.decision]}
+          {card.merge.decision === "allow" && !card.stale && <span>Execution unverified</span>}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Choices({
+  legend,
+  options,
+  value,
+  set,
+  disabled,
+}: {
+  legend: string;
+  options: [string, string][];
+  value: string;
+  set: (value: string) => void;
+  disabled: boolean;
+}) {
+  return (
+    <fieldset className="delivery-choices" disabled={disabled}>
+      <legend>{legend}</legend>
+      <div>
+        {options.map(([id, text]) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={value === id}
+            onClick={() => set(value === id ? "" : id)}
+          >
+            {text}
+          </button>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+export function DeliveryApproval({ question }: { question: Question }) {
+  const { open, refresh, owner } = useContext(DeliveryContext);
+  const [card, setCard] = useState<Delivery>();
+  const [review, setReview] = useState("");
+  const [merge, setMerge] = useState("");
+  const [note, setNote] = useState("");
+  const [evidence, setEvidence] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const version = useRef(0);
+  const pending = useRef<{ id: string; body: string } | undefined>(undefined);
+  const path =
+    "/api/v1/rooms/" +
+    encodeURIComponent(question.room_slug) +
+    "/delivery/" +
+    encodeURIComponent(question.id);
+  useEffect(() => {
+    const n = ++version.current;
+    const abort = new AbortController();
+    request<Delivery>(path, { signal: abort.signal })
+      .then((data) => {
+        if (n === version.current) {
+          setCard(data);
+          setError("");
+        }
+      })
+      .catch((e) => {
+        if (n !== version.current || abort.signal.aborted) return;
+        if (e instanceof APIError && [403, 404].includes(e.status)) setCard(undefined);
+        setError(e instanceof Error ? e.message : "Check the current project before deciding.");
+      });
+    return () => abort.abort();
+  }, [path, question.status, refresh, retry]);
+  const selectedReview = card?.can_review ? review : "";
+  const selectedMerge = card?.can_merge ? merge : "";
+  const needsEvidence = ["accept", "return"].includes(selectedReview);
+  const invalid = selectedReview === "return" && selectedMerge === "allow";
+  async function submit() {
+    if (!card || busy || invalid || (!selectedReview && !selectedMerge)) return;
+    const data = {
+      ...reference(card),
+      review: selectedReview,
+      merge: selectedMerge,
+      evidence: needsEvidence ? evidence.trim() : "",
+      note: needsEvidence ? note.trim() : "",
+    };
+    const body = JSON.stringify(data);
+    if (!pending.current || pending.current.body !== body)
+      pending.current = { body, id: crypto.randomUUID() };
+    ++version.current;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request<Delivery>(path, {
+        method: "POST",
+        headers: owner ? { "X-Hakengaisya-Owner": "board" } : { "X-Hakengaisya-Member": "board" },
+        body: JSON.stringify({ ...data, request_id: pending.current.id }),
+      });
+      ++version.current;
+      setCard(result);
+      setReview("");
+      setMerge("");
+      setEvidence("");
+      setNote("");
+      pending.current = undefined;
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "No verified receipt. Retry these choices or refresh.",
+      );
+      if (e instanceof APIError && e.status === 409) setRetry((n) => n + 1);
+      if (e instanceof APIError && [403, 404].includes(e.status)) setCard(undefined);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const canDecide = card && (card.can_merge || card.can_review);
+  return (
+    <section className="delivery-approval" aria-label="Delivery decisions">
+      <header>
+        <ClipboardCheck size={18} />
+        <strong>Delivery decisions</strong>
+        <button
+          className="plain"
+          aria-label="Refresh decisions"
+          disabled={busy}
+          onClick={() => setRetry((n) => n + 1)}
+        >
+          <RotateCw size={14} />
+        </button>
+      </header>
+      {!card && !error && <p>Loading delivery…</p>}
+      {card && (
+        <>
+          <div className="delivery-title">
+            <strong>
+              {card.task} · v{card.version} · {card.title}
+            </strong>
+            <button type="button" onClick={() => open(card.project, card.task)}>
+              Open Work <ArrowUpRight size={14} />
+            </button>
+          </div>
+          <p className="delivery-meta">
+            {card.project_title} · {card.worker_name} → {card.reviewer_name}
+          </p>
+          <dl>
+            <dt>Criteria</dt>
+            <dd>{card.acceptance}</dd>
+            <dt>Delivery</dt>
+            <dd>{card.result}</dd>
+            <dt>Evidence</dt>
+            <dd>{card.evidence}</dd>
+          </dl>
+          <DeliveryStatus card={card} />
+          {(card.review || card.merge) && (
+            <details className="delivery-log">
+              <summary>Decision history</summary>
+              {card.review && (
+                <p>
+                  {card.reviewer_name} · {label[card.review.decision]} ·{" "}
+                  {new Date(card.review.at).toLocaleString()}
+                </p>
+              )}
+              {card.merge && (
+                <p>
+                  Workspace owner · {label[card.merge.decision]} ·{" "}
+                  {new Date(card.merge.at).toLocaleString()}
+                </p>
+              )}
+              {card.merge?.decision === "allow" && !card.stale && (
+                <p>
+                  Applies to {card.task} v{card.version} only. No merge execution has been recorded.
+                </p>
+              )}
+            </details>
+          )}
+          {card.review?.evidence && (
+            <details>
+              <summary>Review evidence</summary>
+              <p>{card.review.evidence}</p>
+              <p>{card.review.note}</p>
+            </details>
+          )}
+          <p className="delivery-meta" role="status">
+            {card.stale && !card.closed ? "This version changed. Check the current delivery. " : ""}
+            {label[card.state] ?? card.state} · v{card.current_version}
+            {card.state === "review" && " · Review by " + card.reviewer_name}
+            {card.closed && !card.review && " · Card closed"}
+          </p>
+          {canDecide && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submit();
+              }}
+            >
+              {card.can_review && (
+                <Choices
+                  legend="Review this delivery"
+                  value={review}
+                  set={setReview}
+                  disabled={busy}
+                  options={[
+                    ["accept", "Accept"],
+                    ["return", "Return for changes"],
+                    ["defer", "Decide later"],
+                  ]}
+                />
+              )}
+              {needsEvidence && (
+                <div className="delivery-notes">
+                  <label>
+                    Review evidence
+                    <input
+                      value={evidence}
+                      disabled={busy}
+                      required
+                      maxLength={500}
+                      onChange={(e) => setEvidence(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Review note
+                    <input
+                      value={note}
+                      disabled={busy}
+                      required
+                      maxLength={500}
+                      onChange={(e) => setNote(e.target.value)}
+                    />
+                  </label>
+                </div>
+              )}
+              {card.can_merge && (
+                <Choices
+                  legend="Allow local merge"
+                  value={merge}
+                  set={setMerge}
+                  disabled={busy}
+                  options={[
+                    ["allow", "Allow"],
+                    ["deny", "Do not allow"],
+                    ["defer", "Decide later"],
+                  ]}
+                />
+              )}
+              <p className="delivery-meta">
+                Acceptance frees the worker’s seat. Merge permission applies only to this version.
+                No merge, push or release will run.
+              </p>
+              {invalid && <p role="alert">A returned delivery needs changes before merging.</p>}
+              <button
+                className="primary"
+                disabled={
+                  busy ||
+                  invalid ||
+                  (!selectedReview && !selectedMerge) ||
+                  (needsEvidence && (!note.trim() || !evidence.trim()))
+                }
+              >
+                {busy ? "Saving…" : "Submit selected decisions"}
+              </button>
+            </form>
+          )}
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}

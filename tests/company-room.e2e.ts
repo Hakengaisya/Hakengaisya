@@ -536,6 +536,322 @@ const intake = {
   request_id: 'general/42/export',
 };
 
+type DecisionCard = {
+  server: string;
+  project: string;
+  task: string;
+  version: number;
+  fingerprint: string;
+  state: string;
+  current_version: number;
+  worker: string;
+  reviewer: string;
+  question_id?: string;
+  stale: boolean;
+  closed: boolean;
+  can_review: boolean;
+  can_merge: boolean;
+  review?: { decision: string; version: number; seq: number; actor: string };
+  merge?: { decision: string; actor: string };
+  reused?: boolean;
+};
+
+function decisionRef(card: DecisionCard) {
+  const { server, project, task, version, fingerprint } = card;
+  return { server, project, task, version, fingerprint };
+}
+
+async function submittedDelivery(hub: ReturnType<typeof connectFixture>, delegated = false) {
+  const director = await hub.invite('Project director');
+  const lead = await hub.invite('Engineering lead');
+  const producer = delegated ? lead : director;
+  let id: string;
+  if (delegated) {
+    await director.act({ op: 'open', title: 'Delivery check' });
+    const d = await director.act({
+      op: 'department',
+      title: 'Engineering',
+      member: lead.member,
+      capacity: 1,
+    });
+    const team = d.board.departments[0].id;
+    id = (await lead.act({ ...intake, op: 'create', department: team, worker: lead.member })).board
+      .jobs[0].id;
+  } else {
+    id = (await director.act(intake)).board.jobs[0].id;
+  }
+  await producer.act({ op: 'start', id, version: 1 });
+  await producer.act({
+    op: 'submit',
+    id,
+    version: 2,
+    result: 'invoice.csv',
+    evidence: 'Totals match the fixture',
+  });
+  const board = await hub.request<{ approvals: Record<string, DecisionCard> }>(
+    'rooms/general/company',
+  );
+  const ref = decisionRef(board.approvals[id]);
+  const linked = await producer.tool('ask_user', { member_id: producer.member, delivery: ref });
+  const qid = linked.question.id;
+  const route = `rooms/general/delivery/${qid}`;
+  const read = (token?: string) => hub.request<DecisionCard>(route, 'GET', undefined, token);
+  const decide = (args: object, token?: string) =>
+    hub.request<DecisionCard>(
+      route,
+      'POST',
+      { ...ref, ...args },
+      token,
+      token ? 'X-Hakengaisya-Member' : 'X-Hakengaisya-Owner',
+    );
+  return { director, lead, producer, read, decide, id, qid, ref, route };
+}
+
+const decision = {
+  review: 'accept',
+  evidence: 'Checked totals',
+  note: 'Accepted after independent verification',
+  request_id: 'qa-approval-test',
+};
+
+test('a linked delivery records separate decisions and safely replays after restart', async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-card-')), 'room.db');
+  let h = await launch(db);
+  t.after(() => h.stop());
+  const { director, lead, read, decide, ref, qid, id, route } = await submittedDelivery(h);
+  const before = await read();
+  assert.equal(before.reviewer, 'human_general');
+  assert.equal(before.worker, director.member);
+  assert.equal(before.can_review, true);
+  assert.equal(before.can_merge, true);
+  await assert.rejects(decide(decision, director.token), /PERMISSION_DENIED/);
+  await assert.rejects(decide(decision, lead.token), /PERMISSION_DENIED/);
+  await assert.rejects(decide({ ...decision, project: 'different' }), /DELIVERY_CHANGED/);
+  await assert.rejects(decide({ ...decision, version: 4 }), /DELIVERY_CHANGED/);
+  await assert.rejects(decide({ ...decision, fingerprint: 'mismatch' }), /DELIVERY_CHANGED/);
+  await assert.rejects(
+    h.request(`questions/${qid}/answer`, 'POST', { answers: [] }),
+    /linked delivery/,
+  );
+  const unbound = await director.tool('ask_user', {
+    member_id: director.member,
+    kind: 'approval',
+    title: 'Accept T1 and allow local merge',
+    questions: [{ prompt: 'Accept T1?' }],
+  });
+  await h.request(`questions/${unbound.question.id}/answer`, 'POST', {
+    answers: [{ question_id: 'q1', selected_option_ids: ['approve'] }],
+  });
+  assert.equal((await read()).review, undefined);
+  const merge = await decide({ merge: 'allow', request_id: 'merge-allowed' });
+  assert.equal(merge.merge?.decision, 'allow');
+  assert.equal(merge.review, undefined);
+  assert.equal(merge.state, 'review');
+  assert.equal(merge.current_version, 3);
+  assert.equal(merge.closed, false);
+  await assert.rejects(decide({ ...decision, note: '' }), /review note/);
+  assert.equal((await read()).review, undefined);
+  const pair = await Promise.all([decide(decision), decide(decision)]);
+  assert.equal(pair.filter((r) => r.reused).length, 1);
+  assert.equal(pair[0].review?.seq, pair[1].review?.seq);
+  assert.equal(pair[0].review?.decision, 'accept');
+  assert.equal(pair[0].state, 'accepted');
+  assert.equal(pair[0].current_version, 4);
+  const refreshed = await director.inbox();
+  assert.equal(refreshed.approvals[id].review.seq, pair[0].review?.seq);
+  assert.equal(refreshed.approvals[id].merge.decision, 'allow');
+  const next = await director.act({
+    ...intake,
+    title: 'Second export',
+    request_id: 'second/export',
+  });
+  const nextID = next.receipt?.id;
+  assert.ok(nextID);
+  assert.equal(next.board.jobs.find((j) => j.id === nextID)?.state, 'assigned');
+  await director.act({ op: 'start', id: nextID, version: 1 });
+  assert.equal(
+    (await director.inbox()).items.some((item: { id: string }) => item.id === nextID),
+    true,
+  );
+  assert.equal(pair[0].closed, true);
+  assert.equal((await h.owner()).board.jobs.find((j) => j.id === id)?.version, 4);
+  assert.equal(
+    (await director.inbox()).items.some((item: { id: string }) => item.id === id),
+    false,
+  );
+  await h.stop();
+  h = await launch(db);
+  const replay = await h.request<DecisionCard>(
+    route,
+    'POST',
+    { ...ref, ...decision },
+    undefined,
+    'X-Hakengaisya-Owner',
+  );
+  assert.equal(replay.reused, true);
+  assert.equal(replay.merge?.decision, 'allow');
+  assert.equal(replay.review?.seq, pair[0].review?.seq);
+  await assert.rejects(
+    h.request(
+      route,
+      'POST',
+      { ...ref, ...decision, note: 'changed' },
+      undefined,
+      'X-Hakengaisya-Owner',
+    ),
+    /DELIVERY_CHANGED/,
+  );
+});
+
+test('the actual director reviews a producing lead while the owner controls local merge', async (t) => {
+  const h = await launch(':memory:');
+  t.after(() => h.stop());
+  const { director, lead, decide, read } = await submittedDelivery(h, true);
+  assert.equal((await read()).can_review, false);
+  assert.equal((await read(director.token)).can_review, true);
+  await assert.rejects(decide(decision), /PERMISSION_DENIED/);
+  await assert.rejects(
+    decide({ ...decision, merge: 'allow' }, director.token),
+    /PERMISSION_DENIED/,
+  );
+  await assert.rejects(decide(decision, lead.token), /PERMISSION_DENIED/);
+  const result = await decide(decision, director.token);
+  assert.equal(result.review?.actor, director.member);
+  assert.equal(result.merge, undefined);
+  assert.equal(result.state, 'accepted');
+  assert.equal((await director.inbox()).items.length, 0);
+  assert.equal((await lead.inbox()).items.length, 0);
+  const denied = await decide({ merge: 'deny', request_id: 'deny-merge-1' });
+  assert.equal(denied.merge?.decision, 'deny');
+  assert.equal(denied.review?.decision, 'accept');
+  assert.equal(denied.closed, true);
+});
+
+test('delivery choices defer, return or accept without unintended permission', async (t) => {
+  for (const review of ['return', 'accept']) {
+    const h = await launch(':memory:');
+    t.after(() => h.stop());
+    const { decide, read, ref } = await submittedDelivery(h);
+    const deferred = await decide({ review: 'defer', merge: 'defer', request_id: 'defer-test' });
+    assert.equal(deferred.state, 'review');
+    assert.equal(deferred.closed, false);
+    await assert.rejects(decide({ ...decision, merge: 'allow', evidence: '' }), /review evidence/);
+    assert.equal((await read()).merge?.decision, 'defer');
+    const result = await decide({
+      ...decision,
+      review,
+      ...(review === 'accept' ? { merge: 'allow' } : {}),
+    });
+    assert.equal(result.state, review === 'accept' ? 'accepted' : 'queued');
+    assert.equal(result.current_version, ref.version + 1);
+    assert.equal(result.closed, true);
+    assert.equal(result.review?.decision, review);
+    assert.equal(result.merge?.decision, review === 'accept' ? 'allow' : 'defer');
+  }
+});
+
+test('a delivery card and the board cannot both sign off the same task', async (t) => {
+  const h = await launch(':memory:');
+  t.after(() => h.stop());
+  const { read, decide, id, ref } = await submittedDelivery(h);
+  const results = await Promise.allSettled([
+    h.owner({
+      op: 'accept',
+      id,
+      version: ref.version,
+      evidence: 'Manual verification',
+      note: 'Signed on board',
+    }),
+    decide({ ...decision, merge: 'allow' }),
+  ]);
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+  const after = await read();
+  assert.equal(after.state, 'accepted');
+  assert.equal(after.current_version, 4);
+  assert.equal(after.review?.decision, 'accept');
+  assert.equal(after.review?.version, 4);
+  assert.equal(after.merge?.decision, results[0].status === 'fulfilled' ? undefined : 'allow');
+  assert.equal((await h.owner()).revision, 4);
+});
+
+test('a cross-channel approval requires both grants and matches one exact submission', async (t) => {
+  const h = await launch(':memory:');
+  t.after(() => h.stop());
+  const create = async (name: string, channels: string[]) => {
+    const { token } = await h.request<{ token: string }>('access', 'POST', {
+      name,
+      channels,
+      role: 'lead',
+      server_id: 'home',
+    });
+    return token;
+  };
+  const ownerPost = <T>(path: string, body: object) =>
+    h.request<T>(path, 'POST', body, undefined, 'X-Hakengaisya-Owner');
+  const sender = await create('Delivery director', ['general', 'delivery']);
+  const director = await h.join('Delivery director', sender);
+  const task = (await director.act(intake)).board.jobs[0];
+  await director.act({ op: 'start', id: task.id, version: 1 });
+  await director.act({
+    op: 'submit',
+    id: task.id,
+    version: 2,
+    result: 'private artifact',
+    evidence: 'private proof',
+  });
+  const metadata = await h.request<{ approvals: Record<string, DecisionCard> }>(
+    'rooms/general/company',
+  );
+  const ref = decisionRef(metadata.approvals[task.id]);
+  const card = await h.request<{ question: { id: string } }>(
+    'rooms/delivery/questions',
+    'POST',
+    { delivery: ref },
+    sender,
+  );
+  const qid = card.question.id;
+  const path = `rooms/delivery/delivery/${qid}`;
+  const chatOnly = await create('Discussion only', ['delivery']);
+  await assert.rejects(h.request(path, 'GET', undefined, chatOnly), /PERMISSION_DENIED/);
+  await assert.rejects(h.request(`rooms/general/delivery/${qid}`), /PERMISSION_DENIED/);
+  const log = await h.request('rooms/delivery/messages?after_seq=0', 'GET', undefined, chatOnly);
+  assert.doesNotMatch(JSON.stringify(log), /private proof|private artifact|Invoice export/);
+  const same = await h.request<DecisionCard>(path);
+  assert.equal(same.task, task.id);
+  assert.equal(same.reviewer, 'human_general');
+  await assert.rejects(
+    ownerPost(path, { ...ref, project: 'delivery', ...decision }),
+    /DELIVERY_CHANGED/,
+  );
+  await assert.rejects(
+    ownerPost(path, { ...ref, server: 'different', ...decision }),
+    /DELIVERY_CHANGED/,
+  );
+  const receipt = await ownerPost<DecisionCard>(path, { ...ref, ...decision, merge: 'allow' });
+  assert.equal(receipt.closed, true);
+  assert.equal(receipt.review?.decision, 'accept');
+  assert.equal(receipt.merge?.decision, 'allow');
+  const board = await h.request<{ approvals: Record<string, DecisionCard> }>(
+    'rooms/general/company',
+  );
+  assert.equal(board.approvals[task.id].review?.seq, receipt.review?.seq);
+  assert.equal(board.approvals[task.id].merge?.decision, 'allow');
+});
+
+test('a delivery card rejects a superseded version and does not advance the replacement', async (t) => {
+  const h = await launch(':memory:');
+  t.after(() => h.stop());
+  const { director, id, read, decide } = await submittedDelivery(h);
+  await director.act({ op: 'cancel', id, version: 3, note: 'Replaced after review' });
+  const card = await read();
+  assert.equal(card.state, 'cancelled');
+  assert.equal(card.stale, true);
+  assert.equal(card.can_merge, false);
+  assert.equal(card.can_review, false);
+  await assert.rejects(decide({ ...decision, merge: 'allow' }), /DELIVERY_CHANGED/);
+  assert.equal((await h.owner()).board.jobs[0].state, 'cancelled');
+});
+
 test('two invited Leads converge on a single project and intake with a durable event receipt', async (t) => {
   const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-intake-')), 'room.db');
   let hub = await launch(db);

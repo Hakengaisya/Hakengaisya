@@ -382,6 +382,7 @@ type QuestionResponse struct {
 
 // Question is a persistent interactive questionnaire card linked to a room message.
 type Question struct {
+	Delivery    bool                 `json:"delivery,omitempty"`
 	ID          string               `json:"id"`
 	RoomSlug    string               `json:"room_slug"`
 	MessageSeq  int64                `json:"message_seq"`
@@ -742,6 +743,7 @@ type WaitForMessagesResult struct {
 }
 
 type AskUserInput struct {
+	Delivery    *DeliveryRef        `json:"delivery,omitempty"`
 	Room        string              `json:"room"`
 	MemberID    string              `json:"member_id"`
 	Kind        QuestionKind        `json:"kind,omitempty"`

@@ -128,6 +128,12 @@ func (s *Service) CompanyBoard(ctx context.Context, slug string) (domain.Company
 	if err != nil {
 		return domain.CompanyView{}, err
 	}
+	if !room.Archived {
+		view.Approvals, err = s.store.DeliveryBoard(ctx, room.Slug, view.Board)
+	}
+	if err != nil {
+		return domain.CompanyView{}, err
+	}
 	return publicCompany(view)
 }
 
@@ -189,11 +195,11 @@ func (s *Service) CompanyInbox(ctx context.Context, slug, id, session string) (j
 		latest.Archived || snapshot.Revision != view.Revision || held != nowHeld {
 		return nil, domain.NewError(domain.ErrRoomMismatch, "Channel changed. Read company_inbox again.", "")
 	}
-	return result.Inbox, nil
+	return s.withDeliveryReceipts(ctx, room.Slug, id, view.Board, result.Inbox)
 }
 
 func (s *Service) CompanyAction(ctx context.Context, slug, memberID, session string, owner bool, change json.RawMessage) (domain.CompanyView, error) {
-	return s.companyAction(ctx, slug, memberID, session, owner, false, change, nil)
+	return s.companyAction(ctx, slug, memberID, session, owner, false, change, nil, nil)
 }
 
 func (s *Service) CompanyMemberAction(ctx context.Context, slug string, change json.RawMessage) (domain.CompanyView, error) {
@@ -201,10 +207,10 @@ func (s *Service) CompanyMemberAction(ctx context.Context, slug string, change j
 	if a == nil || a.Seats[slug] == "" {
 		return domain.CompanyView{}, domain.NewError(domain.ErrInvalidArgument, "Use your own room invitation.", "")
 	}
-	return s.companyAction(ctx, slug, a.Seats[slug], "", false, true, change, nil)
+	return s.companyAction(ctx, slug, a.Seats[slug], "", false, true, change, nil, nil)
 }
 
-func (s *Service) companyAction(ctx context.Context, slug, memberID, session string, owner, memberBoard bool, change json.RawMessage, source *domain.ChecklistSource) (domain.CompanyView, error) {
+func (s *Service) companyAction(ctx context.Context, slug, memberID, session string, owner, memberBoard bool, change json.RawMessage, source *domain.ChecklistSource, delivery *domain.DeliveryWrite) (domain.CompanyView, error) {
 	var empty domain.CompanyView
 	if !json.Valid(change) || len(change) > 32*1024 || !bytes.HasPrefix(bytes.TrimSpace(change), []byte("{")) {
 		return empty, domain.NewError(domain.ErrInvalidArgument, "Supply an action up to 32 KiB", "")
@@ -280,7 +286,7 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 			return publicCompany(view)
 		}
 		commit := &domain.CompanyCommit{
-			Source: source, ID: result.ID, Revision: result.Revision, Board: result.Board, Targets: result.Targets,
+			Delivery: delivery, Source: source, ID: result.ID, Revision: result.Revision, Board: result.Board, Targets: result.Targets,
 			Roster: members, Session: session, MemberBoard: memberBoard, Action: change, LeadSeats: view.LeadSeats,
 			InvitedSeats: view.InvitedSeats,
 		}
@@ -307,6 +313,9 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 		}
 		if !posted.Posted || posted.Message == nil {
 			return empty, fmt.Errorf("company event was not committed")
+		}
+		for _, id := range commit.ChangedDeliveries {
+			s.emitDelivery(ctx, id)
 		}
 		for _, roadmap := range commit.ChangedRoadmaps {
 			s.emit("roadmap.updated", roadmap, []domain.RoadmapItem{})

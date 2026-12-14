@@ -16,6 +16,7 @@ import {
 import { request } from "../api/client";
 import type { Access, Member, Room } from "../types/domain";
 import "../styles/company.css";
+import { DeliveryRequest, DeliveryStatus, type Delivery } from "./DeliveryApproval";
 
 interface Team {
   id: string;
@@ -55,6 +56,7 @@ interface Board {
   jobs: Task[];
 }
 interface View {
+  approvals?: Record<string, Delivery>;
   revision: number;
   receipt?: { id?: string; seq: number; reused: boolean };
   lead_seats: string[];
@@ -97,6 +99,8 @@ const states: Record<string, string> = {
 const isLive = (job: Task) => job.state !== "accepted" && job.state !== "cancelled";
 
 export function CompanyDesk({
+  rooms,
+  openChat,
   room,
   refresh,
   focus,
@@ -108,12 +112,15 @@ export function CompanyDesk({
   owner: boolean;
   self?: Access;
   room: Room;
+  rooms: Room[];
+  openChat: (slug: string, seq?: number) => void;
   refresh: number;
   focus?: string;
   members: Member[];
   onInvite: () => void;
 }) {
   const [view, setView] = useState<View | null>(null);
+  const [delivery, setDelivery] = useState<Delivery>();
   const [show, setShow] = useState(true);
   const [draft, setDraft] = useState<Form | null>(null);
   const [error, setError] = useState("");
@@ -215,6 +222,7 @@ export function CompanyDesk({
         body: JSON.stringify(action),
       });
       update(v);
+      setRetry((n) => n + 1);
       if (v.receipt?.reused)
         setNotice("Already registered · " + (v.receipt.id ?? "Work") + " · See #" + v.receipt.seq);
       exit();
@@ -360,7 +368,18 @@ export function CompanyDesk({
               )}
               {j.feedback && <p className="company-note">Review · {j.feedback}</p>}
               {j.replacement && <p className="company-note">Next · {j.replacement.title}</p>}
+              {view?.approvals?.[j.id] && <DeliveryStatus card={view.approvals[j.id]!} />}
               <div className="company-row company-actions">
+                {view?.approvals?.[j.id]?.question_id ? (
+                  <button type="button" className="btn" onClick={() => openChat(view.approvals![j.id]!.chat,view.approvals![j.id]!.message_seq)}>
+                    Open decision card
+                  </button>
+                ) : j.state === "review" && !readonly && !locked && view?.approvals?.[j.id] &&
+                  (owner || actor === j.worker || actor === j.reviewer) && (
+                  <button type="button" className="btn" onClick={() => setDelivery(view.approvals![j.id])}>
+                    Request decisions
+                  </button>
+                )}
                 {!readonly && !locked && actor === j.worker && j.state === "assigned" && (
                   <button
                     className="btn btn-primary"
@@ -586,6 +605,7 @@ export function CompanyDesk({
           {teams.filter((t) => !t.parent).map((t) => teamSection(t))}
         </div>
       )}
+      {delivery && <DeliveryRequest task={delivery} rooms={rooms} owner={owner} close={() => setDelivery(undefined)} done={openChat}/>}
       <dialog
         className="company-form"
         ref={dialog}

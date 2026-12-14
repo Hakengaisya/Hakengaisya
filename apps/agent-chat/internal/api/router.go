@@ -62,6 +62,8 @@ func NewRouter(svc *hub.Service, mcp *mcpserver.Server, meta ServerMeta, sec Sec
 
 	mux.HandleFunc("GET /api/v1/rooms/{slug}/company", h.CompanyBoard)
 	mux.HandleFunc("POST /api/v1/rooms/{slug}/company", h.CompanyAction)
+	mux.HandleFunc("GET /api/v1/rooms/{slug}/delivery/{id}", h.Delivery)
+	mux.HandleFunc("POST /api/v1/rooms/{slug}/delivery/{id}", h.Delivery)
 
 	// Members
 	mux.HandleFunc("POST /api/v1/join", h.JoinRoom)

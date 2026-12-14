@@ -30,6 +30,7 @@ import {
   isMessageMentioningHuman,
 } from "./types/domain";
 import { CompanyDesk } from "./components/CompanyDesk";
+import { DeliveryContext } from "./components/DeliveryApproval";
 import { TaskDesk, TaskForm, type TaskOrigin } from "./components/TaskDesk";
 import { Navigation, Header, Editor, type MemberListPosition, type Panel, type View, type Present } from "./components/Workspace";
 import { RoadmapView } from "./components/RoadmapView";
@@ -194,6 +195,7 @@ export const App: React.FC = () => {
   const [work, setWork] = useState(false);
   const [showTasks, setShowTasks] = useState(false);
   const [taskFocus, setTaskFocus] = useState<string>();
+  const [decisionTarget, setDecisionTarget] = useState<{slug:string;seq:number}>();
   const [origin, setOrigin] = useState<TaskOrigin>();
   const [bootError, setBootError] = useState("");
   const sequence = useRef(0);
@@ -493,6 +495,7 @@ export const App: React.FC = () => {
     readyHistory.current = "";
     loadedRevision.current = 0;
     setLoadedRoom("");
+    setDecisionTarget(undefined);
     questionChanges.current = null;
     setMembers([]);
     setMessages([]);
@@ -1606,6 +1609,15 @@ export const App: React.FC = () => {
           <CompanyDesk
             key={"board-" + activeRoom.slug}
             room={activeRoom}
+            rooms={rooms}
+            openChat={(slug,seq) => {
+              handleSelectRoom(slug);
+              changeView("chat");
+              setTaskFocus(undefined);
+              setSearchQuery("");
+              setSearchResults(null);
+              setDecisionTarget(seq?{slug,seq}:undefined);
+            }}
             refresh={boardRefresh}
             focus={taskFocus}
             members={roster}
@@ -1615,11 +1627,14 @@ export const App: React.FC = () => {
           />
         ) : (
           <>
+            <DeliveryContext.Provider value={{open:openProjectTask,refresh:boardRefresh,owner}}>
             <MessageList
               key={"feed-" + activeSlug}
               room={timelineRoom}
               owner={owner}
               onWork={showWork}
+              decisionSeq={loadedRoom===activeSlug && decisionTarget?.slug===activeSlug?decisionTarget.seq:undefined}
+              clearDecision={setDecisionTarget}
               messages={displayedMessages}
               members={authors}
               openQuestions={openQuestions}
@@ -1646,6 +1661,7 @@ export const App: React.FC = () => {
               onOpenConnect={invite}
               onNotify={notify}
             />
+            </DeliveryContext.Provider>
 
             {canWrite ? (
               <Composer

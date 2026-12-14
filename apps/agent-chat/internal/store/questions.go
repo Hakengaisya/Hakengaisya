@@ -15,7 +15,7 @@ import (
 const questionSelectCols = `
 	id, room_slug, message_seq, member_id, author_name, title, description,
 	items_json, status, answers_json, answer_note, answered_by, responses_json, answer_seq,
-	created_at, answered_at
+	created_at, answered_at, EXISTS(SELECT 1 FROM delivery_cards dc WHERE dc.question_id=questions.id)
 `
 
 func scanQuestion(sc scanner) (domain.Question, error) {
@@ -46,6 +46,7 @@ func scanQuestion(sc scanner) (domain.Question, error) {
 		&answerSeq,
 		&createdAt,
 		&answeredAt,
+		&q.Delivery,
 	)
 	if err != nil {
 		return domain.Question{}, err
@@ -212,6 +213,9 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 	if err != nil {
 		return domain.Question{}, domain.Message{}, domain.Room{}, domain.Member{}, err
 	}
+	if in.Delivery != nil {
+		in = deliveryQuestion(in)
+	}
 	if strings.TrimSpace(in.MemberID) == "" {
 		return domain.Question{}, domain.Message{}, domain.Room{}, domain.Member{}, domain.NewError(
 			domain.ErrInvalidArgument,
@@ -351,6 +355,11 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 			return fmt.Errorf("insert question row: %w", err)
 		}
 
+		if in.Delivery != nil {
+			if err := createDeliveryCard(ctx, tx, slug, in.MemberID, qid, *in.Delivery); err != nil {
+				return err
+			}
+		}
 		nextAutoTurns := autoTurnsUsed
 		if member.IsHuman {
 			nextAutoTurns = 0
@@ -390,6 +399,7 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 		}
 
 		createdQ = domain.Question{
+			Delivery:    in.Delivery != nil,
 			ID:          qid,
 			RoomSlug:    slug,
 			MessageSeq:  newSeq,
@@ -475,6 +485,9 @@ func (s *Store) AnswerQuestion(ctx context.Context, in domain.AnswerQuestionInpu
 		}
 		roomSlug = q.RoomSlug
 
+		if q.Delivery {
+			return badInput("Use the linked delivery card for this decision.")
+		}
 		answers, note, err := domain.ValidateQuestionAnswers(q.Items, in.Answers, in.Note)
 		if err != nil {
 			return err

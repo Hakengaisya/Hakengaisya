@@ -40,6 +40,7 @@ import { MarkdownRenderer } from "./MarkdownRenderer";
 import type { Author } from "../timeline";
 import { mentionIndex, type MentionIndex } from "../mentions";
 import { QuestionCard } from "./QuestionCard";
+import { DeliveryApproval } from "./DeliveryApproval";
 import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
 
 import { Welcome } from "./Welcome";
@@ -47,6 +48,8 @@ import { initials } from "./Workspace";
 import { FileSource } from "./FileSource";
 import { getStoredToken } from "../api/client";
 interface MessageListProps {
+  decisionSeq?:number;
+  clearDecision:(value:undefined)=>void;
   owner: boolean;
   onWork: () => void;
   room: Pick<Room, "slug" | "title" | "topic" | "archived" | "min_role" | "feed">;
@@ -465,6 +468,8 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
                 <span className="msg-edit-hint">Ctrl+Enter saves · Esc cancels</span>
               </div>
             </div>
+          ) : msg.question?.delivery ? (
+            <DeliveryApproval question={msg.question} />
           ) : msg.question ? (
             <fieldset className="question-scope" disabled={!!getStoredToken().startsWith("hkw_")}>
               <QuestionCard
@@ -695,6 +700,8 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
     onOpenConnect,
     owner,
     onWork,
+    decisionSeq,
+    clearDecision,
     onNotify,
   }) => {
     const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -865,6 +872,12 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
       },
       [isFiltered, onEnsureSeqLoaded, onNotify],
     );
+
+    useEffect(() => {
+      if (!decisionSeq) return;
+      jumpToSeq(decisionSeq);
+      clearDecision(undefined);
+    },[decisionSeq,jumpToSeq,clearDecision]);
 
     useLayoutEffect(() => {
       if (!pendingJump) return;

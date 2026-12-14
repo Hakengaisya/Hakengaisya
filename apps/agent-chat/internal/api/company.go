@@ -16,13 +16,17 @@ func (h *Handlers) CompanyBoard(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, view)
 }
 
-func (h *Handlers) CompanyAction(w http.ResponseWriter, r *http.Request) {
-	member := domain.Scope(r.Context()) != nil
+func localBoardRequest(r *http.Request, member bool) bool {
 	allowed := r.Header.Get("X-Hakengaisya-Owner") == "board" && r.Header.Get("X-Hakengaisya-Member") == ""
 	if member {
 		allowed = r.Header.Get("X-Hakengaisya-Member") == "board" && r.Header.Get("X-Hakengaisya-Owner") == ""
 	}
-	if !isLoopbackHost(r.Host) || !isLoopbackHost(r.RemoteAddr) || (r.Header.Get("Origin") != "" && r.Header.Get("Origin") != "http://"+r.Host) || !allowed {
+	return isLoopbackHost(r.Host) && isLoopbackHost(r.RemoteAddr) && (r.Header.Get("Origin") == "" || r.Header.Get("Origin") == "http://"+r.Host) && allowed
+}
+
+func (h *Handlers) CompanyAction(w http.ResponseWriter, r *http.Request) {
+	member := domain.Scope(r.Context()) != nil
+	if !localBoardRequest(r, member) {
 		writeAPIError(w, http.StatusForbidden, "FORBIDDEN", "Use the local project board.", "")
 		return
 	}

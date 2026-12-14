@@ -63,7 +63,7 @@ func writeDomainError(w http.ResponseWriter, err error) {
 			status = http.StatusNotFound
 		case domain.ErrPermissionDenied:
 			status = http.StatusForbidden
-		case domain.ErrHistoryChanged, domain.ErrTaskCancelled, domain.ErrGroupConflict, domain.ErrRoomAlreadyExists, domain.ErrQuestionClosed, domain.ErrRoomMismatch, domain.ErrSeatInUse, domain.ErrMessageImmutable:
+		case domain.ErrDeliveryChanged, domain.ErrHistoryChanged, domain.ErrTaskCancelled, domain.ErrGroupConflict, domain.ErrRoomAlreadyExists, domain.ErrQuestionClosed, domain.ErrRoomMismatch, domain.ErrSeatInUse, domain.ErrMessageImmutable:
 			status = http.StatusConflict
 		case domain.ErrRoomPaused, domain.ErrMemberMuted, domain.ErrMemberOffline, domain.ErrMemberRemoved, domain.ErrAutoTurnLimitReached:
 			status = http.StatusConflict
@@ -937,6 +937,13 @@ func (h *Handlers) AskUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		in.MemberID = a.Seats[slug]
+	}
+	if in.Delivery != nil && domain.Scope(r.Context()) == nil {
+		if r.Context().Value(ownerContextKey{}) != true || !localBoardRequest(r, false) {
+			denied(w)
+			return
+		}
+		in.MemberID = "human_" + slug
 	}
 	in.Room = slug
 	res, err := h.svc.AskUser(r.Context(), in)
