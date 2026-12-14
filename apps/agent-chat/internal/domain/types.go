@@ -463,6 +463,8 @@ type RoadmapItem struct {
 	Position  int       `json:"position"`
 	UpdatedBy string    `json:"updated_by,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Tasks made from this item that the reader may see; their states drive its status.
+	Tasks []RoadmapTask `json:"tasks,omitempty"`
 }
 
 // RoadmapChange is one edit: "add" a new item at the end, "update" the given fields of item ID,

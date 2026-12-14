@@ -197,6 +197,31 @@ func (h *Handlers) EnsureChannel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, status, res)
 }
 
+// RoadmapToTask turns a roadmap item into a Work task: {room, department, title?, acceptance, writes?}.
+func (h *Handlers) RoadmapToTask(w http.ResponseWriter, r *http.Request) {
+	var in domain.RoadmapTaskInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	res, err := h.svc.RoadmapToTask(r.Context(), r.PathValue("slug"), r.PathValue("item"), in)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// Tasks lists the Work tasks of a server's channels the caller may see.
+func (h *Handlers) Tasks(w http.ResponseWriter, r *http.Request) {
+	tasks, err := h.svc.Tasks(r.Context(), r.URL.Query().Get("server_id"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks})
+}
+
 // Roadmap reads a roadmap channel's checklist, or applies {"changes": [...]} when posted.
 func (h *Handlers) Roadmap(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")

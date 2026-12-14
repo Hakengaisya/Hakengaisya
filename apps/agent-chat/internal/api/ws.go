@@ -146,6 +146,18 @@ func (h *Handlers) WebSocket(w http.ResponseWriter, r *http.Request) {
 					ev.Payload = room
 				}
 			}
+			if ev.Type == "roadmap.updated" {
+				// Each viewer gets the checklist with only the linked tasks it may see.
+				viewer := readCtx
+				if scope != nil {
+					viewer = domain.WithAccess(readCtx, scope)
+				}
+				items, err := h.svc.Roadmap(viewer, ev.RoomSlug)
+				if err != nil {
+					continue
+				}
+				ev.Payload = items
+			}
 			if err := writeEvent(ev); err != nil {
 				return
 			}

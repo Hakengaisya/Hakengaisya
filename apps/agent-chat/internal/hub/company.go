@@ -297,6 +297,7 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 		if !posted.Posted || posted.Message == nil {
 			return empty, fmt.Errorf("company event was not committed")
 		}
+		s.afterCompanyCommit(ctx, room.Slug, result.ID, change)
 		receipt.Seq = posted.Message.Seq
 		return publicCompany(domain.CompanyView{Revision: result.Revision, Board: result.Board, Receipt: receipt, Dispatch: result.Dispatch, LeadSeats: view.LeadSeats, InvitedSeats: view.InvitedSeats})
 	}

@@ -116,6 +116,35 @@ func AllTools() []ToolDefinition {
 			},
 		},
 		{
+			Name:        "list_tasks",
+			Description: "List the Work tasks across your server's channels: state, worker, reviewer, department and the roadmap item each came from. can_claim marks queued tasks you may take now with company_action op=claim in that task's room; claim one at a time and read company_inbox there for the next step.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"server_id": map[string]any{"type": "string", "description": "Owner only: server to list (default home). Invitations always list their own server."},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "roadmap_to_task",
+			Description: "Turn a roadmap item into a Work task in a channel's department (Leads and the owner; the department's rules decide who may create there). An item may produce several tasks; its status then follows them and it completes once all are accepted. Repeating the same request returns the same task.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"room":        map[string]any{"type": "string", "description": "The roadmap channel."},
+					"item":        map[string]any{"type": "string", "description": "Roadmap item id."},
+					"target_room": map[string]any{"type": "string", "description": "Work channel that receives the task."},
+					"department":  map[string]any{"type": "string", "description": "Department id on that channel's board, e.g. D2."},
+					"title":       map[string]any{"type": "string", "description": "Task objective; defaults to the item title."},
+					"acceptance":  map[string]any{"type": "string", "description": "Completion check the reviewer verifies."},
+					"writes":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Workspace-relative paths the task may change."},
+				},
+				"required":             []string{"room", "item", "target_room", "department", "acceptance"},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "read_roadmap",
 			Description: "Read a roadmap channel: a checklist of items grouped by phase, each pending, in_progress or done, with optional details. Roadmap channels take no messages.",
 			InputSchema: map[string]any{
@@ -466,7 +495,7 @@ func decodeStrict(raw json.RawMessage, dst any) error {
 
 func scopedTool(name string) bool {
 	switch name {
-	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "edit_message", "recall_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action", "company_inbox", "check_git_push", "update_member", "ensure_channel", "read_roadmap", "update_roadmap":
+	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "edit_message", "recall_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action", "company_inbox", "check_git_push", "update_member", "ensure_channel", "read_roadmap", "update_roadmap", "list_tasks", "roadmap_to_task":
 		return true
 	}
 	return false
@@ -506,9 +535,9 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		}
 		// An all-channel wait and ensure_channel name no room; the service limits them to the
 		// invitation's own seats and server.
-		unbound := name == "ensure_channel" || name == "wait_for_messages" && p.AllChannels && p.Room == "" && p.Member == ""
+		unbound := name == "ensure_channel" || name == "list_tasks" || name == "wait_for_messages" && p.AllChannels && p.Room == "" && p.Member == ""
 		if !scopedTool(name) || name != "list_rooms" && !unbound && (a.Seats[p.Room] == "" || p.Member != "" && p.Member != a.Seats[p.Room] ||
-			(name == "post_message" || name == "company_action" || name == "ask_user" || name == "edit_message" || name == "recall_message" || name == "update_roadmap") && !a.Writable[p.Room] ||
+			(name == "post_message" || name == "company_action" || name == "ask_user" || name == "edit_message" || name == "recall_message" || name == "update_roadmap" || name == "roadmap_to_task") && !a.Writable[p.Room] ||
 			name == "post_message" && strings.EqualFold(strings.TrimSpace(p.Kind), "decision") && a.Role != "lead") {
 			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "Channel, identity or action outside this invitation.", "")), nil
 		}
@@ -609,6 +638,40 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			return wrapDomainErr(err), nil
 		}
 		return toolJSONResult(map[string]any{"ok": true, "deleted_room": p.Room}, false), nil
+
+	case "list_tasks":
+		var p struct {
+			ServerID string `json:"server_id"`
+		}
+		if err := decodeStrict(args, &p); err != nil {
+			return wrapDomainErr(err), nil
+		}
+		tasks, err := s.svc.Tasks(ctx, p.ServerID)
+		if err != nil {
+			return wrapDomainErr(err), nil
+		}
+		return toolJSONResult(map[string]any{"tasks": tasks}, false), nil
+
+	case "roadmap_to_task":
+		var p struct {
+			Room       string   `json:"room"`
+			Item       string   `json:"item"`
+			TargetRoom string   `json:"target_room"`
+			Department string   `json:"department"`
+			Title      string   `json:"title"`
+			Acceptance string   `json:"acceptance"`
+			Writes     []string `json:"writes"`
+		}
+		if err := decodeStrict(args, &p); err != nil {
+			return wrapDomainErr(err), nil
+		}
+		res, err := s.svc.RoadmapToTask(ctx, p.Room, p.Item, domain.RoadmapTaskInput{
+			Room: p.TargetRoom, Department: p.Department, Title: p.Title, Acceptance: p.Acceptance, Writes: p.Writes,
+		})
+		if err != nil {
+			return wrapDomainErr(err), nil
+		}
+		return toolJSONResult(res, false), nil
 
 	case "read_roadmap":
 		var p struct {

@@ -2,9 +2,11 @@ package hub
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
+	"github.com/agent-chat/agent-chat/internal/store"
 )
 
 // invitedClient marks an invited seat whose client binding has not been set yet.
@@ -158,7 +160,11 @@ func (s *Service) Roadmap(ctx context.Context, slug string) ([]domain.RoadmapIte
 	if room.ChannelType != "roadmap" {
 		return nil, domain.NewError(domain.ErrInvalidArgument, "This channel has no roadmap.", "")
 	}
-	return s.store.Roadmap(ctx, room.Slug)
+	items, err := s.store.Roadmap(ctx, room.Slug)
+	if err != nil {
+		return nil, err
+	}
+	return s.decorateRoadmap(ctx, room.Slug, items)
 }
 
 // UpdateRoadmap edits a roadmap channel's items: the owner, or an invited Lead that may publish
@@ -176,12 +182,22 @@ func (s *Service) UpdateRoadmap(ctx context.Context, slug string, changes []doma
 		}
 		actor = fresh.Name
 	}
+	// An item turned into tasks follows them; only its text stays editable by hand.
+	links, err := s.store.RoadmapTaskLinks(ctx, room.Slug)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range changes {
+		if c.Op == "update" && c.Status != nil && slices.ContainsFunc(links, func(l store.RoadmapTaskLink) bool { return l.Item == c.ID }) {
+			return nil, domain.NewError(domain.ErrInvalidArgument, "Item "+c.ID+" follows its tasks; its status changes when they do.", "Open its tasks to change their state.")
+		}
+	}
 	items, err := s.store.UpdateRoadmap(ctx, room.Slug, actor, changes)
 	if err != nil {
 		return nil, err
 	}
 	s.emit("roadmap.updated", room.Slug, items)
-	return items, nil
+	return s.decorateRoadmap(ctx, room.Slug, items)
 }
 
 func (s *Service) emitRenamed(ctx context.Context, seats map[string]string) {

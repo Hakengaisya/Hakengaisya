@@ -1,0 +1,154 @@
+package hub_test
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	"github.com/agent-chat/agent-chat/internal/domain"
+)
+
+func TestRoadmapItemsBecomeClaimableTasksAndFollowThem(t *testing.T) {
+	h := newChannelHub(t)
+	owner := context.Background()
+	_, lead := h.grant("", "Lead", "lead", "general", "delivery")
+	_, worker := h.grant("", "Coder", "worker", "delivery")
+	_, outsider := h.grant("", "Planner", "lead", "general")
+	roadmap, err := h.svc.EnsureChannel(owner, domain.EnsureChannelInput{
+		Channel: domain.Channel{ChannelType: "roadmap"}, Key: "roadmap", Title: "Roadmap",
+		Members: []string{lead.Seats["general"], outsider.Seats["general"]},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slug := roadmap.Room.Slug
+	refresh := func(a *domain.Access) context.Context {
+		fresh, err := h.svc.ResolveAccess(owner, a.Digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh.Digest = a.Digest
+		return domain.WithAccess(owner, fresh)
+	}
+	leadCtx, workerCtx, outsiderCtx := refresh(lead), refresh(worker), refresh(outsider)
+	for _, j := range []struct {
+		ctx                 context.Context
+		name, room, session string
+	}{{leadCtx, "Lead", "delivery", "s-lead"}, {workerCtx, "Coder", "delivery", "s-coder"}} {
+		if _, err := h.svc.JoinRoom(j.ctx, domain.JoinRoomInput{Room: j.room, AgentName: j.name, MCPSessionID: j.session}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	act := func(ctx context.Context, seat, session string, isOwner bool, change map[string]any) domain.CompanyView {
+		t.Helper()
+		body, _ := json.Marshal(change)
+		view, err := h.svc.CompanyAction(ctx, "delivery", seat, session, isOwner, body)
+		if err != nil {
+			t.Fatalf("%v: %v", change["op"], err)
+		}
+		return view
+	}
+	leadSeat, coderSeat := lead.Seats["delivery"], worker.Seats["delivery"]
+	act(owner, "", "", true, map[string]any{"op": "open", "title": "Product", "member": leadSeat})
+	act(owner, "", "", true, map[string]any{"op": "department", "title": "Build", "member": leadSeat, "capacity": 2})
+	act(owner, "", "", true, map[string]any{"op": "staff", "department": "D2", "member": coderSeat})
+
+	items, err := h.svc.UpdateRoadmap(owner, slug, []domain.RoadmapChange{
+		{Op: "add", Title: new("Unread badges")}, {Op: "add", Title: new("Archive done items")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	badges, archive := items[0].ID, items[1].ID
+	convert := domain.RoadmapTaskInput{Room: "delivery", Department: "D2", Acceptance: "Badges render"}
+	made, err := h.svc.RoadmapToTask(leadCtx, slug, badges, convert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(made.Item.Tasks) != 1 || made.Item.Tasks[0].State != "queued" || made.Item.Status != domain.RoadmapPending {
+		t.Fatalf("the item does not show its queued task: %+v", made.Item)
+	}
+	again, err := h.svc.RoadmapToTask(leadCtx, slug, badges, convert)
+	if err != nil || again.ID != made.ID {
+		t.Fatalf("repeating the request made another task: %+v %v", again, err)
+	}
+	if _, err := h.svc.UpdateRoadmap(leadCtx, slug, []domain.RoadmapChange{{Op: "update", ID: badges, Status: new("done")}}); err == nil {
+		t.Fatal("an item with tasks was checked off by hand")
+	}
+
+	// The worker sees the task as claimable but not the roadmap it came from; a lead who may
+	// see the roadmap but not the Work channel sees no task on the item.
+	tasks, err := h.svc.Tasks(workerCtx, "")
+	if err != nil || len(tasks) != 1 || !tasks[0].CanClaim || tasks[0].Roadmap != nil || tasks[0].DepartmentName != "Build" {
+		t.Fatalf("worker task list: %+v %v", tasks, err)
+	}
+	if tasks, err := h.svc.Tasks(leadCtx, ""); err != nil || tasks[0].Roadmap == nil || tasks[0].Roadmap.Item != badges {
+		t.Fatalf("lead task list: %+v %v", tasks, err)
+	}
+	if seen, err := h.svc.Roadmap(outsiderCtx, slug); err != nil || len(seen[0].Tasks) != 0 {
+		t.Fatalf("a task leaked to a viewer of the roadmap only: %+v %v", seen, err)
+	}
+
+	view := act(workerCtx, coderSeat, "s-coder", false, map[string]any{"op": "claim", "id": made.ID, "version": tasks[0].Version})
+	status := func() domain.RoadmapItem {
+		t.Helper()
+		got, err := h.svc.Roadmap(owner, slug)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got[0]
+	}
+	if it := status(); it.Status != domain.RoadmapInProgress || it.Tasks[0].State != "assigned" {
+		t.Fatalf("claiming did not move the item: %+v", it)
+	}
+	view = act(workerCtx, coderSeat, "s-coder", false, map[string]any{"op": "start", "id": made.ID, "version": taskVersion(t, view, made.ID)})
+	view = act(workerCtx, coderSeat, "s-coder", false, map[string]any{"op": "submit", "id": made.ID, "version": taskVersion(t, view, made.ID), "result": "commit abc", "evidence": "screenshot"})
+	act(leadCtx, leadSeat, "s-lead", false, map[string]any{"op": "accept", "id": made.ID, "version": taskVersion(t, view, made.ID), "evidence": "checked", "note": "good"})
+	if it := status(); it.Status != domain.RoadmapDone {
+		t.Fatalf("accepting the only task did not complete the item: %+v", it)
+	}
+	if _, err := h.svc.RoadmapToTask(leadCtx, slug, badges, convert); err == nil {
+		t.Fatal("a done item made a new task")
+	}
+
+	// A revised task hands its link to the replacement.
+	second, err := h.svc.RoadmapToTask(leadCtx, slug, archive, domain.RoadmapTaskInput{Room: "delivery", Department: "D2", Acceptance: "Archive works"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	board, err := h.svc.CompanyBoard(owner, "delivery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	act(leadCtx, leadSeat, "s-lead", false, map[string]any{
+		"op": "revise", "id": second.ID, "version": taskVersion(t, board, second.ID), "department": "D2",
+		"title": "Archive and restore items", "acceptance": "Archive works", "writes": []string{},
+	})
+	got, err := h.svc.Roadmap(owner, slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got[1].Tasks) != 2 || got[1].Tasks[1].Title != "Archive and restore items" || got[1].Status != domain.RoadmapPending {
+		t.Fatalf("the replacement task lost the item: %+v", got[1])
+	}
+}
+
+func taskVersion(t *testing.T, view domain.CompanyView, id string) int {
+	t.Helper()
+	var b struct {
+		Jobs []struct {
+			ID      string
+			Version int
+		}
+	}
+	if err := json.Unmarshal(view.Board, &b); err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range b.Jobs {
+		if j.ID == id {
+			return j.Version
+		}
+	}
+	t.Fatalf("no task %s", id)
+	return 0
+}

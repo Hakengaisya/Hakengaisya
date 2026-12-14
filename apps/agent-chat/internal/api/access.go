@@ -114,7 +114,7 @@ func granted(r *http.Request, a *domain.Access) bool {
 		return false
 	}
 	switch r.Method + " " + r.URL.Path {
-	case "GET /ws", "GET /api/v1/meta", "GET /api/v1/directory", "GET /api/v1/rooms", "GET /api/v1/wait", "POST /api/v1/channels", "POST /api/v1/join", "POST /mcp", "GET /mcp", "DELETE /mcp":
+	case "GET /ws", "GET /api/v1/meta", "GET /api/v1/directory", "GET /api/v1/rooms", "GET /api/v1/wait", "GET /api/v1/tasks", "POST /api/v1/channels", "POST /api/v1/join", "POST /mcp", "GET /mcp", "DELETE /mcp":
 		return true
 	}
 	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/attachments/") {
@@ -137,6 +137,9 @@ func granted(r *http.Request, a *domain.Access) bool {
 		case "", "wait", "messages", "questions", "members", "search", "company", "export.md", "roadmap":
 			return true
 		}
+	}
+	if item, ok := strings.CutSuffix(strings.TrimPrefix(action, "roadmap/"), "/tasks"); r.Method == "POST" && ok && strings.HasPrefix(action, "roadmap/") && item != "" && !strings.Contains(item, "/") {
+		return a.Writable[slug]
 	}
 	if r.Method == "POST" && action == "roadmap" {
 		return a.Writable[slug]

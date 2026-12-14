@@ -23,6 +23,57 @@ type CompanyReceipt struct {
 	Reused   bool   `json:"reused"`
 }
 
+// TaskEntry is one Work task as the task list shows it across a server's channels.
+type TaskEntry struct {
+	Room           string `json:"room"`
+	RoomTitle      string `json:"room_title"`
+	ID             string `json:"id"`
+	Version        int    `json:"version"`
+	Title          string `json:"title"`
+	Acceptance     string `json:"acceptance"`
+	Department     string `json:"department"`
+	DepartmentName string `json:"department_name"`
+	State          string `json:"state"`
+	Worker         string `json:"worker,omitempty"`
+	WorkerName     string `json:"worker_name,omitempty"`
+	Reviewer       string `json:"reviewer,omitempty"`
+	ReviewerName   string `json:"reviewer_name,omitempty"`
+	// CanClaim tells the caller it may claim the task now; the claim itself decides.
+	CanClaim bool `json:"can_claim"`
+	// Roadmap is the checklist item the task came from, when the caller may see that channel.
+	Roadmap *TaskSource `json:"roadmap,omitempty"`
+}
+
+type TaskSource struct {
+	Room  string `json:"room"`
+	Item  string `json:"item"`
+	Title string `json:"title"`
+}
+
+// RoadmapTask is a Work task made from a roadmap item, as the item shows it.
+type RoadmapTask struct {
+	Room  string `json:"room"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	State string `json:"state"`
+}
+
+// RoadmapTaskInput turns a roadmap item into a task in a Work channel's department.
+type RoadmapTaskInput struct {
+	Room       string   `json:"room"`
+	Department string   `json:"department"`
+	Title      string   `json:"title,omitempty"`
+	Acceptance string   `json:"acceptance"`
+	Writes     []string `json:"writes,omitempty"`
+}
+
+type RoadmapTaskResult struct {
+	Room    string      `json:"room"`
+	ID      string      `json:"id"`
+	Item    RoadmapItem `json:"item"`
+	Company CompanyView `json:"company"`
+}
+
 type CompanyView struct {
 	Dispatch     json.RawMessage `json:"dispatch,omitempty"`
 	LeadSeats    []string        `json:"lead_seats"`

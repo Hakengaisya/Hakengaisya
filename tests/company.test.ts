@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { type CompanyRequest, changeCompany } from '../lib/company.ts';
+import { type CompanyRequest, changeCompany, nextCompanyWork } from '../lib/company.ts';
 
 function fixture() {
   const roster = ['director', 'manager', 'producer'].map((member_id) => ({
@@ -96,6 +96,56 @@ test('a worker invitation that bound its own client still cannot lead a departme
   assert.throws(() => apply('director', { ...create, member: 'producer' }), /Lead access/);
   input.invitedSeats = ['director', 'manager'];
   apply('director', { ...create, member: 'producer' });
+});
+
+test('a free employee claims a queued task once and its own supervisor reviews it', () => {
+  const { input, apply } = fixture();
+  apply('director', { op: 'department', member: 'manager', title: 'Export', capacity: 2 });
+  apply('manager', { op: 'staff', department: 'D2', member: 'producer' });
+  const created = apply('manager', { op: 'create', department: 'D2', ...scope });
+  assert.deepEqual(created.targets, ['producer']);
+  const task = created.board.jobs.at(-1);
+  assert.ok(task);
+  const inbox = nextCompanyWork({ ...input, actor: 'producer', workerOnly: true });
+  assert.deepEqual(
+    inbox.items.map((item) => [item.id, item.action]),
+    [[task.id, 'claim']],
+  );
+
+  input.workerOnly = true;
+  const claimed = apply('producer', { op: 'claim', id: task.id, version: task.version });
+  const job = claimed.board.jobs.find((j) => j.id === task.id);
+  assert.equal(job?.worker, 'producer');
+  assert.equal(job?.state, 'assigned');
+  assert.equal(job?.reviewer, 'manager');
+  assert.deepEqual(claimed.targets, ['manager']);
+  input.workerOnly = false;
+  assert.throws(
+    () => apply('manager', { op: 'claim', id: task.id, version: task.version }),
+    /Already claimed by producer/,
+  );
+
+  // A busy employee is neither woken for new work nor able to claim a second task.
+  const next = {
+    op: 'create',
+    department: 'D2',
+    title: 'Import',
+    acceptance: 'Rows match',
+    writes: [],
+  };
+  const second = apply('manager', next);
+  assert.deepEqual(second.targets, []);
+  const queued = second.board.jobs.at(-1);
+  assert.ok(queued);
+  assert.throws(
+    () => apply('producer', { op: 'claim', id: queued.id, version: queued.version }),
+    /still assigned/,
+  );
+  // Only members of the task's department may claim it.
+  assert.throws(
+    () => apply('director', { op: 'claim', id: queued.id, version: queued.version }),
+    /own department/,
+  );
 });
 
 test('an intake retry remains bound to its original department as more teams join', () => {

@@ -123,6 +123,13 @@ function reporting(board: Board) {
     ]),
   );
 }
+// A member is free when no live task holds it as worker or as the replacement worker.
+function busy(board: Board, member: string) {
+  return board.jobs.some(
+    (j) => live(j) && (j.worker === member || j.replacement?.worker === member),
+  );
+}
+
 function department(board: Board, id: unknown) {
   const d = board.departments.find((d) => d.id === id);
   check(d, 'Select a department in this room');
@@ -239,6 +246,21 @@ export function nextCompanyWork(input: CompanyRequest) {
         source: j.source,
         feedback: j.feedback,
       });
+    } else if (
+      j.state === 'queued' &&
+      d.staff.includes(actor) &&
+      !busy(board, actor) &&
+      originalTask(board, j) === j
+    ) {
+      // A free employee of the department may take a queued task itself.
+      items.push({
+        ...identity,
+        action: held ? 'wait' : 'claim',
+        writes: [],
+        proposed_writes: j.writes,
+        source: j.source,
+        feedback: j.feedback,
+      });
     }
   }
   return { ...view, items };
@@ -281,7 +303,7 @@ export function changeCompany(input: CompanyRequest) {
   const canOpen = !human && input.lead === true;
   if (input.workerOnly)
     check(
-      ['start', 'submit', 'stopped'].includes(c.op),
+      ['claim', 'start', 'submit', 'stopped'].includes(c.op),
       'Only a Lead can manage the board. Send the prepared brief to a Lead or owner.',
     );
   const ownerID = `human_${room}`;
@@ -347,11 +369,16 @@ export function changeCompany(input: CompanyRequest) {
       writes,
     };
   };
+  // A claimable task reaches its department lead and every free employee who may claim it.
+  const offer = (d: Department) => {
+    tell(d.lead);
+    for (const member of d.staff) if (!busy(board, member)) tell(member);
+  };
   const assignment = (job: Job) => {
     const d = department(board, job.department);
     if (!job.worker) {
       job.state = 'queued';
-      tell(d.lead);
+      offer(d);
       return;
     }
     const s = seat(job.worker);
@@ -706,6 +733,30 @@ export function changeCompany(input: CompanyRequest) {
       message = `Assignment · ${describe(j)} · Check ${j.acceptance}`;
       break;
     }
+    case 'claim': {
+      check(!human, 'The owner assigns work. Claim from an employee seat.');
+      const j = board.jobs.find((job) => job.id === c.id);
+      check(j, 'Unknown task in this room');
+      if (j.state !== 'queued' && j.worker) {
+        const holder = roster.find((s) => s.member_id === j.worker)?.display_name ?? j.worker;
+        check(false, `Already claimed by ${holder}. Pick another task.`);
+      }
+      current();
+      check(j.state === 'queued', 'Only a queued task can be claimed');
+      const d = department(board, j.department);
+      check(
+        d.lead === actor || d.staff.includes(actor),
+        'Claim tasks in your own department. Ask its lead to add you.',
+      );
+      const original = originalTask(board, j);
+      check(original === j, `Duplicate task. Claim the existing card ${original.id}.`);
+      j.worker = actor;
+      j.version++;
+      assignment(j);
+      tell(d.lead);
+      message = `Claimed · ${describe(j)} · ${seat(actor).display_name} · Check ${j.acceptance}`;
+      break;
+    }
     case 'revise':
     case 'cancel': {
       const j = current();
@@ -978,7 +1029,6 @@ export function changeCompany(input: CompanyRequest) {
       tell(j.worker);
       if (accepted) tell(directSupervisor(reporting(board), d.lead) ?? '');
       else {
-        tell(d.lead);
         j.worker = '';
         delete j.reviewer;
         delete j.usage;
@@ -986,6 +1036,7 @@ export function changeCompany(input: CompanyRequest) {
         delete j.binding;
         delete j.result;
         delete j.evidence;
+        offer(d);
       }
       message =
         (accepted ? 'Department accepted · ' : 'Returned for correction · ') +

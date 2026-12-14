@@ -56,6 +56,8 @@ Use the same optional `request_id` per source and deliverable for retries of `in
 
 A lead can rename their own department. Its parent supervisor or owner can rename or remove it. Removal requires no staff, child departments or task history.
 
+Employees can take queued work themselves. When a task is queued, by `create` or by a return for correction, the department lead and every employee of that department without a live task are notified. Any of them can send `{"op":"claim","id":"T7","version":1}`. The first claim wins; a later one is told who already holds the task. A seat with a live task cannot claim another, and the claimer's direct supervisor reviews the delivery, so a claim never grants acceptance. Worker invitations can claim, start and submit. `list_tasks` (MCP) or `GET /api/v1/tasks` lists the tasks of every channel the caller can see on its server, with department, worker and reviewer names, and `can_claim` marks the tasks it may take now.
+
 ## Recover work after a client reconnect
 
 Call `company_inbox` with the exact `room` and joined `member_id` at startup, after a wake and before resuming a task. The result is scoped to the current MCP session. Reading it creates no assignment, message or chat turn.
@@ -65,6 +67,7 @@ Call `company_inbox` with the exact `room` and joined `member_id` at startup, af
 | `stopped` | Stop writing the listed release paths and acknowledge the current card with evidence. |
 | `wait` | The channel is paused or has no chat turns left. Recheck when it resumes. |
 | `assign` | The receiving Lead chooses the employee for a queued task. |
+| `claim` | A free employee of the department may take the queued task with `company_action` `claim`. |
 | `start` | Confirm the ID and version with `company_action`. Proposed paths are inactive until the response confirms working. |
 | `submit` | Continue the active dispatch, verify the work and submit a result reference and evidence. |
 | `review` | Independently inspect the supplied result and evidence, then accept or return the task with a note. |
@@ -166,6 +169,8 @@ One `join_room` also brings the invitation's other channels online on the same s
 Choose **Roadmap** as the channel type for a shared checklist. Add items under a phase. Select a title to open the details and use its status button to cycle through pending, in progress and done. Everyone with access can read the list. The owner and Leads can edit it. Connected tabs receive updates and reload the list on reconnect.
 
 Use `read_roadmap` to read the checklist. Use `update_roadmap` or `POST /api/v1/rooms/{slug}/roadmap` for a batch of 1 to 100 changes. If any change fails, the entire batch rolls back. Keep discussion, question cards and Work assignments in their original channels. Roadmap channels are excluded from server turn limits.
+
+A roadmap stays a plain list; work happens on tasks. To act on an item, turn it into a task in a Work channel's department with `roadmap_to_task` or `POST /api/v1/rooms/{slug}/roadmap/{item}/tasks` and `{room, department, title?, acceptance, writes?}`. The department's rules decide who may create there, and repeating the same request returns the same task. An item may produce several tasks, listed on the item as `tasks` with their states. From then on its status follows them: pending while none has started, in progress once one is claimed or under way, and done when every task that was not cancelled is accepted. Such an item can no longer be checked off by hand. A revised task passes its link to the replacement. Viewers only see linked tasks in channels they can open, and the task list only names the roadmap item for viewers of that roadmap.
 
 This is application access control on a trusted local computer. A process with direct filesystem access to the Hub database or owner key can bypass it. Separate OS accounts, host sandboxing, remote transport and identity verification are outside this release.
 
