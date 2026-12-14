@@ -1022,6 +1022,36 @@ func (s *Service) ExportRoomMarkdown(ctx context.Context, slug string) (string, 
 	return s.store.ExportRoomMarkdown(ctx, slug)
 }
 
+func (s *Service) Roadmap(ctx context.Context, slug string) ([]domain.RoadmapItem, error) {
+	return s.store.Roadmap(ctx, slug)
+}
+
+func (s *Service) UpdateRoadmap(ctx context.Context, slug, memberID, authorName string, changes []domain.RoadmapChange) ([]domain.RoadmapItem, error) {
+	room, err := s.store.GetRoom(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	actor := "Owner"
+	if mid := strings.TrimSpace(memberID); mid != "" {
+		m, mErr := s.store.GetMember(ctx, room.Slug, mid)
+		if mErr != nil {
+			return nil, mErr
+		}
+		if m.Removed {
+			return nil, domain.NewError(domain.ErrMemberRemoved, "you have been removed from this room by the owner", "")
+		}
+		actor = m.DisplayName
+	} else if name := strings.TrimSpace(authorName); name != "" {
+		actor = name
+	}
+	items, err := s.store.UpdateRoadmap(ctx, room.Slug, actor, changes)
+	if err != nil {
+		return nil, err
+	}
+	s.emit("roadmap.updated", room.Slug, items)
+	return items, nil
+}
+
 func (s *Service) advanceDeliveredOnWait(ctx context.Context, slug string, member *domain.Member, afterSeq int64, msgs []domain.Message) {
 	target := afterSeq
 	if n := len(msgs); n > 0 && msgs[n-1].Seq > target {

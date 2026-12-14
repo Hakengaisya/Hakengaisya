@@ -9,12 +9,14 @@ import {
 } from "./api/client";
 import {
   type Attachment,
+  type ChannelType,
   type ConnectionState,
   type Member,
   type Message,
   type PostableKind,
   type Question,
   type QuestionItemAnswer,
+  type RoadmapItem,
   type Room,
   type ServerMeta,
   type ThemeMode,
@@ -27,6 +29,7 @@ import { MembersPanel } from "./components/MembersPanel";
 import { RoomHeader } from "./components/RoomHeader";
 import { MessageList } from "./components/MessageList";
 import { Composer } from "./components/Composer";
+import { RoadmapView } from "./components/RoadmapView";
 import { ConnectModal } from "./components/ConnectModal";
 import { CreateRoomModal } from "./components/CreateRoomModal";
 import { DivergenceModal } from "./components/DivergenceModal";
@@ -144,6 +147,8 @@ export const App: React.FC = () => {
   const [members, setMembers] = useState<Member[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [openQuestions, setOpenQuestions] = useState<Question[]>([]);
+  const [roadmapUpdate, setRoadmapUpdate] = useState<{ roomSlug: string; items: RoadmapItem[] } | null>(null);
+  const [roadmapReloadNonce, setRoadmapReloadNonce] = useState(0);
   const [hasOlderMessages, setHasOlderMessages] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [ackMentionSeq, setAckMentionSeq] = useState<number>(0);
@@ -376,6 +381,7 @@ export const App: React.FC = () => {
       switch (ev.type) {
         case "snapshot":
           setRooms(ev.payload.rooms);
+          setRoadmapReloadNonce((n) => n + 1);
           if (activeSlugRef.current) {
             void loadRoomData(activeSlugRef.current);
           }
@@ -487,6 +493,11 @@ export const App: React.FC = () => {
               ),
             );
             setOpenQuestions((prev) => upsertOpenQuestionList(prev, ev.payload));
+          }
+          break;
+        case "roadmap.updated":
+          if (ev.room_slug === activeSlugRef.current) {
+            setRoadmapUpdate({ roomSlug: ev.room_slug, items: ev.payload });
           }
           break;
       }
@@ -640,6 +651,7 @@ export const App: React.FC = () => {
       setActiveSlug(slug);
       activeSlugRef.current = slug;
       setOpenQuestions([]);
+      setRoadmapUpdate(null);
       setReplyTo(null);
       setOnlyDecisions(false);
       setSearchQuery("");
@@ -1141,6 +1153,7 @@ export const App: React.FC = () => {
       slug: string;
       title: string;
       topic: string;
+      channel_type?: ChannelType;
       workspace?: string;
       max_auto_turns: number;
     }) => {
@@ -1151,6 +1164,7 @@ export const App: React.FC = () => {
       setMembers([]);
       setMessages([]);
       setOpenQuestions([]);
+      setRoadmapUpdate(null);
       setReplyTo(null);
       setSearchQuery("");
       setSearchResults(null);
@@ -1192,6 +1206,7 @@ export const App: React.FC = () => {
   }, []);
 
   const displayedMessages = searchResults ?? messages;
+  const isRoadmapRoom = activeRoom.channel_type === "roadmap";
 
   return (
     <div className="app-shell">
@@ -1209,19 +1224,19 @@ export const App: React.FC = () => {
       />
 
       <main
-        className={dragActive ? "main-pane drag-active" : "main-pane"}
+        className={dragActive && !isRoadmapRoom ? "main-pane drag-active" : "main-pane"}
         onDragEnter={(e) => {
-          if (!e.dataTransfer?.types?.includes("Files")) return;
+          if (isRoadmapRoom || !e.dataTransfer?.types?.includes("Files")) return;
           e.preventDefault();
           dragDepthRef.current += 1;
           setDragActive(true);
         }}
         onDragOver={(e) => {
-          if (!e.dataTransfer?.types?.includes("Files")) return;
+          if (isRoadmapRoom || !e.dataTransfer?.types?.includes("Files")) return;
           e.preventDefault();
         }}
         onDragLeave={(e) => {
-          if (!e.dataTransfer?.types?.includes("Files")) return;
+          if (isRoadmapRoom || !e.dataTransfer?.types?.includes("Files")) return;
           e.preventDefault();
           dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
           if (dragDepthRef.current === 0) {
@@ -1229,6 +1244,7 @@ export const App: React.FC = () => {
           }
         }}
         onDrop={(e) => {
+          if (isRoadmapRoom) return;
           e.preventDefault();
           dragDepthRef.current = 0;
           setDragActive(false);
@@ -1238,7 +1254,7 @@ export const App: React.FC = () => {
           }
         }}
       >
-        {dragActive && (
+        {dragActive && !isRoadmapRoom && (
           <div className="drop-overlay" aria-live="polite">
             <div className="drop-overlay-card">
               <div className="drop-overlay-title">松开即可上传到 #{activeRoom.slug}</div>
@@ -1271,55 +1287,68 @@ export const App: React.FC = () => {
           onNotify={notify}
         />
 
-        <MessageList
-          room={activeRoom}
-          messages={displayedMessages}
-          members={members}
-          openQuestions={openQuestions}
-          onlyDecisions={onlyDecisions}
-          searchQuery={searchQuery}
-          searching={searching}
-          hasOlderMessages={hasOlderMessages}
-          loadingOlder={loadingOlder}
-          humanMentions={humanMentions}
-          unreadMentions={unreadMentions}
-          mentionReplayNonce={mentionReplayNonce}
-          theme={theme}
-          onLoadOlderMessages={handleLoadOlderMessages}
-          onEnsureSeqLoaded={handleEnsureSeqLoaded}
-          onAckMentionSeq={handleAckMentionSeq}
-          onReply={handleReply}
-          onToggleDecision={handleToggleDecision}
-          onEditMessage={handleEditMessage}
-          onRecallMessage={handleRecallMessage}
-          onAnswerQuestion={handleAnswerQuestion}
-          onCancelQuestion={handleCancelQuestion}
-          onFilterCommit={handleFilterCommit}
-          onClearFilters={handleClearFilters}
-          onOpenConnect={openConnect}
-          onNotify={notify}
-        />
+        {isRoadmapRoom ? (
+          <RoadmapView
+            key={activeRoom.slug}
+            room={activeRoom}
+            authorName={humanNickname}
+            update={roadmapUpdate && roadmapUpdate.roomSlug === activeRoom.slug ? roadmapUpdate.items : undefined}
+            reloadNonce={roadmapReloadNonce}
+            onNotify={notify}
+          />
+        ) : (
+          <>
+            <MessageList
+              room={activeRoom}
+              messages={displayedMessages}
+              members={members}
+              openQuestions={openQuestions}
+              onlyDecisions={onlyDecisions}
+              searchQuery={searchQuery}
+              searching={searching}
+              hasOlderMessages={hasOlderMessages}
+              loadingOlder={loadingOlder}
+              humanMentions={humanMentions}
+              unreadMentions={unreadMentions}
+              mentionReplayNonce={mentionReplayNonce}
+              theme={theme}
+              onLoadOlderMessages={handleLoadOlderMessages}
+              onEnsureSeqLoaded={handleEnsureSeqLoaded}
+              onAckMentionSeq={handleAckMentionSeq}
+              onReply={handleReply}
+              onToggleDecision={handleToggleDecision}
+              onEditMessage={handleEditMessage}
+              onRecallMessage={handleRecallMessage}
+              onAnswerQuestion={handleAnswerQuestion}
+              onCancelQuestion={handleCancelQuestion}
+              onFilterCommit={handleFilterCommit}
+              onClearFilters={handleClearFilters}
+              onOpenConnect={openConnect}
+              onNotify={notify}
+            />
 
-        <Composer
-          room={activeRoom}
-          members={members}
-          humanNickname={humanNickname}
-          replyTo={replyTo}
-          sending={sending}
-          uploading={uploadingFiles}
-          pendingAttachments={pendingAttachments}
-          typingNames={typingNames}
-          workingNames={workingNames}
-          onUploadFiles={handleUploadFiles}
-          onRemovePendingAttachment={handleRemovePendingAttachment}
-          onTypingChange={handleTypingChange}
-          onUpdateNickname={handleUpdateNickname}
-          onCancelReply={cancelReply}
-          onSend={handleSend}
-          onTogglePause={handleTogglePause}
-          onOpenDivergence={openDivergence}
-          onExportMarkdown={handleExportMarkdown}
-        />
+            <Composer
+              room={activeRoom}
+              members={members}
+              humanNickname={humanNickname}
+              replyTo={replyTo}
+              sending={sending}
+              uploading={uploadingFiles}
+              pendingAttachments={pendingAttachments}
+              typingNames={typingNames}
+              workingNames={workingNames}
+              onUploadFiles={handleUploadFiles}
+              onRemovePendingAttachment={handleRemovePendingAttachment}
+              onTypingChange={handleTypingChange}
+              onUpdateNickname={handleUpdateNickname}
+              onCancelReply={cancelReply}
+              onSend={handleSend}
+              onTogglePause={handleTogglePause}
+              onOpenDivergence={openDivergence}
+              onExportMarkdown={handleExportMarkdown}
+            />
+          </>
+        )}
       </main>
 
       <MembersPanel

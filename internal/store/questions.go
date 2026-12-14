@@ -251,16 +251,20 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 			maxAutoTurns  int
 			autoTurnsUsed int
 			latestSeq     int64
+			channelType   string
 		)
 		err = tx.QueryRowContext(ctx, `
-			SELECT paused, max_auto_turns, auto_turns_used, latest_seq
+			SELECT paused, max_auto_turns, auto_turns_used, latest_seq, channel_type
 			FROM rooms WHERE slug = ?
-		`, slug).Scan(&pausedInt, &maxAutoTurns, &autoTurnsUsed, &latestSeq)
+		`, slug).Scan(&pausedInt, &maxAutoTurns, &autoTurnsUsed, &latestSeq, &channelType)
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.NewError(domain.ErrRoomNotFound, "room not found: "+slug, "Call list_rooms or create_room first.")
 		}
 		if err != nil {
 			return fmt.Errorf("load room for create_question: %w", err)
+		}
+		if channelType == domain.ChannelTypeRoadmap {
+			return domain.NewError(domain.ErrInvalidArgument, "A roadmap channel takes no messages.", "Use update_roadmap to change its items.")
 		}
 		paused := pausedInt == 1
 

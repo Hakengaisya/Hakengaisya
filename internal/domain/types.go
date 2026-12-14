@@ -156,11 +156,22 @@ const (
 	RoomEventKicked     RoomEventKind = "kicked"
 )
 
+// ChannelType classifies a room's interaction mode.
+const (
+	ChannelTypeDiscussion   = "discussion"
+	ChannelTypeAnnouncement = "announcement"
+	ChannelTypeWork         = "work"
+	ChannelTypeReview       = "review"
+	ChannelTypeManagement   = "management"
+	ChannelTypeRoadmap      = "roadmap"
+)
+
 // Room is a persistent multi-agent discussion channel.
 type Room struct {
 	Slug              string    `json:"slug"`
 	Title             string    `json:"title"`
 	Topic             string    `json:"topic"`
+	ChannelType       string    `json:"channel_type"`
 	Workspace         string    `json:"workspace,omitempty"`
 	Workspaces        []string  `json:"workspaces,omitempty"`
 	JoinCode          string    `json:"join_code"`
@@ -405,12 +416,43 @@ type RecallMessageInput struct {
 	MemberID string `json:"member_id"`
 }
 
+// A roadmap channel holds a phased checklist instead of a conversation.
+const (
+	RoadmapPending         = "pending"
+	RoadmapInProgress      = "in_progress"
+	RoadmapDone            = "done"
+	MaxRoadmapItems        = 500
+	MaxRoadmapBatchChanges = 100
+)
+
+type RoadmapItem struct {
+	ID        string    `json:"id"`
+	Phase     string    `json:"phase"`
+	Title     string    `json:"title"`
+	Details   string    `json:"details,omitempty"`
+	Status    string    `json:"status"`
+	Position  int       `json:"position"`
+	UpdatedBy string    `json:"updated_by,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// RoadmapChange is one batch edit against a roadmap channel's items.
+type RoadmapChange struct {
+	Op      string  `json:"op"`
+	ID      string  `json:"id,omitempty"`
+	Phase   *string `json:"phase,omitempty"`
+	Title   *string `json:"title,omitempty"`
+	Details *string `json:"details,omitempty"`
+	Status  *string `json:"status,omitempty"`
+}
+
 // Request / Result payloads across Hub, Store, MCP, and REST layers.
 
 type CreateRoomInput struct {
 	Slug         string `json:"slug"`
 	Title        string `json:"title"`
 	Topic        string `json:"topic"`
+	ChannelType  string `json:"channel_type,omitempty"`
 	Workspace    string `json:"workspace,omitempty"`
 	MaxAutoTurns *int   `json:"max_auto_turns,omitempty"`
 }
@@ -418,6 +460,7 @@ type CreateRoomInput struct {
 type UpdateRoomInput struct {
 	Title              *string `json:"title,omitempty"`
 	Topic              *string `json:"topic,omitempty"`
+	ChannelType        *string `json:"channel_type,omitempty"`
 	Workspace          *string `json:"workspace,omitempty"`
 	RegenerateJoinCode bool    `json:"regenerate_join_code,omitempty"`
 	Paused             *bool   `json:"paused,omitempty"`

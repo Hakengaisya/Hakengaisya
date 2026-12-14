@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { X } from "lucide-react";
 import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
+import { type ChannelType } from "../types/domain";
 
 interface CreateRoomModalProps {
   onClose: () => void;
@@ -8,6 +9,7 @@ interface CreateRoomModalProps {
     slug: string;
     title: string;
     topic: string;
+    channel_type?: ChannelType;
     workspace?: string;
     max_auto_turns: number;
   }) => Promise<void>;
@@ -18,6 +20,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({ onClose, onCre
   const [slug, setSlug] = useState("");
   const [title, setTitle] = useState("");
   const [topic, setTopic] = useState("");
+  const [channelType, setChannelType] = useState<ChannelType>("discussion");
   const [workspace, setWorkspace] = useState("");
   const [maxAutoTurns, setMaxAutoTurns] = useState(50);
   const [submitting, setSubmitting] = useState(false);
@@ -32,6 +35,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({ onClose, onCre
         slug: slug.trim(),
         title: title.trim() || slug.trim(),
         topic: topic.trim(),
+        channel_type: channelType,
         workspace: workspace.trim() || undefined,
         max_auto_turns: maxAutoTurns,
       });
@@ -107,6 +111,23 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({ onClose, onCre
             </div>
 
             <div className="field">
+              <label htmlFor="room-channel-type">Channel Type</label>
+              <select
+                id="room-channel-type"
+                className="input"
+                value={channelType}
+                onChange={(e) => setChannelType(e.target.value as ChannelType)}
+              >
+                <option value="discussion">Discussion (chat &amp; tools)</option>
+                <option value="roadmap">Roadmap (phased checklist, no messages)</option>
+                <option value="announcement">Announcement</option>
+                <option value="work">Work</option>
+                <option value="review">Review</option>
+                <option value="management">Management</option>
+              </select>
+            </div>
+
+            <div className="field">
               <label htmlFor="room-workspace">Bound Workspace Directory (Optional · 防误入)</label>
               <input
                 id="room-workspace"
@@ -120,18 +141,20 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({ onClose, onCre
               </div>
             </div>
 
-            <div className="field" style={{ marginBottom: 0 }}>
-              <label htmlFor="room-max-turns">Max Consecutive AI Turns (0 = unlimited)</label>
-              <input
-                id="room-max-turns"
-                type="number"
-                min={0}
-                max={1000}
-                className="input mono"
-                value={maxAutoTurns}
-                onChange={(e) => setMaxAutoTurns(Number.parseInt(e.target.value || "0", 10))}
-              />
-            </div>
+            {channelType !== "roadmap" && (
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label htmlFor="room-max-turns">Max Consecutive AI Turns (0 = unlimited)</label>
+                <input
+                  id="room-max-turns"
+                  type="number"
+                  min={0}
+                  max={1000}
+                  className="input mono"
+                  value={maxAutoTurns}
+                  onChange={(e) => setMaxAutoTurns(Number.parseInt(e.target.value || "0", 10))}
+                />
+              </div>
+            )}
           </div>
 
           <div className="modal-foot">

@@ -35,6 +35,7 @@ func AllTools() []ToolDefinition {
 					"slug":           map[string]any{"type": "string", "description": "URL-safe room identifier (e.g. arch-review, code-review)."},
 					"title":          map[string]any{"type": "string", "description": "Human-readable room title."},
 					"topic":          map[string]any{"type": "string", "description": "Discussion brief or goal for the room."},
+					"channel_type":   map[string]any{"type": "string", "enum": []string{"discussion", "announcement", "work", "review", "management", "roadmap"}, "description": "Channel interaction mode (default 'discussion'; use 'roadmap' for a phased checklist without chat messages)."},
 					"workspace":      map[string]any{"type": "string", "description": "Optional project repository/worktree directory bound to this room (enables automatic matching and wrong-workspace protection)."},
 					"max_auto_turns": map[string]any{"type": "integer", "minimum": 0, "maximum": 1000, "description": "Max consecutive AI turns without human input (default 50; 0 = unlimited)."},
 				},
@@ -51,6 +52,7 @@ func AllTools() []ToolDefinition {
 					"room":                 map[string]any{"type": "string"},
 					"title":                map[string]any{"type": "string"},
 					"topic":                map[string]any{"type": "string"},
+					"channel_type":         map[string]any{"type": "string", "enum": []string{"discussion", "announcement", "work", "review", "management", "roadmap"}},
 					"workspace":            map[string]any{"type": "string", "description": "Bind or clear (empty string) the room's primary project workspace path."},
 					"regenerate_join_code": map[string]any{"type": "boolean", "description": "Generate a fresh short room join_code."},
 					"archived":             map[string]any{"type": "boolean", "description": "True to archive a completed non-general channel, false to unarchive."},
@@ -71,6 +73,47 @@ func AllTools() []ToolDefinition {
 					"room": map[string]any{"type": "string"},
 				},
 				"required":             []string{"room"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "read_roadmap",
+			Description: "Read a roadmap channel: a phased checklist of items (pending, in_progress, or done) with optional details. Roadmap channels accept no chat messages.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{"room": map[string]any{"type": "string"}},
+				"required":             []string{"room"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "update_roadmap",
+			Description: "Modify a roadmap channel's checklist in one atomic batch. Each change is op=add (title required; phase, details, status optional), op=update (id plus fields to change), or op=remove (id). Returns the full checklist.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"room":      map[string]any{"type": "string"},
+					"member_id": map[string]any{"type": "string", "description": "Optional member_id recorded as the updater's display name."},
+					"changes": map[string]any{
+						"type":     "array",
+						"minItems": 1,
+						"maxItems": domain.MaxRoadmapBatchChanges,
+						"items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"op":      map[string]any{"type": "string", "enum": []string{"add", "update", "remove"}},
+								"id":      map[string]any{"type": "string"},
+								"phase":   map[string]any{"type": "string", "description": "Group heading, e.g. Phase 1 (up to 80 chars)."},
+								"title":   map[string]any{"type": "string", "description": "Checklist item title (1..200 chars)."},
+								"details": map[string]any{"type": "string", "description": "Expanded details (up to 4000 chars)."},
+								"status":  map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "done"}},
+							},
+							"required":             []string{"op"},
+							"additionalProperties": false,
+						},
+					},
+				},
+				"required":             []string{"room", "changes"},
 				"additionalProperties": false,
 			},
 		},
@@ -454,6 +497,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			Slug         string `json:"slug"`
 			Title        string `json:"title"`
 			Topic        string `json:"topic"`
+			ChannelType  string `json:"channel_type"`
 			Workspace    string `json:"workspace"`
 			MaxAutoTurns *int   `json:"max_auto_turns"`
 		}
@@ -464,6 +508,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			Slug:         p.Slug,
 			Title:        p.Title,
 			Topic:        p.Topic,
+			ChannelType:  p.ChannelType,
 			Workspace:    p.Workspace,
 			MaxAutoTurns: p.MaxAutoTurns,
 		})
@@ -477,6 +522,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			Room               string  `json:"room"`
 			Title              *string `json:"title"`
 			Topic              *string `json:"topic"`
+			ChannelType        *string `json:"channel_type"`
 			Workspace          *string `json:"workspace"`
 			RegenerateJoinCode bool    `json:"regenerate_join_code"`
 			Archived           *bool   `json:"archived"`
@@ -490,6 +536,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		room, err := s.svc.UpdateRoom(ctx, p.Room, domain.UpdateRoomInput{
 			Title:              p.Title,
 			Topic:              p.Topic,
+			ChannelType:        p.ChannelType,
 			Workspace:          p.Workspace,
 			RegenerateJoinCode: p.RegenerateJoinCode,
 			Archived:           p.Archived,
@@ -513,6 +560,29 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			return wrapDomainErr(err), nil
 		}
 		return toolJSONResult(map[string]any{"ok": true, "deleted_room": p.Room}, false), nil
+
+	case "read_roadmap", "update_roadmap":
+		var p struct {
+			Room     string                 `json:"room"`
+			MemberID string                 `json:"member_id"`
+			Changes  []domain.RoadmapChange `json:"changes"`
+		}
+		if err := decodeStrict(args, &p); err != nil {
+			return wrapDomainErr(err), nil
+		}
+		var (
+			items []domain.RoadmapItem
+			err   error
+		)
+		if name == "read_roadmap" {
+			items, err = s.svc.Roadmap(ctx, p.Room)
+		} else {
+			items, err = s.svc.UpdateRoadmap(ctx, p.Room, p.MemberID, "", p.Changes)
+		}
+		if err != nil {
+			return wrapDomainErr(err), nil
+		}
+		return toolJSONResult(map[string]any{"items": items}, false), nil
 
 	case "join_room":
 		var p struct {

@@ -2292,3 +2292,238 @@ func TestOpenEndedQuestionStoreRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected open answer result: q=%+v reply=%q", ansQ, replyMsg.Content)
 	}
 }
+
+func TestRoadmapChannelLifecycleAtomicityAndGuards(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTestStore(t)
+
+	requireErrCode := func(label string, err error, want domain.ErrorCode) {
+		t.Helper()
+		de, ok := domain.AsError(err)
+		if !ok || de.Code != want {
+			t.Fatalf("%s: expected error code %q, got err=%v", label, want, err)
+		}
+	}
+
+	general, err := s.GetRoom(ctx, "general")
+	if err != nil {
+		t.Fatalf("get general room: %v", err)
+	}
+	if general.ChannelType != domain.ChannelTypeDiscussion {
+		t.Fatalf("expected #general default channel_type=%q, got %q", domain.ChannelTypeDiscussion, general.ChannelType)
+	}
+
+	roadmapType := domain.ChannelTypeRoadmap
+	_, _, err = s.UpdateRoom(ctx, "general", domain.UpdateRoomInput{ChannelType: &roadmapType})
+	requireErrCode("convert general to roadmap", err, domain.ErrInvalidArgument)
+
+	created, err := s.CreateRoom(ctx, domain.CreateRoomInput{
+		Slug:        "ops-roadmap",
+		Title:       "Ops Roadmap",
+		Topic:       "Delivery milestones",
+		ChannelType: domain.ChannelTypeRoadmap,
+	})
+	if err != nil {
+		t.Fatalf("create roadmap room: %v", err)
+	}
+	if created.ChannelType != domain.ChannelTypeRoadmap {
+		t.Fatalf("expected channel_type=roadmap, got %q", created.ChannelType)
+	}
+
+	bot, err := s.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:       "ops-roadmap",
+		AgentName:  "Planner",
+		Role:       "dev",
+		ClientType: "codex",
+	})
+	if err != nil {
+		t.Fatalf("join roadmap room: %v", err)
+	}
+
+	// PostMessage and CreateQuestion are both rejected on roadmap rooms.
+	_, _, _, err = s.PostMessage(ctx, domain.PostMessageInput{
+		Room:     "ops-roadmap",
+		MemberID: bot.Member.MemberID,
+		Content:  "Should be rejected",
+	})
+	requireErrCode("post message on roadmap", err, domain.ErrInvalidArgument)
+	if !strings.Contains(err.Error(), "takes no messages") {
+		t.Fatalf("unexpected post rejection message: %v", err)
+	}
+
+	_, _, _, _, err = s.CreateQuestion(ctx, domain.AskUserInput{
+		Room:      "ops-roadmap",
+		MemberID:  bot.Member.MemberID,
+		Kind:      domain.QuestionKindOpen,
+		Title:     "Disallowed",
+		Questions: []domain.QuestionItemInput{{Prompt: "Any notes?"}},
+	})
+	requireErrCode("create question on roadmap", err, domain.ErrInvalidArgument)
+	if !strings.Contains(err.Error(), "takes no messages") {
+		t.Fatalf("unexpected question rejection message: %v", err)
+	}
+
+	// Non-roadmap rooms reject Roadmap / UpdateRoadmap.
+	_, err = s.Roadmap(ctx, "general")
+	requireErrCode("read roadmap on general", err, domain.ErrInvalidArgument)
+	strPtr := func(v string) *string { return &v }
+	_, err = s.UpdateRoadmap(ctx, "general", "Haku", []domain.RoadmapChange{
+		{Op: "add", Title: strPtr("Invalid")},
+	})
+	requireErrCode("update roadmap on general", err, domain.ErrInvalidArgument)
+
+	// Atomic batch add.
+	items, err := s.UpdateRoadmap(ctx, "ops-roadmap", "Haku", []domain.RoadmapChange{
+		{
+			Op:      "add",
+			Phase:   strPtr("Phase 1"),
+			Title:   strPtr("Design schema"),
+			Details: strPtr("SQLite + domain"),
+			Status:  strPtr(domain.RoadmapInProgress),
+		},
+		{
+			Op:    "add",
+			Phase: strPtr("Phase 2"),
+			Title: strPtr("Ship Web UI"),
+		},
+		{
+			Op:    "add",
+			Phase: strPtr("Phase 2"),
+			Title: strPtr("Temp item"),
+		},
+	})
+	if err != nil {
+		t.Fatalf("batch add roadmap items: %v", err)
+	}
+	if len(items) != 3 || items[0].Position != 1 || items[0].UpdatedBy != "Haku" || items[1].Status != domain.RoadmapPending {
+		t.Fatalf("unexpected initial roadmap items: %+v", items)
+	}
+
+	// Mixed batch rollback: valid add followed by nonexistent update rolls back all changes.
+	_, err = s.UpdateRoadmap(ctx, "ops-roadmap", "Planner", []domain.RoadmapChange{
+		{Op: "add", Title: strPtr("Should roll back")},
+		{Op: "update", ID: "rm_missing", Status: strPtr(domain.RoadmapDone)},
+	})
+	requireErrCode("mixed rollback batch", err, domain.ErrInvalidArgument)
+	if !strings.Contains(err.Error(), "Change 2:") {
+		t.Fatalf("expected Change 2 error prefix, got %v", err)
+	}
+	afterRollback, err := s.Roadmap(ctx, "ops-roadmap")
+	if err != nil || len(afterRollback) != 3 {
+		t.Fatalf("expected rollback to keep 3 items, got len=%d err=%v", len(afterRollback), err)
+	}
+
+	// Update status/details and remove temporary item.
+	updated, err := s.UpdateRoadmap(ctx, "ops-roadmap", "Planner", []domain.RoadmapChange{
+		{Op: "update", ID: items[0].ID, Status: strPtr(domain.RoadmapDone)},
+		{Op: "update", ID: items[1].ID, Details: strPtr("Checklist view")},
+		{Op: "remove", ID: items[2].ID},
+	})
+	if err != nil {
+		t.Fatalf("update and remove roadmap items: %v", err)
+	}
+	if len(updated) != 2 || updated[0].Status != domain.RoadmapDone || updated[0].UpdatedBy != "Planner" || updated[1].Details != "Checklist view" {
+		t.Fatalf("unexpected updated roadmap: %+v", updated)
+	}
+
+	// Export markdown formats phased checklist.
+	md, err := s.ExportRoomMarkdown(ctx, "ops-roadmap")
+	if err != nil {
+		t.Fatalf("export roadmap markdown: %v", err)
+	}
+	for _, want := range []string{"## Roadmap", "### Phase 1", "- [x] Design schema _(updated by Planner)_", "  SQLite + domain", "### Phase 2", "- [ ] Ship Web UI"} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("expected exported markdown to contain %q, got:\n%s", want, md)
+		}
+	}
+
+	// Archiving makes roadmap read-only while preserving reads.
+	archived := true
+	if _, _, err := s.UpdateRoom(ctx, "ops-roadmap", domain.UpdateRoomInput{Archived: &archived}); err != nil {
+		t.Fatalf("archive roadmap room: %v", err)
+	}
+	if _, err := s.Roadmap(ctx, "ops-roadmap"); err != nil {
+		t.Fatalf("read archived roadmap: %v", err)
+	}
+	_, err = s.UpdateRoadmap(ctx, "ops-roadmap", "Haku", []domain.RoadmapChange{
+		{Op: "add", Title: strPtr("Blocked when archived")},
+	})
+	requireErrCode("update archived roadmap", err, domain.ErrInvalidArgument)
+
+	// Cap check: 500 items max.
+	if _, err := s.CreateRoom(ctx, domain.CreateRoomInput{
+		Slug:        "cap-roadmap",
+		Title:       "Cap Roadmap",
+		ChannelType: domain.ChannelTypeRoadmap,
+	}); err != nil {
+		t.Fatalf("create cap-roadmap: %v", err)
+	}
+	batch100 := make([]domain.RoadmapChange, domain.MaxRoadmapBatchChanges)
+	for i := range batch100 {
+		batch100[i] = domain.RoadmapChange{Op: "add", Title: strPtr(fmt.Sprintf("Item %d", i+1))}
+	}
+	for round := 0; round < domain.MaxRoadmapItems/domain.MaxRoadmapBatchChanges; round++ {
+		if _, err := s.UpdateRoadmap(ctx, "cap-roadmap", "Haku", batch100); err != nil {
+			t.Fatalf("batch %d failed: %v", round+1, err)
+		}
+	}
+	_, err = s.UpdateRoadmap(ctx, "cap-roadmap", "Haku", []domain.RoadmapChange{
+		{Op: "add", Title: strPtr("Item 501")},
+	})
+	requireErrCode("exceed max 500 items", err, domain.ErrInvalidArgument)
+	cappedList, err := s.Roadmap(ctx, "cap-roadmap")
+	if err != nil || len(cappedList) != domain.MaxRoadmapItems {
+		t.Fatalf("expected %d items after cap rejection, got %d err=%v", domain.MaxRoadmapItems, len(cappedList), err)
+	}
+
+	// Legacy DB migration adds rooms.channel_type and roadmap_items cleanly.
+	legacyPath := filepath.Join(t.TempDir(), "legacy-roadmap.db")
+	legacyDB, err := sql.Open("sqlite", legacyPath)
+	if err != nil {
+		t.Fatalf("open legacy sqlite: %v", err)
+	}
+	oldTS := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err = legacyDB.ExecContext(ctx, `
+		CREATE TABLE rooms (
+			slug TEXT PRIMARY KEY,
+			title TEXT NOT NULL,
+			topic TEXT NOT NULL DEFAULT '',
+			paused INTEGER NOT NULL DEFAULT 0,
+			max_auto_turns INTEGER NOT NULL DEFAULT 50,
+			auto_turns_used INTEGER NOT NULL DEFAULT 0,
+			latest_seq INTEGER NOT NULL DEFAULT 0,
+			human_last_read_seq INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		);
+		INSERT INTO rooms (slug, title, topic, created_at, updated_at) VALUES ('general', 'General', 'Legacy', ?, ?);
+	`, oldTS, oldTS)
+	_ = legacyDB.Close()
+	if err != nil {
+		t.Fatalf("seed legacy schema: %v", err)
+	}
+
+	migrated, err := store.Open(ctx, legacyPath)
+	if err != nil {
+		t.Fatalf("open migrated store: %v", err)
+	}
+	defer func() { _ = migrated.Close() }()
+
+	migGen, err := migrated.GetRoom(ctx, "general")
+	if err != nil || migGen.ChannelType != domain.ChannelTypeDiscussion {
+		t.Fatalf("expected migrated general room channel_type=discussion, got %+v err=%v", migGen, err)
+	}
+	if _, err := migrated.CreateRoom(ctx, domain.CreateRoomInput{
+		Slug:        "mig-roadmap",
+		Title:       "Migrated Roadmap",
+		ChannelType: domain.ChannelTypeRoadmap,
+	}); err != nil {
+		t.Fatalf("create roadmap on migrated db: %v", err)
+	}
+	migItems, err := migrated.UpdateRoadmap(ctx, "mig-roadmap", "Haku", []domain.RoadmapChange{
+		{Op: "add", Phase: strPtr("M1"), Title: strPtr("Migrated check")},
+	})
+	if err != nil || len(migItems) != 1 || migItems[0].Title != "Migrated check" {
+		t.Fatalf("expected migrated roadmap update to succeed, got %+v err=%v", migItems, err)
+	}
+}

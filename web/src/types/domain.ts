@@ -8,10 +8,41 @@ export type ReviewStatus = "" | "pending" | "approved" | "changes_requested" | "
 
 export type ThemeMode = "dark" | "light";
 
+export type ChannelType =
+  | "discussion"
+  | "announcement"
+  | "work"
+  | "review"
+  | "management"
+  | "roadmap";
+
+export type RoadmapStatus = "pending" | "in_progress" | "done";
+
+export interface RoadmapItem {
+  id: string;
+  phase: string;
+  title: string;
+  details?: string;
+  status: RoadmapStatus;
+  position: number;
+  updated_by?: string;
+  updated_at: string;
+}
+
+export interface RoadmapChange {
+  op: "add" | "update" | "remove";
+  id?: string;
+  phase?: string;
+  title?: string;
+  details?: string;
+  status?: RoadmapStatus;
+}
+
 export interface Room {
   slug: string;
   title: string;
   topic: string;
+  channel_type?: ChannelType;
   workspace?: string;
   workspaces?: string[];
   join_code?: string;
@@ -294,7 +325,8 @@ export type WSEvent =
   | { type: "message.created"; room_slug: string; ts: string; payload: Message }
   | { type: "message.updated"; room_slug: string; ts: string; payload: Message }
   | { type: "question.created"; room_slug: string; ts: string; payload: Question }
-  | { type: "question.updated"; room_slug: string; ts: string; payload: Question };
+  | { type: "question.updated"; room_slug: string; ts: string; payload: Question }
+  | { type: "roadmap.updated"; room_slug: string; ts: string; payload: RoadmapItem[] };
 
 export type ConnectionState = "connecting" | "connected" | "reconnecting" | "unauthorized";
 
@@ -452,7 +484,25 @@ export function parseWSEvent(raw: unknown): WSEvent | null {
       return isQuestion(payload) ? { type: "question.created", room_slug: roomSlug, ts: raw.ts, payload } : null;
     case "question.updated":
       return isQuestion(payload) ? { type: "question.updated", room_slug: roomSlug, ts: raw.ts, payload } : null;
+    case "roadmap.updated":
+      return Array.isArray(payload) && payload.every(isRoadmapItem)
+        ? { type: "roadmap.updated", room_slug: roomSlug, ts: raw.ts, payload }
+        : null;
     default:
       return null;
   }
+}
+
+function isRoadmapItem(value: unknown): value is RoadmapItem {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.id === "string" &&
+    typeof value.phase === "string" &&
+    typeof value.title === "string" &&
+    (value.status === "pending" || value.status === "in_progress" || value.status === "done") &&
+    typeof value.position === "number" &&
+    typeof value.updated_at === "string" &&
+    (value.details === undefined || typeof value.details === "string") &&
+    (value.updated_by === undefined || typeof value.updated_by === "string")
+  );
 }

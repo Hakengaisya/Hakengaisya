@@ -60,14 +60,15 @@ const ChannelSettingsRow: React.FC<ChannelSettingsRowProps> = ({
     setTurnsDraft(String(room.max_auto_turns));
   }, [room.slug, room.title, room.topic, room.workspace, room.max_auto_turns]);
 
+  const isRoadmap = room.channel_type === "roadmap";
   const parsedTurns = Number.parseInt(turnsDraft.trim(), 10);
-  const turnsValid = !Number.isNaN(parsedTurns) && parsedTurns >= 0 && parsedTurns <= 1000;
+  const turnsValid = isRoadmap || (!Number.isNaN(parsedTurns) && parsedTurns >= 0 && parsedTurns <= 1000);
   const trimmedTitle = title.trim();
   const dirty =
     (trimmedTitle.length > 0 && trimmedTitle !== room.title) ||
     topic.trim() !== room.topic ||
     workspace.trim() !== (room.workspace ?? "") ||
-    (turnsValid && parsedTurns !== room.max_auto_turns);
+    (!isRoadmap && turnsValid && parsedTurns !== room.max_auto_turns);
 
   const runAction = async (patch: RoomSettingsPatch) => {
     if (saving) return;
@@ -86,7 +87,7 @@ const ChannelSettingsRow: React.FC<ChannelSettingsRowProps> = ({
     if (trimmedTitle && trimmedTitle !== room.title) patch.title = trimmedTitle;
     if (topic.trim() !== room.topic) patch.topic = topic.trim();
     if (workspace.trim() !== (room.workspace ?? "")) patch.workspace = workspace.trim();
-    if (parsedTurns !== room.max_auto_turns) patch.max_auto_turns = parsedTurns;
+    if (!isRoadmap && parsedTurns !== room.max_auto_turns) patch.max_auto_turns = parsedTurns;
     if (Object.keys(patch).length === 0) return;
     await runAction(patch);
   };
@@ -98,12 +99,15 @@ const ChannelSettingsRow: React.FC<ChannelSettingsRowProps> = ({
       <div className="channel-settings-row-head">
         <div className="channel-settings-id">
           <span className="mono" style={{ fontWeight: 650 }}>#{room.slug}</span>
+          {isRoadmap && <span className="pill">Roadmap</span>}
           {isActive && <span className="pill pill-accent">当前</span>}
-          {room.paused && <span className="pill pill-paused">已暂停</span>}
+          {!isRoadmap && room.paused && <span className="pill pill-paused">已暂停</span>}
           {room.archived && <span className="pill pill-muted">已归档</span>}
-          <span className={capped ? "pill pill-paused mono tabular" : "pill mono tabular"} title="自动轮次使用量 / 上限 (0 = ∞)">
-            AI {room.auto_turns_used}/{room.max_auto_turns === 0 ? "∞" : room.max_auto_turns}
-          </span>
+          {!isRoadmap && (
+            <span className={capped ? "pill pill-paused mono tabular" : "pill mono tabular"} title="自动轮次使用量 / 上限 (0 = ∞)">
+              AI {room.auto_turns_used}/{room.max_auto_turns === 0 ? "∞" : room.max_auto_turns}
+            </span>
+          )}
         </div>
         <div className="channel-settings-actions">
           {!isActive && (
@@ -112,25 +116,29 @@ const ChannelSettingsRow: React.FC<ChannelSettingsRowProps> = ({
               <span>进入</span>
             </button>
           )}
-          <button
-            type="button"
-            className="btn"
-            disabled={saving || room.auto_turns_used === 0}
-            title="将本频道连续 AI 轮数清零"
-            onClick={() => void runAction({ reset_auto_turns: true })}
-          >
-            <RotateCcw size={12} />
-            <span>重置轮数</span>
-          </button>
-          <button
-            type="button"
-            className={room.paused ? "btn btn-primary" : "btn"}
-            disabled={saving}
-            onClick={() => void runAction({ paused: !room.paused })}
-          >
-            {room.paused ? <Play size={12} /> : <Pause size={12} />}
-            <span>{room.paused ? "恢复" : "暂停"}</span>
-          </button>
+          {!isRoadmap && (
+            <>
+              <button
+                type="button"
+                className="btn"
+                disabled={saving || room.auto_turns_used === 0}
+                title="将本频道连续 AI 轮数清零"
+                onClick={() => void runAction({ reset_auto_turns: true })}
+              >
+                <RotateCcw size={12} />
+                <span>重置轮数</span>
+              </button>
+              <button
+                type="button"
+                className={room.paused ? "btn btn-primary" : "btn"}
+                disabled={saving}
+                onClick={() => void runAction({ paused: !room.paused })}
+              >
+                {room.paused ? <Play size={12} /> : <Pause size={12} />}
+                <span>{room.paused ? "恢复" : "暂停"}</span>
+              </button>
+            </>
+          )}
           {room.slug !== "general" && (
             <button
               type="button"
@@ -156,18 +164,20 @@ const ChannelSettingsRow: React.FC<ChannelSettingsRowProps> = ({
             placeholder={room.slug}
           />
         </label>
-        <label className="channel-settings-field">
-          <span>自动轮数上限 (0 = ∞)</span>
-          <input
-            type="number"
-            min={0}
-            max={1000}
-            className="input mono tabular"
-            value={turnsDraft}
-            disabled={saving}
-            onChange={(e) => setTurnsDraft(e.target.value)}
-          />
-        </label>
+        {!isRoadmap && (
+          <label className="channel-settings-field">
+            <span>自动轮数上限 (0 = ∞)</span>
+            <input
+              type="number"
+              min={0}
+              max={1000}
+              className="input mono tabular"
+              value={turnsDraft}
+              disabled={saving}
+              onChange={(e) => setTurnsDraft(e.target.value)}
+            />
+          </label>
+        )}
         <label className="channel-settings-field">
           <span>绑定工作区 (Workspace)</span>
           <input
@@ -240,20 +250,24 @@ export const ChannelsSettingsModal: React.FC<ChannelsSettingsModalProps> = ({
     return rooms;
   }, [tab, activeRooms, archivedRooms, rooms]);
 
+  const turnRooms = useMemo(
+    () => activeRooms.filter((r) => r.channel_type !== "roadmap"),
+    [activeRooms],
+  );
   const parsedBatch = Number.parseInt(batchTurns.trim(), 10);
   const batchValid = !Number.isNaN(parsedBatch) && parsedBatch >= 0 && parsedBatch <= 1000;
   const anyActiveTurnsUsed = useMemo(
-    () => activeRooms.some((r) => r.auto_turns_used > 0),
-    [activeRooms],
+    () => turnRooms.some((r) => r.auto_turns_used > 0),
+    [turnRooms],
   );
 
   const applyBatchTurns = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!batchValid || batchSaving || activeRooms.length === 0) return;
+    if (!batchValid || batchSaving || turnRooms.length === 0) return;
     setBatchSaving(true);
     try {
       let updatedCount = 0;
-      for (const r of activeRooms) {
+      for (const r of turnRooms) {
         if (r.max_auto_turns !== parsedBatch) {
           await onUpdateRoom(r.slug, { max_auto_turns: parsedBatch });
           updatedCount += 1;
@@ -274,7 +288,7 @@ export const ChannelsSettingsModal: React.FC<ChannelsSettingsModalProps> = ({
     setBatchSaving(true);
     try {
       let resetCount = 0;
-      for (const r of activeRooms) {
+      for (const r of turnRooms) {
         if (r.auto_turns_used > 0) {
           await onUpdateRoom(r.slug, { reset_auto_turns: true });
           resetCount += 1;
@@ -328,9 +342,9 @@ export const ChannelsSettingsModal: React.FC<ChannelsSettingsModalProps> = ({
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={!batchValid || batchSaving || activeRooms.length === 0}
+                disabled={!batchValid || batchSaving || turnRooms.length === 0}
               >
-                {batchSaving ? "应用中..." : `应用到全部活跃频道 (${activeRooms.length})`}
+                {batchSaving ? "应用中..." : `应用到全部活跃频道 (${turnRooms.length})`}
               </button>
               {anyActiveTurnsUsed && (
                 <button

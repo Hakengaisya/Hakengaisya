@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS rooms (
     slug                TEXT PRIMARY KEY,
     title               TEXT NOT NULL,
     topic               TEXT NOT NULL DEFAULT '',
+    channel_type        TEXT NOT NULL DEFAULT 'discussion',
     workspace           TEXT NOT NULL DEFAULT '',
     join_code           TEXT NOT NULL DEFAULT '',
     paused              INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
@@ -284,6 +285,11 @@ func migrateColumns(ctx context.Context, db *sql.DB) error {
 	if !roomCols["join_code"] {
 		if _, err := db.ExecContext(ctx, `ALTER TABLE rooms ADD COLUMN join_code TEXT NOT NULL DEFAULT ''`); err != nil {
 			return fmt.Errorf("add join_code column: %w", err)
+		}
+	}
+	if !roomCols["channel_type"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE rooms ADD COLUMN channel_type TEXT NOT NULL DEFAULT 'discussion'`); err != nil {
+			return fmt.Errorf("add channel_type column: %w", err)
 		}
 	}
 	if err := backfillRoomJoinCodes(ctx, db); err != nil {
@@ -518,9 +524,9 @@ func Open(ctx context.Context, dbPath string, opts ...OpenOption) (*Store, error
 		_ = writer.Close()
 		return nil, err
 	}
-	if _, err := writer.ExecContext(ctx, wakeSchema); err != nil {
+	if _, err := writer.ExecContext(ctx, wakeSchema+roadmapSchema); err != nil {
 		_ = writer.Close()
-		return nil, fmt.Errorf("migrate wake state: %w", err)
+		return nil, fmt.Errorf("migrate wake and roadmap state: %w", err)
 	}
 	for _, ddl := range cfg.extraSchemas {
 		if _, err := writer.ExecContext(ctx, ddl); err != nil {

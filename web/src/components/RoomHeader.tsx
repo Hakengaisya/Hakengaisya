@@ -9,6 +9,7 @@ import {
   Download,
   FolderGit2,
   KeyRound,
+  ListChecks,
   Pause,
   Pencil,
   Play,
@@ -190,6 +191,12 @@ export const RoomHeader: React.FC<RoomHeaderProps> = React.memo(({
                 {copiedJoin ? <Check size={11} /> : <Copy size={11} />}
               </button>
             )}
+            {room.channel_type === "roadmap" && (
+              <span className="pill">
+                <ListChecks size={10} />
+                <span>Roadmap</span>
+              </span>
+            )}
             {room.archived && (
               <span className="pill pill-muted">Archived</span>
             )}
@@ -268,126 +275,130 @@ export const RoomHeader: React.FC<RoomHeaderProps> = React.memo(({
         </div>
 
         <div className="room-header-right">
-          {/* Search / Commit Lookup */}
-          <div className="header-search-wrap">
-            <Search size={13} className="header-search-icon" />
-            <input
-              type="text"
-              className="header-search-input"
-              placeholder="Commit SHA / search..."
-              value={searchQuery}
-              onChange={(e) => onSearchQueryChange(e.target.value)}
-              aria-label="Search messages or commit SHA"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                className="header-search-clear"
-                onClick={() => onSearchQueryChange("")}
-                aria-label="Clear search"
-              >
-                <X size={12} />
-              </button>
-            )}
-          </div>
-
-          {/* Auto-turn Guardrail Meter */}
-          <div className={capped ? "turn-gauge capped tabular" : "turn-gauge tabular"} title="Consecutive AI turns without human input">
-            {editingLimit ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void commitLimit();
-                }}
-              >
+          {room.channel_type !== "roadmap" && (
+            <>
+              {/* Search / Commit Lookup */}
+              <div className="header-search-wrap">
+                <Search size={13} className="header-search-icon" />
                 <input
-                  type="number"
-                  min={0}
-                  max={1000}
-                  value={limitDraft}
-                  onChange={(e) => setLimitDraft(e.target.value)}
-                  onBlur={() => void commitLimit()}
-                  style={{
-                    width: 48,
-                    background: "var(--room-well)",
-                    border: "1px solid var(--signal-accent)",
-                    borderRadius: 4,
-                    padding: "1px 4px",
-                    fontSize: 11.5,
-                  }}
-                  autoFocus
+                  type="text"
+                  className="header-search-input"
+                  placeholder="Commit SHA / search..."
+                  value={searchQuery}
+                  onChange={(e) => onSearchQueryChange(e.target.value)}
+                  aria-label="Search messages or commit SHA"
                 />
-              </form>
-            ) : (
-              <button
-                type="button"
-                className="btn-ghost mono tabular"
-                style={{ border: "none", padding: 0, fontSize: 11.5 }}
-                onClick={() => setEditingLimit(true)}
-                title="Click to edit max_auto_turns (0 = unlimited)"
-              >
-                AI {room.auto_turns_used}/{room.max_auto_turns === 0 ? "∞" : room.max_auto_turns}
-              </button>
-            )}
-            {room.auto_turns_used > 0 && (
-              <button
-                type="button"
-                className="icon-btn"
-                style={{ width: 20, height: 20 }}
-                title="Reset AI turn counter to 0"
-                onClick={() => void onResetTurns()}
-              >
-                <RotateCcw size={11} />
-              </button>
-            )}
-            <button
-              type="button"
-              className="icon-btn"
-              style={{ width: 20, height: 20 }}
-              title="打开统一频道与轮数设定"
-              aria-label="Open channel settings"
-              onClick={onOpenChannelSettings}
-            >
-              <Settings size={11} />
-            </button>
-          </div>
+                {searchQuery && (
+                  <button
+                    type="button"
+                    className="header-search-clear"
+                    onClick={() => onSearchQueryChange("")}
+                    aria-label="Clear search"
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
 
-          {mentionCount > 0 && (
-            <button
-              type="button"
-              className={unreadMentionCount > 0 ? "btn btn-mention-hdr has-unread" : "btn btn-mention-hdr"}
-              onClick={onReplayMentions}
-              title={
-                unreadMentionCount > 0
-                  ? `${unreadMentionCount} 条未读 @提及（共 ${mentionCount} 条）— 点击逐条查看`
-                  : `回放本频道全部 ${mentionCount} 条 @提及`
-              }
-            >
-              <AtSign size={13} />
-              <span className="tabular">
-                {unreadMentionCount > 0 ? `${unreadMentionCount}` : mentionCount}
-              </span>
-            </button>
+              {/* Auto-turn Guardrail Meter */}
+              <div className={capped ? "turn-gauge capped tabular" : "turn-gauge tabular"} title="Consecutive AI turns without human input">
+                {editingLimit ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void commitLimit();
+                    }}
+                  >
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000}
+                      value={limitDraft}
+                      onChange={(e) => setLimitDraft(e.target.value)}
+                      onBlur={() => void commitLimit()}
+                      style={{
+                        width: 48,
+                        background: "var(--room-well)",
+                        border: "1px solid var(--signal-accent)",
+                        borderRadius: 4,
+                        padding: "1px 4px",
+                        fontSize: 11.5,
+                      }}
+                      autoFocus
+                    />
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-ghost mono tabular"
+                    style={{ border: "none", padding: 0, fontSize: 11.5 }}
+                    onClick={() => setEditingLimit(true)}
+                    title="Click to edit max_auto_turns (0 = unlimited)"
+                  >
+                    AI {room.auto_turns_used}/{room.max_auto_turns === 0 ? "∞" : room.max_auto_turns}
+                  </button>
+                )}
+                {room.auto_turns_used > 0 && (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 20, height: 20 }}
+                    title="Reset AI turn counter to 0"
+                    onClick={() => void onResetTurns()}
+                  >
+                    <RotateCcw size={11} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 20, height: 20 }}
+                  title="打开统一频道与轮数设定"
+                  aria-label="Open channel settings"
+                  onClick={onOpenChannelSettings}
+                >
+                  <Settings size={11} />
+                </button>
+              </div>
+
+              {mentionCount > 0 && (
+                <button
+                  type="button"
+                  className={unreadMentionCount > 0 ? "btn btn-mention-hdr has-unread" : "btn btn-mention-hdr"}
+                  onClick={onReplayMentions}
+                  title={
+                    unreadMentionCount > 0
+                      ? `${unreadMentionCount} 条未读 @提及（共 ${mentionCount} 条）— 点击逐条查看`
+                      : `回放本频道全部 ${mentionCount} 条 @提及`
+                  }
+                >
+                  <AtSign size={13} />
+                  <span className="tabular">
+                    {unreadMentionCount > 0 ? `${unreadMentionCount}` : mentionCount}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                className={onlyDecisions ? "btn btn-active-filter" : "btn"}
+                onClick={onToggleOnlyDecisions}
+                title="Filter messages marked as Decision"
+              >
+                <CheckCircle2 size={14} />
+                <span className="tabular">Decisions ({decisionCount})</span>
+              </button>
+
+              <button
+                type="button"
+                className={room.paused ? "btn btn-danger" : "btn"}
+                onClick={() => void onTogglePause()}
+              >
+                {room.paused ? <Play size={14} /> : <Pause size={14} />}
+                <span>{room.paused ? "Resume" : "Pause"}</span>
+              </button>
+            </>
           )}
-
-          <button
-            type="button"
-            className={onlyDecisions ? "btn btn-active-filter" : "btn"}
-            onClick={onToggleOnlyDecisions}
-            title="Filter messages marked as Decision"
-          >
-            <CheckCircle2 size={14} />
-            <span className="tabular">Decisions ({decisionCount})</span>
-          </button>
-
-          <button
-            type="button"
-            className={room.paused ? "btn btn-danger" : "btn"}
-            onClick={() => void onTogglePause()}
-          >
-            {room.paused ? <Play size={14} /> : <Pause size={14} />}
-            <span>{room.paused ? "Resume" : "Pause"}</span>
-          </button>
 
           {room.slug !== "general" && (
             <button
@@ -444,7 +455,7 @@ export const RoomHeader: React.FC<RoomHeaderProps> = React.memo(({
         </div>
       )}
 
-      {room.paused && (
+      {room.channel_type !== "roadmap" && room.paused && (
         <div className="guardrail-banner paused">
           <span>
             <strong>Channel Paused:</strong> All AI posting is frozen so you can summarize conclusions. Human messages remain enabled.
@@ -455,7 +466,7 @@ export const RoomHeader: React.FC<RoomHeaderProps> = React.memo(({
         </div>
       )}
 
-      {!room.paused && capped && (
+      {room.channel_type !== "roadmap" && !room.paused && capped && (
         <div className="guardrail-banner capped">
           <span>
             <strong>Auto-Turn Limit Reached ({room.auto_turns_used}/{room.max_auto_turns}):</strong> AI agents are paused until you post a message or reset the counter.

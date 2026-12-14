@@ -29,6 +29,7 @@ func scanRoom(sc scanner) (domain.Room, error) {
 		&r.Slug,
 		&r.Title,
 		&r.Topic,
+		&r.ChannelType,
 		&r.Workspace,
 		&r.JoinCode,
 		&pausedInt,
@@ -46,6 +47,9 @@ func scanRoom(sc scanner) (domain.Room, error) {
 	if err != nil {
 		return domain.Room{}, err
 	}
+	if strings.TrimSpace(r.ChannelType) == "" {
+		r.ChannelType = domain.ChannelTypeDiscussion
+	}
 	r.Paused = pausedInt == 1
 	r.Archived = archivedInt == 1
 	r.CreatedAt = parseTime(createdAt)
@@ -57,7 +61,7 @@ func scanRoom(sc scanner) (domain.Room, error) {
 }
 
 const roomSelectCols = `
-	r.slug, r.title, r.topic, r.workspace, r.join_code, r.paused, r.archived, r.max_auto_turns, r.auto_turns_used,
+	r.slug, r.title, r.topic, r.channel_type, r.workspace, r.join_code, r.paused, r.archived, r.max_auto_turns, r.auto_turns_used,
 	r.latest_seq, r.human_last_read_seq, r.created_at, r.updated_at,
 	COALESCE((SELECT COUNT(*) FROM members m WHERE m.room_slug = r.slug AND m.removed = 0 AND m.is_human = 0 AND m.status IN ('online', 'listening', 'thinking', 'working')), 0) AS online_count,
 	COALESCE((SELECT COUNT(*) FROM members m WHERE m.room_slug = r.slug AND m.removed = 0 AND m.is_human = 0), 0) AS member_count,
@@ -230,6 +234,10 @@ func (s *Store) CreateRoom(ctx context.Context, in domain.CreateRoomInput) (doma
 	if err != nil {
 		return domain.Room{}, err
 	}
+	channelType, err := domain.ValidateChannelType(in.ChannelType)
+	if err != nil {
+		return domain.Room{}, err
+	}
 	workspace, err := domain.ValidateShortMeta("workspace", in.Workspace, 512)
 	if err != nil {
 		return domain.Room{}, err
@@ -252,9 +260,9 @@ func (s *Store) CreateRoom(ctx context.Context, in domain.CreateRoomInput) (doma
 
 	now := formatTime(time.Now().UTC())
 	_, err = s.writer.ExecContext(ctx, `
-		INSERT INTO rooms (slug, title, topic, workspace, join_code, paused, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, 0, ?, 0, 0, 0, ?, ?)
-	`, slug, title, topic, workspace, joinCode, maxTurns, now, now)
+		INSERT INTO rooms (slug, title, topic, channel_type, workspace, join_code, paused, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, ?, ?)
+	`, slug, title, topic, channelType, workspace, joinCode, maxTurns, now, now)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(strings.ToLower(err.Error()), "primary key") {
 			return domain.Room{}, domain.NewError(domain.ErrRoomAlreadyExists, "room already exists: "+slug, "Use join_room to enter the existing room.")
@@ -285,6 +293,7 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 	var (
 		title            string
 		topic            string
+		channelType      string
 		workspace        string
 		joinCode         string
 		pausedInt        int
@@ -295,9 +304,9 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 		humanLastReadSeq int64
 	)
 	err = tx.QueryRowContext(ctx, `
-		SELECT title, topic, workspace, join_code, paused, archived, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq
+		SELECT title, topic, channel_type, workspace, join_code, paused, archived, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq
 		FROM rooms WHERE slug = ?
-	`, norm).Scan(&title, &topic, &workspace, &joinCode, &pausedInt, &archivedInt, &maxAutoTurns, &autoTurnsUsed, &latestSeq, &humanLastReadSeq)
+	`, norm).Scan(&title, &topic, &channelType, &workspace, &joinCode, &pausedInt, &archivedInt, &maxAutoTurns, &autoTurnsUsed, &latestSeq, &humanLastReadSeq)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Room{}, "", domain.NewError(domain.ErrRoomNotFound, "room not found: "+norm, "")
 	}
@@ -323,6 +332,16 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 			return domain.Room{}, "", err
 		}
 		topic = v
+	}
+	if in.ChannelType != nil {
+		v, err := domain.ValidateChannelType(*in.ChannelType)
+		if err != nil {
+			return domain.Room{}, "", err
+		}
+		if norm == domain.DefaultRoomSlug && v == domain.ChannelTypeRoadmap {
+			return domain.Room{}, "", domain.NewError(domain.ErrInvalidArgument, "cannot convert default room #general to a roadmap channel", "")
+		}
+		channelType = v
 	}
 	if in.Workspace != nil {
 		v, err := domain.ValidateShortMeta("workspace", *in.Workspace, 512)
@@ -376,9 +395,9 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 	now := formatTime(time.Now().UTC())
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE rooms
-		SET title = ?, topic = ?, workspace = ?, join_code = ?, paused = ?, archived = ?, max_auto_turns = ?, auto_turns_used = ?, human_last_read_seq = ?, updated_at = ?
+		SET title = ?, topic = ?, channel_type = ?, workspace = ?, join_code = ?, paused = ?, archived = ?, max_auto_turns = ?, auto_turns_used = ?, human_last_read_seq = ?, updated_at = ?
 		WHERE slug = ?
-	`, title, topic, workspace, joinCode, boolToInt(newPaused), boolToInt(newArchived), maxAutoTurns, autoTurnsUsed, humanLastReadSeq, now, norm); err != nil {
+	`, title, topic, channelType, workspace, joinCode, boolToInt(newPaused), boolToInt(newArchived), maxAutoTurns, autoTurnsUsed, humanLastReadSeq, now, norm); err != nil {
 		return domain.Room{}, "", s.translateErr(fmt.Errorf("update room: %w", err))
 	}
 

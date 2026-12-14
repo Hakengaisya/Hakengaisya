@@ -91,6 +91,54 @@ func (s *Store) ExportRoomMarkdown(ctx context.Context, slug string) (string, er
 		b.WriteString("\n")
 	}
 
+	if room.ChannelType == domain.ChannelTypeRoadmap {
+		items, err := s.Roadmap(ctx, room.Slug)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString("## Roadmap\n\n")
+		if len(items) == 0 {
+			b.WriteString("_No roadmap items recorded yet._\n")
+			return b.String(), nil
+		}
+		var phaseOrder []string
+		byPhase := make(map[string][]domain.RoadmapItem)
+		for _, it := range items {
+			phase := it.Phase
+			if phase == "" {
+				phase = "General"
+			}
+			if _, seen := byPhase[phase]; !seen {
+				phaseOrder = append(phaseOrder, phase)
+			}
+			byPhase[phase] = append(byPhase[phase], it)
+		}
+		for _, phase := range phaseOrder {
+			fmt.Fprintf(&b, "### %s\n\n", phase)
+			for _, it := range byPhase[phase] {
+				box := "[ ]"
+				switch it.Status {
+				case domain.RoadmapInProgress:
+					box = "[~]"
+				case domain.RoadmapDone:
+					box = "[x]"
+				}
+				fmt.Fprintf(&b, "- %s %s", box, it.Title)
+				if it.UpdatedBy != "" {
+					fmt.Fprintf(&b, " _(updated by %s)_", it.UpdatedBy)
+				}
+				b.WriteString("\n")
+				if strings.TrimSpace(it.Details) != "" {
+					for _, line := range strings.Split(strings.TrimSpace(it.Details), "\n") {
+						fmt.Fprintf(&b, "  %s\n", line)
+					}
+				}
+			}
+			b.WriteString("\n")
+		}
+		return b.String(), nil
+	}
+
 	b.WriteString("## Decisions\n\n")
 	if len(decisions) == 0 {
 		b.WriteString("_No messages marked as Decision yet._\n\n")

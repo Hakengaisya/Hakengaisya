@@ -150,15 +150,15 @@ func TestMCPStreamableHTTPAndWebSocketLivePush(t *testing.T) {
 		t.Fatalf("initialize failed: sid=%q out=%v", sid, initOut)
 	}
 
-	// MCP tools/list -> must list all 21 tools (including ask_user, list_questions, edit_message, recall_message).
+	// MCP tools/list -> must list all 23 tools (including ask_user, list_questions, edit_message, recall_message, read_roadmap, update_roadmap).
 	_, listOut := mcpCall(t, ts.URL, sid, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      2,
 		"method":  "tools/list",
 	})
 	tools := listOut["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 21 {
-		t.Fatalf("expected 21 MCP tools, got %d", len(tools))
+	if len(tools) != 23 {
+		t.Fatalf("expected 23 MCP tools, got %d", len(tools))
 	}
 
 	var postMsgProps map[string]any
@@ -2101,5 +2101,220 @@ func TestOpenEndedQuestionRESTAndMCP(t *testing.T) {
 	})
 	if mcpBadOut["result"].(map[string]any)["isError"] != true {
 		t.Fatalf("expected MCP ask_user open with options to fail, got %v", mcpBadOut)
+	}
+}
+
+func TestRoadmapRESTMCPAndWebSocket(t *testing.T) {
+	ts, svc := newTestServer(t, "")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("ws dial: %v", err)
+	}
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+	if _, _, err := conn.Read(ctx); err != nil {
+		t.Fatalf("read ws snapshot: %v", err)
+	}
+
+	wsRoadmaps := make(chan []domain.RoadmapItem, 16)
+	go func() {
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			var ev struct {
+				Type     string          `json:"type"`
+				RoomSlug string          `json:"room_slug"`
+				Payload  json.RawMessage `json:"payload"`
+			}
+			if json.Unmarshal(raw, &ev) != nil {
+				continue
+			}
+			if ev.Type == "roadmap.updated" && ev.RoomSlug == "launch-plan" {
+				var items []domain.RoadmapItem
+				if json.Unmarshal(ev.Payload, &items) == nil {
+					wsRoadmaps <- items
+				}
+			}
+		}
+	}()
+
+	waitWSRoadmap := func(wantLen int, wantFirstStatus string) []domain.RoadmapItem {
+		t.Helper()
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case items := <-wsRoadmaps:
+				if len(items) == wantLen && (wantFirstStatus == "" || items[0].Status == wantFirstStatus) {
+					return items
+				}
+			case <-deadline:
+				t.Fatalf("timed out waiting for WS roadmap.updated len=%d firstStatus=%q", wantLen, wantFirstStatus)
+				return nil
+			}
+		}
+	}
+
+	doJSON := func(method, path string, payload any) (int, map[string]any) {
+		t.Helper()
+		var body io.Reader
+		if payload != nil {
+			b, _ := json.Marshal(payload)
+			body = bytes.NewReader(b)
+		}
+		req, _ := http.NewRequest(method, ts.URL+path, body)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s failed: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		var out map[string]any
+		_ = json.Unmarshal(raw, &out)
+		return resp.StatusCode, out
+	}
+
+	// 1. Create roadmap room via REST.
+	stCreate, outCreate := doJSON(http.MethodPost, "/api/v1/rooms", map[string]any{
+		"slug":         "launch-plan",
+		"title":        "Launch Plan",
+		"topic":        "Milestone checklist",
+		"channel_type": "roadmap",
+	})
+	if stCreate != http.StatusCreated {
+		t.Fatalf("expected 201 creating roadmap room, got %d %v", stCreate, outCreate)
+	}
+	if outCreate["room"].(map[string]any)["channel_type"] != "roadmap" {
+		t.Fatalf("expected room.channel_type='roadmap', got %v", outCreate["room"])
+	}
+
+	// 2. GET /roadmap starts empty.
+	stGet0, outGet0 := doJSON(http.MethodGet, "/api/v1/rooms/launch-plan/roadmap", nil)
+	if stGet0 != http.StatusOK || len(outGet0["items"].([]any)) != 0 {
+		t.Fatalf("expected 200 with empty items, got %d %v", stGet0, outGet0)
+	}
+
+	// 3. POST /roadmap adds item and broadcasts WS roadmap.updated.
+	stAdd, outAdd := doJSON(http.MethodPost, "/api/v1/rooms/launch-plan/roadmap", map[string]any{
+		"author_name": "Haku",
+		"changes": []map[string]any{
+			{
+				"op":      "add",
+				"phase":   "Phase 1",
+				"title":   "Backend API",
+				"details": "Store + REST + MCP",
+			},
+		},
+	})
+	if stAdd != http.StatusOK {
+		t.Fatalf("expected 200 adding roadmap item, got %d %v", stAdd, outAdd)
+	}
+	restItems := outAdd["items"].([]any)
+	if len(restItems) != 1 || restItems[0].(map[string]any)["updated_by"] != "Haku" {
+		t.Fatalf("unexpected REST roadmap items: %v", restItems)
+	}
+	firstID := restItems[0].(map[string]any)["id"].(string)
+	waitWSRoadmap(1, "pending")
+
+	// 4. Messages and questions are rejected with 400 INVALID_ARGUMENT on roadmap channels.
+	planner, err := svc.JoinRoom(ctx, domain.JoinRoomInput{
+		Room:       "launch-plan",
+		AgentName:  "PlannerBot",
+		Role:       "dev",
+		ClientType: "codex",
+	})
+	if err != nil {
+		t.Fatalf("join roadmap room: %v", err)
+	}
+	stMsg, outMsg := doJSON(http.MethodPost, "/api/v1/rooms/launch-plan/messages", map[string]any{
+		"member_id": planner.Member.MemberID,
+		"content":   "Chat forbidden here",
+	})
+	if stMsg != http.StatusBadRequest || outMsg["error"].(map[string]any)["code"] != string(domain.ErrInvalidArgument) {
+		t.Fatalf("expected 400 INVALID_ARGUMENT on roadmap message post, got %d %v", stMsg, outMsg)
+	}
+	stQ, outQ := doJSON(http.MethodPost, "/api/v1/rooms/launch-plan/questions", map[string]any{
+		"member_id": planner.Member.MemberID,
+		"kind":      "open",
+		"title":     "Forbidden question",
+		"questions": []map[string]any{{"prompt": "Should fail"}},
+	})
+	if stQ != http.StatusBadRequest || outQ["error"].(map[string]any)["code"] != string(domain.ErrInvalidArgument) {
+		t.Fatalf("expected 400 INVALID_ARGUMENT on roadmap question post, got %d %v", stQ, outQ)
+	}
+
+	// 5. MCP update_roadmap + read_roadmap + ask_user rejection.
+	initResp, _ := mcpCall(t, ts.URL, "", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "initialize",
+		"params":  map[string]any{"protocolVersion": "2025-03-26"},
+	})
+	sid := initResp.Header.Get(mcpserver.SessionHeader)
+
+	_, mcpUpdOut := mcpCall(t, ts.URL, sid, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "update_roadmap",
+			"arguments": map[string]any{
+				"room":      "launch-plan",
+				"member_id": planner.Member.MemberID,
+				"changes": []map[string]any{
+					{"op": "update", "id": firstID, "status": "done"},
+					{"op": "add", "phase": "Phase 2", "title": "Frontend Checklist"},
+				},
+			},
+		},
+	})
+	updRes := mcpUpdOut["result"].(map[string]any)
+	if updRes["isError"] == true {
+		t.Fatalf("expected MCP update_roadmap to succeed, got %v", mcpUpdOut)
+	}
+	ws2 := waitWSRoadmap(2, "done")
+	if ws2[0].UpdatedBy != "PlannerBot" || ws2[1].Title != "Frontend Checklist" {
+		t.Fatalf("unexpected WS roadmap payload after MCP update: %+v", ws2)
+	}
+
+	_, mcpReadOut := mcpCall(t, ts.URL, sid, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      3,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "read_roadmap",
+			"arguments": map[string]any{"room": "launch-plan"},
+		},
+	})
+	readRes := mcpReadOut["result"].(map[string]any)
+	if readRes["isError"] == true {
+		t.Fatalf("expected MCP read_roadmap to succeed, got %v", mcpReadOut)
+	}
+	readText := readRes["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(readText, "Frontend Checklist") || !strings.Contains(readText, "PlannerBot") {
+		t.Fatalf("unexpected MCP read_roadmap payload: %s", readText)
+	}
+
+	_, mcpAskOut := mcpCall(t, ts.URL, sid, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      4,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "ask_user",
+			"arguments": map[string]any{
+				"room":      "launch-plan",
+				"member_id": planner.Member.MemberID,
+				"kind":      "open",
+				"questions": []map[string]any{{"prompt": "Disallowed"}},
+			},
+		},
+	})
+	if mcpAskOut["result"].(map[string]any)["isError"] != true {
+		t.Fatalf("expected MCP ask_user on roadmap room to fail, got %v", mcpAskOut)
 	}
 }

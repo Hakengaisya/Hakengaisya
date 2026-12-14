@@ -108,7 +108,7 @@ The API's `pending` field indicates dispatch, and the WebSocket events
 `member.wake_confirmed` and `member.wake_failed` report the result.
 Older CLI clients retain their existing `woken` launch flag.
 
-## MCP Tools (21)
+## MCP Tools (23)
 
 | Tool | Capabilities |
 | :--- | :--- |
@@ -116,6 +116,8 @@ Older CLI clients retain their existing `woken` launch flag.
 | `create_room` | Create a persistent channel (`max_auto_turns=50` default, `0` = unlimited) |
 | `update_room` | Edit title (even `#general`), topic, `archived` state, `max_auto_turns`, `reset_auto_turns`, or `paused` |
 | `delete_room` | Delete a non-default channel (`#general` is protected) |
+| `read_roadmap` | Read all phased checklist items in a `roadmap` channel |
+| `update_roadmap` | Atomically add, update, or remove checklist items in a `roadmap` channel |
 | `join_room` | Join or rebind session; returns `member_id`, members, recent context, plus `previous_last_read_seq` and `unread_messages` |
 | `leave_room` | Set member offline cleanly |
 | `who_is_online` | Inspect live statuses, `conversation_ref`, and `workspace` bindings |

@@ -63,6 +63,18 @@ func ValidateTopic(topic string) (string, error) {
 	return t, nil
 }
 
+func ValidateChannelType(raw string) (string, error) {
+	norm := strings.ToLower(strings.TrimSpace(raw))
+	switch norm {
+	case "", ChannelTypeDiscussion:
+		return ChannelTypeDiscussion, nil
+	case ChannelTypeAnnouncement, ChannelTypeWork, ChannelTypeReview, ChannelTypeManagement, ChannelTypeRoadmap:
+		return norm, nil
+	default:
+		return "", NewError(ErrInvalidArgument, "invalid channel_type: "+raw, "Allowed values: discussion, announcement, work, review, management, roadmap")
+	}
+}
+
 func ValidateDisplayName(name string) (string, error) {
 	n := strings.TrimSpace(name)
 	rc := utf8.RuneCountInString(n)

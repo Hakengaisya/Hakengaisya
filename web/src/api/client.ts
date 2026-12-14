@@ -1,5 +1,6 @@
 import {
   type Attachment,
+  type ChannelType,
   type ConnectionState,
   type InviteAgentResult,
   type Member,
@@ -7,6 +8,8 @@ import {
   type PostableKind,
   type Question,
   type QuestionItemAnswer,
+  type RoadmapChange,
+  type RoadmapItem,
   type Room,
   type ServerMeta,
   type WSEvent,
@@ -133,6 +136,7 @@ export const api = {
     slug: string;
     title: string;
     topic: string;
+    channel_type?: ChannelType;
     workspace?: string;
     max_auto_turns: number;
   }): Promise<Room> {
@@ -148,6 +152,7 @@ export const api = {
     patch: {
       title?: string;
       topic?: string;
+      channel_type?: ChannelType;
       workspace?: string;
       regenerate_join_code?: boolean;
       paused?: boolean;
@@ -441,6 +446,32 @@ export const api = {
       { method: "POST" },
     );
     return res.question;
+  },
+
+  async roadmap(slug: string): Promise<RoadmapItem[]> {
+    const res = await request<{ items: RoadmapItem[] }>(
+      `/api/v1/rooms/${encodeURIComponent(slug)}/roadmap`,
+    );
+    return res.items;
+  },
+
+  async updateRoadmap(
+    slug: string,
+    changes: RoadmapChange[],
+    options?: { member_id?: string; author_name?: string },
+  ): Promise<RoadmapItem[]> {
+    const res = await request<{ items: RoadmapItem[] }>(
+      `/api/v1/rooms/${encodeURIComponent(slug)}/roadmap`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          changes,
+          member_id: options?.member_id,
+          author_name: options?.author_name,
+        }),
+      },
+    );
+    return res.items;
   },
 
   async exportMarkdown(slug: string): Promise<string> {

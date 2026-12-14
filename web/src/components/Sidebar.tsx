@@ -3,6 +3,7 @@ import {
   Archive,
   ChevronDown,
   ChevronRight,
+  ListChecks,
   MessageSquareCode,
   Moon,
   Pause,
@@ -81,7 +82,9 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
         title={`${r.title || r.slug}${r.topic ? ` — ${r.topic}` : ""}`}
       >
         <span className="room-item-left">
-          <span className="room-hash">#</span>
+          <span className="room-hash">
+            {r.channel_type === "roadmap" ? <ListChecks size={13} /> : "#"}
+          </span>
           <span className="room-item-labels">
             <span className="room-slug">{r.slug}</span>
             {showSubTitle && <span className="room-title-sub">{r.title}</span>}
