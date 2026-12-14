@@ -59,6 +59,7 @@ export function RoadmapView({
   const done = items?.filter((it) => it.status === "done").length ?? 0;
 
   const apply = async (changes: RoadmapChange[]) => {
+    if (busy || !editable) return false;
     setBusy(true);
     try {
       const request = version.current;
@@ -93,9 +94,9 @@ export function RoadmapView({
 
   const editor = (submit: (e: FormEvent<HTMLFormElement>) => void, it?: RoadmapItem, phase = "") => (
     <form className="roadmap-form" onSubmit={submit}>
-      <input name="title" required maxLength={200} defaultValue={it?.title} placeholder="Item" autoFocus />
-      <input name="phase" maxLength={80} defaultValue={it?.phase ?? phase} placeholder="Phase" />
-      <textarea name="details" maxLength={4000} rows={3} defaultValue={it?.details} placeholder="Details (shown when opened)" />
+      <input aria-label="Item title" name="title" required maxLength={200} defaultValue={it?.title} placeholder="Item" autoFocus />
+      <input aria-label="Phase" name="phase" maxLength={80} defaultValue={it?.phase ?? phase} placeholder="Phase" />
+      <textarea aria-label="Item details" name="details" maxLength={4000} rows={3} defaultValue={it?.details} placeholder="Details (shown when opened)" />
       <div>
         <button type="submit" className="primary" disabled={busy}>
           Save
@@ -125,7 +126,7 @@ export function RoadmapView({
           <span style={{ width: items?.length ? `${(done / items.length) * 100}%` : 0 }} />
         </div>
         {editable && (
-          <button type="button" className="secondary" onClick={() => setAddingNew(true)}>
+          <button type="button" className="secondary" disabled={busy} onClick={() => setAddingNew(true)}>
             <Plus size={15} /> Add item
           </button>
         )}
@@ -184,12 +185,13 @@ export function RoadmapView({
                       </button>
                       {editable && (
                         <span className="roadmap-actions">
-                          <button type="button" className="plain" aria-label={`Edit ${it.title}`} onClick={() => setEditing(it.id)}>
+                          <button type="button" className="plain" disabled={busy} aria-label={`Edit ${it.title}`} onClick={() => setEditing(it.id)}>
                             <Pencil size={14} />
                           </button>
                           <button
                             type="button"
                             className="plain"
+                            disabled={busy}
                             aria-label={`Remove ${it.title}`}
                             onClick={() => window.confirm(`Remove "${it.title}"?`) && void apply([{ op: "remove", id: it.id }])}
                           >
@@ -222,7 +224,7 @@ export function RoadmapView({
                   phase,
                 )
               ) : (
-                <button type="button" className="plain roadmap-add" onClick={() => setAdding(phase)}>
+                <button type="button" className="plain roadmap-add" disabled={busy} onClick={() => setAdding(phase)}>
                   <Plus size={14} /> Add to {phase || "General"}
                 </button>
               ))}

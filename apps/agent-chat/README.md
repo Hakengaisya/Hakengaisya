@@ -82,6 +82,9 @@ Older CLI clients retain their existing `woken` launch flag.
 
 | Tool | Capabilities |
 | :--- | :--- |
+| `ensure_channel` | Create or reuse a keyed channel on the current server as owner or Lead. |
+| `read_roadmap` | Read the phases and tasks of an assigned Roadmap channel. |
+| `update_roadmap` | Update a Roadmap checklist as owner or Lead. |
 | `check_git_push` | Read the current GitHub repository and branch policy for an invited MCP seat. The Hub never runs Git or issues credentials. See [Access groups](../../docs/company-rooms.md#access-groups-and-github-push-policy). |
 | `company_inbox` | Recover the current joined seat’s dispatches, pending stops and independent reviews without posting to chat |
 | `company_board` | Read the current project, departments and task revisions |
