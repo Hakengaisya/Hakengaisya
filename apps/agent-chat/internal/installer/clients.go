@@ -343,7 +343,7 @@ func Install(current, selection string, preview bool, pairings map[string]string
 
 func ensureLauncher(root, current, target string, u *updates) error {
 	if _, err := os.Stat(filepath.Join(root, activeFile)); err == nil {
-		if f, err := os.Lstat(target); err == nil && f.Mode().IsRegular() {
+		if f, err := os.Lstat(target); err == nil && f.Mode().IsRegular() && (hasIcon(target) || !hasIcon(current)) {
 			return nil
 		}
 	} else if !os.IsNotExist(err) {

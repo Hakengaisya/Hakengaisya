@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
@@ -114,16 +113,11 @@ internal sealed class Setup : Form
         BackColor = Canvas;
         ForeColor = Color.White;
         Font = new Font("Segoe UI", 10);
-        var logo = new Panel { Bounds = new Rectangle(32, 26, 44, 44) };
-        logo.Paint += delegate(object sender, PaintEventArgs e) {
-            var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            var shape = new PointF[] { new PointF(5,12),new PointF(15,6),new PointF(15,19),new PointF(28,11),new PointF(28,22),new PointF(5,36) };
-            g.TranslateTransform(44,44);
-            g.RotateTransform(180);
-            using (var rear = new SolidBrush(Color.FromArgb(109,96,192))) g.FillPolygon(rear,shape);
-            g.ResetTransform();
-            using (var front = new SolidBrush(Accent)) g.FillPolygon(front,shape);
+        var iconStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("brand.ico");
+        Icon = new Icon(iconStream, 32, 32);
+        var logo = new PictureBox {
+            Bounds = new Rectangle(32, 26, 44, 44), SizeMode = PictureBoxSizeMode.Zoom,
+            Image = new Icon(Assembly.GetExecutingAssembly().GetManifestResourceStream("brand.ico"), 48, 48).ToBitmap()
         };
         Controls.Add(logo);
         TextAt("Hakengaisya", 86, 30, 355, 40, 19, true, Color.White);

@@ -464,6 +464,11 @@ test('Windows install survives moving the source and rejects broken updates with
   const entry = installed.binary_path;
   assert.equal(entry, dry.binary_path);
   assert.equal(entry, path.join(path.dirname(active), 'hakengaisya-room.exe'));
+  const { verifyWindowsIcon } = await import('../scripts/windows/icon.ts');
+  verifyWindowsIcon(entry);
+  await writeFile(entry, 'legacy launcher without an icon');
+  assert.equal(JSON.parse(run(app, ['install'])).binary_path, entry);
+  verifyWindowsIcon(entry);
   const first = await readFile(active, 'utf8');
   const before = await readFile(codex, 'utf8');
   assert.ok(
@@ -506,6 +511,7 @@ test('Windows install survives moving the source and rejects broken updates with
   await rename(source, path.join(fixture, 'Moved download'));
   assert.match(run(entry, ['version']), /hakengaisya-room/);
   const binary = path.join(path.dirname(active), 'versions', first.trim(), 'hakengaisya-room.exe');
+  verifyWindowsIcon(binary);
   const hub = await launch(':memory:', { binary, env });
   try {
     const meta = await hub.request<{ executable: string }>('meta');

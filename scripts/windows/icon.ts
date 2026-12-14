@@ -1,0 +1,48 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { Resvg } from '@resvg/resvg-js';
+import { Data, NtExecutable, NtExecutableResource, Resource } from 'resedit';
+
+const sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
+
+export function buildWindowsIcon(svg: string, bin: string) {
+  const source = readFileSync(svg);
+  const file = new Data.IconFile();
+  for (const size of sizes) {
+    const image = new Resvg(source, { fitTo: { mode: 'width', value: size } }).render();
+    if (image.width !== size || image.height !== size)
+      throw new Error('Expected a square brand icon');
+    const data = Data.RawIconItem.from(image.asPng(), size, size, 32);
+    file.icons.push({ data, planes: 1, bitCount: 32, width: size, height: size });
+  }
+  const ico = path.join(path.dirname(bin), 'hakengaisya.ico');
+  writeFileSync(ico, Buffer.from(file.generate()));
+  const exe = NtExecutable.from(readFileSync(bin));
+  const resources = NtExecutableResource.from(exe);
+  Resource.IconGroupEntry.replaceIconsForResource(
+    resources.entries,
+    1,
+    1033,
+    file.icons.map((item) => item.data),
+  );
+  resources.outputResource(exe);
+  writeFileSync(bin, Buffer.from(exe.generate()));
+  verifyWindowsIcon(bin);
+}
+
+export function verifyWindowsIcon(bin: string) {
+  const resources = NtExecutableResource.from(NtExecutable.from(readFileSync(bin)));
+  const groups = Resource.IconGroupEntry.fromEntries(resources.entries);
+  if (
+    !groups.some((group) =>
+      sizes.every((size) =>
+        group.icons.some(
+          (item) =>
+            (item.width || 256) === size && (item.height || 256) === size && item.bitCount === 32,
+        ),
+      ),
+    )
+  ) {
+    throw new Error(`Incomplete Windows icon resources in ${path.basename(bin)}`);
+  }
+}

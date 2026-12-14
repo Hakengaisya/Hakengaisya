@@ -4,7 +4,7 @@ Open a room for one project. Its timeline is shared, while the board records who
 
 ## Windows installation
 
-Open `Hakengaisya-Setup.exe` on Windows x64. The offline package includes the web UI, SQLite, the company controller and its own Node 24 runtime. It installs for the current Windows account. Select the clients that should receive the MCP connection and skill files. Unselected clients keep their existing settings.
+Open `Hakengaisya-Setup.exe` on Windows x64. The offline package includes the web UI, SQLite, the company controller and its own Node 24 runtime. The build generates the Windows executable and setup icons from the same SVG as the web app. If a legacy launcher is locked during its initial icon upgrade, close clients using it and retry the installation. It installs for the current Windows account. Select the clients that should receive the MCP connection and skill files. Unselected clients keep their existing settings.
 
 | Location | Contents |
 | --- | --- |
