@@ -25,6 +25,25 @@ func WithUpdater(u *updater.Manager) RouterOption {
 			}
 			writeJSON(w, http.StatusOK, status)
 		}))
+		mux.HandleFunc("POST /api/v1/updates/setup-handover", ownerOnly(func(w http.ResponseWriter, r *http.Request) {
+			if !isLoopbackHost(r.Host) || !isLoopbackHost(r.RemoteAddr) || r.Header.Get("Origin") != "" {
+				denied(w)
+				return
+			}
+			var request struct {
+				PID     int    `json:"pid"`
+				BuildID string `json:"build_id"`
+			}
+			if err := decodeJSON(r, &request); err != nil {
+				writeDomainError(w, err)
+				return
+			}
+			if err := u.SetupHandover(request.PID, request.BuildID); err != nil {
+				writeUpdateError(w, err, u.Status())
+				return
+			}
+			writeJSON(w, http.StatusAccepted, map[string]string{"status": "restarting"})
+		}))
 		mux.HandleFunc("POST /api/v1/updates/apply", ownerOnly(func(w http.ResponseWriter, r *http.Request) {
 			var in struct {
 				BuildID string `json:"build_id"`

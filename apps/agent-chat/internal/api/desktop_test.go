@@ -113,12 +113,26 @@ func TestUpdateRoutesAreOwnerOnly(t *testing.T) {
 			t.Fatalf("%s on an uninstalled copy: %d %v", path, status, body)
 		}
 	}
+	if status, _ := call(owner, "POST", "/api/v1/updates/setup-handover", apply); status != 409 {
+		t.Fatalf("unmatched setup handover: %d", status)
+	}
+	req, _ := http.NewRequest("POST", server.URL+"/api/v1/updates/setup-handover", strings.NewReader(apply))
+	req.Header.Set("Origin", server.URL)
+	req.Header.Set("Authorization", "Bearer "+owner)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 403 {
+		t.Fatalf("a browser initiated setup handover: %d", resp.StatusCode)
+	}
 	status, body = call(owner, "POST", "/api/v1/access", `{"server_id":"home","name":"Lead","role":"lead","channels":["general"]}`)
 	lead, _ := body["token"].(string)
 	if status != 200 || lead == "" {
 		t.Fatalf("invite a lead: %d %v", status, body)
 	}
-	for _, c := range [][2]string{{"GET", "/api/v1/updates"}, {"POST", "/api/v1/updates/check"}, {"POST", "/api/v1/updates/apply"}} {
+	for _, c := range [][2]string{{"GET", "/api/v1/updates"}, {"POST", "/api/v1/updates/check"}, {"POST", "/api/v1/updates/apply"}, {"POST", "/api/v1/updates/setup-handover"}} {
 		if status, _ := call(lead, c[0], c[1], apply); status != 403 {
 			t.Fatalf("an invited lead reached %s %s: %d", c[0], c[1], status)
 		}

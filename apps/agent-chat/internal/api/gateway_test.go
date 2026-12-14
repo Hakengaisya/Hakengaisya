@@ -222,6 +222,73 @@ func TestAllowedOriginsHTTPAndWS(t *testing.T) {
 	_ = conn.Close(websocket.StatusNormalClosure, "")
 }
 
+type blockedFrame struct {
+	started, unblock chan struct{}
+}
+
+func (f blockedFrame) MarshalJSON() ([]byte, error) {
+	close(f.started)
+	<-f.unblock
+	return []byte("{}"), nil
+}
+
+func TestWebSocketOverflowSendsFreshSnapshot(t *testing.T) {
+	ts, svc := newGatewayTestServer(t, "", false, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	read := func() (string, bool, uint64) {
+		t.Helper()
+		_, data, err := c.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var frame struct {
+			Type    string `json:"type"`
+			Seq     uint64 `json:"seq"`
+			Payload struct {
+				Resync   bool   `json:"resync"`
+				EventSeq uint64 `json:"event_seq"`
+			} `json:"payload"`
+		}
+		if err := json.Unmarshal(data, &frame); err != nil {
+			t.Fatal(err)
+		}
+		return frame.Type, frame.Payload.Resync, max(frame.Payload.EventSeq, frame.Seq)
+	}
+	if kind, reset, _ := read(); kind != "snapshot" || reset {
+		t.Fatal("missing initial snapshot")
+	}
+	// Stop only this socket writer to overflow its subscriber deterministically.
+	frame := blockedFrame{make(chan struct{}), make(chan struct{})}
+	svc.EmitEvent("test.slow", "general", frame)
+	select {
+	case <-frame.started:
+	case <-ctx.Done():
+		close(frame.unblock)
+		t.Fatal("writer never blocked")
+	}
+	for i := 0; i < 300; i++ {
+		svc.EmitEvent("member.typing", "general", domain.TypingEvent{MemberID: "test"})
+	}
+	close(frame.unblock)
+	if kind, _, _ := read(); kind != "test.slow" {
+		t.Fatal("missing slow frame")
+	}
+	kind, reset, anchor := read()
+	if kind != "snapshot" || !reset || anchor < 301 {
+		t.Fatalf("expected fresh snapshot, got %q resync=%t after=%d", kind, reset, anchor)
+	}
+	svc.EmitEvent("test.after", "general", struct{}{})
+	if kind, _, seq := read(); kind != "test.after" || seq != anchor+1 {
+		t.Fatalf("wrong stream after overflow %s %d", kind, seq)
+	}
+}
+
 func TestWebSocketReconnectReplayAndResync(t *testing.T) {
 	ts, svc := newGatewayTestServer(t, "", false, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)

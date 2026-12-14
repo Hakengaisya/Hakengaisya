@@ -1,6 +1,7 @@
 package installer
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,6 +63,21 @@ func TestRestoreKeepsLastKnownGoodRollbackTarget(t *testing.T) {
 		if got, prev := Selected(); got != want || prev != prior {
 			t.Fatalf("selected %s / %s, want %s / %s", got, prev, want, prior)
 		}
+	}
+	check(c, b)
+	if err := os.WriteFile(filepath.Join(staging, "runtime", "LICENSE"), notice, 0600); err != nil {
+		t.Fatal(err)
+	}
+	rejected := errors.New("fixture rejected activation")
+	_, err = InstallWithActivation(filepath.Join(staging, "hakengaisya.exe"), "none", false, nil, func(r InstallResult) error {
+		if r.VersionID != a {
+			t.Fatal("unexpected staged build")
+		}
+		check(a, c)
+		return rejected
+	})
+	if !errors.Is(err, rejected) {
+		t.Fatalf("missing failure: %v", err)
 	}
 	check(c, b)
 	if err := Restore(b, a); err != nil {

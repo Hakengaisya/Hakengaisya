@@ -51,7 +51,7 @@ The local client candidate handles long-channel rendering, recovery of missing m
 
 The local gateway candidate supports bounded WebSocket replay for owners, fresh authorized snapshots for invited seats, backlog recovery, compression and an optional address check for existing tunnel adapters. Tests cover invalid cursors, a second disconnect during replay, permission changes and queue overflow. External transport, tunnel encryption and performance over a real network are unverified.
 
-The setup client now verifies the selected build against the local service and uses the original PNG for its header. The next installation check is an automatic, verified handover from a running older Hub with a safe recovery path.
+Windows setup uses a PNG header and verifies the active process, local workspace and new build after installation. Isolated Windows tests exercised a fresh setup, both installed and unpackaged earlier Hubs, reinstallation without restarting, rejected workspace and listener mismatches, and a simulated failed startup with recovery. A live upgrade on the two target desktops and acceptance by the owner remain open.
 
 The joined-seat inbox exposes current dispatch and review packets, stop requests and accepted cross-team inputs. The restart fixture passes an actual local file through separate MCP sessions and independent checks. The fixture drives those clients programmatically. It does not establish real provider execution or autonomous staffing.
 

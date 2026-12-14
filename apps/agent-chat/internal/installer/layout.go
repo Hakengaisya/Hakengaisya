@@ -372,7 +372,23 @@ func stageVersion(root, current string) (string, error) {
 	return id, nil
 }
 
+// VerifyInstalled checks the files on disk without executing an existing installation.
+func VerifyInstalled(root, id string) error {
+	dir, err := versionDir(root, id)
+	if err != nil {
+		return err
+	}
+	return verifyPayload(dir, id)
+}
+
 func checkVersion(dir, id string) error {
+	if err := verifyPayload(dir, id); err != nil {
+		return err
+	}
+	return verifyRuntime(dir)
+}
+
+func verifyPayload(dir, id string) error {
 	files := []asset{}
 	for _, name := range []string{programName(), "runtime/node.exe", "runtime/LICENSE", "LICENSE", "NOTICE"} {
 		files = append(files, asset{name: name, source: filepath.Join(dir, name)})
@@ -381,5 +397,5 @@ func checkVersion(dir, id string) error {
 	if err != nil || installed != id {
 		return errors.New("installation payload failed verification")
 	}
-	return verifyRuntime(dir)
+	return nil
 }

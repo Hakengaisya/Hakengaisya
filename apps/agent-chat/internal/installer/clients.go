@@ -320,6 +320,11 @@ func (u *updates) client(home, bin, name string, res *InstallResult) error {
 }
 
 func Install(current, selection string, preview bool, pairings map[string]string) (InstallResult, error) {
+	return InstallWithActivation(current, selection, preview, pairings, nil)
+}
+
+// InstallWithActivation retains the old client settings and version pointers until the new build is serving.
+func InstallWithActivation(current, selection string, preview bool, pairings map[string]string, activate func(InstallResult) error) (InstallResult, error) {
 	var res InstallResult
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -397,6 +402,11 @@ func Install(current, selection string, preview bool, pairings map[string]string
 	}
 	if err = u.commit(); err != nil {
 		return res, fmt.Errorf("installation failed: %w", err)
+	}
+	if activate != nil {
+		if err := activate(res); err != nil {
+			return res, errors.Join(err, u.revert())
+		}
 	}
 	return res, nil
 }

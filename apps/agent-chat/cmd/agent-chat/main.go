@@ -420,6 +420,7 @@ func runInstall(args []string) error {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	selected := fs.String("clients", "none", "Comma-separated MCP clients, all or none")
 	preview := fs.Bool("dry-run", false, "Preview selected clients and destination without writing")
+	switchHub := fs.Bool("activate-hub", false, "Activate and verify the local desktop Hub as part of Windows setup")
 	readKeys := fs.Bool("pair-stdin", false, "Accept a client-to-member-key JSON object through a private pipe")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -443,7 +444,12 @@ func runInstall(args []string) error {
 		}
 		clear(raw)
 	}
-	res, err := installer.Install(exe, *selected, *preview, keys)
+	var res installer.InstallResult
+	if *switchHub && !*preview {
+		res, err = installDesktop(exe, *selected, keys)
+	} else {
+		res, err = installer.Install(exe, *selected, *preview, keys)
+	}
 	if err != nil {
 		return err
 	}

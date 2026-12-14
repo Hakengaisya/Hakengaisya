@@ -147,10 +147,36 @@ func launch(root, id, addr string, serve []string, console bool) error {
 	if err != nil {
 		return err
 	}
+	return startAndCheck(exe, serve, console, func(client *http.Client, pid int) bool {
+		return healthy(client, addr, id, pid)
+	})
+}
+
+// StartDesktop starts a verified setup payload and checks the child that actually acquired the port.
+func StartDesktop(exe, addr, db string, check func(pid int) bool) error {
+	if err := waitPortFree(addr, 10*time.Second); err != nil {
+		return err
+	}
+	return startAndCheck(exe, []string{"serve", "--addr", addr, "--db", db}, false, func(_ *http.Client, pid int) bool { return check(pid) })
+}
+
+func PruneInstalled(root string) {
+	active, previous := installer.Selected()
+	if !hex64(active) {
+		return
+	}
+	if !hex64(previous) || previous == active {
+		prune(root, active)
+		return
+	}
+	prune(root, active, previous)
+}
+
+func startAndCheck(exe string, serve []string, console bool, check func(*http.Client, int) bool) error {
 	cmd := exec.Command(exe, serve...)
 	cmd.Dir = filepath.Dir(exe)
 	cmd.SysProcAttr = server(console)
-	cmd, err = startDetached(cmd)
+	cmd, err := startDetached(cmd)
 	if err != nil {
 		return err
 	}
@@ -171,22 +197,23 @@ func launch(root, id, addr string, serve []string, console bool) error {
 			_ = cmd.Process.Kill()
 			return fmt.Errorf("the new build did not answer within %s", startTimeout)
 		case <-tick.C:
-			if healthy(client, addr, id) {
+			if check(client, cmd.Process.Pid) {
 				return nil
 			}
 		}
 	}
 }
 
-func healthy(client *http.Client, addr, id string) bool {
+func healthy(client *http.Client, addr, id string, pid int) bool {
 	res, err := client.Get("http://" + addr + "/healthz")
 	if err != nil {
 		return false
 	}
 	defer res.Body.Close()
 	var h struct {
+		PID     int    `json:"pid"`
 		Status  string `json:"status"`
 		BuildID string `json:"build_id"`
 	}
-	return res.StatusCode == http.StatusOK && json.NewDecoder(res.Body).Decode(&h) == nil && h.Status == "ok" && h.BuildID == id
+	return res.StatusCode == http.StatusOK && json.NewDecoder(res.Body).Decode(&h) == nil && h.PID == pid && h.Status == "ok" && h.BuildID == id
 }

@@ -93,6 +93,7 @@ func (h *Handlers) Healthz(w http.ResponseWriter, r *http.Request) {
 	build := installer.CurrentBuild()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":         "ok",
+		"setup_handover": !h.meta.AllowNonLoopback && h.meta.TokenRequired,
 		"service":        profile.Current.ServiceName,
 		"version":        h.meta.Version,
 		"build_id":       build.BuildID,

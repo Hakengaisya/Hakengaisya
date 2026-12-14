@@ -47,6 +47,22 @@ func CheckHealth(ctx context.Context, hubURL string) bool {
 	return payload.Status == "ok" && profile.Current.AcceptsService(payload.Service)
 }
 
+// LockHubStartup serializes client auto-start with a desktop installation on the same port.
+func LockHubStartup(dataDir, port string) (func(), error) {
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return nil, fmt.Errorf("create data dir: %w", err)
+	}
+	lf, err := os.OpenFile(filepath.Join(dataDir, fmt.Sprintf("hub-%s.lock", port)), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("open auto-start lock: %w", err)
+	}
+	if err := lockFile(lf); err != nil {
+		lf.Close()
+		return nil, fmt.Errorf("acquire auto-start lock: %w", err)
+	}
+	return func() { _ = unlockFile(lf); _ = lf.Close() }, nil
+}
+
 // EnsureHubRunning verifies the local Hub is reachable, or safely launches a single detached
 // Hub daemon using an OS-level lockfile to prevent multi-process startup races.
 func EnsureHubRunning(ctx context.Context, cfg AutoStartConfig) error {
@@ -75,21 +91,11 @@ func EnsureHubRunning(ctx context.Context, cfg AutoStartConfig) error {
 	if cfg.DBPath != "" && cfg.DBPath != ":memory:" {
 		dataDir = filepath.Dir(cfg.DBPath)
 	}
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
-		return fmt.Errorf("create data dir: %w", err)
-	}
-
-	lockPath := filepath.Join(dataDir, fmt.Sprintf("hub-%s.lock", port))
-	lf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
+	release, err := LockHubStartup(dataDir, port)
 	if err != nil {
-		return fmt.Errorf("open auto-start lock: %w", err)
+		return err
 	}
-	defer lf.Close()
-
-	if err := lockFile(lf); err != nil {
-		return fmt.Errorf("acquire auto-start lock: %w", err)
-	}
-	defer func() { _ = unlockFile(lf) }()
+	defer release()
 
 	// Double-check after acquiring lock in case another process just started the Hub.
 	if CheckHealth(ctx, cfg.HubURL) {

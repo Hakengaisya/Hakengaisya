@@ -69,7 +69,7 @@ internal sealed class Setup : Form
         }
         catch (WebException ex)
         {
-            var socket = ex.InnerException as SocketException;
+            var socket = ex.GetBaseException() as SocketException;
             if (socket != null && socket.SocketErrorCode == SocketError.ConnectionRefused) return HubState.Stopped;
             return HubState.Unavailable;
         }
@@ -78,14 +78,14 @@ internal sealed class Setup : Form
 
     void ShowHubState(HubState state)
     {
-        bool blocked = state == HubState.Previous || state == HubState.Unavailable;
+        bool blocked = state != HubState.Current;
         heading.Text = state == HubState.Previous ? "Restart the running Hub" :
-            state == HubState.Unavailable ? "Check the local Hub" : "Your workspace is ready";
+            blocked ? "Check the local Hub" : "Your workspace is ready";
         intro.Text = state == HubState.Previous
-            ? "The new files are installed. Close the old Hub, then click Check again. If it has no window, restart Windows and open Hakengaisya."
-            : state == HubState.Unavailable
-                ? "Setup cannot verify the service on port 47292. Close the other service or check again when the Hub is ready."
-                : "Open Hakengaisya to use this build. Restart selected clients to load their new connections.";
+            ? "Another build is serving this workspace. Close that Hub and run setup again."
+            : blocked
+                ? "Setup cannot verify the new Hub on port 47292. Check again when it is ready or retry setup."
+                : "The new Hub is running. Open Hakengaisya in a fresh tab. Reload other tabs after saving drafts.";
         status.Text = "Installed build " + installedBuild.Substring(0, 10) + (blocked ? " · Not active" : "");
         submit.Text = blocked ? "Check again" : "Open Hakengaisya";
         cancel.Text = "Close";
@@ -100,7 +100,7 @@ internal sealed class Setup : Form
         {
             HubState state = await Task.Run(() => InspectHub(installedBuild));
             ShowHubState(state);
-            if (state == HubState.Previous || state == HubState.Unavailable) return;
+            if (state != HubState.Current) return;
             Process.Start(new ProcessStartInfo(Launcher, "serve --addr 127.0.0.1:47292 --open") {
                 UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = BaseDir
             });
@@ -155,7 +155,7 @@ internal sealed class Setup : Form
             var pairs = new Dictionary<string, string>();
             for (int i = 0; i < Clients.Length; ++i)
                 if (!String.IsNullOrWhiteSpace(invitations[i])) pairs[Clients[i]] = invitations[i];
-            Run(Path.Combine(stage, "hakengaisya.exe"), "install --clients " + choices + " --pair-stdin",
+            Run(Path.Combine(stage, "hakengaisya.exe"), "install --clients " + choices + " --pair-stdin --activate-hub",
                 new JavaScriptSerializer().Serialize(pairs));
         }
         finally
@@ -213,7 +213,7 @@ internal sealed class Setup : Form
         TextAt("WINDOWS    /    64-BIT", 469, 41, 169, 25, 9, true, Accent);
         bool update = File.Exists(Launcher);
         heading = TextAt(update ? "Update your workspace" : "Set up your workspace", 34, 91, 575, 47, 21, true, Color.White);
-        intro = TextAt("The app includes a private Node runtime. Select the clients that should get the MCP connection and company-room skill.", 37, 143, 573, 50, 10.5f, false, Secondary);
+        intro = TextAt("Setup starts the new Hub and closes the old one. Finish uploads and save drafts first. Choose which clients to connect.", 37, 143, 573, 50, 10.5f, false, Secondary);
         TextAt("CLIENTS", 37, 208, 190, 24, 9, true, Accent);
         keyHeader = TextAt("PERSONAL INVITATION KEY   /   OPTIONAL", 246, 208, 362, 24, 9, true, Accent);
         for (int i = 0; i < Clients.Length; ++i)
@@ -266,7 +266,7 @@ internal sealed class Setup : Form
         running = true;
         foreach (var c in select) c.Parent.Enabled = false;
         submit.Enabled = cancel.Enabled = false;
-        status.Text = "Verifying and installing files...";
+        status.Text = "Installing and checking the new Hub...";
         string selection = chosen.Count == 0 ? "none" : String.Join(",", chosen);
         Task.Run(() => {
             Install(selection, invitations);
@@ -300,7 +300,7 @@ internal sealed class Setup : Form
         }
         catch (Exception err)
         {
-            status.Text = "Check the selected clients and try again.";
+            status.Text = "Setup did not finish. Check the error and retry.";
             MessageBox.Show(this, err.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally

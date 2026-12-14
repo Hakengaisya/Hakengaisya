@@ -181,6 +181,26 @@ func (m *Manager) Check(ctx context.Context) (Status, error) {
 	return m.status(), nil
 }
 
+// SetupHandover accepts a local setup request only after the new installation is selected.
+func (m *Manager) SetupHandover(pid int, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.busy() {
+		return ErrBusy
+	}
+	if runtime.GOOS != "windows" || m.opts.Shutdown == nil || pid != os.Getpid() || !hex64(id) || id == m.current.BuildID {
+		return ErrStale
+	}
+	selected, _ := installer.Selected()
+	root, err := installer.InstallRoot()
+	if err != nil || selected != id || installer.VerifyInstalled(root, id) != nil {
+		return ErrStale
+	}
+	m.state = "restarting"
+	time.AfterFunc(250*time.Millisecond, m.opts.Shutdown)
+	return nil
+}
+
 // Apply installs the checked release in the background and then restarts the Hub on it.
 func (m *Manager) Apply(buildID string) (Status, error) {
 	m.mu.Lock()

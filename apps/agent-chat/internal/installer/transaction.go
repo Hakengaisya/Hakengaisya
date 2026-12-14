@@ -97,6 +97,14 @@ func (c change) revert() error {
 	return writeAtomic(c.path, c.prior, c.before)
 }
 
+func (u updates) revert() error {
+	var err error
+	for _, c := range slices.Backward(u) {
+		err = errors.Join(err, c.revert())
+	}
+	return err
+}
+
 func (u updates) commit() error {
 	for i, c := range u {
 		err := c.check(false)
@@ -104,10 +112,7 @@ func (u updates) commit() error {
 			err = writeAtomic(c.path, c.next, c.after)
 		}
 		if err != nil {
-			for _, prev := range slices.Backward(u[:i]) {
-				err = errors.Join(err, prev.revert())
-			}
-			return err
+			return errors.Join(err, u[:i].revert())
 		}
 	}
 	return nil
