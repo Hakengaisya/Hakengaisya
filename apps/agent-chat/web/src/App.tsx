@@ -148,6 +148,7 @@ export const App: React.FC = () => {
   });
   const [humanNickname, setHumanNickname] = useState<string>(() => getStoredNickname());
   const [boardRefresh, setBoardRefresh] = useState(0);
+  const [roadmapReconnect, setRoadmapReconnect] = useState(0);
   const [roadmapUpdate, setRoadmapUpdate] = useState<{ slug: string; items: RoadmapItem[] }>();
   const [rooms, setRooms] = useState<Room[]>([]);
   const [activeSlug, setActiveSlug] = useState<string>(
@@ -540,6 +541,7 @@ export const App: React.FC = () => {
           void bootstrap();
           break;
         case "snapshot":
+          setRoadmapReconnect((value) => value + 1);
           setBoardRefresh((r) => r + 1);
           void bootstrap();
           break;
@@ -1423,6 +1425,7 @@ export const App: React.FC = () => {
             key={"roadmap-" + activeSlug}
             room={activeRoom}
             editable={!activeRoom.archived && (owner || !!self?.writable[activeSlug])}
+            reconnect={roadmapReconnect}
             update={roadmapUpdate?.slug === activeSlug ? roadmapUpdate.items : undefined}
             notify={notify}
           />

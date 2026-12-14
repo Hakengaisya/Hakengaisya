@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ChevronDown, ChevronRight, Circle, CircleCheck, CircleDotDashed, Pencil, Plus, Trash2 } from "lucide-react";
 import { api } from "../api/client";
 import type { RoadmapChange, RoadmapItem, RoadmapStatus, Room } from "../types/domain";
@@ -13,20 +13,22 @@ function StatusIcon({ status }: { status: RoadmapStatus }) {
   return <Circle size={17} />;
 }
 
-// A roadmap channel shows a checklist grouped by phase instead of a conversation. Leads and the
-// owner change it; everyone in the channel reads it.
+// A live update takes precedence over an earlier HTTP response.
 export function RoadmapView({
   room,
   editable,
   update,
+  reconnect,
   notify,
 }: {
   room: Room;
   editable: boolean;
   update?: RoadmapItem[];
+  reconnect: number;
   notify: (msg: string) => void;
 }) {
   const [items, setItems] = useState<RoadmapItem[] | null>(null);
+  const version = useRef(0);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<string | null>(null);
   // The phase whose add form is open, and whether the top add form is open.
@@ -35,17 +37,18 @@ export function RoadmapView({
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    let live = true;
-    api
-      .roadmap(room.slug)
-      .then((list) => live && setItems(list))
-      .catch((e) => live && notify(e instanceof Error ? e.message : "Unable to load the roadmap."));
-    return () => {
-      live = false;
-    };
-  }, [room.slug, notify]);
+    const snapshot = ++version.current;
+    void api.roadmap(room.slug).then((list) => {
+      if (snapshot === version.current) setItems(list);
+    }).catch((e) => {
+      if (snapshot === version.current) notify(e instanceof Error ? e.message : "Unable to load the roadmap.");
+    });
+    return () => { version.current++; };
+  }, [room.slug, notify, reconnect]);
   useEffect(() => {
-    if (update) setItems(update);
+    if (!update) return;
+    version.current++;
+    setItems(update);
   }, [update]);
 
   const phases = useMemo(() => {
@@ -58,7 +61,12 @@ export function RoadmapView({
   const apply = async (changes: RoadmapChange[]) => {
     setBusy(true);
     try {
-      setItems(await api.updateRoadmap(room.slug, changes));
+      const request = version.current;
+      const saved = await api.updateRoadmap(room.slug, changes);
+      if (version.current === request) {
+        version.current++;
+        setItems(saved);
+      }
       return true;
     } catch (e) {
       notify(e instanceof Error ? e.message : "Unable to save the roadmap.");
