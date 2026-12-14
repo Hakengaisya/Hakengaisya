@@ -895,6 +895,7 @@
 }
 .workspace .msg-row {
   border-radius: 10px;
+  contain: layout style;
 }
 .workspace .msg-author {
   font-weight: 620;

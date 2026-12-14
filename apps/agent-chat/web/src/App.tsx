@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { mergeMessages, missingAfter, timelineAuthors, upsertMessage, type Author } from "./timeline";
 import {
   APIError,
   request,
@@ -68,6 +69,9 @@ function upsertMember(members: Member[], updated: Member): Member[] {
     const existing = members[idx]!;
     if (
       existing.display_name === updated.display_name &&
+      existing.agent_id === updated.agent_id &&
+      existing.is_human === updated.is_human &&
+      existing.removed === updated.removed &&
       existing.role === updated.role &&
       JSON.stringify(existing.tags) === JSON.stringify(updated.tags) &&
       existing.client_type === updated.client_type &&
@@ -93,23 +97,9 @@ function upsertMember(members: Member[], updated: Member): Member[] {
   });
 }
 
-function upsertMessage(messages: Message[], updated: Message): Message[] {
-  const idx = messages.findIndex((m) => m.seq === updated.seq);
-  if (idx >= 0) {
-    return messages.map((m, i) => (i === idx ? updated : m));
-  }
-  const next = [...messages, updated];
-  next.sort((a, b) => a.seq - b.seq);
-  return next;
-}
-
-function mergeMessages(existing: Message[], incoming: Message[]): Message[] {
-  if (existing.length === 0) return incoming;
-  if (incoming.length === 0) return existing;
-  const bySeq = new Map<number, Message>();
-  for (const m of existing) bySeq.set(m.seq, m);
-  for (const m of incoming) bySeq.set(m.seq, m);
-  return Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq);
+function expiringTyping(event: TypingEvent): TypingEvent {
+  if (event.expires_at && Number.isFinite(Date.parse(event.expires_at))) return event;
+  return { ...event, expires_at: new Date(Date.now() + 6000).toISOString() };
 }
 
 function upsertOpenQuestionList(list: Question[], q: Question): Question[] {
@@ -161,6 +151,7 @@ export const App: React.FC = () => {
   }, [activeSlug]);
   const [members, setMembers] = useState<Member[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [loadedRoom, setLoadedRoom] = useState("");
   const [openQuestions, setOpenQuestions] = useState<Question[]>([]);
   const historyLoad = useRef(0);
   const questionChanges = useRef<Map<string, Question> | null>(null);
@@ -169,7 +160,6 @@ export const App: React.FC = () => {
   const [ackMentionSeq, setAckMentionSeq] = useState<number>(0);
   const [mentionReplayNonce, setMentionReplayNonce] = useState<number>(0);
   const [typingMap, setTypingMap] = useState<Record<string, TypingEvent>>({});
-  const [typingTick, setTypingTick] = useState<number>(() => Date.now());
   const [meta, setMeta] = useState<ServerMeta | null>(null);
   const initialBuild = useRef<string | undefined>(undefined);
   const [connectionState, setConnectionState] = useState<ConnectionState>("connecting");
@@ -219,15 +209,15 @@ export const App: React.FC = () => {
   }, [activeSlug, activeSeat]);
   const owner = !!directory && !self && !memberKey;
   const directoryRef = useRef(directory);
-  const present: Present = (panel, person, category, list) => {
+  const present = useCallback<Present>((panel, person, category, list) => {
     setDialog({ panel, person, category, list });
     setMobileMembersOpen(false);
     setNavOpen(false);
-  };
-  const changeView = (v: View) => {
+  }, []);
+  const changeView = useCallback((v: View) => {
     setWork(v === "work");
     setOnlyDecisions(v === "decisions");
-  };
+  }, []);
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -281,6 +271,8 @@ export const App: React.FC = () => {
     const timer = window.setTimeout(() => {
       markReadTimers.current.delete(slug);
       if (!readingChat.current || document.hidden || slug !== activeSlugRef.current) return;
+      const current = messagesRef.current;
+      if (current[0]?.room_slug !== slug || missingAfter(current, seq) !== null) return;
       const stream = document.querySelector(".stream-scroll");
       if (!stream || stream.scrollHeight - stream.clientHeight - stream.scrollTop >= 80) return;
       const seat = directoryRef.current?.self?.seats[slug];
@@ -327,25 +319,28 @@ export const App: React.FC = () => {
           ],
         );
         if (load !== historyLoad.current || activeSlugRef.current !== slug) return;
-        setRooms((prev) => upsertRoom(prev, room));
+        setLoadedRoom(slug);
+        setRooms((prev) => {
+          const newer = prev.find((r) => r.slug === slug);
+          return newer && newer.latest_seq > room.latest_seq ? prev : upsertRoom(prev, room);
+        });
         setMembers(roomMembers);
         const updates = questionChanges.current ?? new Map<string, Question>();
         questionChanges.current = null;
         const questions = new Map(openQList.map((q) => [q.id, q]));
         for (const [id, q] of updates) questions.set(id, q);
         setOpenQuestions([...questions.values()].filter((q) => q.status === "open").sort((a, b) => a.message_seq - b.message_seq));
-        const first = msgRes.messages[0]?.seq ?? 0;
         setMessages((previous) => {
           const current = previous[0]?.room_slug === slug ? previous : [];
-          const last = current[current.length - 1]?.seq ?? 0;
-          const merged = first > last + 1 ? msgRes.messages : mergeMessages(current, msgRes.messages);
+          const merged = mergeMessages(current, msgRes.messages);
+          if (!updates.size) return merged;
           return merged.map((m) => {
             const question = m.question_id && updates.get(m.question_id);
             return question ? { ...m, question } : m;
           });
         });
         const oldest = messagesRef.current[0];
-        const atStart = oldest?.room_slug === slug && oldest.seq === 1 && first <= (messagesRef.current.at(-1)?.seq ?? 0) + 1;
+        const atStart = oldest?.room_slug === slug && oldest.seq === 1;
         setHasOlderMessages(msgRes.has_more && !atStart);
 
         const storedAck = readAckMentionSeq(slug);
@@ -365,7 +360,7 @@ export const App: React.FC = () => {
         const nextTyping: Record<string, TypingEvent> = {};
         for (const t of activeTyping ?? []) {
           if (t.typing && t.member_id) {
-            nextTyping[t.member_id] = t;
+            nextTyping[t.member_id] = expiringTyping(t);
           }
         }
         setTypingMap(nextTyping);
@@ -437,8 +432,7 @@ export const App: React.FC = () => {
       });
       if (activeSlugRef.current !== slug) return false;
       cur = mergeMessages(cur, older.messages);
-      messagesRef.current = cur;
-      setMessages(cur);
+      setMessages((current) => mergeMessages(current, older.messages));
       canLoad = older.has_more;
       hasOlderRef.current = canLoad;
       setHasOlderMessages(canLoad);
@@ -453,12 +447,13 @@ export const App: React.FC = () => {
   // the original message when only the pending card made it to this tab.
   useEffect(() => {
     const oldest = messages[0]?.seq ?? 0;
-    const missing = openQuestions.filter((q) =>
-      q.room_slug === activeSlug && q.message_seq >= oldest && !messages.some((m) => m.seq === q.message_seq && m.question),
+    if (!openQuestions.length) return;
+    const present = new Set(messages.filter((m) => m.question).map((m) => m.seq));
+    const q = openQuestions.find((q) =>
+      q.room_slug === activeSlug && q.message_seq >= oldest && !present.has(q.message_seq),
     );
-    if (!missing.length) return;
+    if (!q) return;
     let cancelled = false;
-    const q = missing[0]!;
     void api.readMessages(activeSlug, { afterSeq: q.message_seq - 1, limit: 1, includePasses: true }).then(({ messages: page }) => {
       const item = page[0];
       if (cancelled || activeSlugRef.current !== activeSlug || item?.question_id !== q.id || item.seq !== q.message_seq) return;
@@ -473,6 +468,7 @@ export const App: React.FC = () => {
   const clearChannel = useCallback(() => {
     historyLoad.current++;
     setRoadmapUpdate(undefined);
+    setLoadedRoom("");
     questionChanges.current = null;
     setMembers([]);
     setMessages([]);
@@ -535,9 +531,9 @@ export const App: React.FC = () => {
     [clearChannel, loadRoomData],
   );
 
-  // Initial load + WebSocket subscription.
+  // The initial WebSocket snapshot normally starts bootstrap. HTTP still works if the socket is slow.
   useEffect(() => {
-    void bootstrap();
+    const fallback = window.setTimeout(() => void bootstrap(), 450);
 
     const handleEvent = (ev: WSEvent) => {
       switch (ev.type) {
@@ -565,6 +561,7 @@ export const App: React.FC = () => {
           void bootstrap();
           break;
         case "snapshot":
+          window.clearTimeout(fallback);
           setRoadmapReconnect((value) => value + 1);
           setBoardRefresh((r) => r + 1);
           void bootstrap();
@@ -621,7 +618,7 @@ export const App: React.FC = () => {
           break;
         case "member.typing":
           if (ev.room_slug === activeSlugRef.current) {
-            const te = ev.payload;
+            const te = expiringTyping(ev.payload);
             setTypingMap((prev) => {
               if (te.typing) {
                 return { ...prev, [te.member_id]: te };
@@ -631,9 +628,6 @@ export const App: React.FC = () => {
               delete next[te.member_id];
               return next;
             });
-            if (te.typing) {
-              setTypingTick(Date.now());
-            }
           }
           break;
         case "member.wake_confirmed":
@@ -656,7 +650,7 @@ export const App: React.FC = () => {
           break;
         case "message.updated":
           if (ev.room_slug === activeSlugRef.current) {
-            setMessages((prev) => upsertMessage(prev, ev.payload));
+            setMessages((prev) => prev.length && ev.payload.seq < prev[0]!.seq ? prev : upsertMessage(prev, ev.payload));
           }
           break;
         case "question.created":
@@ -701,6 +695,7 @@ export const App: React.FC = () => {
     socket.connect();
 
     return () => {
+      window.clearTimeout(fallback);
       socket.close();
       socketRef.current = null;
       for (const timer of markReadTimers.current.values()) window.clearTimeout(timer);
@@ -716,25 +711,15 @@ export const App: React.FC = () => {
   }, [activeSlug]);
 
   useEffect(() => {
-    if (Object.keys(typingMap).length === 0) return;
-    const timer = window.setInterval(() => {
+    const expiry = Math.min(...Object.values(typingMap).map((event) => Date.parse(event.expires_at!)));
+    if (!Number.isFinite(expiry)) return;
+    const timer = window.setTimeout(() => {
       const now = Date.now();
-      setTypingTick(now);
-      setTypingMap((prev) => {
-        let changed = false;
-        const next: Record<string, TypingEvent> = {};
-        for (const [id, ev] of Object.entries(prev)) {
-          const exp = ev.expires_at ? Date.parse(ev.expires_at) : now + 6000;
-          if (!Number.isNaN(exp) && exp <= now) {
-            changed = true;
-            continue;
-          }
-          next[id] = ev;
-        }
-        return changed ? next : prev;
-      });
-    }, 1000);
-    return () => window.clearInterval(timer);
+      setTypingMap((current) =>
+        Object.fromEntries(Object.entries(current).filter(([, event]) => Date.parse(event.expires_at!) > now)),
+      );
+    }, Math.max(1, Math.min(2_147_483_647, expiry - Date.now() + 1)));
+    return () => window.clearTimeout(timer);
   }, [typingMap]);
 
   const handleTypingChange = useCallback((slug: string, typing: boolean) => {
@@ -763,10 +748,6 @@ export const App: React.FC = () => {
 
     for (const ev of Object.values(typingMap)) {
       if (!ev.typing || ev.member_id === activeSeat || (owner && ev.is_human)) continue;
-      if (ev.expires_at) {
-        const exp = Date.parse(ev.expires_at);
-        if (!Number.isNaN(exp) && exp <= typingTick) continue;
-      }
       const liveMember = memberById.get(ev.member_id);
       addTyping(liveMember?.display_name || ev.display_name);
     }
@@ -788,7 +769,7 @@ export const App: React.FC = () => {
     }
 
     return { typingNames: typingList, workingNames: workingList };
-  }, [members, typingMap, typingTick, activeSeat, owner]);
+  }, [members, typingMap, activeSeat, owner]);
 
   // Debounced server-backed search (supports commit SHA prefix & older history).
   useEffect(() => {
@@ -872,6 +853,43 @@ export const App: React.FC = () => {
     );
   }, [rooms, activeSlug]);
 
+  // A missed live frame can leave a hole even without a socket disconnect.
+  const gap = useMemo(() => loadedRoom === activeSlug && activeRoom.channel_type !== "roadmap"
+    ? missingAfter(messages, activeRoom.latest_seq)
+    : null, [activeSlug, loadedRoom, activeRoom.latest_seq, activeRoom.channel_type, messages]);
+  useEffect(() => {
+    if (gap === null) return;
+    const abort = new AbortController();
+    let timer = 0, failures = 0;
+    const recover = async () => {
+      if (abort.signal.aborted || activeSlugRef.current !== activeSlug) return;
+      try {
+        const page = await api.readMessages(activeSlug, {
+          afterSeq: gap, limit: 200, includePasses: true, signal: abort.signal,
+        });
+        if (abort.signal.aborted || activeSlugRef.current !== activeSlug) return;
+        if (page.messages[0]?.seq !== gap + 1 || page.messages.some((m) => m.room_slug !== activeSlug)) {
+          throw new Error("Incomplete history page");
+        }
+        setMessages((current) => mergeMessages(current, page.messages));
+        scheduleMarkHumanRead(activeSlug, Math.max(messagesRef.current.at(-1)?.seq ?? 0, page.messages.at(-1)!.seq));
+      } catch (e) {
+        if (abort.signal.aborted) return;
+        if (e instanceof APIError && [401, 403, 404].includes(e.status)) {
+          void bootstrap();
+          return;
+        }
+        if (++failures === 3) notify("Waiting for missing messages. Reconnecting…");
+        timer = window.setTimeout(recover, Math.min(8000, 300 * 2 ** failures));
+      }
+    };
+    timer = window.setTimeout(recover, 80);
+    return () => {
+      abort.abort();
+      window.clearTimeout(timer);
+    };
+  }, [activeSlug, gap, bootstrap, notify, scheduleMarkHumanRead]);
+
   const openProjectTask = (slug: string, id?: string) => {
     if (!rooms.some((r) => r.slug === slug && !r.archived)) {
       notify("This channel is unavailable.");
@@ -884,30 +902,42 @@ export const App: React.FC = () => {
     setSearchQuery("");
     setSearchResults(null);
   };
-  const selectView = (view: View) => {
-    if (view === "work" && activeRoom.feed) {
-      const source = rooms.find((r) => r.slug === activeRoom.feed?.source && !r.archived);
-      if (!source) {
+  const sourceSlug = activeRoom.feed && rooms.find((r) => r.slug === activeRoom.feed?.source && !r.archived)?.slug;
+  const isFeed = !!activeRoom.feed;
+  const selectView = useCallback((view: View) => {
+    if (view === "work" && isFeed) {
+      if (!sourceSlug) {
         notify("The original project channel is unavailable.");
         return;
       }
-      handleSelectRoom(source.slug);
+      handleSelectRoom(sourceSlug);
     }
     changeView(view);
-  };
+  }, [isFeed, sourceSlug, handleSelectRoom, notify, changeView]);
+  const showWork = useCallback(() => selectView("work"), [selectView]);
+  const invite = useCallback(() => present("invite"), [present]);
 
   const decisionCount = useMemo(
     () => messages.filter((m) => !m.timeline_hidden && !m.recalled_at && m.is_decision).length,
     [messages],
   );
 
+  const roster = useMemo(() => members.filter((m) => m.room_slug === activeSlug), [members, activeSlug]);
+  const previousAuthors = useRef<readonly Author[]>([]);
+  const authors = useMemo(() => timelineAuthors(roster, previousAuthors.current), [roster]);
+  useLayoutEffect(() => { previousAuthors.current = authors; }, [authors]);
+  const { slug, title, topic, archived, min_role, feed } = activeRoom;
+  const timelineRoom = useMemo(() => ({
+    slug, title, topic, archived, min_role,
+    feed: feed && { source: feed.source, purpose: feed.purpose },
+  }), [slug, title, topic, archived, min_role, feed?.source, feed?.purpose]);
   const { humanMemberIds, humanNamesLower } = useMemo(() => {
     const ids = new Set<string>([`human_${activeRoom.slug}`]);
     const names: string[] = [];
     if (humanNickname.trim()) {
       names.push(humanNickname.trim().toLowerCase());
     }
-    for (const m of members) {
+    for (const m of authors) {
       if (m.is_human) {
         ids.add(m.member_id);
         if (m.display_name.trim()) {
@@ -917,7 +947,7 @@ export const App: React.FC = () => {
       }
     }
     return { humanMemberIds: ids, humanNamesLower: names };
-  }, [activeRoom.slug, humanNickname, members]);
+  }, [activeRoom.slug, humanNickname, authors]);
 
   const humanMentions = useMemo(
     () =>
@@ -1333,7 +1363,10 @@ export const App: React.FC = () => {
     setSearchResults(null);
   }, []);
 
-  const displayedMessages = (searchResults ?? messages).filter((m) => m.room_slug === activeSlug);
+  const displayedMessages = useMemo(
+    () => (searchResults ?? messages).filter((m) => m.room_slug === activeSlug),
+    [searchResults, messages, activeSlug],
+  );
   if (needsToken) return <TokenGateModal appName={meta?.app_name} onSubmit={handleTokenSubmit} />;
   if (!directory || !activeSlug || !rooms.some((r) => r.slug === activeSlug))
     return (
@@ -1375,12 +1408,10 @@ export const App: React.FC = () => {
     )).some((field) => field.value.trim().length > 0) ||
     Array.from(drafts.current.values()).some((draft) => draft.trim().length > 0);
   const canWrite = !showTasks && activeRoom.channel_type !== "roadmap" && !activeRoom.archived && (owner || (!!self?.writable[activeSlug] && !activeRoom.paused));
-  const invite = () => present("invite");
   const showPeople = () => {
     if (window.matchMedia("(max-width: 1099px)").matches) setMobileMembersOpen(true);
     else setHidePeople(!hidePeople);
   };
-  const roster = members.filter((m) => m.room_slug === activeSlug);
   return (
     <div
       className={
@@ -1524,11 +1555,11 @@ export const App: React.FC = () => {
           <>
             <MessageList
               key={"feed-" + activeSlug}
-              room={activeRoom}
+              room={timelineRoom}
               owner={owner}
-              onWork={() => selectView("work")}
+              onWork={showWork}
               messages={displayedMessages}
-              members={roster}
+              members={authors}
               openQuestions={openQuestions}
               onlyDecisions={onlyDecisions}
               searchQuery={searchQuery}

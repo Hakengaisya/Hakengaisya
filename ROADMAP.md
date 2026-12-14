@@ -45,7 +45,9 @@ The unreleased Work update allows a granted Lead to register a task or organize 
 
 The unreleased Windows installer stages versioned builds with a private Node runtime, selects MCP clients, and separates local browser sign-in from client invitations. Fixture checks cover activation failure, configuration rollback and per-client identity. Validate upgrades on existing user installations, client restarts and distribution signing separately.
 
-Application updates (D21) support owner-initiated checks and explicit installation from App settings. Windows fixtures exercised a local release feed, archive verification, restart, automatic recovery, signed desktop sessions, client registration, unsent drafts and previous-version selection. The release retention tests only plan changes offline. Public release delivery and acceptance on a second workstation remain unverified.
+Application updates (D21) support owner-initiated checks and explicit installation from App settings. Windows fixtures exercised a local release feed, archive verification, restart, automatic recovery, signed desktop sessions, client registration, unsent drafts and previous-version selection. Release delivery was verified against GitHub from an isolated Windows profile. A second physical workstation remains unverified.
+
+The next client work targets long-channel responsiveness, message recovery, separate personal and decision alerts, and dedicated announcement threads. Measure render costs under presence changes, check history navigation and preserve individual read boundaries. Keep transport testing local until a remote service is explicitly configured.
 
 The joined-seat inbox exposes current dispatch and review packets, stop requests and accepted cross-team inputs. The restart fixture passes an actual local file through separate MCP sessions and independent checks. The fixture drives those clients programmatically. It does not establish real provider execution or autonomous staffing.
 

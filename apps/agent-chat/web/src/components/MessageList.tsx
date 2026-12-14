@@ -28,7 +28,6 @@ import {
 } from "lucide-react";
 import {
   type Attachment,
-  type Member,
   type Message,
   type Question,
   type QuestionItemAnswer,
@@ -38,6 +37,7 @@ import {
   getClientVisual,
 } from "../types/domain";
 import { MarkdownRenderer } from "./MarkdownRenderer";
+import type { Author } from "../timeline";
 import { mentionIndex, type MentionIndex } from "../mentions";
 import { QuestionCard } from "./QuestionCard";
 import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
@@ -49,9 +49,9 @@ import { getStoredToken } from "../api/client";
 interface MessageListProps {
   owner: boolean;
   onWork: () => void;
-  room: Room;
+  room: Pick<Room, "slug" | "title" | "topic" | "archived" | "min_role" | "feed">;
   messages: Message[];
-  members: Member[];
+  members: readonly Author[];
   openQuestions: Question[];
   onlyDecisions: boolean;
   searchQuery: string;
@@ -77,10 +77,11 @@ interface MessageListProps {
   onNotify: (msg: string) => void;
 }
 
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 function formatTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return timeFormat.format(d);
 }
 
 function reviewBadgeClass(status: string): string {
@@ -698,7 +699,10 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
   }) => {
     const scrollRef = useRef<HTMLDivElement | null>(null);
     const pinnedRef = useRef(true);
-    const prependAnchorRef = useRef<{ prevHeight: number; prevTop: number } | null>(null);
+    const prependAnchorRef = useRef<{ first: number; offset: number } | null>(null);
+    const [firstRendered, setFirstRendered] = useState<number | null>(null);
+    const [pendingJump, setPendingJump] = useState<{ seq: number } | null>(null);
+    const jumpRequest = useRef(0);
     const [pinnedBottom, setPinnedBottom] = useState(true);
     const [flashSeq, setFlashSeq] = useState<number | null>(null);
     const [lightboxAtt, setLightboxAtt] = useState<Attachment | null>(null);
@@ -737,8 +741,6 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
       return map;
     }, [messages]);
 
-    const roomSlug = room.slug;
-
     const [openQListExpanded, setOpenQListExpanded] = useState(false);
 
     const trimmedQuery = searchQuery.trim();
@@ -750,6 +752,21 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
       if (!onlyDecisions) return base;
       return base.filter((m) => m.is_decision);
     }, [messages, onlyDecisions]);
+
+    // Paint the newest rows first. Expand toward older messages without evicting focused rows.
+    const count = visibleMessages.length;
+    const windowStart = useMemo(() => {
+      if (isFiltered || firstRendered === 0) return 0;
+      if (firstRendered === null) return Math.max(0, count - 28);
+      return Math.max(0, visibleMessages.findIndex((msg) => msg.seq >= firstRendered));
+    }, [count, visibleMessages, isFiltered, firstRendered]);
+    const rendered = useMemo(() => visibleMessages.slice(windowStart), [visibleMessages, windowStart]);
+    const oldest = rendered[0]?.seq;
+    const newest = rendered.at(-1)?.seq;
+
+    useLayoutEffect(() => {
+      if (oldest && firstRendered === null && !isFiltered) setFirstRendered(windowStart ? oldest : 0);
+    }, [oldest, firstRendered, windowStart, isFiltered]);
 
     const openQuestions = useMemo(() => {
       const byId = new Map<string, Question>();
@@ -772,7 +789,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
 
     useEffect(() => {
       setOpenQListExpanded(false);
-    }, [roomSlug]);
+    }, [room.slug]);
 
     useEffect(() => {
       if (openQuestions.length <= 1) {
@@ -786,99 +803,95 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
       return s;
     }, [humanMentions]);
 
-    // Reset scroll to bottom and clear mention playback when channel switches.
-    useEffect(() => {
-      pinnedRef.current = true;
-      prependAnchorRef.current = null;
-      setPinnedBottom(true);
-      setPlaybackQueue([]);
-      setPlaybackIdx(0);
-      const id = window.requestAnimationFrame(() => {
-        const el = scrollRef.current;
-        if (el) {
-          el.scrollTop = el.scrollHeight;
-        }
-      });
-      return () => window.cancelAnimationFrame(id);
-    }, [roomSlug]);
-
-    // Preserve scroll position cleanly when prepending older history pages.
-    useLayoutEffect(() => {
-      const anchor = prependAnchorRef.current;
+    // A new message can arrive while the reader is loading older history.
+    const saveAnchor = useCallback(() => {
       const el = scrollRef.current;
-      if (anchor && el) {
-        const delta = el.scrollHeight - anchor.prevHeight;
-        el.scrollTop = anchor.prevTop + Math.max(0, delta);
+      const first = oldest && document.getElementById("msg-seq-" + oldest);
+      if (el && first) {
+        prependAnchorRef.current = { first: oldest, offset: first.getBoundingClientRect().top };
+      }
+    }, [oldest]);
+
+    useLayoutEffect(() => {
+      const el = scrollRef.current;
+      if (!el || isFiltered) return;
+      const anchor = prependAnchorRef.current;
+      if (anchor && oldest !== undefined && oldest < anchor.first) {
+        const first = document.getElementById("msg-seq-" + anchor.first);
+        if (first && !pinnedRef.current) el.scrollTop += first.getBoundingClientRect().top - anchor.offset;
         prependAnchorRef.current = null;
       }
-    }, [visibleMessages.length]);
+      if (pinnedRef.current) el.scrollTop = el.scrollHeight;
+    }, [oldest, newest, isFiltered]);
 
-    // Keep pinned to bottom as new messages arrive when near bottom (unless actively filtering or prepending).
-    useEffect(() => {
-      if (!pinnedRef.current || isFiltered || prependAnchorRef.current) return;
-      const id = window.requestAnimationFrame(() => {
-        const el = scrollRef.current;
-        if (el) {
-          el.scrollTop = el.scrollHeight;
-        }
-      });
-      return () => window.cancelAnimationFrame(id);
-    }, [visibleMessages.length, isFiltered]);
+    const revealEarlier = useCallback(() => {
+      saveAnchor();
+      setFirstRendered(visibleMessages[Math.max(0, windowStart - 32)]?.seq ?? 0);
+    }, [visibleMessages, windowStart, saveAnchor]);
 
     const handleScroll = useCallback(() => {
       const el = scrollRef.current;
       if (!el) return;
       const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
       const nextPinned = distFromBottom < 80;
+      if (!nextPinned && el.scrollTop < 480 && windowStart && !prependAnchorRef.current) revealEarlier();
       if (nextPinned !== pinnedRef.current) {
         pinnedRef.current = nextPinned;
         setPinnedBottom(nextPinned);
       }
-    }, []);
+    }, [revealEarlier, windowStart]);
 
     const jumpToSeq = useCallback(
       (seq: number) => {
-        const scrollAndFlash = () => {
-          const target = document.getElementById(`msg-seq-${seq}`);
-          if (!target) return false;
+        const request = ++jumpRequest.current;
+        const reveal = () => {
+          if (request !== jumpRequest.current || !scrollRef.current) return;
           pinnedRef.current = false;
           setPinnedBottom(false);
-          target.scrollIntoView({ behavior: "smooth", block: "center" });
-          setFlashSeq(seq);
-          window.setTimeout(() => setFlashSeq((prev) => (prev === seq ? null : prev)), 1800);
-          return true;
+          prependAnchorRef.current = null;
+          setFirstRendered((first) => (first === null || seq < first ? seq : first));
+          setPendingJump({ seq });
         };
-        if (scrollAndFlash()) return;
-        void onEnsureSeqLoaded(seq).then((loaded) => {
-          if (!loaded) return;
-          window.requestAnimationFrame(() => {
-            window.requestAnimationFrame(() => {
-              scrollAndFlash();
-            });
-          });
-        });
+        if (document.getElementById("msg-seq-" + seq)) reveal();
+        else void onEnsureSeqLoaded(seq).then((loaded) => {
+          if (loaded) reveal();
+        }).catch(() => onNotify("Could not load the message. Try again."));
       },
-      [onEnsureSeqLoaded],
+      [onEnsureSeqLoaded, onNotify],
     );
 
+    useLayoutEffect(() => {
+      if (!pendingJump) return;
+      const { seq } = pendingJump;
+      const row = document.getElementById("msg-seq-" + seq);
+      if (!row) return;
+      row.scrollIntoView({ behavior: "smooth", block: "center" });
+      setFlashSeq(seq);
+      setPendingJump(null);
+    }, [pendingJump, rendered]);
+
+    useEffect(() => {
+      if (flashSeq === null) return;
+      const timer = window.setTimeout(() => setFlashSeq(null), 1800);
+      return () => window.clearTimeout(timer);
+    }, [flashSeq]);
+
     const handleLoadOlderClick = useCallback(() => {
-      const el = scrollRef.current;
-      if (el) {
-        prependAnchorRef.current = { prevHeight: el.scrollHeight, prevTop: el.scrollTop };
-        pinnedRef.current = false;
-        setPinnedBottom(false);
+      pinnedRef.current = false;
+      setPinnedBottom(false);
+      if (windowStart) {
+        revealEarlier();
+        return;
       }
+      saveAnchor();
+      setFirstRendered(0);
       void onLoadOlderMessages().then(
         (added) => {
-          if (added === 0) {
-            prependAnchorRef.current = null;
-          }
+          if (added === 0) prependAnchorRef.current = null;
         },
-        () => {
-          prependAnchorRef.current = null;
-        },
+        () => { prependAnchorRef.current = null; },
       );
-    }, [onLoadOlderMessages]);
+    }, [onLoadOlderMessages, windowStart, saveAnchor, revealEarlier]);
 
     const startMentionPlayback = useCallback(
       (source: Message[]) => {
@@ -1062,7 +1075,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
         )}
 
         <div className="stream-scroll" ref={scrollRef} onScroll={handleScroll}>
-          {hasOlderMessages && !isFiltered && visibleMessages.length > 0 && (
+          {(hasOlderMessages || windowStart > 0) && !isFiltered && count > 0 && (
             <div className="load-older-bar">
               <button
                 type="button"
@@ -1074,7 +1087,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
                 <span>
                   {loadingOlder
                     ? "Loading history…"
-                    : `Load messages before #${visibleMessages[0]?.seq ?? 1}`}
+                    : `Load messages before #${oldest ?? 1}`}
                 </span>
               </button>
             </div>
@@ -1108,7 +1121,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
               ) : <Welcome room={room} owner={owner} invite={onOpenConnect} work={onWork} />
             )
           ) : (
-            visibleMessages.map((m) => {
+            rendered.map((m) => {
               const meta = memberMetaById.get(m.member_id);
               const displayName = meta?.displayName ?? m.author_name;
               const replyTarget =

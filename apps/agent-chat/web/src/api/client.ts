@@ -318,6 +318,7 @@ export const api = {
       tail?: boolean;
       limit?: number;
       includePasses?: boolean;
+      signal?: AbortSignal;
     },
   ): Promise<{ messages: Message[]; latest_seq: number; has_more: boolean }> {
     const q = new URLSearchParams({
@@ -331,7 +332,7 @@ export const api = {
     } else {
       q.set("after_seq", String(opts?.afterSeq ?? 0));
     }
-    return request(`/api/v1/rooms/${encodeURIComponent(slug)}/messages?${q.toString()}`);
+    return request(`/api/v1/rooms/${encodeURIComponent(slug)}/messages?${q.toString()}`, { signal: opts?.signal });
   },
 
   async searchMessages(params: {
@@ -565,12 +566,13 @@ export class RoomSocket {
     this.ws = socket;
 
     socket.onopen = () => {
+      if (this.closed || this.ws !== socket) return;
       this.reconnectAttempt = 0;
       this.opts.onStateChange("connected");
     };
 
     socket.onmessage = (ev) => {
-      if (typeof ev.data !== "string") return;
+      if (this.closed || this.ws !== socket || typeof ev.data !== "string") return;
       try {
         const raw: unknown = JSON.parse(ev.data);
         const parsed = parseWSEvent(raw);
@@ -583,10 +585,8 @@ export class RoomSocket {
     };
 
     socket.onclose = () => {
-      if (this.ws === socket) {
-        this.ws = null;
-      }
-      if (this.closed) return;
+      if (this.closed || this.ws !== socket) return;
+      this.ws = null;
       this.opts.onStateChange("reconnecting");
       const delay = Math.min(8000, 400 * Math.pow(1.6, this.reconnectAttempt));
       this.reconnectAttempt += 1;

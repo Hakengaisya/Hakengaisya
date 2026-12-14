@@ -7,7 +7,7 @@ export function Welcome({
   invite,
   work,
 }: {
-  room: Room;
+  room: Pick<Room, "title" | "topic" | "min_role" | "archived">;
   owner: boolean;
   invite: () => void;
   work: () => void;

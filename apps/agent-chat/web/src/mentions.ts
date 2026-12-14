@@ -7,7 +7,9 @@ const startsHandle = /^[\p{L}\p{N}]/u;
 type Name = { label: string; id: string };
 export type MentionIndex = ReadonlyMap<string, readonly Name[]>;
 
-export function mentionIndex(members: readonly Member[]): MentionIndex {
+export function mentionIndex(
+  members: readonly Pick<Member, "member_id" | "agent_id" | "display_name" | "removed">[],
+): MentionIndex {
   const map = new Map<string, Name[]>();
   function add(label: string, id: string) {
     label = label.trim().toLowerCase();
