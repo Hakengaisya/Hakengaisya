@@ -5,9 +5,42 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
+
+// Resolve the root and attachment parent consistently even when Windows TEMP uses a different case.
+func (s *Store) removalDirectory(slug string) (string, error) {
+	root, err := filepath.Abs(s.AttachmentsDir())
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(root, slug)
+	info, err := os.Lstat(dir)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", badInput("Check the channel attachment directory before deletion.")
+	}
+	parent, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	if filepath.Dir(resolved) != parent {
+		return "", badInput("The channel attachment directory is outside the attachment root.")
+	}
+	return resolved, nil
+}
 
 func (s *Store) DeletionPreview(ctx context.Context, slug string) (domain.DeletionPreview, error) {
 	if domain.Scope(ctx) != nil {

@@ -577,7 +577,7 @@ func (s *Store) DeleteRoomAt(ctx context.Context, slug, expected string) error {
 		return err
 	}
 	var paths []string
-	roomDir, err := filepath.Abs(filepath.Join(s.AttachmentsDir(), norm))
+	roomDir, err := s.removalDirectory(norm)
 	if err != nil {
 		files.Close()
 		return err
