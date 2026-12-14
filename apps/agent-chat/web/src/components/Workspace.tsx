@@ -30,6 +30,7 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
+import { AccessGroups, Badges, GroupDetails, GroupPicker, type GroupEdit } from "./AccessGroups";
 import { api, request, setStoredToken } from "../api/client";
 import { DEFAULT_TURN_LIMIT } from "../types/domain";
 import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
@@ -66,6 +67,7 @@ export type Panel =
   | "settings"
   | "channels"
   | "access"
+  | "groups"
   | "invite"
   | "member"
   | "profile";
@@ -537,6 +539,7 @@ const actions = {
   settings: "Channel settings",
   channels: "All channel settings",
   access: "Member access",
+  groups: "Access groups",
   invite: "Invite member",
   member: "Edit access",
   profile: "My profile",
@@ -575,6 +578,8 @@ export function Editor({
   const self = directory.self;
   const eligible = rooms.filter((r) => r.server_id === server.id && !r.archived).sort(ordered);
   const people = (directory.people ?? []).filter((p) => p.server_id === server.id);
+  const groups = (directory.groups ?? []).filter((g) => g.server_id === server.id);
+  const [groupEdits, setGroupEdits] = useState<GroupEdit[]>([]);
   const [kind, setKind] = useState<ChannelType>(edit ? room.channel_type : "work");
   const [floor, setFloor] = useState<Level>(edit ? room.min_role : "worker");
   const [name, setName] = useState(
@@ -648,7 +653,10 @@ export function Editor({
             method: revoke ? "DELETE" : person ? "PATCH" : "POST",
             body: revoke
               ? undefined
-              : JSON.stringify({ name, role, server_id: server.id, channels: picked.map((r) => r.slug) }),
+              : JSON.stringify({
+                  name, role, server_id: server.id, channels: picked.map((r) => r.slug),
+                  group_changes: groupEdits,
+                }),
           },
         );
         if (result.token) {
@@ -759,6 +767,8 @@ export function Editor({
             </button>
           </footer>
         </div>
+      ) : panel === "groups" && !self ? (
+        <AccessGroups server={server} groups={groups} people={people} back={() => present("access")} refresh={refresh} />
       ) : panel === "access" ? (
         <div className="ws-fields">
           <p>Invitations for {server.name}. Each member has their own key and assigned channels.</p>
@@ -771,13 +781,18 @@ export function Editor({
                   <small>
                     {p.role} · {p.channels.length} channels
                   </small>
+                  <Badges tags={groups.filter((g) => g.access_ids?.includes(p.id))} />
                 </span>
                 <Pencil size={15} />
               </button>
             ))}
             {!people.length && <p>No invitations yet.</p>}
           </div>
-          <footer>
+          <footer className="group-nav">
+            <button className="secondary" onClick={() => present("groups")}>
+              <ShieldCheck />
+              Access groups
+            </button>
             <button className="primary" onClick={() => present("invite")}>
               <UserPlus />
               Invite member
@@ -795,6 +810,7 @@ export function Editor({
           {field}
           {panel === "profile" && self && (
             <>
+              <GroupDetails groups={groups} />
               <label>
                 Position
                 <input
@@ -1002,6 +1018,7 @@ export function Editor({
                   </button>
                 ))}
               </div>
+              <GroupPicker groups={groups} member={person} edits={groupEdits} setEdits={setGroupEdits} />
               <section className="channel-picker">
                 <strong>Channel access</strong>
                 <small>

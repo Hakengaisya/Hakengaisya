@@ -65,6 +65,7 @@ function upsertMember(members: Member[], updated: Member): Member[] {
     if (
       existing.display_name === updated.display_name &&
       existing.role === updated.role &&
+      JSON.stringify(existing.tags) === JSON.stringify(updated.tags) &&
       existing.client_type === updated.client_type &&
       existing.status === updated.status &&
       (existing.status_reason ?? "") === (updated.status_reason ?? "") &&
@@ -477,6 +478,9 @@ export const App: React.FC = () => {
       switch (ev.type) {
         case "company.updated":
           if (ev.room_slug === activeSlugRef.current) setBoardRefresh((r) => r + 1);
+          break;
+        case "groups.changed":
+          void bootstrap();
           break;
         case "workspace.changed":
           setBoardRefresh((r) => r + 1);

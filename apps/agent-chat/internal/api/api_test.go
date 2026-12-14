@@ -157,15 +157,15 @@ func TestMCPStreamableHTTPAndWebSocketLivePush(t *testing.T) {
 		"method":  "tools/list",
 	})
 	tools := listOut["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 22 {
-		t.Fatalf("expected 22 MCP tools, got %d", len(tools))
+	if len(tools) != 23 {
+		t.Fatalf("expected 23 MCP tools, got %d", len(tools))
 	}
 	names := map[string]bool{}
 	for _, item := range tools {
 		tool := item.(map[string]any)
 		names[tool["name"].(string)] = true
 	}
-	for _, name := range []string{"company_board", "company_action", "company_inbox"} {
+	for _, name := range []string{"company_board", "company_action", "company_inbox", "check_git_push"} {
 		if !names[name] {
 			t.Fatalf("missing work tool %s", name)
 		}
