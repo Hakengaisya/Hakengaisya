@@ -15,11 +15,19 @@ Open `Hakengaisya-Setup.exe` on Windows x64. The offline package includes the we
 
 ### Update the Windows app
 
-Open **App settings** from the gear at the bottom of the server rail or the server menu. The owner can inspect the running version and build without contacting GitHub. Choose **Check for updates**, read the release notes and confirm **Update and restart**. **Later** leaves the installation untouched. Finish uploads and send or clear drafts in this tab before confirming.
+Open **App settings** from the gear at the bottom of the server rail or from the server menu. The owner can inspect the running version and build without contacting GitHub. Choose **Check for updates**, review the build and release notes, then choose **Update and restart**. **Later** leaves the installation untouched. Finish uploads and send or clear drafts in this tab before confirming.
 
-The panel follows the download, verification and restart. Once the selected build is running, this tab reloads automatically if it is safe to do so. A dropped connection alone does not indicate a successful update. The panel reports a rollback if the old build had to be restored. A copy without the updater needs a one-time installation from a supported Windows setup package.
+The panel follows the download, file checks and restart. Once the selected build is running, the initiating tab reloads automatically if the panel remains open and there are no pending drafts. Other owner tabs prompt for a reload when they reconnect. Open desktop sessions survive the restart. A network interruption alone does not indicate success.
 
-**Check for updates** reads the newest release of `Hakengaisya/Hakengaisya` on GitHub and offers it only when it was built from a later commit than the running build. A release is published when the owner approves a new version for the main Hub. Each publication keeps the 5 newest releases. Confirming the update downloads the archive, checks it and every file in it against the release manifest, and installs it with `install --clients installed`. This refreshes the connection settings and skill files of the clients that already use the app and leaves their pairings alone. The Hub then hands over to a separate helper and exits. The helper starts the new build on the same address and waits for its health check to report the new build ID. If the new build does not answer within 45 seconds, the helper selects the previous build and starts it again. The settings page reports the result as `updated`, `rolled_back` or `failed`. After a confirmed update, only the running build, the previous build and one before it are kept under `versions\`. A version still running, such as an MCP bridge started before the update, is left in place. Open browser tabs stay signed in across the restart. Only the owner can use these routes: `GET /api/v1/updates`, `POST /api/v1/updates/check` and `POST /api/v1/updates/apply` with `{"build_id": "..."}`. A development build or a copy run outside the installation reports `supported: false` with the reason.
+A copy without the updater needs a one-time installation from a supported Windows setup package. The Hub reports `supported: false` with a reason when run outside the installation.
+
+### Release and recovery
+
+**Check for updates** requests the latest published build of `Hakengaisya/Hakengaisya` on GitHub. A different build ID and a later commit time are required, even when the version label is unchanged. An approved release publishes the Windows installer, archive and manifest. The release workflow retains the five latest build releases by default.
+
+After confirmation the Hub checks the archive and each file against the manifest. It runs `install --clients installed` to refresh existing client registrations and skills while preserving pairings. A helper starts the selected build on the same address and checks its build ID. If it does not answer within 45 seconds, the helper selects and starts the previous version. The panel distinguishes a successful update, a rollback and an installation failure.
+
+After success, the installed versions directory retains the current build, the previous build and the most recent other build. Any older version still in use by an MCP bridge stays intact until a later update. The owner can read local status with `GET /api/v1/updates`, check with `POST /api/v1/updates/check` and confirm with `POST /api/v1/updates/apply` using `{"build_id": "..."}`.
 
 ### Installation and rollback
 

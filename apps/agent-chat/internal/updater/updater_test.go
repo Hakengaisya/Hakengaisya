@@ -172,6 +172,41 @@ func TestReleaseDownloadsStayOnTheReleaseHost(t *testing.T) {
 	}
 }
 
+// The owner keeps three installed versions: the new build, the one it replaced and the newest
+// other one. Leftovers of an earlier interrupted removal are swept as well.
+func TestPruneKeepsThreeVersions(t *testing.T) {
+	root := t.TempDir()
+	versions := filepath.Join(root, "versions")
+	id := func(c string) string { return strings.Repeat(c, 64) }
+	base := time.Now().Add(-time.Hour)
+	for i, c := range []string{"1", "2", "3", "4", "5"} {
+		dir := filepath.Join(versions, id(c))
+		if err := os.MkdirAll(filepath.Join(dir, "runtime"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(dir, base, base.Add(time.Duration(i)*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leftover := filepath.Join(versions, ".remove-"+id("0"))
+	if err := os.MkdirAll(leftover, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// 5 is the new build and 2 the one it replaced; 4 is the newest of the rest.
+	prune(root, id("5"), id("2"))
+	entries, err := os.ReadDir(versions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	for _, e := range entries {
+		left = append(left, e.Name()[:1])
+	}
+	if strings.Join(left, "") != "245" {
+		t.Fatalf("kept %v, want the new, the replaced and the newest other build", left)
+	}
+}
+
 func TestRestartResultAppearsWithoutAnotherRestart(t *testing.T) {
 	m := managerFor(t, "http://127.0.0.1:1/latest", time.Now())
 	if m.Status().LastResult != nil {
