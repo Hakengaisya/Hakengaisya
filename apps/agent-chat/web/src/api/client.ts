@@ -520,6 +520,7 @@ export class RoomSocket {
   private reconnectAttempt = 0;
   private timer: number | null = null;
   private readonly opts: RoomSocketOptions;
+  private cursor?: { boot: string; after: number; token: string };
 
   constructor(opts: RoomSocketOptions) {
     this.opts = opts;
@@ -531,6 +532,7 @@ export class RoomSocket {
   }
 
   reconnectNow(): void {
+    this.cursor = undefined;
     if (this.timer !== null) {
       window.clearTimeout(this.timer);
       this.timer = null;
@@ -546,6 +548,7 @@ export class RoomSocket {
   }
 
   close(): void {
+    this.cursor = undefined;
     this.closed = true;
     if (this.timer !== null) {
       window.clearTimeout(this.timer);
@@ -561,8 +564,14 @@ export class RoomSocket {
     this.opts.onStateChange(this.reconnectAttempt === 0 ? "connecting" : "reconnecting");
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const token = getStoredToken();
-    const qs = token ? `?token=${encodeURIComponent(token)}` : "";
-    const url = `${proto}//${window.location.host}/ws${qs}`;
+    const query = new URLSearchParams();
+    if (token) query.set("token", token);
+    if (this.cursor?.token !== token) this.cursor = undefined;
+    if (this.cursor) {
+      query.set("boot_id", this.cursor.boot);
+      query.set("after_event_seq", String(this.cursor.after));
+    }
+    const url = `${proto}//${window.location.host}/ws${query.size ? "?" + query : ""}`;
 
     const socket = new WebSocket(url);
     this.ws = socket;
@@ -578,11 +587,23 @@ export class RoomSocket {
       try {
         const raw: unknown = JSON.parse(ev.data);
         const parsed = parseWSEvent(raw);
-        if (parsed) {
-          this.opts.onEvent(parsed);
+        if (!parsed || !isRecord(raw)) return;
+        this.opts.onEvent(parsed);
+        if (this.closed || this.ws !== socket) return;
+        if (parsed.type === "snapshot") {
+          const { boot_id, event_seq } = parsed.payload;
+          this.cursor = boot_id && event_seq !== undefined
+            ? { boot: boot_id, after: event_seq, token } : undefined;
+        } else if (this.cursor) {
+          // Channel message numbers live in payload.seq. Only the envelope orders the entire stream.
+          const seq = parsed.type === "resumed" && parsed.payload.boot_id === this.cursor.boot
+            ? parsed.payload.event_seq : raw.seq;
+          if (typeof seq === "number" && Number.isSafeInteger(seq) && seq > this.cursor.after) {
+            this.cursor.after = seq;
+          }
         }
       } catch {
-        // Ignore malformed frame.
+        this.cursor = undefined;
       }
     };
 

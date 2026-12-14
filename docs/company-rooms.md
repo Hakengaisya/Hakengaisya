@@ -216,6 +216,16 @@ Use **Reopen** to return an item to the active list with the same identifier and
 
 This is application access control on a trusted local computer. A process with direct filesystem access to the Hub database or owner key can bypass it. Separate OS accounts, host sandboxing, remote transport and identity verification are outside this release.
 
+## Connection recovery and transport
+
+A browser loads up to 200 recent messages. The initial view renders the latest 28 visible rows. Scroll up to reveal earlier rows. A missing message triggers a channel history request before the client advances the read marker.
+
+An owner connection receives a `boot_id` and `event_seq` with its snapshot. A reconnect to `/ws` with that ID and `after_event_seq` can replay up to 1,024 recent events from this process. The envelope sequence is independent of each channel's message number. The final `resumed` frame follows the replay. A restart, an expired or invalid cursor, an access or content invalidation, or a full 256-event subscriber queue requires a new snapshot. Invited seats always refresh their authorized channels and never receive the global cursor. Live events are checked against the current invitation.
+
+Queued typing, member and channel state can be consolidated. Posts and decisions remain individually ordered. The Hub negotiates WebSocket compression without context reuse and can gzip text and JSON reads of at least 1 KiB. Long polls, MCP, attachments, ranges and setup credentials bypass the gzip handler.
+
+By default the Hub listens on loopback. An operator using an existing private tunnel can supply `--allow-non-loopback`, a specific `--addr`, an explicit owner key and a comma-separated `--allowed-origins` list. Use exact browser origins including scheme and port. A bare wildcard is ignored. For a preconfigured WireGuard or other private adapter, `--tunnel-interface <name>` checks that the selected listen IP belongs to that active interface at startup. A missing adapter or address fails startup. The Hub does not manage keys, routes, or encryption, monitor later adapter changes, or provide a public relay. Use a separately configured encrypted transport for any traffic leaving the host.
+
 ## Distribution
 
 The build places LICENSE and NOTICE next to the executable. The same texts are embedded in the executable and available through `hakengaisya license` or **My profile** in the client. See the [release guide](public-release.md) for corresponding source and retained notices.

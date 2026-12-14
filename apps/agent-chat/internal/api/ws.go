@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"strconv"
 	"time"
 
 	"github.com/coder/websocket"
@@ -28,10 +29,9 @@ func onlyAddedChannels(old, fresh *domain.Access) bool {
 
 func (h *Handlers) WebSocket(w http.ResponseWriter, r *http.Request) {
 	opts := &websocket.AcceptOptions{
-		OriginPatterns: []string{"127.0.0.1:*", "localhost:*", "[::1]:*"},
-	}
-	if h.meta.AllowNonLoopback {
-		opts.InsecureSkipVerify = true
+		OriginPatterns:       websocketOrigins(r.Header.Get("Origin"), h.meta.AllowNonLoopback, h.meta.AllowedOrigins),
+		CompressionMode:      websocket.CompressionNoContextTakeover,
+		CompressionThreshold: 512,
 	}
 
 	conn, err := websocket.Accept(w, r, opts)
@@ -79,30 +79,110 @@ func (h *Handlers) WebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 		return true
 	}
-	// Subscribe BEFORE snapshot so no event is missed between snapshot and stream start.
-	subID, evCh := h.svc.Broker().SubscribeEvents()
-	defer h.svc.Broker().UnsubscribeEvents(subID)
-
-	if rooms, err := h.svc.ListRooms(readCtx, true); err == nil {
-		if !refresh() {
-			return
+	viewer := func() context.Context {
+		if scope != nil {
+			return domain.WithAccess(readCtx, scope)
 		}
+		return readCtx
+	}
+	send := func(ev domain.WSEvent) bool {
+		if scope != nil {
+			serverEvent := ev.Type == "workspace.changed" || ev.Type == "groups.changed" || ev.Type == "server.updated"
+			if !serverEvent && scope.Seats[ev.RoomSlug] == "" {
+				return true
+			}
+			if !refresh() {
+				return false
+			}
+			if serverEvent {
+				if ev.Payload != scope.ServerID {
+					return true
+				}
+				ev.Payload = struct{}{}
+			}
+			// Global sequence numbers reveal activity outside the viewer's channels.
+			ev.Seq = 0
+		}
+		if room, ok := ev.Payload.(domain.Room); ok && (scope != nil || room.JoinCode == "") {
+			fresh, err := h.svc.GetRoom(viewer(), room.Slug)
+			if err != nil {
+				return true
+			}
+			ev.Payload = fresh
+		}
+		if ev.Type == "roadmap.updated" {
+			items, err := h.svc.Roadmap(viewer(), ev.RoomSlug)
+			if err != nil {
+				return true
+			}
+			ev.Payload = items
+		}
+		return writeEvent(ev) == nil
+	}
+
+	q := r.URL.Query()
+	bootID := q.Get("boot_id")
+	resync := q.Has("boot_id") || q.Has("after_event_seq")
+	after, cursorErr := strconv.ParseUint(q.Get("after_event_seq"), 10, 64)
+	if scope != nil || cursorErr != nil {
+		bootID = ""
+	}
+
+	// Anchor the subscription before reading state. New events queue during bootstrap or replay.
+	broker := h.svc.Broker()
+	stream := broker.SubscribeEventsFrom(bootID, after)
+	defer func() { stream.Subscription.Close() }()
+	snapshot := func() bool {
+		if !refresh() {
+			return false
+		}
+		rooms, err := h.svc.ListRooms(viewer(), true)
+		if err != nil || !refresh() {
+			return false
+		}
+		payload := map[string]any{"rooms": rooms, "resync": resync}
+		if scope == nil {
+			payload["boot_id"], payload["event_seq"] = stream.BootID, stream.CurrentSeq
+		}
+		return writeEvent(domain.WSEvent{Type: "snapshot", TS: time.Now().UTC(), Payload: payload}) == nil
+	}
+	if stream.Resumed {
+		replay := CoalescePendingEvents(stream.Replay)
+		for _, ev := range replay {
+			if !send(ev) {
+				return
+			}
+		}
+		// Advance the client cursor past coalesced events only after the last frame was delivered.
 		if err := writeEvent(domain.WSEvent{
-			Type:    "snapshot",
-			TS:      time.Now().UTC(),
-			Payload: map[string]any{"rooms": rooms},
+			Type: "resumed", TS: time.Now().UTC(),
+			Payload: map[string]any{"boot_id": stream.BootID, "event_seq": stream.CurrentSeq, "replayed": len(replay)},
 		}); err != nil {
 			return
 		}
+		stream.Replay = nil
+	} else if !snapshot() {
+		return
 	}
 
 	pingTicker := time.NewTicker(25 * time.Second)
 	defer pingTicker.Stop()
-
 	for {
+		sub := stream.Subscription
+		if sub.TakeOverflow() {
+			sub.Close()
+			stream = broker.SubscribeEventsFrom("", 0)
+			resync = true
+			if !snapshot() {
+				return
+			}
+			continue
+		}
 		select {
 		case <-readCtx.Done():
 			return
+		case <-sub.OverflowNotify():
+			continue
 		case <-pingTicker.C:
 			if !refresh() {
 				return
@@ -113,53 +193,18 @@ func (h *Handlers) WebSocket(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return
 			}
-		case ev, open := <-evCh:
-			if !open {
-				return
+		case first := <-sub.Events():
+			// Only drain frames already waiting. Keep the latency of a single message unchanged.
+			n := min(63, len(sub.Events()))
+			batch := make([]domain.WSEvent, 1, n+1)
+			batch[0] = first
+			for range n {
+				batch = append(batch, <-sub.Events())
 			}
-			if room, ok := ev.Payload.(domain.Room); scope == nil && ok && room.JoinCode == "" {
-				fresh, err := h.svc.GetRoom(readCtx, room.Slug)
-				if err != nil {
-					continue
-				}
-				ev.Payload = fresh
-			}
-			if scope != nil {
-				serverEvent := ev.Type == "workspace.changed" || ev.Type == "groups.changed" || ev.Type == "server.updated"
-				if !serverEvent && scope.Seats[ev.RoomSlug] == "" {
-					continue
-				}
-				if !refresh() {
+			for _, ev := range CoalescePendingEvents(batch) {
+				if !send(ev) {
 					return
 				}
-				if serverEvent {
-					if ev.Payload != scope.ServerID {
-						continue
-					}
-					ev.Payload = struct{}{}
-				}
-				if _, ok := ev.Payload.(domain.Room); ok {
-					room, err := h.svc.GetRoom(domain.WithAccess(readCtx, scope), ev.RoomSlug)
-					if err != nil {
-						continue
-					}
-					ev.Payload = room
-				}
-			}
-			if ev.Type == "roadmap.updated" {
-				// Each viewer gets the checklist with only the linked tasks it may see.
-				viewer := readCtx
-				if scope != nil {
-					viewer = domain.WithAccess(readCtx, scope)
-				}
-				items, err := h.svc.Roadmap(viewer, ev.RoomSlug)
-				if err != nil {
-					continue
-				}
-				ev.Payload = items
-			}
-			if err := writeEvent(ev); err != nil {
-				return
 			}
 		}
 	}

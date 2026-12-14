@@ -43,6 +43,8 @@ Hakengaisya modified it on 2026-12-13 to add project management,
 department workflows, channel permissions and a new interface.
 It later merged AgentChat revisions up to bbf6a18, which the
 AgentChat contributors released under GPL-3.0-only.
+The gateway, compression and reconnect work adapts portions of AgentChat
+revision 318b83cf90ece09b567c4a72ecf5cc690dcf764b under the same terms.
 The combined application is distributed under GPL-3.0-only.
 The original AgentChat code up to a206a9a retains the following MIT notice.
 

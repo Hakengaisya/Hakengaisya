@@ -47,7 +47,11 @@ The unreleased Windows installer stages versioned builds with a private Node run
 
 Application updates (D21) support owner-initiated checks and explicit installation from App settings. Windows fixtures exercised a local release feed, archive verification, restart, automatic recovery, signed desktop sessions, client registration, unsent drafts and previous-version selection. Release delivery was verified against GitHub from an isolated Windows profile. A second physical workstation remains unverified.
 
-The next client work targets long-channel responsiveness, message recovery, separate personal and decision alerts, and dedicated announcement threads. Measure render costs under presence changes, check history navigation and preserve individual read boundaries. Keep transport testing local until a remote service is explicitly configured.
+The local client candidate handles long-channel rendering, recovery of missing messages, separate personal and decision alerts, and announcement threads with optional comments. Browser tests covered 223 rows, a failed backfill, cursor recovery, concurrent navigation, independent read markers and mobile layouts. Five alternating runs with 200 loaded messages rendered 28 initial rows. Median browser main-thread time across eight presence changes dropped from 4082 ms to 40 ms on this host. Broader device performance and user acceptance remain open.
+
+The local gateway candidate supports bounded WebSocket replay for owners, fresh authorized snapshots for invited seats, backlog recovery, compression and an optional address check for existing tunnel adapters. Tests cover invalid cursors, a second disconnect during replay, permission changes and queue overflow. External transport, tunnel encryption and performance over a real network are unverified.
+
+The setup client now verifies the selected build against the local service and uses the original PNG for its header. The next installation check is an automatic, verified handover from a running older Hub with a safe recovery path.
 
 The joined-seat inbox exposes current dispatch and review packets, stop requests and accepted cross-team inputs. The restart fixture passes an actual local file through separate MCP sessions and independent checks. The fixture drives those clients programmatically. It does not establish real provider execution or autonomous staffing.
 

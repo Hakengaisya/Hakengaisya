@@ -491,7 +491,11 @@ func TestWorkspaceInvitationEnforcedAcrossTransports(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws?token="+worker, nil)
+	anchor := svc.Broker().SubscribeEventsFrom("", 0)
+	anchor.Subscription.Close()
+	call(owner, "POST", rooms+"/managers/messages", `{"as_human":true,"author_name":"Owner","content":"private report"}`, 200)
+	wsURL := fmt.Sprintf("ws%s/ws?token=%s&boot_id=%s&after_event_seq=%d", strings.TrimPrefix(ts.URL, "http"), worker, anchor.BootID, anchor.CurrentSeq)
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,6 +509,9 @@ func TestWorkspaceInvitationEnforcedAcrossTransports(t *testing.T) {
 		var e domain.WSEvent
 		if err = json.Unmarshal(b, &e); err != nil || strings.Contains(string(b), "managers") || strings.Contains(string(b), "private report") {
 			t.Fatal("unexpected WS event", string(b))
+		}
+		if e.Seq != 0 || strings.Contains(string(b), `"boot_id"`) || strings.Contains(string(b), `"event_seq"`) {
+			t.Fatal("invited client received a global stream cursor")
 		}
 		return e
 	}

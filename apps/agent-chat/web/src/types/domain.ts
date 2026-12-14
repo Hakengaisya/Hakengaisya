@@ -370,7 +370,8 @@ export type WSEvent =
   | { type: "workspace.changed"; ts: string }
   | { type: "company.updated"; room_slug: string; ts: string; payload: {revision: number} }
   | { type: "roadmap.updated"; room_slug: string; ts: string; payload: RoadmapItem[] }
-  | { type: "snapshot"; ts: string; payload: { rooms: Room[] } }
+  | { type: "snapshot"; ts: string; payload: { rooms: Room[]; boot_id?: string; event_seq?: number; resync?: boolean } }
+  | { type: "resumed"; ts: string; payload: { boot_id: string; event_seq: number; replayed: number } }
   | { type: "room.created"; room_slug: string; ts: string; payload: Room }
   | { type: "room.updated"; room_slug: string; ts: string; payload: Room }
   | { type: "room.deleted"; room_slug: string; ts: string; payload: { slug: string } }
@@ -505,6 +506,10 @@ function isRoadmapItem(v: unknown): v is RoadmapItem {
   );
 }
 
+function validCursor(v: unknown): v is number {
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+}
+
 export function parseWSEvent(raw: unknown): WSEvent | null {
   if (!isRecord(raw) || typeof raw.type !== "string" || typeof raw.ts !== "string") {
     return null;
@@ -522,9 +527,20 @@ export function parseWSEvent(raw: unknown): WSEvent | null {
       return Array.isArray(payload) && payload.every(isRoadmapItem)
         ? { type: "roadmap.updated", room_slug: roomSlug, ts: raw.ts, payload }
         : null;
+    case "resumed":
+      if (isRecord(payload) && typeof payload.boot_id === "string" && validCursor(payload.event_seq) && validCursor(payload.replayed)) {
+        return { type: "resumed", ts: raw.ts, payload: {
+          boot_id: payload.boot_id, event_seq: payload.event_seq, replayed: payload.replayed,
+        } };
+      }
+      return null;
     case "snapshot":
       if (isRecord(payload) && Array.isArray(payload.rooms) && payload.rooms.every(isRoom)) {
-        return { type: "snapshot", ts: raw.ts, payload: { rooms: payload.rooms } };
+        return { type: "snapshot", ts: raw.ts, payload: {
+          rooms: payload.rooms, resync: payload.resync === true,
+          boot_id: typeof payload.boot_id === "string" ? payload.boot_id : undefined,
+          event_seq: validCursor(payload.event_seq) ? payload.event_seq : undefined,
+        } };
       }
       return null;
     case "room.created":

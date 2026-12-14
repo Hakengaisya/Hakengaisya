@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/agent-chat/agent-chat/internal/profile"
@@ -45,6 +44,7 @@ func (f AccessPolicyFunc) Authorize(r *http.Request, token string) AccessResult 
 type SecurityConfig struct {
 	Token            string
 	AllowNonLoopback bool
+	AllowedOrigins   []string
 	AccessPolicy     AccessPolicy
 	desktop          *desktopLogins
 }
@@ -59,17 +59,6 @@ func isLoopbackHost(host string) bool {
 	}
 	h = strings.Trim(strings.ToLower(h), "[]")
 	return h == "127.0.0.1" || h == "localhost" || h == "::1"
-}
-
-func isLoopbackOrigin(origin string) bool {
-	u, err := url.Parse(origin)
-	if err != nil {
-		return false
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return false
-	}
-	return isLoopbackHost(u.Hostname())
 }
 
 func requiresAuthPath(path string) bool {
@@ -105,23 +94,16 @@ func SecurityMiddleware(cfg SecurityConfig, next http.Handler) http.Handler {
 	allowHeaders := allowHeadersValue()
 	authRealm := fmt.Sprintf("Bearer realm=%q", profile.Current.AppName)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !cfg.AllowNonLoopback {
-			if r.Host != "" && !isLoopbackHost(r.Host) {
-				http.Error(w, "forbidden host: loopback only", http.StatusForbidden)
+		if !cfg.AllowNonLoopback && r.Host != "" && !isLoopbackHost(r.Host) {
+			http.Error(w, "forbidden host: loopback only", http.StatusForbidden)
+			return
+		}
+		if origins := r.Header.Values("Origin"); len(origins) != 0 {
+			origin := origins[0]
+			if len(origins) != 1 || !allowedBrowserOrigin(origin, cfg.AllowNonLoopback, cfg.AllowedOrigins) {
+				http.Error(w, "forbidden origin", http.StatusForbidden)
 				return
 			}
-			if origin := r.Header.Get("Origin"); origin != "" {
-				if !isLoopbackOrigin(origin) {
-					http.Error(w, "forbidden origin: loopback only", http.StatusForbidden)
-					return
-				}
-				w.Header().Set("Access-Control-Allow-Origin", origin)
-				w.Header().Set("Vary", "Origin")
-				w.Header().Set("Access-Control-Allow-Headers", allowHeaders)
-				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
-				w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id")
-			}
-		} else if origin := r.Header.Get("Origin"); origin != "" {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Headers", allowHeaders)

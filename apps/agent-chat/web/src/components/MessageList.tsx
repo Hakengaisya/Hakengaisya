@@ -844,31 +844,40 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
     const jumpToSeq = useCallback(
       (seq: number) => {
         const request = ++jumpRequest.current;
+        if (isFiltered && !document.getElementById("msg-seq-" + seq)) {
+          setPendingJump(null);
+          onNotify("Clear the filter to show the linked message.");
+          return;
+        }
         const reveal = () => {
           if (request !== jumpRequest.current || !scrollRef.current) return;
           pinnedRef.current = false;
           setPinnedBottom(false);
           prependAnchorRef.current = null;
-          setFirstRendered((first) => (first === null || seq < first ? seq : first));
+          setFirstRendered((first) => (first === null || seq < first ? Math.max(0, seq - 8) : first));
           setPendingJump({ seq });
         };
         if (document.getElementById("msg-seq-" + seq)) reveal();
         else void onEnsureSeqLoaded(seq).then((loaded) => {
           if (loaded) reveal();
+          else if (request === jumpRequest.current && scrollRef.current) onNotify("The linked message is unavailable.");
         }).catch(() => onNotify("Could not load the message. Try again."));
       },
-      [onEnsureSeqLoaded, onNotify],
+      [isFiltered, onEnsureSeqLoaded, onNotify],
     );
 
     useLayoutEffect(() => {
       if (!pendingJump) return;
       const { seq } = pendingJump;
       const row = document.getElementById("msg-seq-" + seq);
-      if (!row) return;
+      if (!row) {
+        if (isFiltered || messages.some((m) => m.seq === seq && m.timeline_hidden)) setPendingJump(null);
+        return;
+      }
       row.scrollIntoView({ behavior: "smooth", block: "center" });
       setFlashSeq(seq);
       setPendingJump(null);
-    }, [pendingJump, rendered]);
+    }, [pendingJump, rendered, messages, isFiltered]);
 
     useEffect(() => {
       if (flashSeq === null) return;

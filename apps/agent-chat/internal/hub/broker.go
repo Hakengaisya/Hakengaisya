@@ -26,7 +26,13 @@ func init() {
 // EventBroker coordinates low-latency in-memory fan-out for both room long-poll waiters
 // and global WebSocket / MCP resource observers.
 type EventBroker struct {
-	nextID atomic.Uint64
+	bootID              string
+	streamMu            sync.Mutex
+	nextEventSeq        uint64
+	ring                []domain.WSEvent
+	ringHead, ringCount int
+	streams             map[uint64]*EventSubscription
+	nextID              atomic.Uint64
 
 	waitMu  sync.RWMutex
 	waiters map[string]map[uint64]chan WaitSignal
@@ -40,6 +46,9 @@ type EventBroker struct {
 
 func NewEventBroker() *EventBroker {
 	return &EventBroker{
+		bootID:    newBootID(),
+		ring:      make([]domain.WSEvent, defaultEventRingCap),
+		streams:   make(map[uint64]*EventSubscription),
 		waiters:   make(map[string]map[uint64]chan WaitSignal),
 		qWaiters:  make(map[string]map[uint64]chan struct{}),
 		observers: make(map[uint64]chan domain.WSEvent),
@@ -122,6 +131,7 @@ func (b *EventBroker) UnsubscribeEvents(id uint64) {
 }
 
 func (b *EventBroker) Broadcast(ev domain.WSEvent) {
+	ev = b.publishToStream(ev)
 	b.evMu.RLock()
 	if len(b.observers) == 0 {
 		b.evMu.RUnlock()

@@ -22,6 +22,7 @@ func WithRoutes(fn func(mux *http.ServeMux)) RouterOption {
 
 func NewRouter(svc *hub.Service, mcp *mcpserver.Server, meta ServerMeta, sec SecurityConfig, opts ...RouterOption) http.Handler {
 	meta.TokenRequired = sec.Token != ""
+	meta.AllowNonLoopback, meta.AllowedOrigins = sec.AllowNonLoopback, sec.AllowedOrigins
 	h := NewHandlers(svc, meta)
 	if sec.AccessPolicy == nil {
 		sec.AccessPolicy = memberKeyPolicy(svc.ResolveAccess)
@@ -115,5 +116,5 @@ func NewRouter(svc *hub.Service, mcp *mcpserver.Server, meta ServerMeta, sec Sec
 	// Embedded Web UI SPA
 	mux.Handle("/", webui.Handler())
 
-	return SecurityMiddleware(sec, mux)
+	return SecurityMiddleware(sec, GzipMiddleware(mux))
 }

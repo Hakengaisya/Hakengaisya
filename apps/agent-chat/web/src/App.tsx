@@ -155,6 +155,7 @@ export const App: React.FC = () => {
   const [loadedRoom, setLoadedRoom] = useState("");
   const [openQuestions, setOpenQuestions] = useState<Question[]>([]);
   const historyLoad = useRef(0);
+  const readyHistory = useRef("");
   const questionChanges = useRef<Map<string, Question> | null>(null);
   const [hasOlderMessages, setHasOlderMessages] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -271,7 +272,7 @@ export const App: React.FC = () => {
     window.clearTimeout(markReadTimers.current.get(slug));
     const timer = window.setTimeout(() => {
       markReadTimers.current.delete(slug);
-      if (!readingChat.current || document.hidden || slug !== activeSlugRef.current) return;
+      if (!readingChat.current || document.hidden || slug !== activeSlugRef.current || slug !== readyHistory.current) return;
       const current = messagesRef.current;
       if (current[0]?.room_slug !== slug || missingAfter(current, seq) !== null) return;
       const stream = document.querySelector(".stream-scroll");
@@ -322,6 +323,7 @@ export const App: React.FC = () => {
           ],
         );
         if (load !== historyLoad.current || activeSlugRef.current !== slug) return;
+        readyHistory.current = slug;
         setLoadedRoom(slug);
         setRooms((prev) => {
           const newer = prev.find((r) => r.slug === slug);
@@ -388,10 +390,19 @@ export const App: React.FC = () => {
           setNeedsToken(true);
           socketRef.current?.close();
           setConnectionState("unauthorized");
+        } else if (err instanceof APIError && (err.status === 403 || err.status === 404)) {
+          setMessages([]);
+          setMembers([]);
+          setOpenQuestions([]);
+        } else {
+          notify("Could not load channel history. Reconnecting…");
+          window.setTimeout(() => {
+            if (load === historyLoad.current && slug === activeSlugRef.current) socketRef.current?.reconnectNow();
+          }, 2200);
         }
       }
     },
-    [memberKey, scheduleMarkHumanRead],
+    [memberKey, scheduleMarkHumanRead, notify],
   );
 
   const handleLoadOlderMessages = useCallback(async (): Promise<number> => {
@@ -422,7 +433,8 @@ export const App: React.FC = () => {
     const slug = activeSlugRef.current;
     if (!slug || targetSeq <= 0) return false;
     let cur = messagesRef.current;
-    if (cur.some((m) => m.seq === targetSeq)) return true;
+    let target = cur.find((m) => m.seq === targetSeq);
+    if (target) return !target.timeline_hidden;
     let oldestSeq = cur[0]?.seq ?? 0;
     let canLoad = hasOlderRef.current;
     let pages = 0;
@@ -441,9 +453,10 @@ export const App: React.FC = () => {
       setHasOlderMessages(canLoad);
       if (older.messages.length === 0) break;
       oldestSeq = cur[0]?.seq ?? 0;
-      if (cur.some((m) => m.seq === targetSeq)) return true;
+      target = cur.find((m) => m.seq === targetSeq);
+      if (target) return !target.timeline_hidden;
     }
-    return cur.some((m) => m.seq === targetSeq);
+    return false;
   }, []);
 
   // The question stream and the history snapshot arrive independently. Recover
@@ -471,6 +484,7 @@ export const App: React.FC = () => {
   const clearChannel = useCallback(() => {
     historyLoad.current++;
     setRoadmapUpdate(undefined);
+    readyHistory.current = "";
     setLoadedRoom("");
     questionChanges.current = null;
     setMembers([]);
@@ -653,7 +667,7 @@ export const App: React.FC = () => {
           break;
         case "message.updated":
           if (ev.room_slug === activeSlugRef.current) {
-            setMessages((prev) => prev.length && ev.payload.seq < prev[0]!.seq ? prev : upsertMessage(prev, ev.payload));
+            setMessages((prev) => !prev.length || ev.payload.seq < prev[0]!.seq ? prev : upsertMessage(prev, ev.payload));
           }
           break;
         case "question.created":
@@ -1367,8 +1381,8 @@ export const App: React.FC = () => {
   }, []);
 
   const displayedMessages = useMemo(
-    () => (searchResults ?? messages).filter((m) => m.room_slug === activeSlug),
-    [searchResults, messages, activeSlug],
+    () => loadedRoom === activeSlug ? (searchResults ?? messages).filter((m) => m.room_slug === activeSlug) : [],
+    [loadedRoom, searchResults, messages, activeSlug],
   );
   if (needsToken) return <TokenGateModal appName={meta?.app_name} onSubmit={handleTokenSubmit} />;
   if (!directory || !activeSlug || !rooms.some((r) => r.slug === activeSlug))
