@@ -213,15 +213,16 @@ func (m *Manager) fail(err error) {
 }
 
 func (m *Manager) run(release Release) {
-	if err := m.install(release); err != nil {
+	// The pointer to the build before this one survives a failed update.
+	_, previous := installer.Selected()
+	if err := m.install(release, previous); err != nil {
 		m.fail(err)
 		return
 	}
 	m.set("restarting")
-	if err := m.restart(release.BuildID); err != nil {
+	if err := m.restart(release.BuildID, previous); err != nil {
 		// The installer already selected the new build; select the running one again.
-		_, rollback := installer.Rollback()
-		m.fail(errors.Join(fmt.Errorf("start the restart helper: %w", err), rollback))
+		m.fail(errors.Join(fmt.Errorf("start the restart helper: %w", err), installer.Restore(m.current.BuildID, previous)))
 		return
 	}
 	// Let the settings page see the restarting state before the connection drops.
@@ -243,7 +244,7 @@ func (c counter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (m *Manager) install(release Release) error {
+func (m *Manager) install(release Release, previous string) error {
 	root, err := installer.InstallRoot()
 	if err != nil {
 		return err
@@ -279,8 +280,8 @@ func (m *Manager) install(release Release) error {
 	}
 	var res installer.InstallResult
 	if json.Unmarshal(out, &res) != nil || res.VersionID != release.BuildID {
-		_, rollback := installer.Rollback()
-		return errors.Join(errors.New("the installed build differs from the release manifest"), rollback)
+		return errors.Join(errors.New("the installed build differs from the release manifest"),
+			installer.Restore(m.current.BuildID, previous))
 	}
 	return nil
 }
@@ -374,7 +375,7 @@ func extractOne(f *zip.File, dst string, want fileEntry) error {
 }
 
 // restart hands over to a detached copy of this program, which outlives the Hub.
-func (m *Manager) restart(to string) error {
+func (m *Manager) restart(to, previous string) error {
 	root, err := installer.InstallRoot()
 	if err != nil {
 		return err
@@ -385,7 +386,7 @@ func (m *Manager) restart(to string) error {
 	}
 	args := []string{restartCommand,
 		"--pid", strconv.Itoa(os.Getpid()), "--addr", m.opts.Addr, "--root", root,
-		"--from", m.current.BuildID, "--to", to, "--result", resultPath(m.opts.DBPath),
+		"--from", m.current.BuildID, "--to", to, "--previous", previous, "--result", resultPath(m.opts.DBPath),
 		"--console=" + strconv.FormatBool(visibleConsole()), "--"}
 	cmd := exec.Command(exe, append(args, m.opts.ServeArgs...)...)
 	cmd.SysProcAttr = detached()

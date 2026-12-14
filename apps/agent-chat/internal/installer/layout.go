@@ -142,6 +142,47 @@ func (u *updates) activate(root, id string) error {
 	return u.put(path, []byte(id+"\n"), 0600)
 }
 
+// Selected reads the active and previous version pointers; a missing pointer is empty.
+func Selected() (active, previous string) {
+	root, err := InstallRoot()
+	if err != nil {
+		return "", ""
+	}
+	read := func(name string) string {
+		b, _ := os.ReadFile(filepath.Join(root, name))
+		return strings.TrimSpace(string(b))
+	}
+	return read(activeFile), read(previousFile)
+}
+
+// Restore selects active again after a failed update and keeps previous as the build before
+// it, so a later rollback never selects the build that failed. Without a usable previous
+// build, rollback stays on active.
+func Restore(active, previous string) error {
+	root, err := InstallRoot()
+	if err != nil {
+		return err
+	}
+	dir, err := versionDir(root, active)
+	if err != nil {
+		return err
+	}
+	if err = checkVersion(dir, active); err != nil {
+		return err
+	}
+	if dir, err := versionDir(root, previous); err != nil || checkVersion(dir, previous) != nil {
+		previous = active
+	}
+	var u updates
+	if err = u.put(filepath.Join(root, activeFile), []byte(active+"\n"), 0600); err != nil {
+		return err
+	}
+	if err = u.put(filepath.Join(root, previousFile), []byte(previous+"\n"), 0600); err != nil {
+		return err
+	}
+	return u.commit()
+}
+
 func Rollback() (InstallResult, error) {
 	var res InstallResult
 	if runtime.GOOS != "windows" {

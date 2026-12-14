@@ -18,6 +18,8 @@ import (
 const (
 	launchLifetime  = 60 * time.Second
 	sessionLifetime = 12 * time.Hour
+	// clockSlack keeps sessions valid when the system clock is corrected backwards.
+	clockSlack = 10 * time.Minute
 )
 
 func desktopSignature(key, origin, challenge string) string {
@@ -65,7 +67,7 @@ func (d *desktopLogins) valid(token string) bool {
 	}
 	expires, err := strconv.ParseInt(body[:16], 16, 64)
 	now := time.Now().Unix()
-	if err != nil || expires <= now || expires > now+int64(sessionLifetime/time.Second) {
+	if err != nil || expires <= now || expires > now+int64((sessionLifetime+clockSlack)/time.Second) {
 		return false
 	}
 	return hmac.Equal([]byte(sessionSignature(d.key, body[:48])), []byte(body[48:]))
