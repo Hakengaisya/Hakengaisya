@@ -122,7 +122,7 @@ func (b *EventBroker) publishToStream(ev domain.WSEvent) domain.WSEvent {
 	// Invalidate replay across access and content changes. Never resend an obsolete or recalled body.
 	cache := true
 	switch ev.Type {
-	case "message.updated", "room.deleted", "workspace.changed", "groups.changed", "member.removed", "question.updated":
+	case "announcement.history", "message.updated", "room.deleted", "workspace.changed", "groups.changed", "member.removed", "question.updated":
 		cache = false
 		clear(b.ring)
 		b.ringHead, b.ringCount = 0, 0

@@ -138,6 +138,25 @@
   margin: 10px 0 5px;
   font-size: 18px;
 }
+.notice-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  max-width: 840px;
+  margin: 0 auto;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.workspace .notice-history-actions button {
+  width: auto;
+  max-width: 100%;
+  white-space: normal;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  padding: 8px;
+}
 .notice-history summary {
   padding: 12px 0;
   cursor: pointer;

@@ -175,14 +175,14 @@ func (s *Store) ListQuestions(ctx context.Context, in domain.ListQuestionsInput)
 	case "all":
 		rows, err = s.reader.QueryContext(ctx, `
 			SELECT `+questionSelectCols+` FROM questions
-			WHERE room_slug = ?
+			WHERE room_slug = ? AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.room_slug=questions.room_slug AND m.seq=questions.message_seq AND m.history_cleared<>0)
 			ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END, created_at DESC
 			LIMIT ?
 		`, slug, limit)
 	case "open", "answered", "cancelled":
 		rows, err = s.reader.QueryContext(ctx, `
 			SELECT `+questionSelectCols+` FROM questions
-			WHERE room_slug = ? AND status = ?
+			WHERE room_slug = ? AND status = ? AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.room_slug=questions.room_slug AND m.seq=questions.message_seq AND m.history_cleared<>0)
 			ORDER BY created_at DESC
 			LIMIT ?
 		`, slug, status, limit)

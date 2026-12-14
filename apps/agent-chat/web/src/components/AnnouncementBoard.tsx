@@ -29,6 +29,7 @@ type Props = {
   older: boolean;
   loading: boolean;
   loadOlder: () => Promise<number>;
+  refreshHistory: (slug: string) => void;
   onReceived: (msg: Message) => void;
   onRecall: (msg: Message) => Promise<void>;
   onEdit: (msg: Message, content: string) => Promise<void>;
@@ -51,6 +52,7 @@ export function AnnouncementBoard({
   older,
   loading,
   loadOlder,
+  refreshHistory,
   onReceived,
   onRecall,
   onEdit,
@@ -64,6 +66,48 @@ export function AnnouncementBoard({
   const [comment, setComment] = useState("");
   const [body, setBody] = useState("");
   const [files, setFiles] = useState<File[]>([]);
+  const [history, setHistory] = useState<{
+    action: "clear" | "restore";
+    count: number;
+    open_questions: number;
+    revision: number;
+    latest_seq: number;
+  }>();
+  const previous = room.previous_messages ?? 0;
+  const cleared = room.cleared_messages ?? 0;
+  const canManage = owner && !room.archived;
+
+  function reviewHistory(action: "clear" | "restore") {
+    setError("");
+    setHistory({
+      action,
+      count: action === "clear" ? previous : cleared,
+      open_questions: (action === "clear" ? room.open_question_count : room.cleared_questions) ?? 0,
+      revision: room.history_revision ?? 0,
+      latest_seq: room.latest_seq,
+    });
+  }
+
+  async function changeHistory() {
+    if (busy || !canManage || !history) return;
+    setBusy(true);
+    setError("");
+    try {
+      await request("/api/v1/rooms/" + encodeURIComponent(room.slug) + "/announcement-history", {
+        method: "POST",
+        body: JSON.stringify(history),
+      });
+      setHistory(undefined);
+      refreshHistory(room.slug);
+    } catch (err) {
+      setHistory(undefined);
+      setError(err instanceof Error ? err.message : "Could not update history.");
+      refreshHistory(room.slug);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const names = useMemo(() => mentionIndex(authors), [authors]);
   const canAct = !room.archived && (owner || !room.paused);
   const canPublish = publish && canAct;
@@ -294,6 +338,20 @@ export function AnnouncementBoard({
             </article>
           );
         })}
+        {canManage && (previous > 0 || cleared > 0) && (
+          <div className="notice-history-actions">
+            {previous > 0 && (
+              <button type="button" className="plain" disabled={busy} onClick={() => reviewHistory("clear")}>
+                Clear previous messages ({previous})
+              </button>
+            )}
+            {cleared > 0 && (
+              <button type="button" className="plain" disabled={busy} onClick={() => reviewHistory("restore")}>
+                <Undo2 size={14} /> Restore previous messages ({cleared})
+              </button>
+            )}
+          </div>
+        )}
         {legacy.length > 0 && (
           <details className="notice-history">
             <summary>Previous messages ({legacy.length})</summary>
@@ -315,6 +373,31 @@ export function AnnouncementBoard({
         )}
         {error && !compose && <p role="alert">{error}</p>}
       </div>
+      {history && (
+        <Dialog
+          title={history.action === "clear" ? "Clear previous messages?" : "Restore previous messages?"}
+          close={() => { if (!busy) setHistory(undefined); }}
+        >
+          <div className="ws-fields notice-form">
+            <p>
+              {history.action === "clear" ? "Hide" : "Restore"} <strong>{history.count} previous {history.count === 1 ? "message" : "messages"}</strong> in <strong>{room.title}</strong> for everyone, including older pages.
+              {" "}Published announcements and comments stay in place.
+            </p>
+            {history.open_questions > 0 && (
+              <p>
+                {history.action === "clear" ? "This also closes" : "This also reopens"} {history.open_questions} {history.open_questions === 1 ? "question" : "questions"} from these messages.
+              </p>
+            )}
+            {history.action === "clear" && <p>The owner can restore these messages later.</p>}
+            <footer>
+              <button type="button" className="secondary" disabled={busy} onClick={() => setHistory(undefined)}>Cancel</button>
+              <button type="button" className={history.action === "clear" ? "danger" : "primary"} disabled={busy} onClick={() => void changeHistory()}>
+                {history.action === "clear" ? "Clear messages" : "Restore messages"}
+              </button>
+            </footer>
+          </div>
+        </Dialog>
+      )}
       {compose && (
         <Dialog
           title={

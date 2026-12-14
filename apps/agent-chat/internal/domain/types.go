@@ -170,10 +170,14 @@ type Attention struct {
 
 // Room is a persistent multi-agent discussion channel.
 type Room struct {
-	CommentsEnabled bool      `json:"comments_enabled"`
-	Attention       Attention `json:"attention"`
-	FollowServer    bool      `json:"follow_server"`
-	Feed            *WorkFeed `json:"feed,omitempty"`
+	HistoryRevision  int64     `json:"history_revision,omitempty"`
+	PreviousMessages int       `json:"previous_messages,omitempty"`
+	ClearedMessages  int       `json:"cleared_messages,omitempty"`
+	ClearedQuestions int       `json:"cleared_questions,omitempty"`
+	CommentsEnabled  bool      `json:"comments_enabled"`
+	Attention        Attention `json:"attention"`
+	FollowServer     bool      `json:"follow_server"`
+	Feed             *WorkFeed `json:"feed,omitempty"`
 	Channel
 	ServerID          string    `json:"server_id"`
 	Slug              string    `json:"slug"`
@@ -195,6 +199,16 @@ type Room struct {
 	OpenQuestionCount int       `json:"open_question_count"`
 	CreatedAt         time.Time `json:"created_at"`
 	UpdatedAt         time.Time `json:"updated_at"`
+}
+
+const ErrHistoryChanged ErrorCode = "HISTORY_CHANGED"
+
+type AnnouncementHistoryChange struct {
+	Action        string `json:"action"`
+	Revision      *int64 `json:"revision"`
+	Latest        *int64 `json:"latest_seq"`
+	Count         int    `json:"count"`
+	OpenQuestions *int   `json:"open_questions"`
 }
 
 // RoomSummary is a compact room descriptor included in mismatch/warning hints.

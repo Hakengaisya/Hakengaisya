@@ -46,6 +46,7 @@ import { TokenGateModal } from "./components/TokenGateModal";
 
 function upsertRoom(rooms: Room[], updated: Room): Room[] {
   const idx = rooms.findIndex((r) => r.slug === updated.slug);
+  if (idx >= 0 && (rooms[idx]!.history_revision ?? 0) > (updated.history_revision ?? 0)) return rooms;
   const next = idx >= 0 ? rooms.map((r, i) => (i === idx ? updated : r)) : [updated, ...rooms];
   return [...next].sort(
     (a, b) =>
@@ -156,6 +157,7 @@ export const App: React.FC = () => {
   const [openQuestions, setOpenQuestions] = useState<Question[]>([]);
   const historyLoad = useRef(0);
   const readyHistory = useRef("");
+  const loadedRevision = useRef(0);
   const questionChanges = useRef<Map<string, Question> | null>(null);
   const [hasOlderMessages, setHasOlderMessages] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -324,10 +326,13 @@ export const App: React.FC = () => {
         );
         if (load !== historyLoad.current || activeSlugRef.current !== slug) return;
         readyHistory.current = slug;
+        const revision = room.history_revision ?? 0;
+        const replace = revision !== loadedRevision.current;
+        loadedRevision.current = revision;
         setLoadedRoom(slug);
         setRooms((prev) => {
           const newer = prev.find((r) => r.slug === slug);
-          return newer && newer.latest_seq > room.latest_seq ? prev : upsertRoom(prev, room);
+          return newer && (newer.latest_seq > room.latest_seq || (newer.history_revision ?? 0) > revision) ? prev : upsertRoom(prev, room);
         });
         setMembers(roomMembers);
         const updates = questionChanges.current ?? new Map<string, Question>();
@@ -336,7 +341,7 @@ export const App: React.FC = () => {
         for (const [id, q] of updates) questions.set(id, q);
         setOpenQuestions([...questions.values()].filter((q) => q.status === "open").sort((a, b) => a.message_seq - b.message_seq));
         setMessages((previous) => {
-          const current = previous[0]?.room_slug === slug ? previous : [];
+          const current = !replace && previous[0]?.room_slug === slug ? previous : [];
           const merged = mergeMessages(current, msgRes.messages);
           if (!updates.size) return merged;
           return merged.map((m) => {
@@ -345,7 +350,7 @@ export const App: React.FC = () => {
           });
         });
         const oldest = messagesRef.current[0];
-        const atStart = oldest?.room_slug === slug && oldest.seq === 1;
+        const atStart = !replace && oldest?.room_slug === slug && oldest.seq === 1;
         setHasOlderMessages(msgRes.has_more && !atStart);
 
         const storedAck = readAckMentionSeq(slug);
@@ -410,6 +415,7 @@ export const App: React.FC = () => {
     const cur = messagesRef.current;
     const oldestSeq = cur[0]?.seq ?? 0;
     if (!slug || oldestSeq <= 1 || !hasOlderRef.current || loadingOlder) return 0;
+    const requestLoad = historyLoad.current;
     setLoadingOlder(true);
     try {
       const older = await api.readMessages(slug, {
@@ -417,7 +423,7 @@ export const App: React.FC = () => {
         limit: 200,
         includePasses: true,
       });
-      if (activeSlugRef.current !== slug) return 0;
+      if (activeSlugRef.current !== slug || requestLoad !== historyLoad.current) return 0;
       setMessages((prev) => mergeMessages(prev, older.messages));
       setHasOlderMessages(older.has_more);
       return older.messages.length;
@@ -485,6 +491,7 @@ export const App: React.FC = () => {
     historyLoad.current++;
     setRoadmapUpdate(undefined);
     readyHistory.current = "";
+    loadedRevision.current = 0;
     setLoadedRoom("");
     questionChanges.current = null;
     setMembers([]);
@@ -869,6 +876,22 @@ export const App: React.FC = () => {
       }
     );
   }, [rooms, activeSlug]);
+
+  const reloadHistory = useCallback((slug: string) => {
+    if (activeSlugRef.current !== slug) return;
+    setMessages([]);
+    setOpenQuestions([]);
+    setHasOlderMessages(false);
+    setSearchResults(null);
+    setLoadedRoom("");
+    readyHistory.current = "";
+    void loadRoomData(slug);
+  }, [loadRoomData]);
+
+  useEffect(() => {
+    if (activeRoom.channel_type !== "announcement" || loadedRoom !== activeSlug) return;
+    if ((activeRoom.history_revision ?? 0) > loadedRevision.current) reloadHistory(activeSlug);
+  }, [activeRoom.channel_type, activeRoom.history_revision, activeSlug, loadedRoom, reloadHistory]);
 
   // A missed live frame can leave a hole even without a socket disconnect.
   const gap = useMemo(() => loadedRoom === activeSlug && activeRoom.channel_type !== "roadmap"
@@ -1559,6 +1582,7 @@ export const App: React.FC = () => {
             older={hasOlderMessages}
             loading={loadingOlder}
             loadOlder={handleLoadOlderMessages}
+            refreshHistory={reloadHistory}
             onReceived={(item) => {
               if (item.room_slug === activeSlugRef.current) setMessages((prev) => upsertMessage(prev, item));
             }}

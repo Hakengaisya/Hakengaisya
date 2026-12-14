@@ -115,7 +115,7 @@ func TestBrokerSubscribeEventsFromResumeReplayAndEviction(t *testing.T) {
 }
 
 func TestStreamDiscardsPriorAccessAndObsoleteContent(t *testing.T) {
-	for _, kind := range []string{"workspace.changed", "groups.changed", "message.updated", "member.removed", "room.deleted", "question.updated"} {
+	for _, kind := range []string{"announcement.history", "workspace.changed", "groups.changed", "message.updated", "member.removed", "room.deleted", "question.updated"} {
 		t.Run(kind, func(t *testing.T) {
 			b := NewEventBroker()
 			b.Broadcast(domain.WSEvent{Type: "message.created", Payload: "obsolete"})

@@ -14,7 +14,7 @@ import (
 
 const messageSelectCols = `
 	id, room_slug, seq, member_id, author_name, author_is_human,
-	kind, content, reply_to_seq, mentions_json, is_decision, commit_sha, review_status, attachments_json, question_id, no_broadcast_wake, timeline_hidden, edited_at, recalled_at, recalled_by, created_at, announcement
+	kind, content, reply_to_seq, mentions_json, is_decision, commit_sha, review_status, attachments_json, question_id, no_broadcast_wake, timeline_hidden, edited_at, recalled_at, recalled_by, created_at, announcement, history_cleared
 `
 
 func scanMessage(sc scanner) (domain.Message, error) {
@@ -29,6 +29,7 @@ func scanMessage(sc scanner) (domain.Message, error) {
 		attachmentsJSON    string
 		noBroadcastWakeInt int
 		timelineHiddenInt  int
+		historyCleared     int
 		editedAt           string
 		recalledAt         string
 		recalledBy         string
@@ -57,9 +58,14 @@ func scanMessage(sc scanner) (domain.Message, error) {
 		&recalledBy,
 		&createdAt,
 		&m.Announcement,
+		&historyCleared,
 	)
 	if err != nil {
 		return domain.Message{}, err
+	}
+	if historyCleared != 0 {
+		// A redacted sequence marker keeps the browser's gap recovery contiguous.
+		return domain.Message{ID: m.ID, RoomSlug: m.RoomSlug, Seq: m.Seq, Kind: domain.KindPass, TimelineHidden: true, NoBroadcastWake: true, Mentions: []string{}, CreatedAt: parseTime(createdAt)}, nil
 	}
 	m.AuthorIsHuman = authorIsHuman == 1
 	m.Kind = domain.MessageKind(kind)
@@ -103,7 +109,7 @@ func (s *Store) ReadRecentMessages(ctx context.Context, slug string, limit int) 
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT `+messageSelectCols+` FROM (
 			SELECT `+messageSelectCols+` FROM messages
-			WHERE room_slug = ?
+			WHERE room_slug = ? AND history_cleared=0
 			ORDER BY seq DESC
 			LIMIT ?
 		) sub ORDER BY seq ASC
@@ -158,7 +164,7 @@ func (s *Store) ReadMessages(ctx context.Context, in domain.ReadMessagesInput) (
 	case in.BeforeSeq > 0:
 		query := `SELECT ` + messageSelectCols + ` FROM messages WHERE room_slug = ? AND seq < ?`
 		if !in.IncludePasses {
-			query += ` AND kind != 'pass'`
+			query += ` AND kind != 'pass' AND history_cleared=0`
 		}
 		query += ` ORDER BY seq DESC LIMIT ?`
 		rows, err = s.reader.QueryContext(ctx, query, room.Slug, in.BeforeSeq, limit+1)
@@ -166,7 +172,7 @@ func (s *Store) ReadMessages(ctx context.Context, in domain.ReadMessagesInput) (
 	case in.Tail:
 		query := `SELECT ` + messageSelectCols + ` FROM messages WHERE room_slug = ?`
 		if !in.IncludePasses {
-			query += ` AND kind != 'pass'`
+			query += ` AND kind != 'pass' AND history_cleared=0`
 		}
 		query += ` ORDER BY seq DESC LIMIT ?`
 		rows, err = s.reader.QueryContext(ctx, query, room.Slug, limit+1)
@@ -177,7 +183,7 @@ func (s *Store) ReadMessages(ctx context.Context, in domain.ReadMessagesInput) (
 		}
 		query := `SELECT ` + messageSelectCols + ` FROM messages WHERE room_slug = ? AND seq > ?`
 		if !in.IncludePasses {
-			query += ` AND kind != 'pass'`
+			query += ` AND kind != 'pass' AND history_cleared=0`
 		}
 		query += ` ORDER BY seq ASC LIMIT ?`
 		rows, err = s.reader.QueryContext(ctx, query, room.Slug, afterSeq, limit+1)
@@ -335,9 +341,12 @@ func (s *Store) ReadMessagesForWaiter(ctx context.Context, member domain.Member,
 		return nil, domain.RoomState{}, err
 	}
 
+	if room.ChannelType == "announcement" && room.Feed == nil {
+		return []domain.Message{}, room.State(), nil
+	}
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT `+messageSelectCols+` FROM messages
-		WHERE room_slug = ? AND seq > ? AND kind != 'pass' AND recalled_at = '' AND announcement = ''
+		WHERE room_slug = ? AND seq > ? AND kind != 'pass' AND recalled_at = '' AND announcement = '' AND history_cleared=0
 		AND NOT (kind='system' AND no_broadcast_wake=1 AND member_id=('feed_' || room_slug))
 		ORDER BY seq ASC LIMIT ?
 	`, member.RoomSlug, afterSeq, domain.MaxReadLimit)
@@ -600,7 +609,7 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 			stale = true
 			mRows, err := tx.QueryContext(ctx, `
 				SELECT `+messageSelectCols+` FROM messages
-				WHERE room_slug = ? AND seq > ? AND kind != 'pass'
+				WHERE room_slug = ? AND seq > ? AND kind != 'pass' AND history_cleared=0
 				ORDER BY seq ASC
 			`, slug, *in.ExpectedLastSeq)
 			if err != nil {
@@ -874,7 +883,7 @@ func (s *Store) SetMessageDecision(ctx context.Context, slug string, seq int64, 
 	defer func() { s.writeMu.Unlock() }()
 
 	var existingRecalledAt string
-	err = s.writer.QueryRowContext(ctx, `SELECT recalled_at FROM messages WHERE room_slug = ? AND seq = ?`, norm, seq).Scan(&existingRecalledAt)
+	err = s.writer.QueryRowContext(ctx, `SELECT recalled_at FROM messages WHERE room_slug = ? AND seq = ? AND history_cleared=0`, norm, seq).Scan(&existingRecalledAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Message{}, domain.NewError(domain.ErrInvalidArgument, fmt.Sprintf("message #%d not found in room %s", seq, norm), "")
 	}

@@ -79,6 +79,10 @@ export type Attention = {
 };
 export interface Room {
   comments_enabled?: boolean;
+  history_revision?: number;
+  previous_messages?: number;
+  cleared_messages?: number;
+  cleared_questions?: number;
   attention?: Attention;
   follow_server?: boolean;
   feed?: { source: string; purpose: "progress" | "review" };

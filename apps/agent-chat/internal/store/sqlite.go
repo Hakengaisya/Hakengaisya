@@ -229,6 +229,11 @@ func migrateColumns(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("add question_id column: %w", err)
 		}
 	}
+	if !existing["history_cleared"] {
+		if _, err := db.ExecContext(ctx, "ALTER TABLE messages ADD COLUMN history_cleared INTEGER NOT NULL DEFAULT 0 CHECK(history_cleared IN (0,1,2,3))"); err != nil {
+			return err
+		}
+	}
 	if !existing["announcement"] {
 		if _, err := db.ExecContext(ctx, "ALTER TABLE messages ADD COLUMN announcement TEXT NOT NULL DEFAULT ''"); err != nil {
 			return err
@@ -290,6 +295,11 @@ func migrateColumns(ctx context.Context, db *sql.DB) error {
 		}
 	}
 	// Existing values may be intentional overrides, including unlimited.
+	if !roomCols["history_revision"] {
+		if _, err := db.ExecContext(ctx, "ALTER TABLE rooms ADD COLUMN history_revision INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return err
+		}
+	}
 	if !roomCols["comments_enabled"] {
 		if _, err := db.ExecContext(ctx, "ALTER TABLE rooms ADD COLUMN comments_enabled INTEGER NOT NULL DEFAULT 0 CHECK (comments_enabled IN (0,1))"); err != nil {
 			return err

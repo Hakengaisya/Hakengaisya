@@ -63,7 +63,7 @@ func writeDomainError(w http.ResponseWriter, err error) {
 			status = http.StatusNotFound
 		case domain.ErrPermissionDenied:
 			status = http.StatusForbidden
-		case domain.ErrTaskCancelled, domain.ErrGroupConflict, domain.ErrRoomAlreadyExists, domain.ErrQuestionClosed, domain.ErrRoomMismatch, domain.ErrSeatInUse, domain.ErrMessageImmutable:
+		case domain.ErrHistoryChanged, domain.ErrTaskCancelled, domain.ErrGroupConflict, domain.ErrRoomAlreadyExists, domain.ErrQuestionClosed, domain.ErrRoomMismatch, domain.ErrSeatInUse, domain.ErrMessageImmutable:
 			status = http.StatusConflict
 		case domain.ErrRoomPaused, domain.ErrMemberMuted, domain.ErrMemberOffline, domain.ErrMemberRemoved, domain.ErrAutoTurnLimitReached:
 			status = http.StatusConflict

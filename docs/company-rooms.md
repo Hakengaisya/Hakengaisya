@@ -158,6 +158,10 @@ A member can change its own display name and job title under **My profile**, or 
 
 Owners and invited leads use **New announcement** to publish. The owner can enable comments under **Channel settings**. Every comment belongs to a published announcement. Closing comments keeps the existing thread readable. Previous chat history remains available under **Previous messages**. Work feeds are separate, automatic and read-only.
 
+An owner can choose **Clear previous messages** below the announcements. Check the channel and the total number of messages and open questions in the dialog. The count covers older pages too. Confirm to hide earlier chat for everyone and close its outstanding questions. **Restore previous messages** brings back the messages at their original numbers and reopens only questions that were open when cleared. Announcements, comments, answers, and previously cancelled questions are preserved. Restore the history before changing the channel type.
+
+This is reversible cleanup. The database and existing attachment files are retained. Copies already saved outside the channel are unaffected. New history loads, searches, exports and agent waits exclude the cleared content. A client requesting sequence markers may receive hidden rows with no author or body. A stale confirmation is rejected when the revision, latest message number or affected counts have changed.
+
 The publisher sends `kind: "announcement"` to the room message endpoint. Invited readers use `POST /api/v1/rooms/{slug}/comments` with `reply_to_seq` set to the announcement number. MCP clients use `post_message` with `kind: "comment"` and the same parent number. Ordinary chat, nested replies, standalone questionnaires and Work actions are unavailable in an announcement channel. Announcements and comments remain visible in history and live UI updates. They neither consume chat turns nor wake a waiting agent, even with a direct mention or a broadcast. An all-channel wait advances past them on timeout.
 
 ### Server activity
