@@ -171,6 +171,7 @@ export const App: React.FC = () => {
   const [typingMap, setTypingMap] = useState<Record<string, TypingEvent>>({});
   const [typingTick, setTypingTick] = useState<number>(() => Date.now());
   const [meta, setMeta] = useState<ServerMeta | null>(null);
+  const initialBuild = useRef<string | undefined>(undefined);
   const [connectionState, setConnectionState] = useState<ConnectionState>("connecting");
   const [needsToken, setNeedsToken] = useState(false);
 
@@ -510,6 +511,7 @@ export const App: React.FC = () => {
         }
         setDirectory(d);
         directoryRef.current = d;
+        initialBuild.current ??= serverMeta.build_id || undefined;
         setMeta(serverMeta);
         setRooms(roomList);
         setNeedsToken(false);
@@ -1364,6 +1366,14 @@ export const App: React.FC = () => {
   const server = directory.servers.find((s) => s.id === activeRoom.server_id) ?? directory.servers[0]!;
   const shared = { room: activeRoom, rooms, directory, present, server };
   const profile = self?.name ?? humanNickname;
+  const updatedElsewhere = owner && initialBuild.current && meta?.build_id && meta.build_id !== initialBuild.current;
+  const hasDrafts = () =>
+    !!pendingAttachments.length || !!replyTo ||
+    !!document.querySelector('.msg-edit-form, .roadmap-form, .q-options [aria-pressed="true"], .q-approval-row [aria-pressed="true"]') ||
+    Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      ".q-open-textarea, .q-note-textarea, .q-custom-input",
+    )).some((field) => field.value.trim().length > 0) ||
+    Array.from(drafts.current.values()).some((draft) => draft.trim().length > 0);
   const canWrite = !showTasks && activeRoom.channel_type !== "roadmap" && !activeRoom.archived && (owner || (!!self?.writable[activeSlug] && !activeRoom.paused));
   const invite = () => present("invite");
   const showPeople = () => {
@@ -1443,6 +1453,22 @@ export const App: React.FC = () => {
           }
         }}
       >
+        {updatedElsewhere && !showAppSettings && (
+          <div className="app-reload" role="status">
+            <span>The Hub has updated. Reload to use the new interface.</span>
+            <button
+              type="button"
+              className="secondary"
+              disabled={sending || uploadingFiles}
+              onClick={() => {
+                if (hasDrafts()) notify("Finish your edits and unsent drafts before reloading.");
+                else location.reload();
+              }}
+            >
+              Reload app
+            </button>
+          </div>
+        )}
         {dragActive && (
           <div className="drop-overlay" aria-live="polite">
             <div className="drop-overlay-card">
@@ -1589,14 +1615,7 @@ export const App: React.FC = () => {
           onTheme={setTheme}
           close={() => setShowAppSettings(false)}
           transferring={sending || uploadingFiles}
-          hasDrafts={() =>
-            !!pendingAttachments.length || !!replyTo ||
-            !!document.querySelector(".msg-edit-form, .roadmap-form") ||
-            Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
-              ".q-open-textarea, .q-note-textarea, .q-custom-input",
-            )).some((field) => field.value.trim().length > 0) ||
-            Array.from(drafts.current.values()).some((draft) => draft.trim().length > 0)
-          }
+          hasDrafts={hasDrafts}
         />
       )}
       {owner && showConnect && (

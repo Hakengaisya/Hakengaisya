@@ -320,6 +320,7 @@ export interface Message {
 
 export interface ServerMeta {
   service: string;
+  build_id?: string;
   app_name?: string;
   page_title?: string;
   cli_name?: string;

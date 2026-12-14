@@ -1,3 +1,14 @@
+.workspace .app-reload {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 8px 14px;
+  color: var(--ink-primary);
+  background: var(--signal-accent-soft);
+  border-bottom: 1px solid var(--hairline);
+  font-size: 13px;
+}
 .ws-dialog:has(.app-settings) {
   width: min(510px, calc(100vw - 28px));
 }
