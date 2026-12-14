@@ -5,7 +5,7 @@ import { Data, NtExecutable, NtExecutableResource, Resource } from 'resedit';
 
 const sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
 
-export function buildWindowsIcon(svg: string, bin: string) {
+export function renderWindowsIcon(svg: string, outDir: string) {
   const source = readFileSync(svg);
   const file = new Data.IconFile();
   for (const size of sizes) {
@@ -13,12 +13,17 @@ export function buildWindowsIcon(svg: string, bin: string) {
     if (image.width !== size || image.height !== size)
       throw new Error('Expected a square brand icon');
     const png = image.asPng();
-    if (size === 128) writeFileSync(path.join(path.dirname(bin), 'setup-logo.png'), png);
+    if (size === 128) writeFileSync(path.join(outDir, 'setup-logo.png'), png);
     const data = Data.RawIconItem.from(png, size, size, 32);
     file.icons.push({ data, planes: 1, bitCount: 32, width: size, height: size });
   }
-  const ico = path.join(path.dirname(bin), 'hakengaisya.ico');
+  const ico = path.join(outDir, 'hakengaisya.ico');
   writeFileSync(ico, Buffer.from(file.generate()));
+  return file;
+}
+
+export function buildWindowsIcon(svg: string, bin: string) {
+  const file = renderWindowsIcon(svg, path.dirname(bin));
   const exe = NtExecutable.from(readFileSync(bin));
   const resources = NtExecutableResource.from(exe);
   Resource.IconGroupEntry.replaceIconsForResource(

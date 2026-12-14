@@ -13,6 +13,16 @@ Open `Hakengaisya-Setup.exe` on Windows x64. The offline package includes the we
 | `%LOCALAPPDATA%\Hakengaisya\` | Database, owner key and per-client pairing files |
 | Client-specific settings and skills | Connection reference and operating instructions |
 
+### Local preview of online setup
+
+On Windows x64, run `npm ci` followed by `npm run company:online`. The standalone launcher is written to `dist/online/Hakengaisya-Online-Setup.exe`. This is a local preview, separate from the published offline setup.
+
+Choose **Hakengaisya · Full workspace** or **AgentChat · Chat only**. The launcher checks the selected repository on GitHub. Review the release tag and download size, then choose **Download setup**. The selected app's installer handles client connections, files and updates. A missing release never switches editions. Until the standalone team publishes `AgentChat-Setup.exe`, the chat option offers **Check again**.
+
+The launcher checks the exact repository, filename, byte count and SHA-256 from the GitHub release asset. It checks the file again before launching it. This uses the same publisher and service for both download and digest. It does not provide independent code signing. The staged file is removed after the installer exits when Windows permits it. Existing workspaces stay separate.
+
+Run `npm run company:online:test` for local fixtures. Add `-- --live` to check both public feeds and verify available downloads without launching the downloaded programs.
+
 ### Update the Windows app
 
 Open **App settings** from the gear at the bottom of the server rail or from the server menu. The owner can inspect the running version and build without contacting GitHub. Choose **Check for updates**, review the build and release notes, then choose **Update and restart**. **Later** leaves the installation untouched. Finish uploads and send or clear drafts in this tab before confirming.

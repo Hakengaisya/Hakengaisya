@@ -43,7 +43,9 @@ The first [local company room](docs/company-rooms.md) embeds the existing superv
 
 The unreleased Work update allows a granted Lead to register a task or organize a project. Repeated intake returns the original event receipt. A producing lead escalates review to the parent or owner. Board events preserve chat turns, and verified stop receipts can release a write scope during a pause or exhausted budget. Isolated Hub tests cover concurrent registration, seat authorization, review and stop handling. A local browser exercise used separate Lead, Worker and owner sessions. Live adoption by model clients and existing production rooms remains unverified.
 
-The unreleased Windows installer stages versioned builds with a private Node runtime, selects MCP clients, and separates local browser sign-in from client invitations. Fixture checks cover activation failure, configuration rollback and per-client identity. Validate upgrades on existing user installations, client restarts and distribution signing separately.
+The published Windows installer stages versioned builds with a private Node runtime, selects MCP clients, and separates local browser sign-in from client invitations. Fixture checks cover activation failure, configuration rollback and per-client identity. Validate upgrades on existing user installations, client restarts and distribution signing separately.
+
+An optional Windows online installer (D30) is in local testing. It looks up the latest setup program for the selected edition and checks the file size and SHA-256 before opening it. The current project links point to the full offline setup. The standalone choice requires a separate release from AgentChat.
 
 Application updates (D21) support owner-initiated checks and explicit installation from App settings. Windows fixtures exercised a local release feed, archive verification, restart, automatic recovery, signed desktop sessions, client registration, unsent drafts and previous-version selection. Release delivery was verified against GitHub from an isolated Windows profile. A second physical workstation remains unverified.
 
@@ -273,3 +275,7 @@ These boxes define each preset's contract. They do not state that the whole libr
 - [ ] Code, presets, documentation and release checks are consistent and reproducible.
 
 No fixed date or patch count advances a milestone. Optional hosted-evaluator operation has a separate deployment track; a public source repository is not a hosted service, and hosting is not silently promised for 1.0.
+
+## Later desktop platforms
+
+Keep the current Windows workflow focused on everyday use by the project owner. Consider native macOS and Linux installation, client registration, updates and recovery later. Move a platform forward when an active user requests it and describes a concrete need. Existing source builds or CI checks do not establish desktop support. This work has no target date and is outside the current release gates.
