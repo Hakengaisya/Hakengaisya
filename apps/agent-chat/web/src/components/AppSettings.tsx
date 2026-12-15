@@ -5,9 +5,11 @@ import { installBuild, readUpdates, runningBuild, updateError } from "../api/upd
 import { active, canInstall, observeUpdate, type UpdateInfo, type Build, type Phase } from "../updateState";
 import type { ThemeMode } from "../types/domain";
 import { Dialog } from "./Workspace";
+import { CLIClients, type CLIProps } from "./CLIClients";
 import "../styles/app-settings.css";
 
 type Props = {
+  cli: CLIProps;
   version?: string;
   theme: ThemeMode;
   onTheme: (theme: ThemeMode) => void;
@@ -43,9 +45,10 @@ const displayTime = (at?: string | null) => {
 const buildName = (b?: Build | null) =>
   b?.build_id ? "Build " + b.build_id.slice(0, 10) : b?.commit ? "Commit " + b.commit.slice(0, 8) : "";
 const size = (n?: number) =>
-  n && n > 0 ? (n / 1048576).toLocaleString(undefined, { maximumFractionDigits: 1 }) + " MB" : "";
+  n && n > 0 ? (n / 1048576).toLocaleString(undefined, { maximumFractionDigits: 1 }) + " MiB" : "";
 
-export function AppSettings({ version, theme, onTheme, close, transferring, hasDrafts }: Props) {
+export function AppSettings({ version, theme, onTheme, close, transferring, hasDrafts, cli }: Props) {
+  const [clients, setClients] = useState(false);
   const [info, setInfo] = useState<UpdateInfo>();
   const [phase, setPhase] = useState<Phase>("loading");
   const [error, setError] = useState("");
@@ -107,7 +110,7 @@ export function AppSettings({ version, theme, onTheme, close, transferring, hasD
     if (!active.has(phase) || submitting) return;
     const life = new AbortController();
     let timer = 0;
-    const deadline = Date.now() + (phase === "downloading" ? 660000 : 180000);
+    const deadline = Date.now() + (phase === "downloading" ? 960000 : 180000);
     const poll = async () => {
       if (life.signal.aborted) return;
       if (Date.now() >= deadline) {
@@ -197,7 +200,7 @@ export function AppSettings({ version, theme, onTheme, close, transferring, hasD
   const pending = active.has(phase) || phase === "loading";
   const supported = info?.supported;
   const current = info?.current;
-  const shown = available ? latest : pending && !checking ? target : null;
+  const shown = available ? latest : pending && !checking ? (latest?.build_id === target?.build_id ? latest : target) : null;
   const last = displayTime(info?.checked_at);
   const upToDate = phase === "idle" && supported && latest && !available;
   const title =
@@ -239,7 +242,7 @@ export function AppSettings({ version, theme, onTheme, close, transferring, hasD
   return (
     <Dialog title="App settings" close={close}>
       <div className="app-settings">
-        <div className="app-ident">
+        {!clients && <div className="app-ident">
           <span className="app-logo">
             <img src="/mark.svg" alt="" width="38" height="38" />
           </span>
@@ -249,7 +252,12 @@ export function AppSettings({ version, theme, onTheme, close, transferring, hasD
               {[current?.version || version, buildName(current)].filter(Boolean).join(" · ")}
             </p>
           </div>
+        </div>}
+        <div className="app-options settings-pages" aria-label="App settings pages">
+          <button type="button" aria-pressed={!clients} onClick={() => setClients(false)}>General</button>
+          <button type="button" aria-pressed={clients} disabled={pending || submitting} onClick={() => setClients(true)}>CLI clients</button>
         </div>
+        {clients ? <CLIClients key={cli.room.slug} {...cli} /> : <>
         <section className="app-appearance" aria-label="Appearance">
           <h3>Appearance</h3>
           <div className="app-options">
@@ -281,6 +289,11 @@ export function AppSettings({ version, theme, onTheme, close, transferring, hasD
                   .filter(Boolean)
                   .join(" · ")}
               </small>
+              {shown.reuse_runtime && shown.full_size && shown.size ? (
+                <small>App only · Reuse verified Node runtime · Save {size(shown.full_size-shown.size)}</small>
+              ) : shown.full_size ? (
+                <small>Using the full package after a runtime or download check.</small>
+              ) : null}
               {available && shown.notes?.trim() && (
                 <p className="app-notes" tabIndex={0}>
                   {shown.notes}
@@ -292,7 +305,7 @@ export function AppSettings({ version, theme, onTheme, close, transferring, hasD
             <div className="app-download">
               <progress aria-label="Download progress" value={percent} max="100" />
               <small>
-                {size(progress.done) || "0 MB"} / {size(progress.total)} · {percent}%
+                {size(progress.done) || "0 MiB"} / {size(progress.total)} · {percent}%
               </small>
             </div>
           )}
@@ -352,6 +365,7 @@ export function AppSettings({ version, theme, onTheme, close, transferring, hasD
             Copyright notices
           </a>
         </div>
+        </>}
       </div>
     </Dialog>
   );

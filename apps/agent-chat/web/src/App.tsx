@@ -184,6 +184,7 @@ export const App: React.FC = () => {
 
   const [showConnect, setShowConnect] = useState(false);
   const [showAppSettings, setShowAppSettings] = useState(false);
+  const [wakeResults, setWakeResults] = useState<Record<string, "finished" | "failed">>({});
   const [directory, setDirectory] = useState<Directory>();
   const [dialog, setDialog] = useState<{
     panel: Panel;
@@ -564,6 +565,13 @@ export const App: React.FC = () => {
     const fallback = window.setTimeout(() => void bootstrap(), 450);
 
     const handleEvent = (ev: WSEvent) => {
+      if (ev.type === "member.wake_failed" || ev.type === "member.wake_confirmed") {
+        const id = ev.payload.wake_id;
+        if (typeof id === "string" && id.startsWith("wake_")) {
+          const result = ev.type === "member.wake_failed" ? "failed" : "finished";
+          setWakeResults((prev) => ({ ...Object.fromEntries(Object.entries(prev).slice(-31)), [id]: result }));
+        }
+      }
       switch (ev.type) {
         case "company.updated":
           setBoardRefresh((r) => r + 1);
@@ -1735,6 +1743,7 @@ export const App: React.FC = () => {
 
       {owner && showAppSettings && (
         <AppSettings
+          cli={{ room: activeRoom, members, messages, wakeResults }}
           version={meta?.version}
           theme={theme}
           onTheme={setTheme}

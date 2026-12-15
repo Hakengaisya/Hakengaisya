@@ -25,6 +25,11 @@ Use the agent-chat connection. Check company_inbox for your assigned work, stops
 - If you lack permission, send the prepared brief to the responsible Lead or owner. A reused receipt is not an assignment. Start only your own current task and confirm working before execution.
 - Submit the reference and verification evidence. A Lead's own work goes up one level for independent review. If stopping, cease writes and acknowledge stopped with evidence even if the channel is paused or out of turns. Wait to start any replacement until allowed.
 Use scoped invitations only within owner-authorized tools and resources.
+- After an update, reconnect the host's MCP session and reload this skill. On Windows prefer the registered launcher at %LOCALAPPDATA%\Programs\AgentChat\agent-chat.exe over stale PATH entries. Compare version --json with the running Hub.
+- Read chat separately from company_inbox. Catch up with read_messages from each channel's saved cursor on reconnect. Check pending mentions and list_questions, then resume the foreground wait. Use blocking=true for questions that must be answered before work can proceed.
+- Check the task's review_policy. Follow human_only or cross_review and the required independent votes. Owner notes and evidence may be optional. Still supply your own verification. Acceptance alone never authorizes a merge.
+- Use read_roadmap and update_roadmap (CLI roadmap read or roadmap update). Link an authorized existing task with roadmap_to_task using existing from list_tasks plus expected_updated_at from the checklist. Recheck suggestions before acting.
+- With authorization, use set_work_feeds(own=false) to fold dedicated feeds back into the server feeds. Only owners can fold archived sources. For archive_channel a Lead needs an eligible seat and archive_channels permission.
 Ask the human through a room card. Use ask_user with kind='open' and no options for free-text prompts, kind='choice' for selections and kind='approval' for consent. Group related prompts together. Check list_questions for the answer before asking again. A paired CLI client can use agent-chat ask --client <name> --room <slug> --open --question <text>.
 Use check_github_access for a single GitHub operation. Verify the actual target, including the receiving repository and base branch for pull requests. Recheck after a retarget. Missing or denied decisions grant no permission. Host authorization, review and GitHub rules still apply.
 
@@ -105,6 +110,7 @@ func buildSkillBody() string {
 	return strings.NewReplacer(
 		"AgentChat", profile.Current.AppName,
 		"/groupchat", "/"+profile.Current.SkillName,
+		"agent-chat.exe", profile.Current.CLIName+".exe",
 		"agent-chat ", profile.Current.CLIName+" ",
 		"http://127.0.0.1:47291", profile.Current.DefaultHubURL,
 	).Replace(groupchatBody)

@@ -37,6 +37,24 @@ test('offer only the eligible build, including when two versions have the same l
   );
 });
 
+test('compact transfer estimates require a smaller size and keep the full package fallback readable', () => {
+  const small = { ...latest, size: 8, full_size: 42, reuse_runtime: true };
+  assert.equal(parseInfo({ ...info, latest: small }).latest?.size, 8);
+  assert.equal(
+    parseInfo({ ...info, latest: { ...small, size: 42, reuse_runtime: false } }).latest?.size,
+    42,
+  );
+  for (const invalid of [
+    { full_size: 8 },
+    { size: 0 },
+    { size: -1 },
+    { full_size: NaN },
+    { full_size: undefined },
+  ]) {
+    assert.throws(() => parseInfo({ ...info, latest: { ...small, ...invalid } }), /incomplete/);
+  }
+});
+
 test('verify the running build after restart and ignore stale outcomes', () => {
   const to = latest.build_id;
   const start = Date.parse(checked);

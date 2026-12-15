@@ -39,6 +39,8 @@ func NewRouter(svc *hub.Service, mcp *mcpserver.Server, meta ServerMeta, sec Sec
 	mux.HandleFunc("GET /license.txt", h.LicenseText)
 	mux.HandleFunc("GET /notice.txt", h.NoticeText)
 
+	mux.HandleFunc("GET /api/v1/cli-clients", ownerOnly(h.LocalCLI))
+	mux.HandleFunc("POST /api/v1/rooms/{slug}/cli-clients", ownerOnly(h.LocalCLI))
 	mux.HandleFunc("GET /api/v1/directory", h.Directory)
 	mux.HandleFunc("POST /api/v1/servers", h.SaveServer)
 	mux.HandleFunc("PATCH /api/v1/servers/{id}", h.SaveServer)
