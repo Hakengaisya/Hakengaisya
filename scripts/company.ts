@@ -116,6 +116,15 @@ if (action === 'build' || action === 'test' || action === 'package' || action ==
     target: 'node24',
     outfile: 'apps/agent-chat/internal/hub/policy/company.cjs',
   });
+  esbuild.buildSync({
+    absWorkingDir: root,
+    entryPoints: ['scripts/arena-runner.ts'],
+    platform: 'node',
+    format: 'cjs',
+    bundle: true,
+    target: 'node24',
+    outfile: 'apps/agent-chat/internal/hub/policy/arena-runner.cjs',
+  });
   mkdirSync(path.dirname(bin), { recursive: true });
   for (const name of ['LICENSE', 'NOTICE']) {
     copyFileSync(path.join(hub, name), path.join(path.dirname(bin), name));

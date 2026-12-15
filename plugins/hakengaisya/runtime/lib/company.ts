@@ -134,6 +134,8 @@ export interface CompanyRequest {
   human: boolean;
   /** Set by the Hub only for the owner-side check runner; agent seats never carry it. */
   runner?: boolean;
+  /** Host folder of this room's proposal worktrees; inbox only, never stored on the board. */
+  worktreeRoot?: string;
   lead?: boolean;
   workerOnly?: boolean;
   held?: boolean;
@@ -304,6 +306,9 @@ export function nextCompanyWork(input: CompanyRequest) {
               round: d.round,
               phase: d.phase,
               workspace: j.workspace,
+              ...(input.worktreeRoot && j.workspace
+                ? { path: `${input.worktreeRoot}/${j.workspace.path_key}` }
+                : {}),
               checks: d.checks,
               claims: d.claims,
             },
@@ -1557,16 +1562,24 @@ export function changeCompany(input: CompanyRequest) {
       message = disputeMessage(d, what, notes);
       break;
     }
-    case 'dispute_check_result': {
+    case 'dispute_check_result':
+    case 'dispute_runner_note': {
       check(human && input.runner === true, 'Only the check runner can record results');
       const d = disputeOf();
+      const note = c.note === undefined ? undefined : label(c.note, 'a runner note', 300);
+      if (c.op === 'dispute_runner_note') {
+        // A runner problem the owner must see; the dispute itself does not change.
+        check(note, 'Supply a runner note');
+        message = disputeMessage(d, `runner: ${note}`, []);
+        break;
+      }
       const run = recordRun(d, c.run, c.observed);
       d.version++;
       const notes = advance(d);
       notifyFilers(d);
       message = disputeMessage(
         d,
-        `${run.id} ${run.check} on ${run.job}@${run.commit}: ${run.status}${run.holds === undefined ? '' : run.holds ? ', holds' : ', fails'}`,
+        `${run.id} ${run.check} on ${run.job}@${run.commit}: ${run.status}${run.holds === undefined ? '' : run.holds ? ', holds' : ', fails'}${note ? ` (${note})` : ''}`,
         notes,
       );
       break;

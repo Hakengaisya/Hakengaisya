@@ -1,6 +1,6 @@
 # Adversarial development mode
 
-Status: design accepted 2026-12-15; A02 (policy) implemented, A03-A07 open. Workstream A01-A07 in [ROADMAP.md](../ROADMAP.md#adversarial-development-workstream---required-in-08). Design roadmap item: D11. Implementation: [lib/company-dispute.ts](../lib/company-dispute.ts) and the dispute ops in [lib/company.ts](../lib/company.ts); tests in [tests/company-dispute.test.ts](../tests/company-dispute.test.ts).
+Status: design accepted 2026-12-15; A02 (policy) and A03 (runner and Hub wiring) implemented, A04-A07 open. Workstream A01-A07 in [ROADMAP.md](../ROADMAP.md#adversarial-development-workstream---required-in-08). Design roadmap item: D11. Implementation: [lib/company-dispute.ts](../lib/company-dispute.ts) and the dispute ops in [lib/company.ts](../lib/company.ts); the runner in [scripts/arena-runner.ts](../scripts/arena-runner.ts); the Hub worker in [apps/agent-chat/internal/hub/arena.go](../apps/agent-chat/internal/hub/arena.go). Tests: [tests/company-dispute.test.ts](../tests/company-dispute.test.ts), [tests/arena-runner.test.ts](../tests/arena-runner.test.ts) and `internal/hub/arena_test.go`.
 
 ## Purpose
 
@@ -118,6 +118,7 @@ Unchanged: producer-versus-acceptor separation (`accept`/`return` in `lib/compan
 | `dispute_respond` | Worker or lead of a proposal with contested claims | defend / revise / withdraw per contested claim, once per round. |
 | `dispute_withdraw` | Worker or lead of that proposal | Concedes; the proposal job is stopped. |
 | `dispute_check_result` | Runner identity only (owner side with the Hub's runner flag) | Agent seats and the plain owner session can never write results. |
+| `dispute_runner_note` | Runner identity only | Posts a runner problem (worktree preparation, a check that could not run) into the channel without changing the dispute. |
 | `dispute_escalate`, `dispute_cancel` | Owner only | Escalation moves to `decision`; cancel stops every proposal. |
 | `dispute_verdict`, `dispute_reopen` | Owner only, with the current dispute version | The verdict card (A04) will submit `dispute_verdict`. |
 
@@ -133,9 +134,17 @@ Work feed summaries keep routing by source channel; a worktree does not create i
 
 The policy process cannot run checks: the Hub runs it with a 10 second timeout and a scrubbed environment (`apps/agent-chat/internal/hub/company.go:46`), and the controller states that it does not execute agents or prove artifact contents. The Hub "does not execute instructions found in task text or deliverable references" ([company rooms](company-rooms.md)). Checks therefore run in a separate runner process whose commands come only from the owner:
 
-- `scripts/arena-runner.ts`, packaged with the plugin runtime;
+- `scripts/arena-runner.ts`, bundled into the Hub next to the company policy (`internal/hub/policy/arena-runner.cjs`);
 - its own executor, because `invokeWakeCommand` (`lib/compliance-watchdog.ts`) has no working-directory parameter, keeps only the first 4096 characters of each stream and kills only the direct child on timeout. The runner executor sets `cwd` to the worktree, uses `shell: false`, hashes the full stdout with a streaming SHA-256, scans every line for `METRIC name=value`, keeps only a capped excerpt, and on timeout kills the whole process tree (`taskkill /T /F` on Windows, the process group elsewhere);
 - keeps full stdout/stderr in a private local store and posts only the compact result through `dispute_check_result`.
+
+How the Hub runs it (A03):
+
+- The channel must be bound to the repository checkout (channel workspace). `dispute_open` is refused unless that checkout contains the base commit and has a remote named, or located at, the base repository.
+- Worktrees live in `.hakengaisya-arena/<channel>/<key>` next to the checkout; full check output goes to `.hakengaisya-arena/<channel>/.logs`. The proposal worker finds its worktree path in `company_inbox`; the path is computed for the inbox and never stored on the board.
+- After every committed board change that carries disputes, and whenever the board is read (which resumes work after a Hub restart), a per-channel worker prepares missing worktrees and runs the first pending check. It runs one check per runner process, outside the policy process and the write lock, with the host environment minus Hub credentials, then records the observation as the owner-side runner. Results therefore appear one by one.
+- `argv[0]` must be an executable the operating system can start directly; Windows `.cmd` and `.bat` shims are not started through a shell. A command that cannot start, a missing worktree or a runner failure verifies nothing: the run is `unverified` or reported through `dispute_runner_note`. Failed preparation or recording is reported once and not retried until the Hub restarts.
+- Worktrees and branches are not removed automatically; cleanup after a verdict is open work.
 
 Trust rules:
 
@@ -186,8 +195,8 @@ Each increment states the evidence level it reaches. Structural or synthetic che
 | ID | Deliverable | Acceptance evidence |
 | --- | --- | --- |
 | A01 | This design, roadmap workstream and owner review | Done 2026-12-15: owner accepted the operating choices |
-| A02 | Board model and policy ops: disputes, proposal jobs with worktree workspaces, workspace-aware scope checks, claims, rebuttals, defenses, rounds, stop reasons, decision package, and the policy side of verdict / reopen / withdraw / cancel | Done 2026-12-15 at the synthetic level: `tests/company-dispute.test.ts` (16 tests) covers parallel proposals on overlapping paths with unchanged live-workspace conflicts, authority for every op, refutation at submission, invalid / same-check / different-check rebuttals, revise and defend, converged / max_rounds / no_shrink / withdrawn, re-checks after a new commit with old-commit evidence mooted, stale worktrees as unverified, withdrawal among three proposals, adopt / split / defer / reopen and request-ID retries with mismatch refusal. The ops are not reachable from the Hub until A03 |
-| A03 | Worktree preparation and the check runner; Hub wiring of the dispute ops and the runner flag | Runner tests with real temporary git repositories: clean pass, failing check, timeout, dirty or moved worktree produces `stale`, agent seat cannot post results; Hub e2e: results land on the board |
+| A02 | Board model and policy ops: disputes, proposal jobs with worktree workspaces, workspace-aware scope checks, claims, rebuttals, defenses, rounds, stop reasons, decision package, and the policy side of verdict / reopen / withdraw / cancel | Done 2026-12-15 at the synthetic level: `tests/company-dispute.test.ts` (16 tests) covers parallel proposals on overlapping paths with unchanged live-workspace conflicts, authority for every op, refutation at submission, invalid / same-check / different-check rebuttals, revise and defend, converged / max_rounds / no_shrink / withdrawn, re-checks after a new commit with old-commit evidence mooted, stale worktrees as unverified, withdrawal among three proposals, adopt / split / defer / reopen and request-ID retries with mismatch refusal. Wired into the Hub by A03 |
+| A03 | Worktree preparation and the check runner; Hub wiring of the dispute ops and the runner flag | Done 2026-12-15 at the local-process level: `tests/arena-runner.test.ts` (6 tests, real temporary Git repositories) covers worktree creation outside the checkout, pass and fail, metrics past 4 KiB, dirty and moved worktrees as stale, a command that cannot start, process-tree kill on timeout and credential-free environments; `internal/hub/arena_test.go` drives a dispute through the Hub with a bound checkout, automatic worktrees, the inbox path, runner-recorded results and a refused forged result. Live agent clients have not run a dispute yet |
 | A04 | Verdict card and escalation posted on the owner side; the card submits `dispute_verdict` | Go store and hub tests for card creation, stale fingerprint, mandatory rationale, refused generic cancel, atomic adopt, escalation at an exhausted turn budget |
 | A05 | `DisputeDesk` UI in review channels | Pure-module tests, typecheck, browser check on desktop and 375 px |
 | A06 | Dissent in the decision ledger, blind pairwise comparison (with B03 / O06), arena scores in a separate store | Separate contract tests; no change to evaluator `local_work` semantics |

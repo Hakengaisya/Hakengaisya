@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -131,6 +132,10 @@ func (s *Service) CompanyBoard(ctx context.Context, slug string) (domain.Company
 	}
 	if !room.Archived {
 		view.Approvals, err = s.store.DeliveryBoard(ctx, room.Slug, view.Board)
+		// Resume dispute checks left pending, for example across a Hub restart.
+		if bytes.Contains(view.Board, []byte(`"disputes"`)) {
+			s.kickArena(room.Slug)
+		}
 	}
 	if err != nil {
 		return domain.CompanyView{}, err
@@ -163,10 +168,14 @@ func (s *Service) CompanyInbox(ctx context.Context, slug, id, session string) (j
 		return nil, domain.NewError(domain.ErrInvalidArgument, "Rejoin the room from the current work session.", "")
 	}
 	held := room.Paused || room.MaxAutoTurns > 0 && room.AutoTurnsUsed >= room.MaxAutoTurns
-	result, err := applyCompanyPolicy(ctx, map[string]any{
+	request := map[string]any{
 		"inbox": true, "board": view.Board, "actor": id, "room": room.Slug,
 		"workerOnly": access != nil && access.Role != "lead", "held": held, "roster": []domain.Member{actor},
-	})
+	}
+	if _, root, ok := arenaRoot(room); ok {
+		request["worktreeRoot"] = filepath.ToSlash(root)
+	}
+	result, err := applyCompanyPolicy(ctx, request)
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +243,7 @@ func (s *Service) actionView(ctx context.Context, slug string, view domain.Compa
 }
 
 func (s *Service) CompanyAction(ctx context.Context, slug, memberID, session string, owner bool, change json.RawMessage) (domain.CompanyView, error) {
-	return s.companyAction(ctx, slug, memberID, session, owner, false, change, nil, nil)
+	return s.companyAction(ctx, slug, memberID, session, owner, false, change, nil, nil, false)
 }
 
 func (s *Service) CompanyMemberAction(ctx context.Context, slug string, change json.RawMessage) (domain.CompanyView, error) {
@@ -242,10 +251,11 @@ func (s *Service) CompanyMemberAction(ctx context.Context, slug string, change j
 	if a == nil || a.Seats[slug] == "" {
 		return domain.CompanyView{}, domain.NewError(domain.ErrInvalidArgument, "Use your own room invitation.", "")
 	}
-	return s.companyAction(ctx, slug, a.Seats[slug], "", false, true, change, nil, nil)
+	return s.companyAction(ctx, slug, a.Seats[slug], "", false, true, change, nil, nil, false)
 }
 
-func (s *Service) companyAction(ctx context.Context, slug, memberID, session string, owner, memberBoard bool, change json.RawMessage, source *domain.ChecklistSource, delivery *domain.DeliveryWrite) (domain.CompanyView, error) {
+// runner marks an owner-side action recorded by the Hub's own arena runner; no API sets it.
+func (s *Service) companyAction(ctx context.Context, slug, memberID, session string, owner, memberBoard bool, change json.RawMessage, source *domain.ChecklistSource, delivery *domain.DeliveryWrite, runner bool) (domain.CompanyView, error) {
 	var empty domain.CompanyView
 	if !json.Valid(change) || len(change) > 32*1024 || !bytes.HasPrefix(bytes.TrimSpace(change), []byte("{")) {
 		return empty, domain.NewError(domain.ErrInvalidArgument, "Supply an action up to 32 KiB", "")
@@ -263,6 +273,11 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 	access := domain.Scope(ctx)
 	if access != nil && (owner || access.Seats[room.Slug] != memberID || !access.CanWrite(room)) {
 		return empty, domain.NewError(domain.ErrInvalidArgument, "Use your own writable room seat.", "")
+	}
+	if owner && !runner {
+		if err = arenaPreflight(room, change); err != nil {
+			return empty, err
+		}
 	}
 	if owner {
 		memberID = "human_" + room.Slug
@@ -292,7 +307,7 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 			return empty, err
 		}
 		result, err := applyCompanyPolicy(ctx, map[string]any{
-			"room": room.Slug, "actor": memberID, "human": owner,
+			"room": room.Slug, "actor": memberID, "human": owner, "runner": owner && runner,
 			"lead": access != nil && access.Role == "lead", "workerOnly": access != nil && access.Role != "lead",
 			"board": view.Board, "change": change, "roster": members, "leadSeats": view.LeadSeats, "invitedSeats": view.InvitedSeats,
 		})
@@ -356,6 +371,9 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 			s.emit("roadmap.updated", roadmap, []domain.RoadmapItem{})
 		}
 		receipt.Seq = posted.Message.Seq
+		if bytes.Contains(result.Board, []byte(`"disputes"`)) {
+			s.kickArena(room.Slug)
+		}
 		return s.actionView(ctx, room.Slug, domain.CompanyView{Revision: result.Revision, Board: result.Board, Receipt: receipt, Dispatch: result.Dispatch, LeadSeats: view.LeadSeats, InvitedSeats: view.InvitedSeats})
 	}
 	return empty, domain.NewError(domain.ErrRoomMismatch, "Concurrent change, refresh the project.", "")

@@ -40,11 +40,16 @@ func companyTool(write bool) ToolDefinition {
 			"A free department member may claim(id,version) a queued task. The first claim wins. " +
 			"The assigned worker must start(id,version) and confirm working before writes. Follow the returned dispatch or recover it from company_inbox, then submit(id,version,result,evidence,usage?). Confirm stopped(id,version,evidence) only after yielding the write scope. " +
 			"New work takes review_policy(mode,required_count,pass_ratio,reviewers?,require_owner_note?,require_owner_evidence?). Set human_only for owner signoff or cross_review for independent peer review. Percentages are whole numbers. Inspect company_inbox for vote requests. " +
-			"Eligible peers use vote(id,version,decision,evidence,note,vote_revision?). Send your previous vote revision to change or withdraw it. The designated supervisor uses accept/return(id,version,evidence,note,review_revision?) after checking the current votes. Merge permission is separate."
+			"Eligible peers use vote(id,version,decision,evidence,note,vote_revision?). Send your previous vote revision to change or withdraw it. The designated supervisor uses accept/return(id,version,evidence,note,review_revision?) after checking the current votes. Merge permission is separate. " +
+			"In a dispute, the proposal worker or its lead works only in the worktree path from company_inbox and files with id = the proposal task: dispute_submit(dispute,id,commit,claims[{text,check,expect}]), dispute_rebut(dispute,id,rebuttals[{target,text,check,expect}]), dispute_respond(dispute,id,responses[{claim,action:defend|revise|withdraw,...}]) or dispute_withdraw(dispute,id). " +
+			"expect is exactly one of {exit}, {exit_not} or {metric,op,value}. The Hub runs every check itself; never report results. Ordinary submit is allowed only after the owner adopts the proposal."
 		props["member_id"] = map[string]string{"type": "string"}
-		fields := map[string]any{"op": map[string]any{"type": "string", "enum": []string{"open", "intake", "rename_department", "remove_department", "department", "capacity", "staff", "release", "create", "assign", "claim", "revise", "cancel", "start", "submit", "stopped", "accept", "return", "vote", "handoff"}}}
-		for _, k := range []string{"request_id", "id", "title", "department", "parent", "member", "worker", "acceptance", "result", "evidence", "note"} {
+		fields := map[string]any{"op": map[string]any{"type": "string", "enum": []string{"open", "intake", "rename_department", "remove_department", "department", "capacity", "staff", "release", "create", "assign", "claim", "revise", "cancel", "start", "submit", "stopped", "accept", "return", "vote", "handoff", "dispute_submit", "dispute_rebut", "dispute_respond", "dispute_withdraw"}}}
+		for _, k := range []string{"request_id", "id", "title", "department", "parent", "member", "worker", "acceptance", "result", "evidence", "note", "dispute", "commit"} {
 			fields[k] = map[string]string{"type": "string"}
+		}
+		for _, k := range []string{"claims", "rebuttals", "responses"} {
+			fields[k] = map[string]any{"type": "array", "maxItems": 12, "items": map[string]string{"type": "object"}}
 		}
 		for _, k := range []string{"version", "capacity", "vote_revision", "review_revision"} {
 			fields[k] = map[string]string{"type": "integer"}

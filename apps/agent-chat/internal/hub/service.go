@@ -20,6 +20,7 @@ import (
 type Service struct {
 	store  *store.Store
 	broker *EventBroker
+	arena  arenaState
 
 	mu      sync.RWMutex
 	hubURL  string

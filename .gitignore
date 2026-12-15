@@ -27,6 +27,7 @@ __pycache__/
 coverage/
 /dist/
 /apps/agent-chat/internal/hub/policy/company.cjs
+/apps/agent-chat/internal/hub/policy/arena-runner.cjs
 *.db
 *.db-wal
 *.db-shm

@@ -70,7 +70,7 @@ func (s *Service) DecideDelivery(ctx context.Context, w domain.DeliveryWrite) (d
 		if a := domain.Scope(ctx); a != nil {
 			actor, owner, member = a.Seats[card.Project], false, true
 		}
-		_, err = s.companyAction(ctx, card.Project, actor, "", owner, member, change, nil, &w)
+		_, err = s.companyAction(ctx, card.Project, actor, "", owner, member, change, nil, &w, false)
 	} else {
 		err = s.store.RecordDeliveryChoice(ctx, w)
 	}
