@@ -127,6 +127,7 @@ export interface Room {
 }
 
 export interface WakeMemberResult {
+  wake_id?: string;
   woken: boolean;
   pending?: boolean;
   member_id: string;
@@ -140,7 +141,7 @@ export interface WakeMemberResult {
 
 export function supportsAutoResume(clientType: string): boolean {
   const norm = clientType.trim().toLowerCase();
-  return norm === "codex" || norm === "codex-worker" || norm === "claude-code" || norm === "antigravity";
+  return ["codex", "codex-worker", "claude-code", "antigravity", "omp", "pi", "oh-my-pi"].includes(norm);
 }
 
 export interface InviteAgentResult {
@@ -375,6 +376,7 @@ export interface TypingEvent {
 }
 
 export interface WakeFailedEvent {
+  wake_id?: string;
   member_id: string;
   display_name: string;
   harness?: string;
@@ -399,7 +401,7 @@ export type WSEvent =
   | { type: "member.removed"; room_slug: string; ts: string; payload: Member }
   | { type: "member.typing"; room_slug: string; ts: string; payload: TypingEvent }
   | { type: "member.wake_failed"; room_slug: string; ts: string; payload: WakeFailedEvent }
-  | { type: "member.wake_confirmed"; room_slug: string; ts: string; payload: { member_id: string; display_name: string; seq: number } }
+  | { type: "member.wake_confirmed"; room_slug: string; ts: string; payload: { member_id: string; display_name: string; seq: number; wake_id?: string } }
   | { type: "message.created"; room_slug: string; ts: string; payload: Message }
   | { type: "message.updated"; room_slug: string; ts: string; payload: Message }
   | { type: "question.created"; room_slug: string; ts: string; payload: Question }
@@ -582,7 +584,7 @@ export function parseWSEvent(raw: unknown): WSEvent | null {
       return isRecord(payload) && typeof payload.member_id === "string" &&
         typeof payload.display_name === "string" && typeof payload.seq === "number"
         ? { type: "member.wake_confirmed", room_slug: roomSlug, ts: raw.ts,
-            payload: { member_id: payload.member_id, display_name: payload.display_name, seq: payload.seq } }
+            payload: { member_id: payload.member_id, display_name: payload.display_name, seq: payload.seq, wake_id: typeof payload.wake_id === "string" ? payload.wake_id : undefined } }
         : null;
     case "member.wake_failed":
       return isWakeFailedEvent(payload)

@@ -618,7 +618,7 @@ func (s *Service) validateAutoWakeConfig(clientType, conversationRef string) err
 		)
 	}
 	// An unbound invited seat carries its invitation ID as a placeholder, not a session to resume.
-	if ref := strings.TrimSpace(conversationRef); ref == "" || strings.HasPrefix(ref, "access_") {
+	if ref := strings.TrimSpace(conversationRef); ref == "" || strings.HasPrefix(ref, "access_") || strings.HasPrefix(ref, "-") {
 		return domain.NewError(
 			domain.ErrInvalidArgument,
 			"auto_wake requires a non-empty conversation_ref session ID",
@@ -679,7 +679,7 @@ func (s *Service) clearSessionWakeRetries(m domain.Member) {
 	s.wakeMu.Unlock()
 }
 
-func (s *Service) emitWakeFailed(roomSlug string, member domain.Member, normHarness string, err error) {
+func (s *Service) emitWakeFailed(roomSlug string, member domain.Member, normHarness, wakeID string, err error) {
 	if err == nil {
 		return
 	}
@@ -690,6 +690,7 @@ func (s *Service) emitWakeFailed(roomSlug string, member domain.Member, normHarn
 	fmt.Fprintf(os.Stderr, "[%s Wake] member=%s (%s) harness=%s failed: %s\n",
 		profile.Current.AppName, member.DisplayName, member.MemberID, normHarness, errMsg)
 	s.emit("member.wake_failed", roomSlug, map[string]any{
+		"wake_id":          wakeID,
 		"member_id":        member.MemberID,
 		"display_name":     member.DisplayName,
 		"harness":          normHarness,
@@ -761,6 +762,7 @@ func (s *Service) launchMemberResume(
 	}
 	s.wakeMu.Unlock()
 
+	wakeID := domain.NewID("wake")
 	prompt := s.buildAutoWakePrompt(room, member, trigger, reason)
 	runner := s.resumeRunner
 	if runner == nil {
@@ -785,7 +787,7 @@ func (s *Service) launchMemberResume(
 		s.wakeMu.Lock()
 		delete(s.wakeInFlight, lockKey)
 		s.wakeMu.Unlock()
-		s.emitWakeFailed(room.Slug, member, normHarness, err)
+		s.emitWakeFailed(room.Slug, member, normHarness, wakeID, err)
 		return domain.WakeMemberResult{}, err
 	}
 
@@ -840,6 +842,7 @@ func (s *Service) launchMemberResume(
 		if waitErr == nil {
 			if trigger == nil || member.ClientType == codexWorkerClient {
 				s.emit("member.wake_confirmed", room.Slug, map[string]any{
+					"wake_id":   wakeID,
 					"member_id": member.MemberID, "display_name": member.DisplayName, "seq": triggerSeq,
 				})
 			}
@@ -892,24 +895,25 @@ func (s *Service) launchMemberResume(
 				}
 				s.wakeMu.Unlock()
 
-				s.emitWakeFailed(room.Slug, member, normHarness, errors.New(formatWakeFailureMessage(normHarness, member.ConversationRef, waitErr, maxRetries)))
+				s.emitWakeFailed(room.Slug, member, normHarness, wakeID, errors.New(formatWakeFailureMessage(normHarness, member.ConversationRef, waitErr, maxRetries)))
 				return
 			}
 
 			s.wakeMu.Lock()
 			delete(s.wakeConflictRetries, lockKey)
 			s.wakeMu.Unlock()
-			s.emitWakeFailed(room.Slug, member, normHarness, errors.New(formatWakeFailureMessage(normHarness, member.ConversationRef, waitErr, 0)))
+			s.emitWakeFailed(room.Slug, member, normHarness, wakeID, errors.New(formatWakeFailureMessage(normHarness, member.ConversationRef, waitErr, 0)))
 			return
 		}
 
 		s.wakeMu.Lock()
 		delete(s.wakeConflictRetries, lockKey)
 		s.wakeMu.Unlock()
-		s.emitWakeFailed(room.Slug, member, normHarness, waitErr)
+		s.emitWakeFailed(room.Slug, member, normHarness, wakeID, waitErr)
 	}()
 
 	return domain.WakeMemberResult{
+		WakeID:          wakeID,
 		Woken:           member.ClientType != codexWorkerClient,
 		Pending:         true,
 		MemberID:        member.MemberID,

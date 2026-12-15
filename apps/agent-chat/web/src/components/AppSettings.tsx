@@ -5,9 +5,11 @@ import { installBuild, readUpdates, runningBuild, updateError } from "../api/upd
 import { active, canInstall, observeUpdate, type UpdateInfo, type Build, type Phase } from "../updateState";
 import type { ThemeMode } from "../types/domain";
 import { Dialog } from "./Workspace";
+import { CLIClients, type CLIProps } from "./CLIClients";
 import "../styles/app-settings.css";
 
 type Props = {
+  cli: CLIProps;
   version?: string;
   theme: ThemeMode;
   onTheme: (theme: ThemeMode) => void;
@@ -45,7 +47,8 @@ const buildName = (b?: Build | null) =>
 const size = (n?: number) =>
   n && n > 0 ? (n / 1048576).toLocaleString(undefined, { maximumFractionDigits: 1 }) + " MiB" : "";
 
-export function AppSettings({ version, theme, onTheme, close, transferring, hasDrafts }: Props) {
+export function AppSettings({ version, theme, onTheme, close, transferring, hasDrafts, cli }: Props) {
+  const [clients, setClients] = useState(false);
   const [info, setInfo] = useState<UpdateInfo>();
   const [phase, setPhase] = useState<Phase>("loading");
   const [error, setError] = useState("");
@@ -239,7 +242,7 @@ export function AppSettings({ version, theme, onTheme, close, transferring, hasD
   return (
     <Dialog title="App settings" close={close}>
       <div className="app-settings">
-        <div className="app-ident">
+        {!clients && <div className="app-ident">
           <span className="app-logo">
             <img src="/mark.svg" alt="" width="38" height="38" />
           </span>
@@ -249,7 +252,12 @@ export function AppSettings({ version, theme, onTheme, close, transferring, hasD
               {[current?.version || version, buildName(current)].filter(Boolean).join(" · ")}
             </p>
           </div>
+        </div>}
+        <div className="app-options settings-pages" aria-label="App settings pages">
+          <button type="button" aria-pressed={!clients} onClick={() => setClients(false)}>General</button>
+          <button type="button" aria-pressed={clients} disabled={pending || submitting} onClick={() => setClients(true)}>CLI clients</button>
         </div>
+        {clients ? <CLIClients key={cli.room.slug} {...cli} /> : <>
         <section className="app-appearance" aria-label="Appearance">
           <h3>Appearance</h3>
           <div className="app-options">
@@ -357,6 +365,7 @@ export function AppSettings({ version, theme, onTheme, close, transferring, hasD
             Copyright notices
           </a>
         </div>
+        </>}
       </div>
     </Dialog>
   );

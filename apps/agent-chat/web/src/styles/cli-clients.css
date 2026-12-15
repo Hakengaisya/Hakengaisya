@@ -1,0 +1,117 @@
+.app-settings .settings-pages button {
+  justify-content: center;
+  flex: 1;
+  min-height: 32px;
+}
+.ws-dialog:has(.app-settings .cli-clients) {
+  width: min(576px, calc(100vw - 24px));
+}
+.app-settings:has(.cli-clients) {
+  gap: 15px;
+  padding-block: 16px;
+}
+.cli-clients,
+.cli-detection,
+.cli-clients label {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+.cli-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.cli-list button,
+.cli-seat,
+.cli-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.cli-list button {
+  text-align: left;
+  justify-content: space-between;
+  color: var(--ink-primary);
+  background: var(--soft);
+  min-height: 46px;
+  padding: 10px 12px;
+  font-size: 13px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 9px;
+}
+.cli-list button:is(:hover, [aria-pressed="true"]) {
+  border-color: var(--signal-accent);
+}
+.cli-list button[aria-pressed="true"] {
+  background: var(--signal-accent-soft);
+}
+.cli-list span,
+.cli-seat span,
+.cli-checks span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-tertiary);
+}
+.cli-clients span[data-ready="true"] {
+  color: var(--mint);
+}
+.cli-detection {
+  gap: 9px;
+  background: var(--room-well);
+  padding: 12px;
+  border-radius: 9px;
+}
+.cli-clients code,
+.cli-clients input {
+  font:
+    12px/1.55 ui-monospace,
+    Consolas,
+    monospace;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+.cli-clients label {
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.cli-clients input {
+  width: 100%;
+  min-width: 0;
+  border-radius: 7px;
+  background: var(--room-well);
+  padding: 9px;
+  border: 1px solid var(--hairline-strong);
+}
+.cli-clients input:focus-visible {
+  outline: 2px solid var(--signal-accent);
+}
+.cli-seat {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  border-top: 1px solid var(--hairline);
+  padding-top: 14px;
+}
+.cli-feedback:empty {
+  display: none;
+}
+.cli-feedback p {
+  color: var(--signal-accent);
+}
+.cli-feedback [role="alert"] {
+  color: var(--gold);
+}
+@media (max-width: 480px) {
+  .cli-list button {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .cli-checks {
+    gap: 6px 9px;
+  }
+}

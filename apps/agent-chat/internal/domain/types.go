@@ -601,6 +601,7 @@ type WakeMemberInput struct {
 }
 
 type WakeMemberResult struct {
+	WakeID          string `json:"wake_id,omitempty"`
 	Woken           bool   `json:"woken"` // Legacy CLI launch acknowledgement.
 	Pending         bool   `json:"pending,omitempty"`
 	MemberID        string `json:"member_id"`
