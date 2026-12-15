@@ -36,6 +36,7 @@ import { TaskDesk, TaskForm, type TaskOrigin } from "./components/TaskDesk";
 import { Navigation, Header, Editor, type MemberListPosition, type Panel, type View, type Present } from "./components/Workspace";
 import { RoadmapView } from "./components/RoadmapView";
 import { AppSettings } from "./components/AppSettings";
+import { StartAgent } from "./components/StartAgent";
 import { AnnouncementBoard } from "./components/AnnouncementBoard";
 import { MembersPanel } from "./components/MembersPanel";
 
@@ -184,6 +185,8 @@ export const App: React.FC = () => {
 
   const [showConnect, setShowConnect] = useState(false);
   const [showAppSettings, setShowAppSettings] = useState(false);
+  const [showStartAgent, setShowStartAgent] = useState(false);
+  const [wakeResults, setWakeResults] = useState<Record<string, "finished" | "failed">>({});
   const [directory, setDirectory] = useState<Directory>();
   const [dialog, setDialog] = useState<{
     panel: Panel;
@@ -564,6 +567,13 @@ export const App: React.FC = () => {
     const fallback = window.setTimeout(() => void bootstrap(), 450);
 
     const handleEvent = (ev: WSEvent) => {
+      if (ev.type === "member.wake_failed" || ev.type === "member.wake_confirmed") {
+        const id = ev.payload.wake_id;
+        if (typeof id === "string" && id.startsWith("wake_")) {
+          const result = ev.type === "member.wake_failed" ? "failed" : "finished";
+          setWakeResults((prev) => ({ ...Object.fromEntries(Object.entries(prev).slice(-31)), [id]: result }));
+        }
+      }
       switch (ev.type) {
         case "company.updated":
           setBoardRefresh((r) => r + 1);
@@ -1488,6 +1498,7 @@ export const App: React.FC = () => {
         tasks={showTasks}
         onTasks={() => setShowTasks(true)}
         onAppSettings={() => setShowAppSettings(true)}
+        startAgent={() => setShowStartAgent(true)}
         select={(slug) => { setShowTasks(false); handleSelectRoom(slug); }}
         reveal={(slug) => {
           setShowTasks(false);
@@ -1578,6 +1589,7 @@ export const App: React.FC = () => {
           decisions={decisionCount}
           download={handleExportMarkdown}
           pause={handleTogglePause}
+          startAgent={() => setShowStartAgent(true)}
         />
         <TurnNotice
           key={"limit-" + activeSlug}
@@ -1733,8 +1745,13 @@ export const App: React.FC = () => {
         onOpenConnect={invite}
       />}
 
+      {owner && showStartAgent && (
+        <StartAgent key={activeRoom.slug} room={activeRoom} members={members} wakeResults={wakeResults}
+          close={() => setShowStartAgent(false)} />
+      )}
       {owner && showAppSettings && (
         <AppSettings
+          cli={{ room: activeRoom, members, messages, wakeResults }}
           version={meta?.version}
           theme={theme}
           onTheme={setTheme}

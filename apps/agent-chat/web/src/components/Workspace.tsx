@@ -29,6 +29,7 @@ import {
   Settings2,
   ShieldCheck,
   Sun,
+  Bot,
   UserPlus,
   X,
 } from "lucide-react";
@@ -119,6 +120,7 @@ export function Navigation({
   tasks,
   onTasks,
   onAppSettings,
+  startAgent,
   theme,
   toggle,
   state,
@@ -130,6 +132,7 @@ export function Navigation({
   tasks: boolean;
   onTasks: () => void;
   onAppSettings: () => void;
+  startAgent: () => void;
   theme: ThemeMode;
   toggle: () => void;
   state: ConnectionState;
@@ -228,6 +231,10 @@ export function Navigation({
               <div className="server-menu" onClick={() => setOpen(false)}>
                 {owner && (
                   <>
+                    <button onClick={() => { close(); startAgent(); }}>
+                      <Bot />
+                      Start agent
+                    </button>
                     <button onClick={() => present("rename")}>
                       <Pencil />
                       Rename server
@@ -389,6 +396,7 @@ export function Header({
   decisions,
   download,
   pause,
+  startAgent,
 }: Props & {
   view: View;
   setView: (v: View) => void;
@@ -401,6 +409,7 @@ export function Header({
   decisions: number;
   download: () => void;
   pause: () => void;
+  startAgent: () => void;
 }) {
   const [finding, find] = useState(false);
   const announcements = room.channel_type === "announcement" && !room.feed;
@@ -467,6 +476,12 @@ export function Header({
           <button className="plain" title="Toggle people" aria-label="Toggle people" onClick={people}>
             <PanelRight />
           </button>
+          {owner && !room.feed && room.min_role === "worker" && !announcements && room.channel_type !== "roadmap" && (
+            <button className="secondary invite start-agent" onClick={startAgent} aria-label="Start agent" title="Start agent">
+              <Bot size={16} />
+              <span>Start agent</span>
+            </button>
+          )}
           {owner && (
             <button className="primary invite" onClick={() => present("invite")} aria-label="Invite member">
               <UserPlus size={16} />

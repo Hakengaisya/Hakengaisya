@@ -233,7 +233,7 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
                     <button type="button" className="secondary" onClick={() => void p.onWakeMember(id)}>
                       Wake now
                     </button>
-                    {["codex", "codex-worker"].includes(active.client_type) && (
+                    {["codex", "codex-worker"].includes(active.client_type) && !active.conversation_ref.startsWith("local-") && (
                       <button
                         type="button"
                         className="secondary"

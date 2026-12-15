@@ -68,10 +68,11 @@ type Options struct {
 }
 
 type Manager struct {
-	opts    Options
-	current installer.Build
-	src     *source
-	reason  string
+	opts         Options
+	installedDir string
+	current      installer.Build
+	src          *source
+	reason       string
 
 	mu        sync.Mutex
 	state     string
@@ -99,6 +100,9 @@ func New(opts Options) *Manager {
 		m.reason = "An in-memory Hub cannot record an update across its restart."
 	}
 	m.src = src
+	if exe, e := os.Executable(); e == nil && m.current.Installed {
+		m.installedDir = filepath.Dir(exe)
+	}
 	return m
 }
 
@@ -168,6 +172,14 @@ func (m *Manager) Check(ctx context.Context) (Status, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	latest, err := m.src.latestRelease(ctx)
+	if err == nil && newer(latest, m.current) && latest.appURL != "" && reuseFiles(ctx, m.installedDir, "", latest.manifest.Files) == nil {
+		latest.ReuseRuntime = true
+		latest.FullSize = latest.Size
+		latest.Size = latest.appZip.Size
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -286,13 +298,8 @@ func (m *Manager) install(release Release, previous string) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	archive := filepath.Join(tmp, "bundle.zip")
-	if err := m.download(ctx, release, archive); err != nil {
-		return err
-	}
-	m.set("verifying")
-	bundle := filepath.Join(tmp, "bundle")
-	if err := extract(archive, bundle, release.manifest.Files); err != nil {
+	bundle, err := m.prepare(ctx, release, tmp)
+	if err != nil {
 		return err
 	}
 	m.set("installing")
@@ -325,7 +332,11 @@ func firstLine(b []byte) string {
 }
 
 func (m *Manager) download(ctx context.Context, release Release, path string) error {
-	res, err := m.src.get(ctx, release.archiveURL, "application/octet-stream")
+	return m.downloadAsset(ctx, release.archiveURL, release.manifest.Archive, path)
+}
+
+func (m *Manager) downloadAsset(ctx context.Context, raw string, want fileEntry, path string) error {
+	res, err := m.src.get(ctx, raw, "application/octet-stream")
 	if err != nil {
 		return fmt.Errorf("download the release: %w", err)
 	}
@@ -335,7 +346,6 @@ func (m *Manager) download(ctx context.Context, release Release, path string) er
 		return err
 	}
 	h := sha256.New()
-	want := release.manifest.Archive
 	n, err := io.Copy(counter{m, io.MultiWriter(f, h)}, io.LimitReader(res.Body, want.Size+1))
 	if err = errors.Join(err, f.Close()); err != nil {
 		return fmt.Errorf("download the release: %w", err)
