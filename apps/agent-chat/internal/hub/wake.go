@@ -55,7 +55,7 @@ func WithWakeConflictRetry(baseDelay time.Duration, maxRetries int) Option {
 }
 
 // SupportsAutoResume reports whether clientType maps to a local CLI harness with documented
-// session-resume support (codex, claude-code, antigravity).
+// session-resume support (codex, claude-code, antigravity, omp).
 func SupportsAutoResume(clientType string) (string, string, bool) {
 	norm := domain.NormalizeClientType(clientType)
 	switch norm {
@@ -65,6 +65,8 @@ func SupportsAutoResume(clientType string) (string, string, bool) {
 		return "claude-code", "claude", true
 	case "antigravity":
 		return "antigravity", "agy", true
+	case "omp":
+		return "omp", "omp", true
 	default:
 		return "", "", false
 	}
@@ -115,7 +117,7 @@ func (s *Service) defaultResumeRunner(
 		return 0, nil, domain.NewError(
 			domain.ErrInvalidArgument,
 			"auto-resume is not supported for client_type: "+harness,
-			"Supported harnesses for post-turn session resume: codex, claude-code, antigravity.",
+			"Supported harnesses for post-turn session resume: codex, claude-code, antigravity, omp.",
 		)
 	}
 	sessionID := strings.TrimSpace(member.ConversationRef)
@@ -236,6 +238,15 @@ func buildResumeCommandArgs(normHarness, sessionID, prompt, agySettingsJSON stri
 		}, true
 	case "antigravity":
 		return buildAntigravityPrintArgs(sessionID, prompt, agySettingsJSON, false), false
+	case "omp":
+		// The prompt goes on stdin. An unknown session exits non-zero instead of starting a new
+		// one. While the session is open in another omp process, omp continues it in a file of
+		// its own and later resumes by the same ID follow that file, so the open window does
+		// not show these turns.
+		return []string{
+			"-p",
+			"--resume", sessionID,
+		}, true
 	default:
 		return nil, false
 	}
@@ -555,7 +566,7 @@ func (s *Service) WakeMember(ctx context.Context, in domain.WakeMemberInput) (do
 		return domain.WakeMemberResult{}, domain.NewError(
 			domain.ErrInvalidArgument,
 			fmt.Sprintf("member %q uses client_type=%q which does not support CLI session auto-resume", member.DisplayName, member.ClientType),
-			"Supported client_type values: codex, claude-code, antigravity.",
+			"Supported client_type values: codex, claude-code, antigravity, omp.",
 		)
 	}
 	if strings.TrimSpace(member.ConversationRef) == "" {
@@ -614,7 +625,7 @@ func (s *Service) validateAutoWakeConfig(clientType, conversationRef string) err
 		return domain.NewError(
 			domain.ErrInvalidArgument,
 			fmt.Sprintf("auto_wake is not supported for client_type=%q", clientType),
-			"Supported harnesses for post-turn auto-resume: codex, claude-code, antigravity.",
+			"Supported harnesses for post-turn auto-resume: codex, claude-code, antigravity, omp.",
 		)
 	}
 	// An unbound invited seat carries its invitation ID as a placeholder, not a session to resume.

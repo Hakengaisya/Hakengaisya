@@ -628,7 +628,7 @@ func runJoin(args []string) error {
 	convRef := fs.String("conversation-ref", "", "Optional conversation ID / session tag")
 	memberID := fs.String("member-id", "", "Optional existing or pre-invited member_id")
 	workspace := fs.String("workspace", "", "Workspace directory (defaults to current working directory)")
-	autoWake := fs.Bool("auto-wake", false, "Enable Hub post-turn session auto-resume (codex/claude-code/antigravity with real --conversation-ref)")
+	autoWake := fs.Bool("auto-wake", false, "Enable Hub post-turn session auto-resume (codex/claude-code/antigravity/omp with real --conversation-ref)")
 	force := fs.Bool("force", false, "Bypass workspace mismatch guard")
 	contextLimit := fs.Int("context-limit", 20, "Recent messages to return (1-100)")
 	if err := fs.Parse(args); err != nil {
