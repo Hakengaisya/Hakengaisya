@@ -11,11 +11,12 @@ type DeliveryRef struct {
 
 type DeliveryDecision struct {
 	DeliveryRef
-	RequestID string `json:"request_id"`
-	Review    string `json:"review,omitempty"`
-	Merge     string `json:"merge,omitempty"`
-	Evidence  string `json:"evidence,omitempty"`
-	Note      string `json:"note,omitempty"`
+	ReviewRevision int64  `json:"review_revision,omitempty"`
+	RequestID      string `json:"request_id"`
+	Review         string `json:"review,omitempty"`
+	Merge          string `json:"merge,omitempty"`
+	Evidence       string `json:"evidence,omitempty"`
+	Note           string `json:"note,omitempty"`
 }
 
 type DecisionReceipt struct {
@@ -31,8 +32,31 @@ type DecisionReceipt struct {
 	Note      string `json:"note,omitempty"`
 }
 
+type ReviewPolicy struct {
+	Mode      string   `json:"mode"`
+	Required  int      `json:"required_count"`
+	PassRatio int      `json:"pass_ratio"`
+	Reviewers []string `json:"reviewers,omitempty"`
+}
+
+type PeerVote struct {
+	Member   string `json:"member"`
+	Decision string `json:"decision"`
+	Evidence string `json:"evidence"`
+	Note     string `json:"note"`
+	Revision int64  `json:"revision"`
+}
+
+type PeerReview struct {
+	ReviewPolicy   *ReviewPolicy `json:"review_policy,omitempty"`
+	ReviewVotes    []PeerVote    `json:"review_votes,omitempty"`
+	ReviewRevision int64         `json:"review_revision,omitempty"`
+	ReviewOutcome  string        `json:"review_outcome,omitempty"`
+}
+
 type DeliveryCard struct {
 	DeliveryRef
+	PeerReview
 	ProjectOpening int64            `json:"project_opening"`
 	MessageSeq     int64            `json:"message_seq,omitempty"`
 	QuestionID     string           `json:"question_id"`

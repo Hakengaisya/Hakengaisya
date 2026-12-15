@@ -54,6 +54,7 @@ func deliveryForbidden() error {
 }
 
 type workDelivery struct {
+	domain.PeerReview
 	ID, Title, State, Worker, Reviewer, Acceptance, Result, Evidence, Department string
 	Version                                                                      int
 }
@@ -96,6 +97,9 @@ func bindJob(c domain.DeliveryCard, slug string, opened int64, j workDelivery) d
 	c.ProjectOpening = opened
 	c.Task, c.Project, c.Title, c.Version, c.CurrentVersion, c.State = j.ID, slug, j.Title, j.Version, j.Version, j.State
 	c.Worker, c.Reviewer, c.Acceptance, c.Result, c.Evidence = j.Worker, j.Reviewer, j.Acceptance, j.Result, j.Evidence
+	c.PeerReview = j.PeerReview
+	// Votes change during review. Only the policy belongs to the immutable submission.
+	j.PeerReview = domain.PeerReview{ReviewPolicy: j.ReviewPolicy}
 	identity, _ := json.Marshal([]any{c.Server, slug, opened, j})
 	c.Fingerprint = domain.KeyHash(string(identity))
 	return c
@@ -256,6 +260,9 @@ func completeDelivery(ctx context.Context, c, live domain.DeliveryCard, actor, s
 	}
 	if live.ProjectOpening != c.ProjectOpening || live.Server != c.Server {
 		return domain.DeliveryCard{}, "", staleDelivery()
+	}
+	if live.DeliveryRef == c.DeliveryRef || (c.Review != nil && live.Version == c.Review.Version) {
+		c.PeerReview = live.PeerReview
 	}
 	c.CurrentVersion, c.State = live.Version, live.State
 	c.Closed = status != "open"
@@ -440,6 +447,19 @@ func syncDeliveryCommit(ctx context.Context, tx *sql.Tx, slug, actor string, com
 	}
 	if err := json.Unmarshal(commit.Action, &action); err != nil {
 		return err
+	}
+	if action.ID != "" && action.Op == "vote" {
+		var active string
+		err := tx.QueryRowContext(ctx, `SELECT d.question_id FROM delivery_cards d JOIN questions q ON q.id=d.question_id
+ WHERE d.project=? AND d.task=? AND d.version=? AND q.status='open' ORDER BY q.rowid DESC LIMIT 1`, slug, action.ID, action.Version).Scan(&active)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		commit.ChangedDeliveries = append(commit.ChangedDeliveries, active)
+		return nil
 	}
 	if action.ID == "" || action.Op != "accept" && action.Op != "return" && action.Op != "cancel" && action.Op != "revise" {
 		return nil

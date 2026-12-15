@@ -1,6 +1,15 @@
 /*! SPDX-License-Identifier: GPL-3.0-only */
 /*! 4da36cb5b10a77d06dbbf8d98a4d4e39 */
 import { sha256Digest } from './canonical.ts';
+import {
+  needsPeerVotes,
+  normalizePolicy,
+  peerEligible,
+  type ReviewPolicy,
+  type ReviewState,
+  recordPeerVote,
+  reviewResult,
+} from './company-review.ts';
 import { prepareDispatch, prepareReview } from './dispatch.ts';
 import { normalizeWrites, scopesConflict } from './planning.ts';
 import { createSupervision, directSupervisor } from './supervision.ts';
@@ -27,13 +36,15 @@ interface Department {
   staff: string[];
 }
 interface Scope {
+  review_policy?: ReviewPolicy;
   department: string;
   title: string;
   acceptance: string;
   writes: string[];
   worker: string;
 }
-interface Job extends Scope {
+interface Job extends Scope, ReviewState {
+  review_bindings?: Record<string, string>;
   id: string;
   version: number;
   state: 'queued' | 'assigned' | 'working' | 'stopping' | 'review' | 'accepted' | 'cancelled';
@@ -61,6 +72,10 @@ interface Board {
   sessions: string[];
 }
 interface Action {
+  review_policy?: ReviewPolicy;
+  decision?: 'approve' | 'changes' | 'withdraw';
+  vote_revision?: number;
+  review_revision?: number;
   op: string;
   request_id?: string;
   id?: string;
@@ -105,6 +120,28 @@ function context(s: Seat) {
     s.workspace,
   ]);
 }
+function peerContext(seat: Seat) {
+  return sha256Digest([
+    seat.client_type.trim().toLowerCase(),
+    seat.conversation_ref.trim().toLowerCase() || seat.member_id,
+  ]);
+}
+
+function canVote(board: Board, job: Job, seat: Seat) {
+  const member = seat.member_id;
+  const projectMember =
+    member === board.director ||
+    board.departments.some((d) => d.lead === member || d.staff.includes(member));
+  return (
+    !!(projectMember || job.review_policy?.reviewers?.includes(member)) &&
+    peerEligible(
+      job,
+      member,
+      job.binding === context(seat) || job.review_bindings?.[job.worker] === peerContext(seat),
+    )
+  );
+}
+
 function reporting(board: Board) {
   return createSupervision(
     board.director,
@@ -250,6 +287,30 @@ export function nextCompanyWork(input: CompanyRequest) {
         writes: [],
         worker: j.worker,
         review: held ? undefined : review,
+        review_policy: j.review_policy,
+        review_outcome: j.review_outcome,
+        review_votes: j.review_votes,
+        review_revision: j.review_revision,
+        can_vote:
+          canVote(board, j, seat) &&
+          !j.review_votes?.some((v) => v.member === actor) &&
+          (j.review_votes?.length ?? 0) < (j.review_policy?.required_count ?? 0),
+      });
+    } else if (
+      j.state === 'review' &&
+      canVote(board, j, seat) &&
+      !j.review_votes?.some((v) => v.member === actor) &&
+      (j.review_votes?.length ?? 0) < (j.review_policy?.required_count ?? 0)
+    ) {
+      items.push({
+        ...identity,
+        action: held ? 'wait' : 'vote',
+        writes: [],
+        worker: j.worker,
+        result: held ? undefined : j.result,
+        evidence: held ? undefined : j.evidence,
+        review_policy: j.review_policy,
+        review_revision: j.review_revision,
       });
     } else if (!workerOnly && j.state === 'queued' && actor === d.lead) {
       items.push({
@@ -263,6 +324,7 @@ export function nextCompanyWork(input: CompanyRequest) {
     } else if (
       j.state === 'queued' &&
       d.staff.includes(actor) &&
+      !j.review_policy?.reviewers?.includes(actor) &&
       !busy(board, actor) &&
       availableForClaim(board, j)
     ) {
@@ -317,11 +379,12 @@ export function changeCompany(input: CompanyRequest) {
   const canOpen = !human && input.lead === true;
   if (input.workerOnly)
     check(
-      ['claim', 'start', 'submit', 'stopped'].includes(c.op),
+      ['claim', 'start', 'submit', 'stopped', 'vote'].includes(c.op),
       'Only a Lead can manage the board. Send the prepared brief to a Lead or owner.',
     );
   const ownerID = `human_${room}`;
-  const reviewerFor = (worker: string) => {
+  const reviewerFor = (worker: string, policy?: ReviewPolicy) => {
+    if (policy?.mode === 'human_only') return ownerID;
     const id = directSupervisor(reporting(board), worker);
     check(id || worker === board.director, 'Missing direct supervisor');
     return id ?? ownerID;
@@ -373,10 +436,26 @@ export function changeCompany(input: CompanyRequest) {
         'Assign work within the receiving department',
       );
     }
+    const original = c.op === 'revise' ? board.jobs.find((j) => j.id === c.id) : undefined;
+    const policy = normalizePolicy(
+      c.review_policy === undefined ? original?.review_policy : c.review_policy,
+    );
+    const samePolicy =
+      original?.review_policy && sha256Digest(policy) === sha256Digest(original.review_policy);
+    if (original?.review_policy && !human)
+      check(samePolicy, 'Only the owner can change a review policy during revision');
+    if (policy.reviewers && !samePolicy) {
+      const recipients = policy.reviewers.map((id) => seat(id));
+      check(
+        new Set(recipients.map(peerContext)).size === recipients.length,
+        'Each reviewer must use a distinct conversation',
+      );
+    }
     const writes = normalizeWrites(c.writes ?? []);
     check(writes.length <= 32 && writes.every((s) => s.length < 256), 'Write scope is too large');
     return {
       department: d.id,
+      review_policy: policy,
       title: label(c.title, 'work objective'),
       acceptance: label(c.acceptance, 'a completion check'),
       worker,
@@ -403,7 +482,20 @@ export function changeCompany(input: CompanyRequest) {
       ),
       'This session is still assigned. Change its current task or wait for release.',
     );
-    job.reviewer = reviewerFor(job.worker);
+    check(
+      !job.review_policy?.reviewers?.some(
+        (id) =>
+          id === job.worker ||
+          roster.some((peer) => peer.member_id === id && peerContext(peer) === peerContext(s)),
+      ),
+      'A producer cannot review its own work',
+    );
+    job.reviewer = reviewerFor(job.worker, job.review_policy);
+    delete job.review_votes;
+    delete job.review_outcome;
+    delete job.review_revision;
+    delete job.signed_by;
+    job.review_bindings = { [job.worker]: peerContext(s) };
     job.binding = binding;
     job.reuse = board.sessions.includes(binding) && !!s.conversation_ref;
     job.state = 'assigned';
@@ -431,7 +523,10 @@ export function changeCompany(input: CompanyRequest) {
       check(
         prior.from === source?.id &&
           (!c.department || prior.department === scope.department) &&
-          taskKey(prior) === key,
+          taskKey(prior) === key &&
+          (!c.review_policy ||
+            sha256Digest(normalizePolicy(prior.review_policy)) ===
+              sha256Digest(scope.review_policy)),
         'Request ID already used for different work. Check the original task.',
       );
       return prior;
@@ -447,10 +542,17 @@ export function changeCompany(input: CompanyRequest) {
       !pending,
       `The same task is pending a stop on ${pending?.id}. Recheck the board after release.`,
     );
-    return board.jobs.find(
+    const duplicate = board.jobs.find(
       (j) =>
         live(j) && j.from === source?.id && j.department === scope.department && taskKey(j) === key,
     );
+    if (duplicate && c.review_policy)
+      check(
+        sha256Digest(normalizePolicy(duplicate.review_policy)) ===
+          sha256Digest(scope.review_policy),
+        'Existing task has a different review policy',
+      );
+    return duplicate;
   };
   const newTeam = (lead: string, name: string, slots: number, parent = '') => {
     if (parent || lead !== board.director) addSeat(lead);
@@ -804,6 +906,7 @@ export function changeCompany(input: CompanyRequest) {
       manages(d);
       check(j.state !== 'stopping', 'Wait for the current worker to release the task');
       const replacement = c.op === 'revise' ? makeScope(d) : undefined;
+
       const previous = j.worker;
       if (replacement) {
         const key = taskKey(replacement);
@@ -820,7 +923,17 @@ export function changeCompany(input: CompanyRequest) {
         );
       }
       if (replacement?.worker) {
-        seat(replacement.worker);
+        const nextWorker = seat(replacement.worker);
+        check(
+          !replacement.review_policy?.reviewers?.some(
+            (id) =>
+              id === nextWorker.member_id ||
+              roster.some(
+                (peer) => peer.member_id === id && peerContext(peer) === peerContext(nextWorker),
+              ),
+          ),
+          'A producer cannot review its own work',
+        );
         check(
           !board.jobs.some(
             (other) =>
@@ -901,15 +1014,19 @@ export function changeCompany(input: CompanyRequest) {
           check(!scopesConflict(j.writes, other.writes), `Write scope overlaps ${other.id}`);
       }
       const tree = reporting(board);
-      const reviewer = reviewerFor(j.worker);
+      const reviewer = reviewerFor(j.worker, j.review_policy);
       j.reviewer = reviewer;
       const hierarchy =
-        reviewer === ownerID
+        j.review_policy?.mode === 'human_only'
           ? createSupervision(ownerID, [
-              { supervisor_context: ownerID, subordinate_context: board.director },
-              ...tree.reporting_lines,
+              { supervisor_context: ownerID, subordinate_context: j.worker },
             ])
-          : tree;
+          : reviewer === ownerID
+            ? createSupervision(ownerID, [
+                { supervisor_context: ownerID, subordinate_context: board.director },
+                ...tree.reporting_lines,
+              ])
+            : tree;
       const contextInputs: Record<string, unknown> = {};
       if (j.from) {
         const source = board.jobs.find((job) => job.id === j.from);
@@ -1028,7 +1145,59 @@ export function changeCompany(input: CompanyRequest) {
       j.state = 'review';
       j.version++;
       tell(j.reviewer ?? department(board, j.department).lead);
+      if (j.review_policy?.mode === 'cross_review') {
+        j.review_outcome = 'pending';
+        j.review_votes = [];
+        for (const m of roster) {
+          if (
+            m.is_human ||
+            m.muted ||
+            m.status === 'offline' ||
+            m.client_type === 'codex-worker' ||
+            !canVote(board, j, m)
+          )
+            continue;
+          if (needsPeerVotes(j) || j.reviewer === ownerID) tell(m.member_id);
+        }
+      }
       message = `Review needed · ${describe(j)} · ${j.result} · ${j.evidence}`;
+      break;
+    }
+    case 'vote': {
+      const j = current();
+      check(
+        !human && j.state === 'review' && j.run && canVote(board, j, seat(actor)),
+        'Only an eligible independent employee may cast a peer vote',
+      );
+      check(
+        c.decision === 'withdraw' || c.decision === 'approve' || c.decision === 'changes',
+        'Choose approve, changes or withdraw',
+      );
+      const binding = peerContext(seat(actor));
+      const bindings = j.review_bindings ?? {};
+      check(
+        !bindings[actor] || bindings[actor] === binding,
+        'Use the original reviewer conversation',
+      );
+      check(
+        !Object.entries(bindings).some(([id, v]) => id !== actor && v === binding),
+        'Each vote needs a distinct conversation',
+      );
+      const vote =
+        c.decision === 'withdraw'
+          ? null
+          : {
+              decision: c.decision,
+              evidence: label(c.evidence, 'review evidence'),
+              note: label(c.note, 'review note'),
+            };
+      recordPeerVote(j, actor, revision, c.vote_revision, vote);
+      if (vote) bindings[actor] = binding;
+      else delete bindings[actor];
+      j.review_bindings = bindings;
+      const count = j.review_votes?.length ?? 0;
+      if (j.review_outcome !== 'pending') tell(j.reviewer ?? department(board, j.department).lead);
+      message = `Peer review · ${describe(j)} · ${count}/${j.review_policy?.required_count} · ${j.review_outcome}`;
       break;
     }
     case 'accept':
@@ -1044,6 +1213,33 @@ export function changeCompany(input: CompanyRequest) {
         'Only the direct lead or designated independent reviewer can review this submission',
       );
       const accepted = c.op === 'accept';
+      if (j.review_revision !== undefined)
+        check(c.review_revision === j.review_revision, 'Peer votes changed. Refresh this review.');
+      if (j.review_policy?.mode === 'human_only')
+        check(human, 'Only the owner can sign a human-only review');
+      if (!human)
+        check(
+          j.review_bindings?.[j.worker] !== peerContext(seat(actor)),
+          'Use a reviewer conversation independent of the producer',
+        );
+      if (accepted && needsPeerVotes(j)) {
+        check(
+          reviewResult(j) === 'passed',
+          'Peer review requires all votes and the specified approval percentage',
+        );
+        for (const vote of j.review_votes ?? []) {
+          const peer = roster.find((s) => s.member_id === vote.member && !s.is_human && !s.muted);
+          check(
+            peer &&
+              canVote(board, j, peer) &&
+              j.review_bindings?.[vote.member] === peerContext(peer),
+            'A reviewer has changed. Recheck this submission.',
+          );
+        }
+      }
+      j.signed_by = actor;
+      if (j.review_policy?.mode === 'cross_review' && !needsPeerVotes(j))
+        j.review_outcome = accepted ? 'passed' : 'failed';
       const evidence = label(c.evidence, 'review evidence');
       j.feedback = label(c.note, 'review note');
       j.run = applyEvents(j.run, [
@@ -1112,6 +1308,7 @@ export function changeCompany(input: CompanyRequest) {
         !s.muted &&
         s.status !== 'offline' &&
         s.client_type !== 'codex-worker' &&
+        !job.review_policy?.reviewers?.includes(member) &&
         !busy(board, member)
       )
         tell(member);

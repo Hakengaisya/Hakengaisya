@@ -614,6 +614,96 @@ const decision = {
   request_id: 'qa-approval-test',
 };
 
+test('peer votes survive restart, cannot double count, and gate Work and linked approvals together', async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'peer-review-')), 'room.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const writer = await hub.invite('Writer');
+  const alice = await hub.invite('First peer', 'worker');
+  const bob = await hub.invite('Second peer', 'worker');
+  const outsider = await hub.invite('Other lead');
+  const review_policy = {
+    mode: 'cross_review',
+    required_count: 2,
+    pass_ratio: 80,
+    reviewers: [alice.member, bob.member],
+  };
+  const id = (await writer.act({ ...intake, review_policy })).board.jobs[0].id;
+  await writer.act({ op: 'start', id, version: 1 });
+  const submitted = await writer.act({
+    op: 'submit',
+    id,
+    version: 2,
+    result: 'invoice.csv',
+    evidence: 'Computed totals',
+  });
+  assert.equal(JSON.stringify(submitted).includes('review_bindings'), false);
+  const evidence = { evidence: 'Verified totals', note: 'Looks correct' };
+  const vote = { op: 'vote', id, version: 3, decision: 'approve', ...evidence };
+  const sign = { ...evidence, op: 'accept', id, version: 3 };
+  const item = (await alice.inbox()).items[0];
+  assert.equal(item.action, 'vote');
+  assert.deepEqual(item.writes, []);
+  assert.equal(item.result, 'invoice.csv');
+  assert.deepEqual((await outsider.inbox()).items, []);
+  await assert.rejects(writer.act(vote), /eligible independent/);
+  await assert.rejects(outsider.act(vote), /eligible independent/);
+  await assert.rejects(hub.owner(sign), /requires all votes/);
+  const board = await hub.request<{ approvals: Record<string, DecisionCard> }>(
+    'rooms/general/company',
+  );
+  const ref = decisionRef(board.approvals[id]);
+  const linked = await writer.tool('ask_user', { member_id: writer.member, delivery: ref });
+  const route = `rooms/general/delivery/${linked.question.id}`;
+  type Reviewed = DecisionCard & {
+    review_outcome: string;
+    review_revision: number;
+    review_votes?: { member: string; revision: number }[];
+  };
+  const get = () => hub.request<Reviewed>(route);
+  const approve = (revision: number) =>
+    hub.request<Reviewed>(
+      route,
+      'POST',
+      { ...ref, ...decision, review_revision: revision },
+      undefined,
+      'X-Hakengaisya-Owner',
+    );
+  const race = await Promise.allSettled([alice.act(vote), alice.web(vote)]);
+  assert.equal(race.filter((r) => r.status === 'fulfilled').length, 1);
+  const one = await get();
+  assert.equal(one.stale, false);
+  assert.equal(one.review_votes?.length, 1);
+  assert.equal(one.review_outcome, 'pending');
+  await assert.rejects(approve(one.review_revision), /requires all votes/);
+  assert.deepEqual((await alice.inbox()).items, []);
+  await hub.stop();
+  hub = await launch(db);
+  const again = await hub.join('Second peer', bob.token);
+  assert.equal((await get()).review_votes?.length, 1);
+  await again.act({ ...vote, decision: 'changes', note: 'Incorrect total' });
+  const two = await get();
+  assert.equal(two.review_outcome, 'failed');
+  await assert.rejects(approve(two.review_revision), /requires all votes/);
+  await again.act({ ...vote, decision: 'withdraw', vote_revision: two.review_revision });
+  assert.equal((await get()).review_votes?.length, 1);
+  await again.act(vote);
+  const ready = await get();
+  assert.equal(ready.review_outcome, 'passed');
+  assert.equal(ready.review_votes?.length, 2);
+  assert.equal(ready.state, 'review');
+  await assert.rejects(approve(two.review_revision), /votes changed/);
+  await assert.rejects(
+    hub.owner({ ...sign, review_revision: one.review_revision }),
+    /votes changed/,
+  );
+  const accepted = await approve(ready.review_revision);
+  assert.equal(accepted.state, 'accepted');
+  assert.equal(accepted.review_votes?.length, 2);
+  assert.equal(accepted.merge, undefined);
+  await assert.rejects(again.act(vote), /task changed|closed/);
+});
+
 test('a linked delivery records separate decisions and safely replays after restart', async (t) => {
   const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-card-')), 'room.db');
   let h = await launch(db);

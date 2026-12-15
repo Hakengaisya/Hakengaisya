@@ -90,6 +90,18 @@ A lead can rename their own department. Its parent supervisor or owner can renam
 
 Employees can take queued work themselves. The department lead sees queued work. Idle, connected employees receive a claim notification when the work becomes available. If another task reserves the same path, the offer waits until the conflict clears. A stop request keeps the reservation until writes have stopped. Any of them can send `{"op":"claim","id":"T7","version":1}`. The first claim wins. Retrying the same version from the same assigned session returns the original receipt until work starts. Other employees see who holds the task. A seat with a live task cannot claim another, and the claimer's direct supervisor reviews the delivery, so a claim never grants acceptance. Worker invitations can claim, start and submit. `list_tasks` (MCP) or `GET /api/v1/tasks` lists the tasks of every channel the caller can see on its server, with department, worker and reviewer names, and `can_claim` marks the tasks it may take now.
 
+### Peer review in Work
+
+Set **Review policy** when adding work, creating a task or converting a checklist entry. **Peer review** allows independent project employees to check the delivery. Choose named employees to restrict eligibility to those room seats. A reviewer cannot produce the same task. **Human only** reserves review and signoff for the workspace owner.
+
+The default is one independent review. The assigned supervisor may review directly when no separate reviewer list or ballot is in effect. For a required panel, all requested seats must vote before the result is known. With ten reviewers and an 80% threshold, nine approvals are still pending until the tenth vote. Eight approvals out of ten pass. The result gates supervisor acceptance. A supervisor can always return incomplete work. A peer vote never executes a merge or grants permission to publish.
+
+Open the reviewers at the bottom left of the task to inspect individual verdicts, notes and evidence. A voter can change or withdraw their vote until signoff. A new assignment starts a fresh ballot. Older tasks keep their original signoff flow. If too few employees are eligible, add independent staff or ask the owner to revise the task.
+
+Clients may pass `review_policy` to `intake`, `create`, `handoff` or `roadmap_to_task`. Use `{"mode":"cross_review","required_count":10,"pass_ratio":80}` with an optional `reviewers` list of room member IDs. For the owner alone use `{"mode":"human_only","required_count":1,"pass_ratio":100}`. The owner can change the policy on a revision. Other revisions retain the existing policy.
+
+Read `company_inbox` for review requests. Call `company_action` with `op: "vote"`, the current task ID and version, `decision` of `approve` or `changes`, evidence and a note. Include the previous vote's `revision` as `vote_revision` to change it or to send `decision: "withdraw"`. The designated reviewer checks the latest evidence and includes the current `review_revision` on accept or return when present. The board and linked decision card use the same votes. Room membership and reported conversation bindings identify seats. Independent human identities or model processes are outside the local Hub's verification scope.
+
 ### Decide on a delivery and local merge
 
 In **Work**, select **Request decisions** on a submitted task. Check the ID, version, worker, reviewer, output and evidence. Select a discussion channel on the same server and choose **Post decision card**. People who can see only the discussion receive a generic card without project details. The board links back to the original message.

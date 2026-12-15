@@ -15,6 +15,15 @@ func companyInboxTool() ToolDefinition {
 	}
 }
 
+func reviewPolicySchema() map[string]any {
+	return map[string]any{"type": "object", "additionalProperties": false, "required": []string{"mode", "required_count", "pass_ratio"}, "properties": map[string]any{
+		"mode":           map[string]any{"type": "string", "enum": []string{"cross_review", "human_only"}},
+		"required_count": map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
+		"pass_ratio":     map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
+		"reviewers":      map[string]any{"type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true, "items": map[string]string{"type": "string"}},
+	}}
+}
+
 func companyTool(write bool) ToolDefinition {
 	props := map[string]any{"room": map[string]string{"type": "string"}}
 	required := []string{"room"}
@@ -28,15 +37,18 @@ func companyTool(write bool) ToolDefinition {
 			"A Lead can rename_department(department,title), staff/release(department,member), create(department,title,acceptance,writes,worker?), assign(id,version,worker), revise(id,version,title,acceptance,writes,worker?), cancel(id,version) or handoff(id,version,department,title,acceptance,writes). " +
 			"A free department member may claim(id,version) a queued task. The first claim wins. " +
 			"The assigned worker must start(id,version) and confirm working before writes. Follow the returned dispatch or recover it from company_inbox, then submit(id,version,result,evidence,usage?). Confirm stopped(id,version,evidence) only after yielding the write scope. " +
-			"The independent reviewer uses accept/return(id,version,evidence,note). The parent or owner reviews a Lead's own delivery."
+			"New work takes review_policy(mode,required_count,pass_ratio,reviewers?). Set human_only for owner signoff or cross_review for independent peer review. Percentages are whole numbers. Inspect company_inbox for vote requests. " +
+			"Eligible peers use vote(id,version,decision,evidence,note,vote_revision?). Send your previous vote revision to change or withdraw it. The designated supervisor uses accept/return(id,version,evidence,note,review_revision?) after checking the current votes. Merge permission is separate."
 		props["member_id"] = map[string]string{"type": "string"}
-		fields := map[string]any{"op": map[string]any{"type": "string", "enum": []string{"open", "intake", "rename_department", "remove_department", "department", "capacity", "staff", "release", "create", "assign", "claim", "revise", "cancel", "start", "submit", "stopped", "accept", "return", "handoff"}}}
+		fields := map[string]any{"op": map[string]any{"type": "string", "enum": []string{"open", "intake", "rename_department", "remove_department", "department", "capacity", "staff", "release", "create", "assign", "claim", "revise", "cancel", "start", "submit", "stopped", "accept", "return", "vote", "handoff"}}}
 		for _, k := range []string{"request_id", "id", "title", "department", "parent", "member", "worker", "acceptance", "result", "evidence", "note"} {
 			fields[k] = map[string]string{"type": "string"}
 		}
-		for _, k := range []string{"version", "capacity"} {
+		for _, k := range []string{"version", "capacity", "vote_revision", "review_revision"} {
 			fields[k] = map[string]string{"type": "integer"}
 		}
+		fields["decision"] = map[string]any{"type": "string", "enum": []string{"approve", "changes", "withdraw"}}
+		fields["review_policy"] = reviewPolicySchema()
 		fields["writes"] = map[string]any{"type": "array", "items": map[string]string{"type": "string"}}
 		fields["usage"] = map[string]string{"type": "object", "description": "Observed input_tokens, output_tokens and optional cached_input_tokens, cost_usd, wall_seconds, evidence_reference. Unknown values stay null."}
 		props["change"] = map[string]any{"type": "object", "required": []string{"op"}, "properties": fields, "additionalProperties": false}

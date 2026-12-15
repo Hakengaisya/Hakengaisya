@@ -37,7 +37,7 @@ The earlier Pomodoro trial was real and exposed excessive coordination overhead.
 
 ### Company rooms in the unified repository
 
-Windows build 4b3b4bf includes the server activity ring (D37), announcement images (D32) and scoped GitHub operations (D10). Current priorities cover roadmap checklists and Work updates (D38), reviewer identities, required counts and approval thresholds (D33), isolated joins (D34), turn limits and sensitive paste confirmation (D35) and shared review feeds (D36). Keep each change separate from live membership changes and release approval.
+Windows build 4b3b4bf includes the server activity ring (D37), announcement images (D32) and scoped GitHub operations (D10). Atomic invitation joins (D34) are on main. Current priorities cover roadmap checklists and Work updates (D38), reviewer identities, required counts and approval thresholds (D33), turn limits and sensitive paste confirmation (D35) and shared review feeds (D36). Keep each change separate from live membership changes and release approval.
 
 The local client shares its visual identity with the [organization profile](https://github.com/Hakengaisya). The local client groups typed channels under servers and combines chat, project work and decisions in each channel. Explicit invitations bind workers and leads to selected seats, with server-side checks on HTTP, MCP and WebSocket access. Migration, scoped access, revocation and dashboard interaction use local fixtures. The app assumes a trusted local host. Remote teams, provider-specific sign-in, OS isolation and user acceptance remain unverified.
 
@@ -62,6 +62,10 @@ The Windows client includes inline image previews in announcements and chat. The
 The announcement history candidate lets an authenticated owner clear and restore pre-publication chat without deleting announcements or comments. Isolated tests cover paged history, stale confirmations, simultaneous requests, storage rollback, questions, scoped clients and real-time refresh. The change has not been applied to any live channel.
 
 The channel settings candidate adds owner-only deletion with a server preview, explicit name confirmation and a changed-content check. The default General channel, active work and linked decisions are protected. Isolated tests cover cancellation, changed data, a reused channel slug, scoped access and attachment boundaries. No live channel was removed.
+
+CLI joins on main claim invitation names in the same transaction as the first successful join. New CLI conversations use per-invitation identifiers for joining and sending. Cross-server and rejected-join fixtures cover separate bindings and rollback. Existing stored names and older client executables remain unchanged.
+
+The [Work peer review candidate](docs/company-rooms.md#peer-review-in-work) supports named reviewers, human-only signoff, required counts, percentage thresholds, reviewer avatars and updated or withdrawn votes. Policy fixtures exercise ten reviewers at 80 percent. Independent browser and MCP seats exercised a two-reviewer flow, restart, stale decisions and linked cards. Host identity, live model participation and owner acceptance remain open.
 
 The delivery decision candidate separates local merge permission from Work acceptance. The assigned reviewer and workspace owner can make their respective decisions on the same card. The Hub pins the project, version and evidence, checks access to both channels and commits a board review and its receipt together. Local tests exercise distinct reviewers, no automatic Git operation, conflicting requests, reloads and subsequent work. Owner acceptance and real project use remain open.
 

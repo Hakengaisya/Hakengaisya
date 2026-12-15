@@ -18,6 +18,7 @@ import {
 import { APIError, api, request } from "../api/client";
 import type { Access, Member, RoadmapItem, Room, Server } from "../types/domain";
 import { Dialog } from "./Workspace";
+import { PolicyForm, readPolicy } from "./PeerReview";
 import "../styles/tasks.css";
 
 export type OpenWork = (room: string, id?: string) => void;
@@ -93,7 +94,12 @@ export function TaskDesk({
   const projectRooms = useMemo(
     () =>
       rooms.filter(
-        (r) => r.server_id === server.id && !r.archived && !r.feed && r.channel_type !== "roadmap" && r.channel_type !== "announcement",
+        (r) =>
+          r.server_id === server.id &&
+          !r.archived &&
+          !r.feed &&
+          r.channel_type !== "roadmap" &&
+          r.channel_type !== "announcement",
       ),
     [rooms, server.id],
   );
@@ -102,12 +108,9 @@ export function TaskDesk({
   );
   const roomKey = projectRooms
     .map((r) =>
-      [
-        r.slug,
-        r.paused,
-        r.max_auto_turns > 0 && r.auto_turns_used >= r.max_auto_turns,
-        r.online_count,
-      ].join("/"),
+      [r.slug, r.paused, r.max_auto_turns > 0 && r.auto_turns_used >= r.max_auto_turns, r.online_count].join(
+        "/",
+      ),
     )
     .sort()
     .join(",");
@@ -301,7 +304,9 @@ export function TaskDesk({
                   </span>
                 </button>
                 <div className="task-end">
-                  <span className={"task-state " + t.state}>{t.blocked_by ? "Waiting on "+t.blocked_by : (status[t.state] ?? t.state)}</span>
+                  <span className={"task-state " + t.state}>
+                    {t.blocked_by ? "Waiting on " + t.blocked_by : (status[t.state] ?? t.state)}
+                  </span>
                   {claimable ? (
                     <button className="primary" disabled={!!busy} onClick={() => void claim(t)}>
                       {busy === key ? "Claiming…" : "Claim"}
@@ -385,7 +390,8 @@ export function TaskForm({
       r.server_id === server.id &&
       !r.archived &&
       !r.feed &&
-      r.channel_type !== "roadmap" && r.channel_type !== "announcement" &&
+      r.channel_type !== "roadmap" &&
+      r.channel_type !== "announcement" &&
       (!self || self.writable[r.slug]),
   );
   const [slug, choose] = useState(
@@ -400,6 +406,7 @@ export function TaskForm({
   const [team, setTeam] = useState("");
   const [lead, setLead] = useState("");
   const [leaders, setLeaders] = useState<Member[]>([]);
+  const [peers, setPeers] = useState<Member[]>([]);
   const [title, setTitle] = useState(origin?.item.title ?? "");
   const [afterCancel, setAfterCancel] = useState<string>();
   const path = "/api/v1/rooms/" + encodeURIComponent(slug) + "/company";
@@ -411,12 +418,23 @@ export function TaskForm({
     setError("");
     setLead("");
     setLeaders([]);
+    setPeers([]);
     void request<View>(path, { signal: cancel.signal })
       .then(async (v) => {
         if (cancel.signal.aborted) return;
+        const { members } = await api.listMembers(slug);
+        if (cancel.signal.aborted) return;
+        setPeers(
+          members.filter(
+            (m) =>
+              !m.is_human &&
+              !m.muted &&
+              !m.removed &&
+              m.status !== "offline" &&
+              m.client_type !== "codex-worker",
+          ),
+        );
         if (!self && !v.board) {
-          const { members } = await api.listMembers(slug);
-          if (cancel.signal.aborted) return;
           const candidates = members.filter(
             (m) =>
               !m.is_human &&
@@ -462,6 +480,7 @@ export function TaskForm({
       writes,
       department: team || undefined,
       member: needsLead ? lead : undefined,
+      review_policy: readPolicy(data),
     };
     if (!title.trim() || !acceptance) {
       setError("Enter a task objective and acceptance criteria.");
@@ -603,15 +622,13 @@ export function TaskForm({
             placeholder="One path per line. Leave blank for read-only work."
           />
         </label>
+        <PolicyForm key={slug} employees={peers} />
         {error && <p role="alert">{error}</p>}
         <footer>
           <button type="button" className="secondary" disabled={busy} onClick={close}>
             Cancel
           </button>
-          <button
-            className="primary"
-            disabled={!held || busy || locked || !view || !ready || !title.trim()}
-          >
+          <button className="primary" disabled={!held || busy || locked || !view || !ready || !title.trim()}>
             <Check />
             {busy ? "Saving…" : afterCancel ? "Create replacement" : "Create task"}
           </button>

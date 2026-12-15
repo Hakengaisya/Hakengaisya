@@ -23,17 +23,18 @@ type taskBoard struct {
 		Staff []string `json:"staff"`
 	} `json:"departments"`
 	Jobs []struct {
-		ID          string   `json:"id"`
-		RequestID   string   `json:"request_id"`
-		Version     int      `json:"version"`
-		Title       string   `json:"title"`
-		Acceptance  string   `json:"acceptance"`
-		Writes      []string `json:"writes"`
-		Department  string   `json:"department"`
-		State       string   `json:"state"`
-		Worker      string   `json:"worker"`
-		Reviewer    string   `json:"reviewer"`
-		Replacement *struct {
+		ID           string               `json:"id"`
+		RequestID    string               `json:"request_id"`
+		Version      int                  `json:"version"`
+		Title        string               `json:"title"`
+		Acceptance   string               `json:"acceptance"`
+		Writes       []string             `json:"writes"`
+		Department   string               `json:"department"`
+		State        string               `json:"state"`
+		Worker       string               `json:"worker"`
+		Reviewer     string               `json:"reviewer"`
+		ReviewPolicy *domain.ReviewPolicy `json:"review_policy"`
+		Replacement  *struct {
 			Worker string `json:"worker"`
 		} `json:"replacement"`
 	} `json:"jobs"`
@@ -199,6 +200,12 @@ func (s *Service) RoadmapToTask(ctx context.Context, slug, itemID string, in dom
 		"op": "create", "title": title, "acceptance": in.Acceptance, "writes": writes,
 		"request_id": requestID,
 	}
+	if in.ReviewPolicy != nil {
+		if in.ReviewPolicy.Reviewers != nil && len(in.ReviewPolicy.Reviewers) == 0 {
+			return empty, domain.NewError(domain.ErrInvalidArgument, "Omit the reviewer list or select eligible members.", "")
+		}
+		payload["review_policy"] = in.ReviewPolicy
+	}
 	if in.Department != "" {
 		payload["department"] = in.Department
 	}
@@ -332,7 +339,7 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 			for _, d := range tb.Departments {
 				if d.ID == j.Department {
 					e.DepartmentName = d.Name
-					e.CanClaim = j.State == "queued" && e.BlockedBy == "" && seat != "" && !busy && !r.Paused && (r.MaxAutoTurns == 0 || r.AutoTurnsUsed < r.MaxAutoTurns) && a.Writable[r.Slug] && (d.Lead == seat || slices.Contains(d.Staff, seat))
+					e.CanClaim = j.State == "queued" && e.BlockedBy == "" && seat != "" && !busy && !r.Paused && (r.MaxAutoTurns == 0 || r.AutoTurnsUsed < r.MaxAutoTurns) && a.Writable[r.Slug] && (j.ReviewPolicy == nil || !slices.Contains(j.ReviewPolicy.Reviewers, seat)) && (d.Lead == seat || slices.Contains(d.Staff, seat))
 				}
 			}
 			if i := slices.IndexFunc(links, func(l store.RoadmapTaskLink) bool { return l.TaskID == j.ID }); i >= 0 {

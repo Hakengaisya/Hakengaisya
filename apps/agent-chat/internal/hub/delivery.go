@@ -65,7 +65,7 @@ func (s *Service) DecideDelivery(ctx context.Context, w domain.DeliveryWrite) (d
 		return domain.DeliveryCard{}, domain.NewError(domain.ErrPermissionDenied, "This decision belongs to a different person.", "")
 	}
 	if d.Review == "accept" || d.Review == "return" {
-		change, _ := json.Marshal(map[string]any{"op": d.Review, "id": card.Task, "version": card.Version, "note": d.Note, "evidence": d.Evidence})
+		change, _ := json.Marshal(map[string]any{"op": d.Review, "id": card.Task, "version": card.Version, "note": d.Note, "evidence": d.Evidence, "review_revision": d.ReviewRevision})
 		actor, owner, member := "", true, false
 		if a := domain.Scope(ctx); a != nil {
 			actor, owner, member = a.Seats[card.Project], false, true
