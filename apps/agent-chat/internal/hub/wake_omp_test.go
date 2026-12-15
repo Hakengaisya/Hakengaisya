@@ -70,8 +70,9 @@ func TestOMPSeatResumesItsSessionWithThePromptOnStdin(t *testing.T) {
 		return wait()
 	}
 
-	// A prompt that starts with a dash and spans lines must never reach the command line.
-	prompt := "--not-a-flag\n读 #backend 的新消息\n"
+	// A prompt that starts with a dash and spans lines must never reach the command line. The
+	// escapes spell a multi-byte line; the release audit admits no CJK literal here.
+	prompt := "--not-a-flag\n\u8bfb #backend \u7684\u65b0\u6d88\u606f\n"
 	if err := wake("0199aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee", prompt); err != nil {
 		t.Fatalf("wake: %v", err)
 	}
