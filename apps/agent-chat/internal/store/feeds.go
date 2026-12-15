@@ -301,7 +301,8 @@ func routeWork(ctx context.Context, tx *sql.Tx, c *domain.CompanyCommit, origin 
 				return nil, err
 			}
 		}
-		if err = roomAttention(ctx, tx, &update.Room); err != nil {
+		// Feed events carry the owner snapshot. Invited sockets rehydrate their own view.
+		if err = roomAttention(domain.WithAccess(ctx, nil), tx, &update.Room); err != nil {
 			return nil, err
 		}
 		updates = append(updates, update)

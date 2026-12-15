@@ -297,6 +297,7 @@ export interface QuestionResponse {
 }
 
 export interface Question {
+  blocking?: boolean;
   delivery?: boolean;
   id: string;
   room_slug: string;

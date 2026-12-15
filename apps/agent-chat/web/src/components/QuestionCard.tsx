@@ -217,6 +217,9 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
             )}
             <span>{isApprovalCard ? "审批确认" : isOpenEndedCard ? "Open questions" : "互动问卷"}</span>
           </span>
+          {isOpen && question.blocking && !isApprovalCard && (
+            <span className="q-kind-badge approval">Answer required</span>
+          )}
           <span className="q-card-title">{question.title}</span>
         </div>
         <div className="q-card-status">

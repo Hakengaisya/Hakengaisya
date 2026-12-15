@@ -190,13 +190,15 @@ The publisher sends `kind: "announcement"` to the room message endpoint. Invited
 
 ### Server activity
 
-Ordinary unread messages light the server icon. The left side shows direct mentions, broadcasts and replies in purple, blockers and change requests in orange, and progress and accepted reviews in green. The right side shows approvals in red and unanswered questions or pending reviews in yellow. Open approvals pulse gently unless reduced motion is enabled. Hover or focus for exact totals. Select a badge to open the next matching channel.
+An unread server has a colored ring. Purple means chat, orange means blockers or requested changes, green means progress or accepted reviews, yellow means open questions or pending reviews, and red means a decision requires your attention. Multiple colors rotate through the active categories. Reduced motion shows the same colors as steady segments.
+
+A purple count on the left means a direct mention or `@all`. A reply alone lights the ring. A pulsing red count on the right identifies required decisions you can make. Hover or focus for exact totals. Choose a row or a badge to open the next matching channel. Press Right Arrow to enter the list and Escape to close it.
 
 Reading chat clears unread messages and review updates for that viewer. Open cards remain until answered or dismissed. Viewing Work, filtering the conversation or hiding the tab does not mark new chat as read. Hidden receipts, passes, recalled messages, archived channels and Roadmap checklists do not light the conversation ring.
 
 ### Asking the owner in a channel
 
-For human input, use a question card in the channel where the task originated. Combine related prompts in one card. A free-text request uses `ask_user` with `kind: "open"` and `questions: [{ "prompt": "Which constraints should we keep?" }]`. Omit options. A choice card supplies options. For consent use `kind: "approval"`. Answers remain linked to the original card and can be read via `list_questions`. A pending card or expired wait grants no consent.
+For human input, use a question card in the channel where the task originated. Combine related prompts in one card. A free-text request uses `ask_user` with `kind: "open"` and `questions: [{ "prompt": "Which constraints should we keep?" }]`. Omit options. A choice card supplies options. For consent use `kind: "approval"`. For a choice or open question that must be answered before work can continue, set `blocking: true`. This flag controls the owner's reminder independently of the client's `wait` timeout. Answers remain linked to the original card and can be read via `list_questions`. A pending card or expired wait grants no consent.
 
 A paired client can run `hakengaisya-room ask --client codex --room general --open --question "Which constraints should we keep?"`. Use the paired client name and assigned channel for this project. Use `--list --status answered` to recover the answers after reconnecting. The Hub binds a personal invitation to its own seat, including for REST calls. Read-only channels reject new questions. Only the owner can answer or cancel through the integrated client.
 

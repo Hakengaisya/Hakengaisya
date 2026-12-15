@@ -37,7 +37,7 @@ The earlier Pomodoro trial was real and exposed excessive coordination overhead.
 
 ### Company rooms in the unified repository
 
-The first company-room priorities are announcement images (D32) and scoped GitHub operations (D10). The next priorities cover reviewer identities, required counts and approval thresholds in Work (D33), isolated joins (D34), turn limits and sensitive paste confirmation (D35), and shared review feeds (D36). Keep each change separate from live membership changes and release approval.
+The first company-room priorities are the server activity ring (D37), announcement images (D32) and scoped GitHub operations (D10). The next priorities cover reviewer identities, required counts and approval thresholds in Work (D33), isolated joins (D34), turn limits and sensitive paste confirmation (D35), shared review feeds (D36), and roadmap subtasks with structured task updates (D38). Keep each change separate from live membership changes and release approval.
 
 The local client shares its visual identity with the [organization profile](https://github.com/Hakengaisya). The local client groups typed channels under servers and combines chat, project work and decisions in each channel. Explicit invitations bind workers and leads to selected seats, with server-side checks on HTTP, MCP and WebSocket access. Migration, scoped access, revocation and dashboard interaction use local fixtures. The app assumes a trusted local host. Remote teams, provider-specific sign-in, OS isolation and user acceptance remain unverified.
 
@@ -71,7 +71,7 @@ Invited clients can ask the owner through open, choice and approval cards in wri
 
 The Tasks view lists eligible work across authorized channels. A checklist item can create tasks and keep its history through rework. Local tests cover simultaneous claims, same-session retries, wake after conflicting writes stop, independent acceptance, rollback, replacement after cancellation and stable IDs. Cross-project write locking, unattended operation on every client and user acceptance remain unverified.
 
-The server rail distinguishes unread conversation from approvals, pending reviews and progress. The room list reports counts for the current viewer. Unanswered cards keep their indicators until resolved.
+The [server activity ring](docs/company-rooms.md#server-activity) cycles only active colors. Only explicit mentions have a left badge. Required decisions pulse on the right for the person who can answer. The reduced-motion setting keeps the ring and counts steady. Isolated tests cover unread cursors, delivery roles and questionnaire persistence. Live channel acceptance remains open.
 
 Roadmap channels show a phased checklist with expandable details. Owners and invited Leads can update items. Workers have read access. The integrated candidate keeps chat, questions and Work dispatch out of these channels and refreshes on reconnect.
 

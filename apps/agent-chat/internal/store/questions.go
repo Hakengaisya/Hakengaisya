@@ -15,7 +15,7 @@ import (
 const questionSelectCols = `
 	id, room_slug, message_seq, member_id, author_name, title, description,
 	items_json, status, answers_json, answer_note, answered_by, responses_json, answer_seq,
-	created_at, answered_at, EXISTS(SELECT 1 FROM delivery_cards dc WHERE dc.question_id=questions.id)
+	created_at, answered_at, blocking, EXISTS(SELECT 1 FROM delivery_cards dc WHERE dc.question_id=questions.id)
 `
 
 func scanQuestion(sc scanner) (domain.Question, error) {
@@ -46,6 +46,7 @@ func scanQuestion(sc scanner) (domain.Question, error) {
 		&answerSeq,
 		&createdAt,
 		&answeredAt,
+		&q.Blocking,
 		&q.Delivery,
 	)
 	if err != nil {
@@ -349,9 +350,9 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 			INSERT INTO questions (
 				id, room_slug, message_seq, member_id, author_name, title, description,
 				items_json, status, answers_json, answer_note, answered_by, answer_seq,
-				created_at, answered_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', '[]', '', '', NULL, ?, '')
-		`, qid, slug, newSeq, member.MemberID, member.DisplayName, title, desc, string(itemsBytes), nowStr); err != nil {
+				created_at, answered_at, blocking
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', '[]', '', '', NULL, ?, '', ?)
+		`, qid, slug, newSeq, member.MemberID, member.DisplayName, title, desc, string(itemsBytes), nowStr, in.Blocking); err != nil {
 			return fmt.Errorf("insert question row: %w", err)
 		}
 
@@ -399,6 +400,7 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 		}
 
 		createdQ = domain.Question{
+			Blocking:    in.Blocking,
 			Delivery:    in.Delivery != nil,
 			ID:          qid,
 			RoomSlug:    slug,

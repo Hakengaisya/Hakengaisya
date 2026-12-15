@@ -465,6 +465,7 @@ func AllTools() []ToolDefinition {
 							"additionalProperties": false,
 						},
 					},
+					"blocking":    map[string]any{"type": "boolean", "description": "Mark a question that requires the owner's answer before work can proceed. Approvals already have this priority. Independent of the wait timeout."},
 					"wait":        map[string]any{"type": "boolean", "description": "If true, wait up to timeout_sec for the human to submit (default false so you can keep working without blocking)."},
 					"timeout_sec": map[string]any{"type": "integer", "minimum": domain.MinAskTimeoutSec, "maximum": domain.MaxAskTimeoutSec, "description": "Bounded wait timeout in seconds when wait=true (default 60)."},
 				},

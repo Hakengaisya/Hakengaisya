@@ -32,7 +32,8 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
-import { ServerButton, activity, activityLabels, compactCount } from "./ServerButton";
+import { ServerButton } from "./ServerButton";
+import { activity, activityLabels, compactCount } from "../serverActivity";
 import { AccessGroups, Badges, GroupDetails, GroupPicker, type GroupEdit } from "./AccessGroups";
 import { api, request, setStoredToken } from "../api/client";
 import { DEFAULT_TURN_LIMIT } from "../types/domain";

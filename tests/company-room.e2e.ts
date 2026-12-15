@@ -707,6 +707,18 @@ test('the actual director reviews a producing lead while the owner controls loca
   const h = await launch(':memory:');
   t.after(() => h.stop());
   const { director, lead, decide, read } = await submittedDelivery(h, true);
+  const urgent = async (token?: string) =>
+    (
+      await h.request<{ room: { attention: { urgent: number } } }>(
+        'rooms/general/members',
+        'GET',
+        undefined,
+        token,
+      )
+    ).room.attention.urgent;
+  assert.equal(await urgent(), 1);
+  assert.equal(await urgent(director.token), 1);
+  assert.equal(await urgent(lead.token), 0);
   assert.equal((await read()).can_review, false);
   assert.equal((await read(director.token)).can_review, true);
   await assert.rejects(decide(decision), /PERMISSION_DENIED/);
@@ -721,7 +733,10 @@ test('the actual director reviews a producing lead while the owner controls loca
   assert.equal(result.state, 'accepted');
   assert.equal((await director.inbox()).items.length, 0);
   assert.equal((await lead.inbox()).items.length, 0);
+  assert.equal(await urgent(director.token), 0);
+  assert.equal(await urgent(), 1);
   const denied = await decide({ merge: 'deny', request_id: 'deny-merge-1' });
+  assert.equal(await urgent(), 0);
   assert.equal(denied.merge?.decision, 'deny');
   assert.equal(denied.review?.decision, 'accept');
   assert.equal(denied.closed, true);

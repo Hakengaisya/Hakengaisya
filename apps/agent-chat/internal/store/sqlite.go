@@ -161,6 +161,7 @@ CREATE TABLE IF NOT EXISTS questions (
     title        TEXT NOT NULL,
     description  TEXT NOT NULL DEFAULT '',
     items_json   TEXT NOT NULL,
+    blocking     INTEGER NOT NULL DEFAULT 0,
     status       TEXT NOT NULL DEFAULT 'open'
                  CHECK (status IN ('open', 'answered', 'cancelled')),
     answers_json TEXT NOT NULL DEFAULT '[]',
@@ -274,6 +275,11 @@ func migrateColumns(ctx context.Context, db *sql.DB) error {
 	questionCols, err := tableColumns(ctx, db, "questions")
 	if err != nil {
 		return fmt.Errorf("inspect questions columns: %w", err)
+	}
+	if !questionCols["blocking"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE questions ADD COLUMN blocking INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return fmt.Errorf("add question blocking flag: %w", err)
+		}
 	}
 	if !questionCols["responses_json"] {
 		if _, err := db.ExecContext(ctx, `ALTER TABLE questions ADD COLUMN responses_json TEXT NOT NULL DEFAULT '[]'`); err != nil {

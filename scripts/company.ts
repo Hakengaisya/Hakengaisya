@@ -174,7 +174,11 @@ if (action === 'build' || action === 'test' || action === 'package' || action ==
     if (action === 'release') writeRelease(outDir);
   }
   if (action === 'test') {
-    invoke(process.execPath, ['--test', 'scripts/verify-mentions.ts'], web);
+    invoke(
+      process.execPath,
+      ['--test', 'scripts/verify-mentions.ts', 'scripts/verify-server-activity.ts'],
+      web,
+    );
     invoke(process.execPath, ['scripts/verify-backdrop-dismiss.ts'], web);
     invoke(process.execPath, ['scripts/verify-room-socket.ts'], web);
     invoke('go', ['test', '-count=1', './...'], hub);

@@ -11,13 +11,32 @@
   background: color-mix(in srgb, var(--tone) 22%, var(--rail));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 55%, transparent);
 }
-.server-activity .server-dot.has-conversation {
+.server-activity .server-dot.has-activity {
   color: var(--ink-primary);
-  background: color-mix(in srgb, var(--tone) 41%, var(--rail));
-  box-shadow:
-    0 0 0 2px var(--rail),
-    0 0 0 4px var(--tone),
-    0 0 15px color-mix(in srgb, var(--tone) 32%, transparent);
+  background: color-mix(in srgb, var(--tone) 32%, var(--rail));
+  box-shadow: none;
+}
+.activity-ring {
+  position: absolute;
+  inset: -4px;
+  pointer-events: none;
+  border: 2px solid currentColor;
+  box-shadow: 0 0 12px color-mix(in srgb, currentColor 28%, transparent);
+  border-radius: 17px;
+}
+.activity-ring > span {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .activity-ring > span {
+    display: block;
+    position: absolute;
+    inset: -2px;
+    border-radius: inherit;
+    padding: 2px;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+  }
 }
 .server-activity .server-dot:hover {
   background-color: color-mix(in srgb, var(--tone) 30%, var(--rail));
@@ -61,18 +80,11 @@
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
-.activity-dot[data-activity="urgent"],
-.activity-dot[data-activity="blockers"] {
+.activity-dot[data-activity="urgent"] {
   top: 0;
 }
-.activity-dot[data-activity="pending"],
 .activity-dot[data-activity="mentions"] {
   bottom: 0;
-}
-.activity-dot[data-activity="updates"] {
-  top: calc(50% - 8px);
-}
-.server-activity .activity-dot:is([data-activity="mentions"], [data-activity="blockers"], [data-activity="updates"]) {
   left: 3px;
   right: auto;
 }
@@ -90,8 +102,8 @@
   }
 }
 @keyframes approval-pulse {
-  0%, 100% { box-shadow: 0 0 0 2px var(--rail), 0 0 0 3px #fb667724; }
-  50% { box-shadow: 0 0 0 2px var(--rail), 0 0 0 5px #fb66775c, 0 0 11px #fb667783; }
+  0%, 100% { opacity: .76; box-shadow: 0 0 0 2px var(--rail), 0 0 0 3px #fb667724; }
+  50% { opacity: 1; box-shadow: 0 0 0 2px var(--rail), 0 0 0 5px #fb66775c, 0 0 11px #fb667783; }
 }
 .server-activity .activity-dot:is(:focus-visible, :hover) {
   z-index: 2;
@@ -102,29 +114,43 @@
   position: fixed;
   z-index: 120;
   left: 74px;
-  pointer-events: none;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   max-width: min(320px, calc(100vw - 85px));
   background: var(--room-elevated);
   color: var(--ink-primary);
   border: 1px solid var(--hairline-strong);
   box-shadow: var(--shadow);
   border-radius: 10px;
-  padding: 10px 13px;
+  padding: 10px 7px;
   font-size: 12px;
 }
 .activity-hint strong {
+  padding: 1px 6px 3px;
   display: block;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 13px;
 }
-.activity-hint div {
+.activity-hint button {
+  background: transparent;
+  border: 0;
+  font: inherit;
   display: flex;
+  width: 100%;
   align-items: center;
   gap: 8px;
-  margin-top: 7px;
+  text-align: left;
+  margin-top: 2px;
+  min-height: 30px;
+  border-radius: 6px;
+  padding: 5px 6px;
   color: var(--ink-secondary);
+}
+.activity-hint button:is(:hover, :focus-visible) {
+  color: var(--ink-primary);
+  background: var(--active);
 }
 .activity-hint i {
   flex: none;

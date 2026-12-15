@@ -65,21 +65,21 @@ func TestAttentionUsesVisibleRowsAndPerViewerReadState(t *testing.T) {
 	if _, _, _, err = st.PostMessage(ctx, domain.PostMessageInput{Room: "general", MemberID: mid, Kind: domain.KindPass}); err != nil {
 		t.Fatal(err)
 	}
-	check(ctx, domain.Attention{Conversations: 4, Blockers: 2, Urgent: 1, Pending: 2, Updates: 1})
+	check(ctx, domain.Attention{Conversations: 1, Blockers: 2, Urgent: 1, Pending: 2, Updates: 1})
 	if _, err = st.RecallMessage(ctx, domain.RecallMessageInput{Room: "general", MemberID: mid, Seq: blocked}); err != nil {
 		t.Fatal(err)
 	}
-	check(ctx, domain.Attention{Conversations: 3, Blockers: 1, Urgent: 1, Pending: 2, Updates: 1})
+	check(ctx, domain.Attention{Conversations: 1, Blockers: 1, Urgent: 1, Pending: 2, Updates: 1})
 	last := question.MessageSeq
 	if _, _, err = st.UpdateRoom(ctx, "general", domain.UpdateRoomInput{HumanLastReadSeq: &last}); err != nil {
 		t.Fatal(err)
 	}
 	check(ctx, domain.Attention{Urgent: 1, Pending: 1})
-	check(scoped, domain.Attention{Conversations: 3, Blockers: 1, Urgent: 1, Pending: 2, Updates: 1})
+	check(scoped, domain.Attention{Conversations: 1, Blockers: 1, Pending: 3, Updates: 1})
 	if _, err = st.MarkRead(scoped, "general", viewer.Seats["general"], rework); err != nil {
 		t.Fatal(err)
 	}
-	check(scoped, domain.Attention{Urgent: 1, Pending: 1})
+	check(scoped, domain.Attention{Pending: 2})
 	if _, _, _, err = st.CancelQuestion(ctx, approval.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -88,6 +88,26 @@ func TestAttentionUsesVisibleRowsAndPerViewerReadState(t *testing.T) {
 	}
 	check(ctx, domain.Attention{})
 	check(scoped, domain.Attention{})
+
+	required, _, _, _, err := st.CreateQuestion(ctx, domain.AskUserInput{
+		Room: "general", MemberID: mid, Kind: domain.QuestionKindOpen, Blocking: true,
+		Questions: []domain.QuestionItemInput{{Prompt: "What is the required target?"}},
+	})
+	if err != nil || !required.Blocking {
+		t.Fatalf("missing blocking question: %+v %v", required, err)
+	}
+	if q, err := st.GetQuestion(ctx, required.ID); err != nil || !q.Blocking {
+		t.Fatalf("blocking flag did not persist: %+v %v", q, err)
+	}
+	if _, _, err = st.UpdateRoom(ctx, "general", domain.UpdateRoomInput{HumanLastReadSeq: &required.MessageSeq}); err != nil {
+		t.Fatal(err)
+	}
+	check(ctx, domain.Attention{Urgent: 1})
+	check(scoped, domain.Attention{Pending: 1})
+	if _, _, _, err = st.CancelQuestion(ctx, required.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(ctx, domain.Attention{})
 
 	human, err := st.EnsureHumanMember(ctx, "general", "Haku")
 	if err != nil {
@@ -107,11 +127,12 @@ func TestAttentionUsesVisibleRowsAndPerViewerReadState(t *testing.T) {
 	}
 	send("Just a normal update", nil)
 	fromReply := send("Here is the report", &ownerPost.Message.Seq)
+	check(ctx, domain.Attention{Conversations: 2})
 	send("@Partner check the package", nil)
 	send("@all please read", nil)
 	send("@Haku please check", &ownerPost.Message.Seq)
 	room, err := st.GetRoom(ctx, "general")
-	if err != nil || room.Attention.Mentions != 3 || room.Attention.Urgent != 0 || room.Attention.Pending != 0 {
+	if err != nil || room.Attention.Mentions != 2 || room.Attention.Urgent != 0 || room.Attention.Pending != 0 {
 		t.Fatalf("owner addresses counted incorrectly: %+v %v", room.Attention, err)
 	}
 	room, err = st.GetRoom(scoped, "general")
@@ -123,6 +144,6 @@ func TestAttentionUsesVisibleRowsAndPerViewerReadState(t *testing.T) {
 	}
 	room, err = st.GetRoom(ctx, "general")
 	if err != nil || room.Attention.Mentions != 2 {
-		t.Fatal("recall left a stale reply count")
+		t.Fatal("recalling an unaddressed reply changed mentions")
 	}
 }
