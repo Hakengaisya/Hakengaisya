@@ -155,10 +155,10 @@ The user added adversarial development (design item D11) to the 0.8 scope on 202
 
 | ID | Status | Deliverable |
 | --- | --- | --- |
-| A01 | Design draft written; owner review pending | [Adversarial mode design](docs/adversarial-mode.md): protocol, board model, trust boundary, verdict card, increments and open decisions |
-| A02 | Planned | Board model and policy ops: disputes, proposal jobs with worktree workspaces, workspace-aware scope and duplicate checks, claims, rebuttals, rounds and the decision package |
-| A03 | Planned | Worktree preparation and a check runner outside the policy process; only the runner identity records results |
-| A04 | Planned | Verdict card (adopt / split / defer, rationale required), escalation posted on the owner side despite exhausted turn budgets |
+| A01 | Done 2026-12-15; owner accepted the operating choices | [Adversarial mode design](docs/adversarial-mode.md): protocol, board model, trust boundary, verdict card, increments and settled choices |
+| A02 | Policy implemented 2026-12-15; synthetic tests only, not yet reachable from the Hub | Board model and policy ops in `lib/company-dispute.ts` and `lib/company.ts`: disputes, proposal jobs with worktree workspaces, workspace-aware scope checks, claims, rebuttals, rounds, the decision package and the policy side of the verdict; `tests/company-dispute.test.ts` |
+| A03 | Planned | Worktree preparation, a check runner outside the policy process and Hub wiring of the dispute ops; only the runner identity records results |
+| A04 | Planned | Verdict card (adopt / split / defer, rationale required) submitting the policy verdict, escalation posted on the owner side despite exhausted turn budgets |
 | A05 | Planned | Dispute view in review channels |
 | A06 | Planned | Dissent in the decision ledger, blind pairwise comparison with B03/O06 and separately stored arena scores |
 | A07 | Deferred | Remote participants; requires an OS sandbox for check execution and the D22 remote trust model |

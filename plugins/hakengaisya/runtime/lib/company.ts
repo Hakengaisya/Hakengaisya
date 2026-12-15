@@ -2,6 +2,21 @@
 /*! 4da36cb5b10a77d06dbbf8d98a4d4e39 */
 import { sha256Digest } from './canonical.ts';
 import {
+  advance,
+  applyVerdict,
+  type Dispute,
+  escalate,
+  fileRebuttals,
+  fileResponses,
+  normalizeDisputeSpec,
+  owesFiling,
+  recordRun,
+  reopen,
+  submitProposal,
+  undecided,
+  withdrawProposal,
+} from './company-dispute.ts';
+import {
   needsPeerVotes,
   normalizePolicy,
   peerEligible,
@@ -62,6 +77,10 @@ interface Job extends Scope, ReviewState {
   run?: Run;
   dispatch?: ReturnType<typeof prepareDispatch>;
   usage?: PacketUsage;
+  /** Dispute this proposal task competes in. */
+  dispute?: string;
+  /** Isolated worktree resolved by the runner; never a host path. */
+  workspace?: { kind: 'worktree'; branch: string; path_key: string };
 }
 interface Board {
   revision: number;
@@ -70,6 +89,7 @@ interface Board {
   departments: Department[];
   jobs: Job[];
   sessions: string[];
+  disputes?: Dispute[];
 }
 interface Action {
   review_policy?: ReviewPolicy;
@@ -93,11 +113,27 @@ interface Action {
   evidence?: string;
   note?: string;
   usage?: PacketUsage;
+  dispute?: string;
+  base?: unknown;
+  checks?: unknown;
+  rules?: unknown;
+  proposals?: unknown;
+  commit?: string;
+  claims?: unknown;
+  rebuttals?: unknown;
+  responses?: unknown;
+  run?: string;
+  observed?: unknown;
+  outcome?: string;
+  rationale?: string;
+  proposal?: string;
 }
 export interface CompanyRequest {
   room: string;
   actor: string;
   human: boolean;
+  /** Set by the Hub only for the owner-side check runner; agent seats never carry it. */
+  runner?: boolean;
   lead?: boolean;
   workerOnly?: boolean;
   held?: boolean;
@@ -199,12 +235,20 @@ function taskKey(scope: Pick<Scope, 'title' | 'acceptance' | 'writes'>) {
   ]);
 }
 
+// Jobs in different workspaces never share files: competing proposals each own a worktree.
+function writesConflict(a: Job, b: Job) {
+  return (
+    (a.workspace?.path_key ?? '') === (b.workspace?.path_key ?? '') &&
+    scopesConflict(a.writes, b.writes)
+  );
+}
+
 function claimBlocker(board: Board, job: Job) {
   return board.jobs.find(
     (other) =>
       other.id !== job.id &&
       ['assigned', 'working', 'stopping', 'review'].includes(other.state) &&
-      scopesConflict(job.writes, other.writes),
+      writesConflict(job, other),
   );
 }
 
@@ -247,6 +291,22 @@ export function nextCompanyWork(input: CompanyRequest) {
         items.push({ ...identity, action: 'wait', writes: [] });
       } else if (j.state === 'assigned') {
         items.push({ ...identity, action: 'start', writes: [], proposed_writes: j.writes });
+      } else if (j.state === 'working' && j.dispute && !adoptedProposal(board, j)) {
+        const d = board.disputes?.find((entry) => entry.id === j.dispute);
+        if (d && owesFiling(d, j.id))
+          items.push({
+            ...identity,
+            action: held ? 'wait' : `dispute_${d.phase}`,
+            writes: j.writes,
+            dispute: {
+              id: d.id,
+              round: d.round,
+              phase: d.phase,
+              workspace: j.workspace,
+              checks: d.checks,
+              claims: d.claims,
+            },
+          });
       } else if (j.state === 'working') {
         check(
           j.run && j.run.packets.work_delivery?.status === 'running',
@@ -346,6 +406,11 @@ export function nextCompanyWork(input: CompanyRequest) {
   return { ...view, items };
 }
 
+function adoptedProposal(board: Board, job: Job) {
+  const d = board.disputes?.find((entry) => entry.id === job.dispute);
+  return d?.state === 'adopted' && d.verdict?.proposal === job.id;
+}
+
 export function changeCompany(input: CompanyRequest) {
   const { actor, human, roster, change: c, room } = input;
   const board: Board = structuredClone(
@@ -383,7 +448,17 @@ export function changeCompany(input: CompanyRequest) {
   const canOpen = !human && input.lead === true;
   if (input.workerOnly)
     check(
-      ['claim', 'start', 'submit', 'stopped', 'vote'].includes(c.op),
+      [
+        'claim',
+        'start',
+        'submit',
+        'stopped',
+        'vote',
+        'dispute_submit',
+        'dispute_rebut',
+        'dispute_respond',
+        'dispute_withdraw',
+      ].includes(c.op),
       'Only a Lead can manage the board. Send the prepared brief to a Lead or owner.',
     );
   const ownerID = `human_${room}`;
@@ -519,7 +594,49 @@ export function changeCompany(input: CompanyRequest) {
   const requestID =
     c.request_id === undefined ? undefined : label(c.request_id, 'a stable request ID', 128);
   if (requestID)
-    check(['intake', 'create', 'handoff'].includes(c.op), 'Use request_id only for new work');
+    check(
+      ['intake', 'create', 'handoff', 'dispute_open'].includes(c.op),
+      'Use request_id only for new work',
+    );
+  const disputeOf = () => {
+    const d = board.disputes?.find((entry) => entry.id === c.dispute);
+    check(d, 'Unknown dispute in this room');
+    id = d.id;
+    return d;
+  };
+  // The proposal task the acting team files for: its worker in the bound session or its lead.
+  const teamJob = (d: Dispute) => {
+    const j = board.jobs.find((job) => job.id === c.id && job.dispute === d.id);
+    check(j, 'Name your proposal task in this dispute');
+    check(
+      !human &&
+        ((actor === j.worker && j.binding === context(seat(actor))) ||
+          actor === department(board, j.department).lead),
+      'Only the proposal worker or its lead can file for this proposal',
+    );
+    check(j.state === 'working', 'Start the proposal task before filing');
+    return j;
+  };
+  // Stops or closes proposal tasks that lost; their workers confirm with stopped.
+  const retire = (jobIDs: string[]) => {
+    for (const jobID of jobIDs) {
+      const j = board.jobs.find((job) => job.id === jobID);
+      if (!j || !live(j) || j.state === 'stopping') continue;
+      j.version++;
+      j.state = j.state === 'working' ? 'stopping' : 'cancelled';
+      tell(j.worker);
+      tell(department(board, j.department).lead);
+    }
+  };
+  const disputeMessage = (d: Dispute, what: string, notes: string[]) =>
+    [`Dispute ${d.id} · ${d.title} · ${what}`, ...notes].join(' · ');
+  const notifyFilers = (d: Dispute) => {
+    for (const p of d.proposals) {
+      if (!owesFiling(d, p.job)) continue;
+      const j = board.jobs.find((job) => job.id === p.job);
+      if (j) tell(j.worker || department(board, j.department).lead);
+    }
+  };
   const existing = (scope: Scope, source?: Job) => {
     const key = taskKey(scope);
     const prior = requestID && board.jobs.find((j) => j.request_id === requestID);
@@ -908,6 +1025,11 @@ export function changeCompany(input: CompanyRequest) {
       const j = current();
       const d = department(board, j.department);
       manages(d);
+      if (j.dispute) {
+        check(c.op === 'cancel', 'Proposal tasks change through their dispute');
+        const dispute = board.disputes?.find((entry) => entry.id === j.dispute);
+        check(!dispute || !undecided(dispute), 'Withdraw or cancel through the dispute');
+      }
       check(j.state !== 'stopping', 'Wait for the current worker to release the task');
       const replacement = c.op === 'revise' ? makeScope(d) : undefined;
 
@@ -1012,10 +1134,16 @@ export function changeCompany(input: CompanyRequest) {
       const j = current();
       asWorker(j);
       check(j.state === 'assigned', 'Only an assigned task can start');
+      if (j.dispute)
+        check(
+          board.disputes?.find((d) => d.id === j.dispute)?.state === 'arguing' ||
+            adoptedProposal(board, j),
+          'This dispute no longer accepts proposal work',
+        );
       delete j.claim_revision;
       for (const other of board.jobs) {
         if (other.id !== j.id && ['working', 'stopping', 'review'].includes(other.state))
-          check(!scopesConflict(j.writes, other.writes), `Write scope overlaps ${other.id}`);
+          check(!writesConflict(j, other), `Write scope overlaps ${other.id}`);
       }
       const tree = reporting(board);
       const reviewer = reviewerFor(j.worker, j.review_policy);
@@ -1129,6 +1257,11 @@ export function changeCompany(input: CompanyRequest) {
       const j = current();
       asWorker(j);
       check(j.state === 'working' && j.run, 'No active work to submit');
+      if (j.dispute)
+        check(
+          adoptedProposal(board, j),
+          'A proposal is submitted for review only after the owner adopts it',
+        );
       j.result = label(c.result, 'deliverable reference');
       j.evidence = label(c.evidence, 'check evidence');
       j.run = applyEvents(j.run, [
@@ -1296,6 +1429,185 @@ export function changeCompany(input: CompanyRequest) {
         [describe(j), feedback, evidence].filter(Boolean).join(' · ');
       break;
     }
+    case 'dispute_open': {
+      check(
+        human || (canOpen && actor === board.director),
+        'Only the owner or the project director can open a dispute',
+      );
+      const prior = requestID && board.disputes?.find((d) => d.request_id === requestID);
+      if (prior) return reuse(prior.id, prior.opened_revision);
+      const spec = normalizeDisputeSpec({ base: c.base, checks: c.checks, rules: c.rules });
+      check(
+        Array.isArray(c.proposals) && c.proposals.length >= 2 && c.proposals.length <= 6,
+        'A dispute needs between 2 and 6 proposals',
+      );
+      const entries = c.proposals.map((raw) => {
+        check(typeof raw === 'object' && raw !== null, 'Describe each proposal as an object');
+        const p = raw as { department?: unknown; title?: unknown; worker?: unknown };
+        const team = department(board, p.department);
+        check(p.worker === undefined || typeof p.worker === 'string', 'Employee ID must be text');
+        return { team, title: label(p.title, 'a proposal title', 120), worker: p.worker ?? '' };
+      });
+      const teams = entries.map((e) => e.team);
+      check(new Set(teams).size === teams.length, 'Give each proposal its own department');
+      if (!human)
+        check(
+          !teams.some((t) => t.lead === actor || t.staff.includes(actor)),
+          'The opener cannot lead or staff a competing team',
+        );
+      const disputeID = `X${revision}`;
+      const title = label(c.title, 'a dispute title', 120);
+      const objective = label(c.acceptance, 'the shared objective and completion check');
+      const policy = normalizePolicy(c.review_policy);
+      const writes = normalizeWrites(c.writes ?? []);
+      check(writes.length <= 32 && writes.every((s) => s.length < 256), 'Write scope is too large');
+      const dispute: Dispute = {
+        id: disputeID,
+        version: 1,
+        opened_revision: revision,
+        ...(requestID ? { request_id: requestID } : {}),
+        title,
+        objective,
+        opener: human ? ownerID : actor,
+        state: 'arguing',
+        phase: 'submit',
+        round: 1,
+        ...spec,
+        proposals: [],
+        filed: [],
+        claims: [],
+        rebuttals: [],
+        defenses: [],
+        runs: [],
+        seq: 0,
+        history: [],
+      };
+      entries.forEach((entry, index) => {
+        if (entry.worker)
+          check(
+            entry.team.lead === entry.worker || entry.team.staff.includes(entry.worker),
+            'Assign work within the receiving department',
+          );
+        const jobID = `T${revision}${String.fromCharCode(97 + index)}`;
+        const job: Job = {
+          department: entry.team.id,
+          review_policy: policy,
+          title: `${title} · ${entry.title}`,
+          acceptance: objective,
+          writes,
+          worker: entry.worker,
+          id: jobID,
+          version: 1,
+          state: 'queued',
+          dispute: disputeID,
+          workspace: {
+            kind: 'worktree',
+            branch: `arena/${disputeID}/${jobID}`,
+            path_key: `${disputeID}-${jobID}`.toLowerCase(),
+          },
+        };
+        assignment(job);
+        board.jobs.push(job);
+        dispute.proposals.push({ job: jobID });
+      });
+      board.disputes = [...(board.disputes ?? []), dispute];
+      id = disputeID;
+      message = disputeMessage(
+        dispute,
+        `opened with ${dispute.proposals.length} proposals on base ${spec.base.commit}`,
+        [`Checks ${Object.keys(spec.checks).join(', ')}`],
+      );
+      break;
+    }
+    case 'dispute_submit':
+    case 'dispute_rebut':
+    case 'dispute_respond':
+    case 'dispute_withdraw': {
+      const d = disputeOf();
+      const j = teamJob(d);
+      let what: string;
+      if (c.op === 'dispute_submit') {
+        const count = submitProposal(d, j.id, c.commit, c.claims);
+        what = `${j.id} submitted ${c.commit} with ${count} new claim(s)`;
+      } else if (c.op === 'dispute_rebut') {
+        what = `${j.id} filed ${fileRebuttals(d, j.id, c.rebuttals)} rebuttal(s)`;
+      } else if (c.op === 'dispute_respond') {
+        what = `${j.id} answered ${fileResponses(d, j.id, c.responses)} contested claim(s)`;
+      } else {
+        withdrawProposal(d, j.id);
+        retire([j.id]);
+        what = `${j.id} withdrew`;
+      }
+      d.version++;
+      const notes = advance(d);
+      notifyFilers(d);
+      message = disputeMessage(d, what, notes);
+      break;
+    }
+    case 'dispute_check_result': {
+      check(human && input.runner === true, 'Only the check runner can record results');
+      const d = disputeOf();
+      const run = recordRun(d, c.run, c.observed);
+      d.version++;
+      const notes = advance(d);
+      notifyFilers(d);
+      message = disputeMessage(
+        d,
+        `${run.id} ${run.check} on ${run.job}@${run.commit}: ${run.status}${run.holds === undefined ? '' : run.holds ? ', holds' : ', fails'}`,
+        notes,
+      );
+      break;
+    }
+    case 'dispute_escalate':
+    case 'dispute_cancel': {
+      const d = disputeOf();
+      check(
+        human || (actor === d.opener && actor === board.director),
+        'Only the owner or the dispute opener can do this',
+      );
+      if (c.op === 'dispute_escalate') {
+        escalate(d);
+        message = disputeMessage(d, 'escalated to the owner', []);
+      } else {
+        check(undecided(d), 'This dispute is already closed');
+        d.state = 'cancelled';
+        for (const run of d.runs) if (run.status === 'pending') run.status = 'abandoned';
+        retire(d.proposals.map((p) => p.job));
+        message = disputeMessage(d, 'cancelled', []);
+      }
+      d.version++;
+      break;
+    }
+    case 'dispute_verdict':
+    case 'dispute_reopen': {
+      owner();
+      const d = disputeOf();
+      check(c.version === d.version, 'This dispute changed. Refresh before deciding.');
+      if (c.op === 'dispute_reopen') {
+        reopen(d);
+        notifyFilers(d);
+        message = disputeMessage(d, `reopened in round ${d.round}`, []);
+      } else {
+        const stops = applyVerdict(d, {
+          outcome: c.outcome,
+          proposal: c.proposal,
+          rationale: c.rationale,
+          by: actor,
+          revision,
+        });
+        retire(stops);
+        const winner = d.verdict?.proposal;
+        if (winner) {
+          const j = board.jobs.find((job) => job.id === winner);
+          if (j) tell(j.worker || department(board, j.department).lead);
+        }
+        message = disputeMessage(d, `verdict ${d.verdict?.outcome}${winner ? ` ${winner}` : ''}`, [
+          d.verdict?.rationale ?? '',
+        ]);
+      }
+      d.version++;
+      break;
+    }
     default:
       throw new Error('Unknown company action');
   }
@@ -1306,7 +1618,7 @@ export function changeCompany(input: CompanyRequest) {
   let unlocked = false;
   for (const job of board.jobs) {
     if (job.state !== 'queued') continue;
-    if (job.id !== id && !(released && scopesConflict(released.writes, job.writes))) continue;
+    if (job.id !== id && !(released && writesConflict(released, job))) continue;
     if (!availableForClaim(board, job)) continue;
     const team = department(board, job.department);
     if (job.id !== id) {

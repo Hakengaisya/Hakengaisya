@@ -1,0 +1,551 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { type CompanyRequest, changeCompany, nextCompanyWork } from '../lib/company.ts';
+import type { Dispute } from '../lib/company-dispute.ts';
+
+const owner = 'human_work';
+const checks = {
+  build: { argv: ['npm', 'run', 'build'], description: 'Builds' },
+  bench: { argv: ['node', 'bench.ts'], description: 'Throughput', metric: 'ops' },
+  interop: { argv: ['node', 'interop.ts'], description: 'Reads stored records' },
+};
+const base = { repository: 'https://github.com/example/app.git', commit: 'a'.repeat(40) };
+const alphaCommit = 'b'.repeat(40);
+const betaCommit = 'c'.repeat(40);
+const twoProposals = [
+  { department: 'D2', title: 'a' },
+  { department: 'D3', title: 'b' },
+];
+
+function fixture(rules: Record<string, number> = {}) {
+  const roster = ['director', 'alphaLead', 'alphaDev', 'betaLead', 'betaDev', 'other'].map(
+    (member_id) => ({
+      member_id,
+      display_name: member_id,
+      client_type: 'invited',
+      conversation_ref: member_id,
+      workspace: 'fixture',
+      status: 'online',
+      muted: false,
+      is_human: false,
+    }),
+  );
+  const input: CompanyRequest = {
+    roster,
+    room: 'work',
+    actor: 'director',
+    human: false,
+    lead: true,
+    leadSeats: ['director', 'alphaLead', 'betaLead', 'other'],
+    board: null,
+    change: { op: 'open', title: 'Payments' },
+  };
+  const apply = (actor: string, change: CompanyRequest['change'], runner?: boolean) => {
+    const result = changeCompany({ ...input, actor, change, human: actor === owner, runner });
+    input.board = result.board;
+    return result;
+  };
+  apply('director', input.change);
+  apply('director', { op: 'department', member: 'alphaLead', title: 'Alpha', capacity: 2 });
+  apply('director', { op: 'department', member: 'betaLead', title: 'Beta', capacity: 2 });
+  apply('alphaLead', { op: 'staff', department: 'D2', member: 'alphaDev' });
+  apply('betaLead', { op: 'staff', department: 'D3', member: 'betaDev' });
+  const opened = apply('director', {
+    op: 'dispute_open',
+    title: 'Digest choice',
+    acceptance: 'Payments digests verify and stay fast',
+    writes: ['src/digest'],
+    base,
+    checks,
+    rules: { max_rounds: 3, no_shrink_rounds: 2, ...rules },
+    proposals: [
+      { department: 'D2', title: 'BLAKE2b', worker: 'alphaDev' },
+      { department: 'D3', title: 'HMAC-SHA256', worker: 'betaDev' },
+    ],
+  });
+  const disputeID = opened.id;
+  const [alpha, beta] = opened.board.jobs.filter((j) => j.dispute === disputeID).map((j) => j.id);
+  const dispute = () => input.board?.disputes?.find((d) => d.id === disputeID) as Dispute;
+  const job = (id: string) => input.board?.jobs.find((j) => j.id === id);
+  const start = (worker: string, id: string) =>
+    apply(worker, { op: 'start', id, version: job(id)?.version });
+  const file = (actor: string, jobID: string, change: Record<string, unknown>) =>
+    apply(actor, { ...change, dispute: disputeID, id: jobID } as CompanyRequest['change']);
+  const pending = () => dispute().runs.filter((r) => r.status === 'pending');
+  const report = (run: string, exit: number, metrics: Record<string, number> = {}, stale = false) =>
+    apply(
+      owner,
+      {
+        op: 'dispute_check_result',
+        dispute: disputeID,
+        run,
+        observed: {
+          exit,
+          timed_out: false,
+          metrics,
+          stdout_sha256: '0'.repeat(64),
+          duration_ms: 10,
+          ...(stale ? { stale: true } : {}),
+        },
+      },
+      true,
+    );
+  // Both teams start and submit one claim each; every claim holds.
+  const argue = () => {
+    start('alphaDev', alpha);
+    start('betaDev', beta);
+    file('alphaDev', alpha, {
+      op: 'dispute_submit',
+      commit: alphaCommit,
+      claims: [
+        {
+          text: 'Faster than 900 ops',
+          check: 'bench',
+          expect: { metric: 'ops', op: '>', value: 900 },
+        },
+      ],
+    });
+    file('betaDev', beta, {
+      op: 'dispute_submit',
+      commit: betaCommit,
+      claims: [{ text: 'Reads stored records', check: 'interop', expect: { exit: 0 } }],
+    });
+    for (const run of pending()) report(run.id, 0, run.check === 'bench' ? { ops: 1000 } : {});
+  };
+  // Beta contests alpha's speed claim with the interop check; alpha files no rebuttal.
+  const contestAlpha = () => {
+    const claim = dispute().claims[0];
+    file('betaDev', beta, {
+      op: 'dispute_rebut',
+      rebuttals: [
+        {
+          target: claim.id,
+          text: 'Breaks stored records',
+          check: 'interop',
+          expect: { exit_not: 0 },
+        },
+      ],
+    });
+    file('alphaDev', alpha, { op: 'dispute_rebut', rebuttals: [] });
+    report(pending()[0].id, 3);
+    return claim;
+  };
+  return {
+    input,
+    apply,
+    disputeID,
+    alpha,
+    beta,
+    dispute,
+    job,
+    start,
+    file,
+    pending,
+    report,
+    argue,
+    contestAlpha,
+  };
+}
+
+test('competing proposals share paths in their worktrees while live-workspace tasks still serialize', () => {
+  const f = fixture();
+  assert.equal(f.job(f.alpha)?.state, 'assigned');
+  assert.deepEqual(f.job(f.alpha)?.writes, f.job(f.beta)?.writes);
+  assert.notEqual(f.job(f.alpha)?.workspace?.path_key, f.job(f.beta)?.workspace?.path_key);
+  f.start('alphaDev', f.alpha);
+  f.start('betaDev', f.beta);
+  assert.equal(f.job(f.beta)?.state, 'working');
+
+  // A live-workspace task on the same path is not blocked by either worktree.
+  const hotfix = f.apply('director', {
+    op: 'create',
+    department: 'D2',
+    title: 'Hotfix digest',
+    acceptance: 'Tests pass',
+    writes: ['src/digest/a.ts'],
+  });
+  f.apply('alphaLead', { op: 'claim', id: hotfix.id, version: 1 });
+  f.start('alphaLead', hotfix.id);
+  assert.equal(f.job(hotfix.id)?.state, 'working');
+
+  // A second live-workspace task on that path is still refused.
+  const ops = f.apply('director', { op: 'department', member: 'other', title: 'Ops', capacity: 1 });
+  const second = f.apply('other', {
+    op: 'intake',
+    department: ops.id,
+    title: 'Another digest change',
+    acceptance: 'Tests pass',
+    writes: ['src/digest'],
+  });
+  assert.throws(() => f.start('other', second.id), new RegExp(`Write scope overlaps ${hotfix.id}`));
+});
+
+test('the opener, the teams, the owner and the runner keep separate authority', () => {
+  const f = fixture();
+  assert.throws(
+    () =>
+      f.apply('alphaLead', {
+        op: 'dispute_open',
+        title: 'Mine',
+        acceptance: 'x',
+        base,
+        checks,
+        proposals: twoProposals,
+      }),
+    /owner or the project director/,
+  );
+  f.start('alphaDev', f.alpha);
+  const submit = { op: 'dispute_submit', commit: alphaCommit, claims: [] };
+  assert.throws(() => f.file('betaDev', f.alpha, submit), /proposal worker or its lead/);
+  f.file('alphaLead', f.alpha, submit);
+  assert.throws(() => f.file('alphaDev', f.alpha, submit), /already filed/);
+
+  f.start('betaDev', f.beta);
+  f.file('betaDev', f.beta, {
+    op: 'dispute_submit',
+    commit: betaCommit,
+    claims: [{ text: 'Builds', check: 'build', expect: { exit: 0 } }],
+  });
+  const result = {
+    op: 'dispute_check_result',
+    dispute: f.disputeID,
+    run: f.pending()[0].id,
+    observed: { exit: 0, timed_out: false, stdout_sha256: '0'.repeat(64), duration_ms: 1 },
+  };
+  assert.throws(() => f.apply('betaDev', result), /Only the check runner/);
+  assert.throws(() => f.apply(owner, result), /Only the check runner/);
+
+  const version = f.job(f.beta)?.version;
+  assert.throws(
+    () => f.apply('betaDev', { op: 'submit', id: f.beta, version, result: 'x', evidence: 'y' }),
+    /after the owner adopts it/,
+  );
+  assert.throws(
+    () => f.apply('betaLead', { op: 'cancel', id: f.beta, version }),
+    /through the dispute/,
+  );
+  assert.throws(
+    () => f.apply('betaLead', { op: 'revise', id: f.beta, version, title: 'x', acceptance: 'y' }),
+    /through their dispute/,
+  );
+});
+
+test('a claim whose own check fails is refuted at submission', () => {
+  const f = fixture();
+  f.start('alphaDev', f.alpha);
+  f.file('alphaDev', f.alpha, {
+    op: 'dispute_submit',
+    commit: alphaCommit,
+    claims: [{ text: 'Reads stored records', check: 'interop', expect: { exit: 0 } }],
+  });
+  f.report(f.pending()[0].id, 1);
+  assert.equal(f.dispute().claims[0].status, 'refuted');
+  assert.equal(f.dispute().phase, 'submit', 'beta still owes its submission');
+});
+
+test('an invalid rebuttal changes nothing and a same-check re-measurement refutes', () => {
+  const f = fixture();
+  f.argue();
+  assert.equal(f.dispute().phase, 'rebut');
+  const [alphaClaim, betaClaim] = f.dispute().claims;
+  f.file('betaDev', f.beta, {
+    op: 'dispute_rebut',
+    rebuttals: [
+      {
+        target: alphaClaim.id,
+        text: 'It is slow',
+        check: 'bench',
+        expect: { metric: 'ops', op: '<', value: 500 },
+      },
+    ],
+  });
+  f.file('alphaDev', f.alpha, {
+    op: 'dispute_rebut',
+    rebuttals: [
+      { target: betaClaim.id, text: 'Interop breaks', check: 'interop', expect: { exit_not: 0 } },
+    ],
+  });
+  for (const run of f.pending())
+    f.report(run.id, run.job === f.alpha ? 0 : 1, run.job === f.alpha ? { ops: 1000 } : {});
+  const d = f.dispute();
+  assert.equal(d.rebuttals[0].status, 'invalid');
+  assert.equal(d.claims[0].status, 'supported');
+  assert.equal(d.rebuttals[1].status, 'valid');
+  assert.equal(d.claims[1].status, 'refuted');
+  assert.equal(d.state, 'decision');
+  assert.equal(d.package?.stop, 'converged');
+  assert.deepEqual(d.package?.recommendation, {
+    outcome: 'adopt',
+    proposal: f.alpha,
+    reason: 'Highest supported-minus-refuted score (1) with no open points',
+  });
+});
+
+test('a different-check rebuttal opens a point that only the claim owner is asked to answer', () => {
+  const f = fixture();
+  f.argue();
+  const alphaClaim = f.contestAlpha();
+  assert.equal(f.dispute().claims[0].status, 'contested');
+  assert.equal(f.dispute().phase, 'respond');
+  assert.deepEqual(
+    nextCompanyWork({ ...f.input, actor: 'alphaDev', workerOnly: true }).items.map((i) => i.action),
+    ['dispute_respond'],
+  );
+  assert.deepEqual(nextCompanyWork({ ...f.input, actor: 'betaDev', workerOnly: true }).items, []);
+  f.file('alphaDev', f.alpha, {
+    op: 'dispute_respond',
+    responses: [
+      {
+        claim: alphaClaim.id,
+        action: 'revise',
+        revised: {
+          text: 'Fast for new records only',
+          check: 'bench',
+          expect: { metric: 'ops', op: '>', value: 900 },
+        },
+      },
+    ],
+  });
+  f.report(f.pending()[0].id, 0, { ops: 950 });
+  const d = f.dispute();
+  assert.equal(d.claims[0].status, 'superseded');
+  assert.equal(d.claims.at(-1)?.status, 'supported');
+  assert.equal(d.claims.at(-1)?.revises, alphaClaim.id);
+  assert.equal(d.package?.stop, 'converged');
+});
+
+test('a defended point stays open and the round limit recommends a split', () => {
+  const f = fixture({ max_rounds: 1 });
+  f.argue();
+  const alphaClaim = f.contestAlpha();
+  f.file('alphaDev', f.alpha, {
+    op: 'dispute_respond',
+    responses: [
+      {
+        claim: alphaClaim.id,
+        action: 'defend',
+        text: 'It still builds',
+        check: 'build',
+        expect: { exit: 0 },
+      },
+    ],
+  });
+  f.report(f.pending()[0].id, 0);
+  const d = f.dispute();
+  assert.equal(d.defenses[0].status, 'holds');
+  assert.equal(d.claims[0].status, 'contested');
+  assert.equal(d.package?.stop, 'max_rounds');
+  assert.equal(d.package?.recommendation.outcome, 'split');
+  assert.equal(d.package?.open_points[0].claim, alphaClaim.id);
+});
+
+test('open points that do not shrink stop the dispute before the round limit', () => {
+  const f = fixture({ max_rounds: 5, no_shrink_rounds: 1 });
+  f.argue();
+  f.contestAlpha();
+  f.file('alphaDev', f.alpha, { op: 'dispute_respond', responses: [] });
+  assert.equal(f.dispute().round, 2);
+  f.file('alphaDev', f.alpha, { op: 'dispute_submit', commit: alphaCommit, claims: [] });
+  f.file('betaDev', f.beta, { op: 'dispute_submit', commit: betaCommit, claims: [] });
+  assert.equal(f.pending().length, 0, 'an unchanged commit is not re-checked');
+  f.file('betaDev', f.beta, { op: 'dispute_rebut', rebuttals: [] });
+  f.file('alphaDev', f.alpha, { op: 'dispute_rebut', rebuttals: [] });
+  f.file('alphaDev', f.alpha, { op: 'dispute_respond', responses: [] });
+  const d = f.dispute();
+  assert.deepEqual(
+    d.history.map((h) => [h.round, h.open_points, h.stop]),
+    [
+      [1, 1, undefined],
+      [2, 1, 'no_shrink'],
+    ],
+  );
+  assert.equal(d.state, 'decision');
+});
+
+test('a new commit re-checks the proposal and a stale worktree verifies nothing', () => {
+  const f = fixture();
+  f.argue();
+  f.contestAlpha();
+  f.file('alphaDev', f.alpha, { op: 'dispute_respond', responses: [] });
+  const fixed = 'd'.repeat(40);
+  f.file('alphaDev', f.alpha, { op: 'dispute_submit', commit: fixed, claims: [] });
+  const rerun = f.pending();
+  assert.equal(rerun.length, 1);
+  assert.equal(rerun[0].commit, fixed);
+  f.report(rerun[0].id, 0, { ops: 990 });
+  assert.equal(f.dispute().claims[0].status, 'supported');
+  f.file('betaDev', f.beta, {
+    op: 'dispute_submit',
+    commit: betaCommit,
+    claims: [{ text: 'Builds', check: 'build', expect: { exit: 0 } }],
+  });
+  f.report(f.pending()[0].id, 0, {}, true);
+  assert.equal(f.dispute().claims.at(-1)?.status, 'unverified');
+  assert.equal(f.dispute().runs.at(-1)?.status, 'stale');
+});
+
+test('the owner adopts one proposal; losers stop, dissent is kept and the winner goes to review', () => {
+  const f = fixture({ max_rounds: 1 });
+  f.argue();
+  const [alphaClaim, betaClaim] = f.dispute().claims;
+  f.file('betaDev', f.beta, { op: 'dispute_rebut', rebuttals: [] });
+  f.file('alphaDev', f.alpha, {
+    op: 'dispute_rebut',
+    rebuttals: [
+      {
+        target: betaClaim.id,
+        text: 'Interop alone is not enough',
+        check: 'build',
+        expect: { exit_not: 0 },
+      },
+    ],
+  });
+  f.report(f.pending()[0].id, 0);
+  const d = f.dispute();
+  assert.equal(d.rebuttals[0].status, 'invalid');
+  assert.equal(d.state, 'decision');
+  const verdict = { op: 'dispute_verdict', dispute: f.disputeID, version: d.version };
+  assert.throws(
+    () => f.apply('director', { ...verdict, outcome: 'adopt', proposal: f.beta, rationale: 'x' }),
+    /Only the project owner/,
+  );
+  assert.throws(
+    () => f.apply(owner, { ...verdict, outcome: 'adopt', proposal: f.beta }),
+    /written rationale/,
+  );
+  assert.throws(
+    () => f.apply(owner, { ...verdict, version: d.version - 1, outcome: 'defer', rationale: 'x' }),
+    /changed/,
+  );
+  f.apply(owner, {
+    ...verdict,
+    outcome: 'adopt',
+    proposal: f.beta,
+    rationale: 'Interop is a hard requirement; the speed advantage is recorded as dissent.',
+  });
+  const decided = f.dispute();
+  assert.equal(decided.state, 'adopted');
+  assert.equal(decided.verdict?.package_digest, d.package?.digest);
+  assert.deepEqual(decided.verdict?.dissent, [
+    {
+      job: f.alpha,
+      claims: [{ id: alphaClaim.id, text: alphaClaim.text, check: 'bench', status: 'supported' }],
+    },
+  ]);
+  assert.equal(f.job(f.alpha)?.state, 'stopping');
+  f.apply('alphaDev', {
+    op: 'stopped',
+    id: f.alpha,
+    version: f.job(f.alpha)?.version,
+    evidence: 'Worktree left as submitted',
+  });
+  assert.equal(f.job(f.alpha)?.state, 'cancelled');
+  f.apply('betaDev', {
+    op: 'submit',
+    id: f.beta,
+    version: f.job(f.beta)?.version,
+    result: `arena/${f.disputeID}/${f.beta}@${betaCommit}`,
+    evidence: 'Runner evidence in the dispute package',
+  });
+  assert.equal(f.job(f.beta)?.state, 'review');
+});
+
+test('split turns open points into spike questions and stops every proposal', () => {
+  const f = fixture({ max_rounds: 1 });
+  f.argue();
+  const alphaClaim = f.contestAlpha();
+  f.file('alphaDev', f.alpha, { op: 'dispute_respond', responses: [] });
+  f.apply(owner, {
+    op: 'dispute_verdict',
+    dispute: f.disputeID,
+    version: f.dispute().version,
+    outcome: 'split',
+    rationale: 'Measure stored-record compatibility before choosing.',
+  });
+  const d = f.dispute();
+  assert.equal(d.state, 'split');
+  assert.equal(d.verdict?.spikes.length, 1);
+  assert.match(d.verdict?.spikes[0].question ?? '', new RegExp(`${alphaClaim.id}.*interop`));
+  assert.equal(f.job(f.alpha)?.state, 'stopping');
+  assert.equal(f.job(f.beta)?.state, 'stopping');
+});
+
+test('a withdrawal ends the argument and a deferred dispute reopens in a new round', () => {
+  const f = fixture();
+  f.argue();
+  f.file('betaDev', f.beta, { op: 'dispute_withdraw' });
+  const d = f.dispute();
+  assert.equal(d.state, 'decision');
+  assert.equal(d.package?.stop, 'withdrawn');
+  assert.equal(f.job(f.beta)?.state, 'stopping');
+  f.apply(owner, {
+    op: 'dispute_verdict',
+    dispute: f.disputeID,
+    version: d.version,
+    outcome: 'defer',
+    rationale: 'Wait for the next release window.',
+  });
+  assert.equal(f.dispute().state, 'deferred');
+  f.apply(owner, { op: 'dispute_reopen', dispute: f.disputeID, version: f.dispute().version });
+  assert.equal(f.dispute().state, 'arguing');
+  assert.equal(f.dispute().round, 2);
+  assert.equal(f.dispute().previous_verdicts?.[0].outcome, 'defer');
+});
+
+test('opening twice with one request ID returns the original dispute', () => {
+  const f = fixture();
+  const open = {
+    op: 'dispute_open',
+    request_id: 'arena/digest-retry',
+    title: 'Retry',
+    acceptance: 'Same objective',
+    base,
+    checks,
+    proposals: twoProposals,
+  };
+  const first = f.apply('director', open);
+  const again = f.apply('director', open);
+  assert.equal(again.reused, true);
+  assert.equal(again.id, first.id);
+  assert.equal(f.input.board?.disputes?.length, 2);
+});
+
+test('the catalog rejects host paths and expectations must be machine-checkable', () => {
+  const f = fixture();
+  const open = (change: Record<string, unknown>) =>
+    f.apply('director', {
+      op: 'dispute_open',
+      title: 'Bad',
+      acceptance: 'x',
+      base,
+      checks,
+      proposals: twoProposals,
+      ...change,
+    });
+  assert.throws(
+    () => open({ base: { repository: 'C:\\work\\app', commit: base.commit } }),
+    /not by a host path/,
+  );
+  assert.throws(() => open({ checks: { 'Bad ID': checks.build } }), /lowercase letters/);
+  assert.throws(
+    () =>
+      open({
+        proposals: [
+          { department: 'D2', title: 'a' },
+          { department: 'D2', title: 'b' },
+        ],
+      }),
+    /its own department/,
+  );
+  f.start('alphaDev', f.alpha);
+  const claim = (c: Record<string, unknown>) =>
+    f.file('alphaDev', f.alpha, { op: 'dispute_submit', commit: alphaCommit, claims: [c] });
+  assert.throws(
+    () => claim({ text: 'Vague', check: 'build', expect: { exit: 0, metric: 'ops' } }),
+    /exactly one of/,
+  );
+  assert.throws(
+    () => claim({ text: 'Unknown', check: 'lint', expect: { exit: 0 } }),
+    /check from the dispute catalog/,
+  );
+});

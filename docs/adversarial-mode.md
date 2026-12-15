@@ -1,6 +1,6 @@
 # Adversarial development mode
 
-Status: design draft for owner review, 2026-12-15. Workstream A01-A07 in [ROADMAP.md](../ROADMAP.md#adversarial-development-workstream---required-in-08). Design roadmap item: D11. Nothing in this document is implemented yet.
+Status: design accepted 2026-12-15; A02 (policy) implemented, A03-A07 open. Workstream A01-A07 in [ROADMAP.md](../ROADMAP.md#adversarial-development-workstream---required-in-08). Design roadmap item: D11. Implementation: [lib/company-dispute.ts](../lib/company-dispute.ts) and the dispute ops in [lib/company.ts](../lib/company.ts); tests in [tests/company-dispute.test.ts](../tests/company-dispute.test.ts).
 
 ## Purpose
 
@@ -15,6 +15,7 @@ The mode extends the existing Work board. It does not replace supervision, indep
 | 2026-12-15 | Adversarial mode enters the 0.8 scope as a required workstream (option A), like same-host multi-client coordination. It joins the 0.8 exit gate. | Owner, to the workstream lead |
 | 2026-12-15 | First scope is invited participants on one host. Remote teams stay deferred until sandboxing and the remote trust model exist. | Owner, same exchange |
 | 2026-12-15 | Design first; no implementation before the owner reviews this document. | Owner, same exchange |
+| 2026-12-15 | The four proposals below are adopted as written ("continue"): the Hub starts the runner on demand with an owner-scoped credential; only the owner or the project director who leads and staffs no competing team opens a dispute and defines its checks; the owner alone gives the verdict until D33 quorum verdicts exist; worktrees live in a `.hakengaisya-arena` folder next to the checkout. | Owner reply to the open decisions |
 
 ## Scope
 
@@ -38,7 +39,7 @@ Out of scope until a later increment: remote participants, an OS sandbox, blind 
 | Proposal | One team's approach. It is an ordinary board job with a `dispute` link, a worktree workspace and its own claims. |
 | Check | A named argv command defined when the dispute opens. It runs inside a proposal worktree and produces an exit code, optional `METRIC name=value` lines and an output digest. |
 | Claim | A falsifiable statement by a proposal team, bound to one check and one expectation (exit code, or metric comparison). |
-| Rebuttal | A statement by another team that a claim, or the proposal behind it, fails. It names one check and the result it expects the runner to observe on the target proposal. |
+| Rebuttal | A statement by another team that one named claim fails. It names one check and the result it expects the runner to observe on the claim's proposal. |
 | Open point | A claim that holds on its own check while a valid rebuttal on a different check contradicts it. Only a revision, a withdrawal or the verdict closes it. |
 | Evidence run | One runner execution: proposal, commit, check, argv, exit code, metrics, stdout/stderr digests, duration, runner identity. |
 | Verdict | The owner decision that ends the dispute. |
@@ -48,28 +49,28 @@ Out of scope until a later increment: remote participants, an OS sandbox, blind 
 
 ```mermaid
 stateDiagram-v2
-  [*] --> open: dispute_open (checks and base frozen)
-  open --> building: proposals assigned and started in worktrees
-  building --> arguing: every proposal submitted a commit and claims
-  arguing --> arguing: round closes and open points shrink
-  arguing --> decision: converged, max rounds, or no shrink for N rounds
-  building --> decision: owner escalates early
+  [*] --> arguing: dispute_open (checks and base frozen, proposal tasks created)
+  arguing --> arguing: round closes with open points
+  arguing --> decision: converged, max_rounds, no_shrink, withdrawn or owner escalation
   decision --> adopted: verdict adopt P
   decision --> split: verdict split
   decision --> deferred: verdict defer
+  arguing --> cancelled: owner or opener cancels
+  deferred --> arguing: owner reopens in a new round
   adopted --> [*]: winner goes through ordinary review and merge permission
-  split --> [*]: spike tasks created, dispute closed
-  deferred --> arguing: owner reopens
+  split --> [*]: open points become spike questions
 ```
+
+An argued round moves through three phases: `submit`, `rebut` and `respond`. A phase completes when every live proposal that owes a filing has filed and no evidence run is pending; the policy then advances on its own.
 
 ### Round
 
 1. **Submit.** Each proposal team submits a commit of its worktree plus up to `max_claims` claims. The runner checks the commit and executes each claim's check. A claim whose own check fails is `refuted` from the start.
 2. **Rebut.** Each team may file up to `max_rebuttals` rebuttals against other proposals. The runner executes each rebuttal's check on the target proposal's submitted commit.
 3. **Respond.** The owner of a contested claim may defend it (one more check run), revise it (the old claim becomes `superseded`, the revised claim is checked immediately) or withdraw it.
-4. **Close.** The policy counts open points. The dispute moves to `decision` when there are no open points, when `max_rounds` is reached, or when the count did not shrink for `no_shrink_rounds` consecutive rounds. Otherwise the next round starts.
+4. **Close.** The policy counts open points. The dispute moves to `decision` when there are no open points (`converged`), when `max_rounds` is reached, or when the count did not shrink for `no_shrink_rounds` consecutive rounds (`no_shrink`). Otherwise the next round starts. A withdrawal that leaves fewer than two live proposals also ends the argument (`withdrawn`); the owner or opener can escalate at any time (`owner`).
 
-A team may push a new commit in a later round. Its claims are then re-executed against the new commit, and rebuttals target the commit that was current when they were filed.
+Only teams with contested claims owe a response. A team may submit a new commit in a later round. A new commit revises the whole proposal: its supported and contested claims return to `pending` and are re-executed on the new commit, so contests filed against the old commit no longer hold. An unchanged commit is not re-executed. A stale or moved worktree makes a claim `unverified` and a rebuttal `invalid`.
 
 ### Rebuttal validity
 
@@ -79,7 +80,8 @@ The runner decides validity; the rebuttal text does not.
 - If the observation does not match the rebuttal's expectation, the rebuttal is `invalid`. It is recorded and changes nothing. It counts as an opinion.
 - A valid rebuttal on the claim's own check is a re-measurement: the claim becomes `refuted`.
 - A valid rebuttal on a different check opens a point: the claim becomes `contested`.
-- Rebuttals against a resolved claim are recorded and change nothing.
+- A rebuttal can only be filed against a supported or contested claim. If the claim is resolved before the result arrives, the rebuttal becomes `moot` and changes nothing.
+- A defense adds evidence to an open point but does not close it; only a revision, a withdrawal or the verdict does.
 - The engine checks that a rebuttal is factually true, not that it is relevant. Relevance is the owner's call, supported by the decision package.
 
 ### Anti-false-consensus
@@ -88,61 +90,35 @@ Two teams agreeing does not end a dispute by itself. A team that wants to conced
 
 ## Board data model
 
-The board stays the single source of truth and the policy stays the single mutation path ([lib/company.ts](../lib/company.ts) `changeCompany`, line 283; bundled and run by the Hub per change). Dispute data is added to the board JSON:
+The board stays the single source of truth and the policy stays the single mutation path (`changeCompany` in [lib/company.ts](../lib/company.ts), bundled and run by the Hub per change). The board gains an optional `disputes` list. The `Dispute` type in [lib/company-dispute.ts](../lib/company-dispute.ts) is the contract: ID `X<revision>`, a `version` bumped on every change, the frozen `base`, `checks` and `rules`, the `proposals` with their submitted commits, the current `round` and `phase`, the claims, rebuttals, defenses and evidence runs (at most 500 per dispute; full outputs stay in the runner's store), the round `history`, the decision `package` and the `verdict`.
 
-```ts
-interface Dispute {
-  id: string;                 // 'X' + board revision, like 'T' and 'D'
-  version: number;            // bumped on every dispute change
-  title: string;
-  objective: string;
-  opener: string;             // member who opened it; may not lead a proposal team
-  state: 'open' | 'building' | 'arguing' | 'decision' | 'adopted' | 'split' | 'deferred' | 'cancelled';
-  base: { repository: string; commit: string };
-  checks: Record<string, { argv: string[]; timeout_s: number; metric?: string; description: string }>;
-  rules: { max_rounds: number; no_shrink_rounds: number; max_claims: number; max_rebuttals: number };
-  proposals: string[];        // job IDs
-  round: number;
-  history: { round: number; open_points: number; stop?: 'converged' | 'max_rounds' | 'no_shrink' | 'owner' }[];
-  claims: Claim[];
-  rebuttals: Rebuttal[];
-  runs: EvidenceRun[];        // capped; full outputs stay in the runner's local store
-  verdict?: Verdict;
-}
-```
-
-A proposal is an ordinary `Job` (`lib/company.ts:36`) with two new optional fields:
-
-```ts
-dispute?: string;                                   // dispute ID
-workspace?: { kind: 'worktree'; branch: string; path_key: string; commit?: string };
-```
-
-`path_key` is an opaque key resolved by the runner on the host; the board never stores a host path. Existing jobs without these fields behave exactly as today.
+A proposal is an ordinary job with two optional fields: `dispute` (the dispute ID) and `workspace` (`{kind: 'worktree', branch: 'arena/<dispute>/<job>', path_key}`). Proposal jobs of one dispute get IDs `T<revision>a`, `T<revision>b` and so on. `path_key` is an opaque key resolved by the runner on the host; the board never stores a host path. Jobs without these fields behave exactly as before.
 
 ### Required policy changes and what must not change
 
 | Change | Where | Reason |
 | --- | --- | --- |
-| Scope conflicts compare workspaces first: jobs in different workspaces never conflict | `claimBlocker` `lib/company.ts:161`, start check `:901`, release re-offer `:1101` | Competing proposals edit the same paths by design. Without this, `scopesConflict` (`lib/planning.ts:79`) serializes them. |
-| The duplicate key includes the dispute and the proposal | `originalTask` `:140`, `taskKey` `:152` | Two proposals may share title, acceptance and writes and would otherwise collapse into one card. |
-| New ops in the `changeCompany` switch | `:506` | `dispute_open`, `dispute_claim`, `dispute_rebut`, `dispute_respond`, `dispute_check_result`, `dispute_close_round`, `dispute_escalate`, `dispute_cancel`. |
-| Inbox items for proposal teams and the owner | `nextCompanyWork` `:174` | Teams see "submit claims", "rebut", "respond"; the owner sees "decide". |
+| Scope conflicts compare workspaces first (`writesConflict`): jobs in different workspaces never conflict | claim blocker, start check and the release re-offer in `lib/company.ts` | Competing proposals edit the same paths by design. Without this, `scopesConflict` (`lib/planning.ts`) serializes them. Two live-workspace jobs still conflict exactly as before. |
+| One department per proposal | `dispute_open` | Duplicate detection compares tasks within one department, so proposals in different departments never collapse into one card and the duplicate key stays unchanged. |
+| New ops in the `changeCompany` switch | `lib/company.ts` | See the table below. |
+| Proposal jobs leave the ordinary path | `submit`, `revise`, `cancel`, `start` | Ordinary `submit` only after the owner adopts the proposal; `revise` never; `cancel` only after the dispute is decided; `start` only while argued or for the adopted winner. |
+| Inbox items for proposal workers | `nextCompanyWork` | A working proposal worker sees `dispute_submit`, `dispute_rebut` or `dispute_respond` when its team owes a filing, instead of `submit`. |
 
-Unchanged: producer-versus-acceptor separation (`lib/company.ts:1013-1019`, `lib/workflow.ts:831`), version and revision checks, one live job per session, the `run`/`dispatch`/`binding` stripping in `publicCompany`, and every behavior of jobs without a `dispute` field.
+Unchanged: producer-versus-acceptor separation (`accept`/`return` in `lib/company.ts`, `applyReview` in `lib/workflow.ts`), version and revision checks, one live job per session, the `run`/`dispatch`/`binding` stripping in `publicCompany`, and every behavior of jobs without a `dispute` field.
 
 ### Who may do what
 
 | Op | Allowed actor | Notes |
 | --- | --- | --- |
-| `dispute_open` | Owner, or a Lead who will not lead or staff any proposal team (proposal) | Freezes base commit, checks and rules. Creates one queued job per proposal team. |
-| Ordinary `assign` / `claim` / `start` / `submit` on a proposal job | As today | `submit` additionally requires the worktree commit. |
-| `dispute_claim` | Lead or worker of that proposal | Only while the proposal is submitted and the round is in submit. |
-| `dispute_rebut` | Lead or worker of another proposal in the same dispute | Bounded per round. |
-| `dispute_respond` | Lead or worker of the claim's proposal | defend / revise / withdraw. |
-| `dispute_check_result` | Runner identity only | Agent seats can never write results. See trust boundary. |
-| `dispute_close_round`, `dispute_escalate` | Runner or owner; the opener may escalate | Close is normally automatic after the runner finishes a phase. |
-| Verdict | Owner (proposal for the first release) | Through the verdict card. |
+| `dispute_open` | Owner, or the project director when it leads and staffs no competing team | Freezes base commit, checks and rules. Creates one proposal job per department (2 to 6). Accepts a `request_id` for retries. |
+| Ordinary `assign` / `claim` / `start` on a proposal job | As today | Workers start in their worktree before filing. |
+| `dispute_submit` | Worker (bound session) or lead of that proposal | Commit plus up to `max_claims` new claims, once per round. |
+| `dispute_rebut` | Worker or lead of a proposal | Up to `max_rebuttals` rebuttals against other proposals' claims, possibly none, once per round. |
+| `dispute_respond` | Worker or lead of a proposal with contested claims | defend / revise / withdraw per contested claim, once per round. |
+| `dispute_withdraw` | Worker or lead of that proposal | Concedes; the proposal job is stopped. |
+| `dispute_check_result` | Runner identity only (owner side with the Hub's runner flag) | Agent seats and the plain owner session can never write results. |
+| `dispute_escalate`, `dispute_cancel` | Owner, or the opener while still director | Escalation moves to `decision`; cancel stops every proposal. |
+| `dispute_verdict`, `dispute_reopen` | Owner only, with the current dispute version | The verdict card (A04) will submit `dispute_verdict`. |
 
 ## Workspace isolation
 
@@ -204,24 +180,24 @@ Each increment states the evidence level it reaches. Structural or synthetic che
 
 | ID | Deliverable | Acceptance evidence |
 | --- | --- | --- |
-| A01 | This design, roadmap workstream and owner review | Owner approval of the open decisions below |
-| A02 | Board model and policy ops: disputes, proposal jobs with workspaces, workspace-aware scope checks and duplicate keys, claims, rebuttals, rounds, stop reasons, decision package | `tests/company.test.ts`-style policy tests: parallel proposals on overlapping paths, unchanged behavior for ordinary jobs, invalid rebuttal changes nothing, re-measurement refutes, different-check rebuttal contests, revise and withdraw, converged / max_rounds / no_shrink, actor permissions for every op |
-| A03 | Worktree preparation and the check runner, runner-only result ingestion | Runner tests with real temporary git repositories: clean pass, failing check, timeout, dirty or moved worktree produces `stale`, agent seat cannot post results; Hub e2e: results land on the board |
-| A04 | Verdict card, escalation posted on the owner side, adopt / split / defer transitions | Go store and hub tests for card creation, stale fingerprint, mandatory rationale, refused generic cancel, atomic adopt, escalation at an exhausted turn budget |
+| A01 | This design, roadmap workstream and owner review | Done 2026-12-15: owner accepted the operating choices |
+| A02 | Board model and policy ops: disputes, proposal jobs with worktree workspaces, workspace-aware scope checks, claims, rebuttals, defenses, rounds, stop reasons, decision package, and the policy side of verdict / reopen / withdraw / cancel | Done 2026-12-15 at the synthetic level: `tests/company-dispute.test.ts` (13 tests) covers parallel proposals on overlapping paths with unchanged live-workspace conflicts, authority for every op, refutation at submission, invalid / same-check / different-check rebuttals, revise and defend, converged / max_rounds / no_shrink / withdrawn, re-checks after a new commit, stale worktrees, adopt / split / defer / reopen and request-ID retries. The ops are not reachable from the Hub until A03 |
+| A03 | Worktree preparation and the check runner; Hub wiring of the dispute ops and the runner flag | Runner tests with real temporary git repositories: clean pass, failing check, timeout, dirty or moved worktree produces `stale`, agent seat cannot post results; Hub e2e: results land on the board |
+| A04 | Verdict card and escalation posted on the owner side; the card submits `dispute_verdict` | Go store and hub tests for card creation, stale fingerprint, mandatory rationale, refused generic cancel, atomic adopt, escalation at an exhausted turn budget |
 | A05 | `DisputeDesk` UI in review channels | Pure-module tests, typecheck, browser check on desktop and 375 px |
 | A06 | Dissent in the decision ledger, blind pairwise comparison (with B03 / O06), arena scores in a separate store | Separate contract tests; no change to evaluator `local_work` semantics |
 | A07 | Remote participants | Requires an OS sandbox for check execution and the D22 remote trust model; not started before both exist |
 
 A02 to A05 complete the same-host mode. A real dispute run with live agent clients and owner acceptance is a separate check before the mode counts as validated.
 
-## Open decisions for the owner
+## Settled operating choices
 
-These are proposals; each needs the owner's choice.
+Settled by the owner on 2026-12-15 (see the decision table above):
 
-1. **How the runner starts.** Proposal: the Hub starts the runner on demand with an owner-scoped credential, as it already starts the local Codex worker. Alternative: the owner runs it from a terminal. The first is hands-off; the second keeps the Hub free of check execution.
-2. **Who may open a dispute and define its checks.** Proposal: the owner, or a Lead who leads and staffs no proposal team in that dispute.
-3. **Who gives the verdict.** Proposal: owner only in the first release; quorum verdicts follow D33.
-4. **Worktree location.** Proposal: a `.hakengaisya-arena` folder next to the repository checkout, outside the live workspace, never committed.
+1. **How the runner starts.** The Hub starts the runner on demand with an owner-scoped credential, as it already starts the local Codex worker.
+2. **Who may open a dispute and define its checks.** The owner, or the project director when it leads and staffs no competing team.
+3. **Who gives the verdict.** The owner alone in the first release; quorum verdicts follow D33.
+4. **Worktree location.** A `.hakengaisya-arena` folder next to the repository checkout, outside the live workspace, never committed.
 
 ## Risks
 
