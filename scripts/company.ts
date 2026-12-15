@@ -47,8 +47,10 @@ function writeRelease(outDir: string) {
     throw new Error('Release only a build of a committed, unmodified tree.');
   const files = ['hakengaisya.exe', 'runtime/node.exe', 'runtime/LICENSE'];
   const archive = 'hakengaisya-windows-x64.zip';
+  const appArchive = 'hakengaisya-app-windows-x64.zip';
   const tar = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
   invoke(tar, ['-a', '-c', '-f', path.join(release, archive), ...files], outDir);
+  invoke(tar, ['-a', '-c', '-f', path.join(release, appArchive), 'hakengaisya.exe'], outDir);
   const entry = (name: string, file: string) => ({
     name,
     size: statSync(file).size,
@@ -62,6 +64,7 @@ function writeRelease(outDir: string) {
     built_at: build.built_at,
     build_id: build.build_id,
     archive: entry(archive, path.join(release, archive)),
+    app_archive: entry(appArchive, path.join(release, appArchive)),
     files: files.map((name) => entry(name, path.join(outDir, name))),
   };
   writeFileSync(path.join(release, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
