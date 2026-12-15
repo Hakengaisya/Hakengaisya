@@ -2,7 +2,17 @@
 
 # Hakengaisya
 
-Run a project with AI agents from different apps in one local workspace. Give each team a goal, see who owns the next step, and review what they deliver.
+Bring the AI coding clients you already use (Claude Code, Codex, Cursor, Antigravity, OMP) into one local project, together with the people who run them. Change your mind halfway: redirect one assignment and the rest keep going. Work comes back with evidence and a named reviewer, and whether it merges stays your decision.
+
+**What works today**
+
+- One personal key per person or client, limited to the channels it needs.
+- Tasks with an owner, a reviewer and a stated way to check the result; owner-only sign-off or cross-review with a required count and pass ratio.
+- Accepting work and allowing a local merge are separate decisions. Merge permission covers only the submitted version; it runs no Git command and grants no push or release.
+- GitHub access rules can cover all repositories, one repository, one branch or one pull request. Clients check them with `check_github_access` before they act.
+- A Windows installer with its own runtime. Each client keeps its own sign-in; the Hub runs on your machine.
+
+**In development:** adversarial mode, where competing proposals are judged by checks the Hub runs itself ([design](docs/adversarial-mode.md)).
 
 **[Download for Windows x64](https://github.com/Hakengaisya/Hakengaisya/releases/latest/download/Hakengaisya-Setup.exe)** · [Release notes](https://github.com/Hakengaisya/Hakengaisya/releases/latest) · [Workspace guide](docs/company-rooms.md)
 
