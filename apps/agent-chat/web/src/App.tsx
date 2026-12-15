@@ -952,6 +952,19 @@ export const App: React.FC = () => {
     };
   }, [activeSlug, gap, bootstrap, notify, scheduleMarkHumanRead]);
 
+  const openChatMessage = (slug: string, seq?: number) => {
+    if (!rooms.some((r) => r.slug === slug && !r.archived && r.server_id === activeRoom.server_id)) {
+      notify("This channel is unavailable.");
+      return;
+    }
+    handleSelectRoom(slug);
+    setShowTasks(false);
+    changeView("chat");
+    setTaskFocus(undefined);
+    setSearchQuery("");
+    setSearchResults(null);
+    setDecisionTarget(seq ? { slug, seq } : undefined);
+  };
   const openProjectTask = (slug: string, id?: string) => {
     if (!rooms.some((r) => r.slug === slug && !r.archived)) {
       notify("This channel is unavailable.");
@@ -1574,6 +1587,7 @@ export const App: React.FC = () => {
         {showTasks ? (
           <TaskDesk key={server.id} server={server} rooms={rooms} self={self} active={activeSlug}
             revision={boardRefresh + roadmapReconnect} openWork={openProjectTask} notify={notify}
+            openMessage={openChatMessage}
             openList={(slug) => { setShowTasks(false); handleSelectRoom(slug); }}
             nav={() => setNavOpen(true)} close={() => setShowTasks(false)} />
         ) : <>
@@ -1639,14 +1653,7 @@ export const App: React.FC = () => {
             key={"board-" + activeRoom.slug}
             room={activeRoom}
             rooms={rooms}
-            openChat={(slug,seq) => {
-              handleSelectRoom(slug);
-              changeView("chat");
-              setTaskFocus(undefined);
-              setSearchQuery("");
-              setSearchResults(null);
-              setDecisionTarget(seq?{slug,seq}:undefined);
-            }}
+            openChat={openChatMessage}
             refresh={boardRefresh}
             focus={taskFocus}
             members={roster}
@@ -1668,8 +1675,9 @@ export const App: React.FC = () => {
               members={authors}
               roster={members}
               viewerSeat={activeSeat}
-              createTask={!activeRoom.archived && !activeRoom.feed &&
-                (owner || (self?.role === "lead" && self.writable[activeSlug])) ? setTaskMessage : undefined}
+              createTask={canWrite && !activeRoom.paused &&
+                (!activeRoom.max_auto_turns || activeRoom.auto_turns_used < activeRoom.max_auto_turns) &&
+                (owner || self?.role === "lead") ? setTaskMessage : undefined}
               openQuestions={openQuestions}
               onlyDecisions={onlyDecisions}
               searchQuery={searchQuery}

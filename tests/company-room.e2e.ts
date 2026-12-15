@@ -157,7 +157,8 @@ function connectFixture(startup: string, stop: () => Promise<void>) {
     const tool = async (name: string, args: object) => {
       const res = await rpc('tools/call', {
         name,
-        arguments: 'all_channels' in args ? args : { room: 'general', ...args },
+        arguments:
+          'all_channels' in args || name === 'list_tasks' ? args : { room: 'general', ...args },
       });
       if (res.isError) throw new Error(res.content[0].text);
       return JSON.parse(res.content[0].text);
@@ -261,6 +262,15 @@ test('chat intake queues a same-room task with an exact source version and no co
   assert.deepEqual(job.message_source, ref);
   assert.equal(JSON.stringify(one.board).includes(message.content), false);
   assert.equal((await lead.inbox()).items[0].message_source.seq, ref.seq);
+  await assert.rejects(
+    lead.act({ ...change, message_source: undefined }),
+    /Request ID already used/,
+  );
+  const list = await lead.tool('list_tasks', {});
+  const sourceTask = list.tasks.find((item: { id: string }) => item.id === job.id);
+  assert.equal(sourceTask.message_seq, ref.seq);
+  assert.equal(Object.hasOwn(sourceTask, 'message_source'), false);
+  assert.equal(JSON.stringify(sourceTask).includes(message.content), false);
   const edited = (
     await worker.tool('edit_message', {
       member_id: worker.member,

@@ -23,18 +23,19 @@ type taskBoard struct {
 		Staff []string `json:"staff"`
 	} `json:"departments"`
 	Jobs []struct {
-		ID           string               `json:"id"`
-		RequestID    string               `json:"request_id"`
-		Version      int                  `json:"version"`
-		Title        string               `json:"title"`
-		Acceptance   string               `json:"acceptance"`
-		Writes       []string             `json:"writes"`
-		Department   string               `json:"department"`
-		State        string               `json:"state"`
-		Worker       string               `json:"worker"`
-		Reviewer     string               `json:"reviewer"`
-		ReviewPolicy *domain.ReviewPolicy `json:"review_policy"`
-		Replacement  *struct {
+		MessageSource *domain.MessageSource `json:"message_source"`
+		ID            string                `json:"id"`
+		RequestID     string                `json:"request_id"`
+		Version       int                   `json:"version"`
+		Title         string                `json:"title"`
+		Acceptance    string                `json:"acceptance"`
+		Writes        []string              `json:"writes"`
+		Department    string                `json:"department"`
+		State         string                `json:"state"`
+		Worker        string                `json:"worker"`
+		Reviewer      string                `json:"reviewer"`
+		ReviewPolicy  *domain.ReviewPolicy  `json:"review_policy"`
+		Replacement   *struct {
 			Worker string `json:"worker"`
 		} `json:"replacement"`
 	} `json:"jobs"`
@@ -367,6 +368,9 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 				Room: r.Slug, RoomTitle: r.Title, ID: j.ID, Version: j.Version, Title: j.Title, Acceptance: j.Acceptance,
 				Department: j.Department, State: j.State, Worker: j.Worker, WorkerName: names[j.Worker],
 				Reviewer: j.Reviewer, ReviewerName: names[j.Reviewer],
+			}
+			if j.MessageSource != nil {
+				e.MessageSeq = j.MessageSource.Seq
 			}
 			if candidate, ok := candidates[j.ID]; ok && candidate.Version == j.Version {
 				e.LinkCandidate = &candidate

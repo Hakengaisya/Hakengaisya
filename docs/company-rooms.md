@@ -43,7 +43,7 @@ After success, the installed versions directory retains the current build, the p
 
 ### From a conversation to a task
 
-An owner or a Lead with access to Work can open an ordinary chat message and choose **Create task from message**. The draft stays in that channel. Enter an objective and an acceptance criterion, review the department and write scope, then create the task. This queues work for assignment or claim. The action never grants access or runs a worker. Open **Source message** on the Work card to return to the original conversation.
+An owner or a Lead with access to Work can open an ordinary chat message and choose **Create task from message**. The draft stays in that channel. Enter an objective and an acceptance criterion, review the department and write scope, then create the task. This queues work for assignment or claim. The action never grants access or runs a worker. Open **Source message** on the Work card or in an expanded **Tasks** row to return to the conversation. To find a reference, search Tasks for its sequence number, for example `#42`, and filter by project channel.
 
 The task stores a reference to the message version used when the task was created. Chat text and attachments are not automatically copied into the objective. If the message changes or is recalled while the draft is open, review the source again. Editing the original after creation leaves the saved task unchanged. Use **Change task** for a new requirement.
 

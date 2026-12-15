@@ -682,6 +682,7 @@ export function changeCompany(input: CompanyRequest) {
     if (prior) {
       check(
         prior.from === source?.id &&
+          !!prior.message_source === !!src &&
           (!c.department || prior.department === scope.department) &&
           taskKey(prior) === key &&
           (!c.review_policy ||

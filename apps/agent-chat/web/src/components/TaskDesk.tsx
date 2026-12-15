@@ -38,6 +38,7 @@ type Task = {
   reviewer_name?: string;
   can_claim?: boolean;
   blocked_by?: string;
+  message_seq?: number;
   link_candidate?: { id: string; version: number; project_opening: number };
   roadmap?: { room: string; id?: string; item?: string; title?: string };
 };
@@ -72,12 +73,14 @@ export function TaskDesk({
   active,
   openWork,
   openList,
+  openMessage,
   nav,
   close,
   revision,
   notify,
 }: Scope & {
   openList: (slug: string) => void;
+  openMessage: (slug: string, seq: number) => void;
   nav: () => void;
   close: () => void;
   revision: number;
@@ -146,7 +149,7 @@ export function TaskDesk({
     (t) =>
       names.has(t.room) &&
       (!channel || t.room === channel) &&
-      [t.id, t.title, t.department_name, t.worker_name, names.get(t.room)]
+      [t.id, t.title, t.department_name, t.worker_name, names.get(t.room), t.message_seq && "#" + t.message_seq]
         .join(" ")
         .toLowerCase()
         .includes(search.trim().toLowerCase()),
@@ -344,6 +347,12 @@ export function TaskDesk({
                       Open in Work
                       <ArrowUpRight />
                     </button>
+                    {!!t.message_seq && (
+                      <button className="secondary" onClick={() => openMessage(t.room, t.message_seq!)}>
+                        Source message #{t.message_seq}
+                        <ArrowUpRight />
+                      </button>
+                    )}
                     {!source && t.link_candidate && lists.length > 0 && (
                       <button className="secondary" onClick={() => setLinking(t)}>
                         <ClipboardList /> Link to roadmap

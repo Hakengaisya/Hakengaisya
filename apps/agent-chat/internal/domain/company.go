@@ -47,6 +47,7 @@ type ChecklistSource struct {
 
 // TaskEntry is one Work task as the task list shows it across a server's channels.
 type TaskEntry struct {
+	MessageSeq     int64                 `json:"message_seq,omitempty"`
 	LinkCandidate  *RoadmapLinkCandidate `json:"link_candidate,omitempty"`
 	Room           string                `json:"room"`
 	RoomTitle      string                `json:"room_title"`
