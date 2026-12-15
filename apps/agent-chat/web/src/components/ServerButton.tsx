@@ -60,6 +60,14 @@ export function ServerButton({
   const hint = useRef<HTMLDivElement>(null);
   const closing = useRef<number | undefined>(undefined);
   const keepOpen = () => window.clearTimeout(closing.current);
+  const scheduleClose = () => {
+    // Leave enough time to reach the bottom row from the server icon.
+    keepOpen();
+    closing.current = window.setTimeout(() => {
+      if (!hint.current?.contains(document.activeElement) && !anchor.current?.matches(":hover"))
+        setTop(undefined);
+    }, 260);
+  };
   useEffect(() => () => window.clearTimeout(closing.current), []);
   const { count, lines, dots, palette, destinations } = serverActivity(channels);
   const describe = (key: keyof Attention) => activityLabels[key] + " (" + count[key] + ")";
@@ -79,13 +87,7 @@ export function ServerButton({
     <div
       className={"server-activity tone-" + tone}
       onMouseEnter={(e) => show(e.currentTarget)}
-      onMouseLeave={() => {
-        // Allow diagonal travel from the icon to a lower row in the portal.
-        keepOpen();
-        closing.current = window.setTimeout(() => {
-          if (!hint.current?.contains(document.activeElement)) setTop(undefined);
-        }, 260);
-      }}
+      onMouseLeave={scheduleClose}
       onFocus={(e) => show(e.currentTarget)}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget) && !hint.current?.contains(e.relatedTarget))
@@ -137,6 +139,7 @@ export function ServerButton({
             className="activity-hint"
             ref={hint}
             onMouseEnter={keepOpen}
+            onMouseLeave={scheduleClose}
             role="group"
             aria-label={server.name + " activity"}
             style={{ top }}
