@@ -96,6 +96,7 @@ export function DisputeDesk({
   teams,
   name,
   up,
+  unavailableReason,
   owner,
   room,
   send,
@@ -105,6 +106,7 @@ export function DisputeDesk({
   teams: Team[];
   name: (id: string) => string;
   up: (id: string) => boolean;
+  unavailableReason: (id: string) => string;
   /** The owner on a writable board; everyone else gets a read-only desk. */
   owner: boolean;
   room: string;
@@ -726,7 +728,7 @@ export function DisputeDesk({
                                 <option key={id} value={id} disabled={!up(id)}>
                                   {name(id)}
                                   {id === team.lead ? " · Lead" : ""}
-                                  {up(id) ? "" : " · Offline"}
+                                  {up(id) ? "" : " · " + unavailableReason(id)}
                                 </option>
                               ))}
                           </select>

@@ -789,6 +789,7 @@ export function CompanyDesk({
               teams={teams}
               name={name}
               up={up}
+              unavailableReason={unavailableReason}
               owner={owner && !readonly}
               room={room.slug}
               send={sendDispute}
