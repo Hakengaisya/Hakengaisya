@@ -41,11 +41,22 @@ export function StartAgent({ room, members, wakeResults, close }: Props) {
     ...(client === "codex" ? [] : ["max"]),
     ...(client === "omp" ? ["minimal", "off", "auto"] : []),
   ];
+  const agentID = (
+    name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "agent"
+  )
+    .slice(0, 48)
+    .replace(/-+$/g, "");
   const duplicate =
     !!name.trim() &&
     members.some(
       (m) =>
-        m.room_slug === room.slug && !m.removed && m.display_name.toLowerCase() === name.trim().toLowerCase(),
+        m.room_slug === room.slug &&
+        !m.removed &&
+        (m.agent_id === agentID || m.display_name.toLowerCase() === name.trim().toLowerCase()),
     );
   const receipt = started?.wake.wake_id && wakeResults[started.wake.wake_id];
   useEffect(() => {

@@ -812,10 +812,12 @@ func (s *Service) launchMemberResume(
 		return domain.WakeMemberResult{}, err
 	}
 
-	// Mark member working immediately so the Web UI shows live resume activity.
-	if updated, changed, sErr := s.store.SetMemberStatus(ctx, room.Slug, member.MemberID, domain.StatusWorking); sErr == nil && changed {
+	// The process outlives the launching HTTP request.
+	statusCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer done()
+	if updated, changed, sErr := s.store.SetMemberStatus(statusCtx, room.Slug, member.MemberID, domain.StatusWorking); sErr == nil && changed {
 		s.emit("member.updated", room.Slug, updated)
-		if r, rErr := s.store.GetRoom(ctx, room.Slug); rErr == nil {
+		if r, rErr := s.store.GetRoom(statusCtx, room.Slug); rErr == nil {
 			s.emit("room.updated", room.Slug, r)
 		}
 	}

@@ -59,26 +59,37 @@ func (s *Service) workerInbox(ctx context.Context, m domain.Member, seq int64) (
 	return b.String(), nil
 }
 
-func (s *Service) deliverWorkerReply(ctx context.Context, m domain.Member, seq int64, answer string) error {
+func parseWorkerReply(seq int64, answer string) (string, error) {
 	var result struct {
 		Seq   *int64  `json:"seq"`
 		Reply *string `json:"reply"`
 	}
 	if json.Unmarshal([]byte(answer), &result) != nil || result.Seq == nil || *result.Seq != seq || result.Reply == nil {
-		return fmt.Errorf("agent did not return a valid response for trigger #%d", seq)
+		return "", fmt.Errorf("agent did not return a valid response for trigger #%d", seq)
+	}
+	if seq == 0 && *result.Reply != "" {
+		return "", errors.New("invalid readiness reply")
+	}
+	return *result.Reply, nil
+}
+
+func (s *Service) deliverWorkerReply(ctx context.Context, m domain.Member, seq int64, answer string) error {
+	reply, err := parseWorkerReply(seq, answer)
+	if err != nil {
+		return err
 	}
 	if seq == 0 {
 		return nil
 	}
-	if strings.TrimSpace(*result.Reply) == "" {
+	if strings.TrimSpace(reply) == "" {
 		updated, err := s.store.AcknowledgeWorker(ctx, m, seq)
 		if err == nil {
 			s.emit("member.updated", m.RoomSlug, updated)
 		}
 		return err
 	}
-	_, err := s.PostMessage(ctx, domain.PostMessageInput{
-		Room: m.RoomSlug, MemberID: m.MemberID, Content: *result.Reply, Kind: domain.KindChat,
+	_, err = s.PostMessage(ctx, domain.PostMessageInput{
+		Room: m.RoomSlug, MemberID: m.MemberID, Content: reply, Kind: domain.KindChat,
 		ReplyToSeq: &seq, ExpectedLastSeq: &seq, WorkerBinding: &m,
 	})
 	return err

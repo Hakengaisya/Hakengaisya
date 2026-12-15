@@ -44,12 +44,52 @@ func init() {
 	if os.WriteFile(filepath.Join(dir, fmt.Sprintf("call-%d", seq)), raw, 0600) != nil {
 		os.Exit(6)
 	}
+	if os.Getenv("TEST_ROOM_FAULT") == "wrong" {
+		seq++
+	}
 	if os.Getenv("TEST_ROOM_FAULT") == "bad" {
 		fmt.Print("bad")
 		os.Exit(0)
 	}
 	fmt.Printf(`{"seq":%d,"reply":%q}`, seq, reply)
 	os.Exit(0)
+}
+
+func TestCancelledStartStillOfflinesFailedWorker(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	st, err := store.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "agents.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	svc := NewService(st, WithResumeRunner(func(context.Context, string, domain.Room, domain.Member, string) (int, func() error, error) {
+		cancel()
+		return 23, func() error { return fmt.Errorf("test startup failure") }, nil
+	}))
+	defer svc.CloseWakeWorkers()
+	sub, events := svc.Broker().SubscribeEvents()
+	defer svc.Broker().UnsubscribeEvents(sub)
+	started, err := svc.LocalCLI(ctx, "general", CLIRequest{Action: "start", Client: "omp", Name: "Reader", Workspace: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case event := <-events:
+			if event.Type != "member.wake_failed" {
+				continue
+			}
+			member, err := st.GetMember(t.Context(), "general", started.Member.MemberID)
+			if err != nil || member.Status != domain.StatusOffline {
+				t.Fatal("cancelled request left failed worker idle")
+			}
+			return
+		case <-deadline:
+			t.Fatal("no failure receipt")
+		}
+	}
 }
 
 func TestNewAgentCommandValidation(t *testing.T) {
@@ -168,18 +208,23 @@ func TestNewLocalWorkerLifecycle(t *testing.T) {
 					t.Fatal("unexpected Claude flags")
 				}
 			}
-			t.Setenv("TEST_ROOM_FAULT", "bad")
-			in.Name = "Bad"
-			failed, err := svc.LocalCLI(ctx, "general", in)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if ev := await("member.wake_failed"); ev["wake_id"] != failed.Wake.WakeID {
-				t.Fatal("wrong failure receipt")
-			}
-			m, err := svc.store.GetMember(ctx, "general", failed.Member.MemberID)
-			if err != nil || m.Status != domain.StatusOffline {
-				t.Fatal("failed agent remained eligible for launches")
+			for _, fault := range []string{"bad", "wrong"} {
+				t.Setenv("TEST_ROOM_FAULT", fault)
+				in.Name = "Failed-" + fault
+				failed, err := svc.LocalCLI(ctx, "general", in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if ev := await("member.wake_failed"); ev["wake_id"] != failed.Wake.WakeID {
+					t.Fatal("wrong failure receipt")
+				}
+				m, err := svc.store.GetMember(ctx, "general", failed.Member.MemberID)
+				if err != nil || m.Status != domain.StatusOffline {
+					t.Fatal("failed agent remained eligible for launches")
+				}
+				if id, err := svc.store.WorkerThread(ctx, m); err != nil || id != "" {
+					t.Fatal("unverified response bound a thread")
+				}
 			}
 		})
 	}

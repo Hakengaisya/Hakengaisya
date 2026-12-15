@@ -3,7 +3,6 @@ package hub
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -183,8 +182,8 @@ func (s *Service) runLocalWorker(ctx context.Context, m domain.Member, prompt st
 			return errors.New("Agent response exceeded the size limit.")
 		}
 		answer := strings.TrimSpace(out.String())
-		if !json.Valid([]byte(answer)) {
-			return errors.New("Expected a structured agent response.")
+		if _, err := parseWorkerReply(seq, answer); err != nil {
+			return err
 		}
 		if saved == "" {
 			if err := s.store.BindWorkerThread(ctx, m, m.ConversationRef); err != nil {
