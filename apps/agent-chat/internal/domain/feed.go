@@ -8,9 +8,12 @@ import (
 
 const WorkFeedKeyPrefix = "work-feed:"
 
+// WorkFeed marks a channel that collects automatic Work updates. Shared is the pair a server
+// keeps for every channel without feeds of its own; such a feed has no Source.
 type WorkFeed struct {
 	Source  string `json:"source"`
 	Purpose string `json:"purpose"`
+	Shared  bool   `json:"shared,omitempty"`
 }
 
 type FeedUpdate struct {

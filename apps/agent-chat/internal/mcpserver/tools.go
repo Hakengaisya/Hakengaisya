@@ -116,6 +116,32 @@ func AllTools() []ToolDefinition {
 			},
 		},
 		{
+			Name:        "set_work_feeds",
+			Description: "Choose where a project channel's automatic Work updates go. By default every channel on a server shares one Progress and one Review channel. own=true gives this channel a Progress and Review pair of its own (restoring the pair it had); own=false archives that pair so the updates return to the shared one. Leads seated in the channel and the owner. Use it when a busy project crowds the shared pair, and fold it back when it no longer does.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"room": map[string]any{"type": "string", "description": "The project channel whose Work board produces the updates."},
+					"own":  map[string]any{"type": "boolean"},
+				},
+				"required":             []string{"room", "own"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "archive_channel",
+			Description: "Archive a channel you no longer need, or restore one (archived=false). Archiving hides the channel and keeps its messages; only the owner deletes. A Lead needs a seat in the channel and a group the owner allowed to archive channels (archive_channels in the groups returned by join_room). The server's General channel, Work feeds (use set_work_feeds) and channels with active tasks or open delivery decisions cannot be archived.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"room":     map[string]any{"type": "string"},
+					"archived": map[string]any{"type": "boolean"},
+				},
+				"required":             []string{"room", "archived"},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "list_tasks",
 			Description: "List the Work tasks across your server's channels: state, worker, reviewer, department and the roadmap item each came from. can_claim marks queued tasks you may take now with company_action op=claim in that task's room; claim one at a time and read company_inbox there for the next step.",
 			InputSchema: map[string]any{
@@ -506,7 +532,7 @@ func decodeStrict(raw json.RawMessage, dst any) error {
 
 func scopedTool(name string) bool {
 	switch name {
-	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "edit_message", "recall_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action", "company_inbox", "check_git_push", "check_github_access", "update_member", "ensure_channel", "read_roadmap", "update_roadmap", "list_tasks", "roadmap_to_task":
+	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "edit_message", "recall_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action", "company_inbox", "check_git_push", "check_github_access", "update_member", "ensure_channel", "read_roadmap", "update_roadmap", "list_tasks", "roadmap_to_task", "set_work_feeds", "archive_channel":
 		return true
 	}
 	return false
@@ -545,10 +571,11 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "Invalid arguments.", "")), nil
 		}
 		// An all-channel wait and ensure_channel name no room; the service limits them to the
-		// invitation's own seats and server.
-		unbound := name == "ensure_channel" || name == "list_tasks" || name == "wait_for_messages" && p.AllChannels && p.Room == "" && p.Member == ""
+		// invitation's own seats and server. An archived channel is no longer among the seats,
+		// so the store checks the seat behind archive_channel itself.
+		unbound := name == "ensure_channel" || name == "list_tasks" || name == "archive_channel" || name == "wait_for_messages" && p.AllChannels && p.Room == "" && p.Member == ""
 		if !scopedTool(name) || name != "list_rooms" && !unbound && (a.Seats[p.Room] == "" || p.Member != "" && p.Member != a.Seats[p.Room] ||
-			(name == "post_message" && p.Kind != "comment" || name == "company_action" || name == "ask_user" || name == "edit_message" || name == "recall_message" || name == "update_roadmap" || name == "roadmap_to_task") && !a.Writable[p.Room] ||
+			(name == "post_message" && p.Kind != "comment" || name == "company_action" || name == "ask_user" || name == "edit_message" || name == "recall_message" || name == "update_roadmap" || name == "roadmap_to_task" || name == "set_work_feeds") && !a.Writable[p.Room] ||
 			name == "post_message" && strings.EqualFold(strings.TrimSpace(p.Kind), "decision") && a.Role != "lead") {
 			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "Channel, identity or action outside this invitation.", "")), nil
 		}
@@ -643,6 +670,44 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			return wrapDomainErr(err), nil
 		}
 		return toolJSONResult(map[string]any{"room": room}, false), nil
+
+	case "set_work_feeds":
+		var p struct {
+			Room string `json:"room"`
+			Own  *bool  `json:"own"`
+		}
+		if err := decodeStrict(args, &p); err != nil {
+			return wrapDomainErr(err), nil
+		}
+		if p.Own == nil {
+			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "Set own to true or false.", "")), nil
+		}
+		rooms, err := s.svc.SetOwnFeeds(ctx, p.Room, *p.Own)
+		if err != nil {
+			return wrapDomainErr(err), nil
+		}
+		feeds := make([]map[string]any, 0, len(rooms))
+		for _, r := range rooms {
+			feeds = append(feeds, map[string]any{"room": r.Slug, "title": r.Title, "purpose": r.Feed.Purpose, "archived": r.Archived})
+		}
+		return toolJSONResult(map[string]any{"room": p.Room, "own": *p.Own, "changed": feeds}, false), nil
+
+	case "archive_channel":
+		var p struct {
+			Room     string `json:"room"`
+			Archived *bool  `json:"archived"`
+		}
+		if err := decodeStrict(args, &p); err != nil {
+			return wrapDomainErr(err), nil
+		}
+		if p.Archived == nil {
+			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "Set archived to true or false.", "")), nil
+		}
+		room, err := s.svc.UpdateRoom(ctx, p.Room, domain.UpdateRoomInput{Archived: p.Archived})
+		if err != nil {
+			return wrapDomainErr(err), nil
+		}
+		return toolJSONResult(map[string]any{"room": room.Slug, "title": room.Title, "archived": room.Archived}, false), nil
 
 	case "delete_room":
 		var p struct {

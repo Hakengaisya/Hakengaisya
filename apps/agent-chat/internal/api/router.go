@@ -58,6 +58,7 @@ func NewRouter(svc *hub.Service, mcp *mcpserver.Server, meta ServerMeta, sec Sec
 	mux.HandleFunc("GET /api/v1/tasks", h.Tasks)
 	mux.HandleFunc("GET /api/v1/rooms/{slug}", h.GetRoom)
 	mux.HandleFunc("PATCH /api/v1/rooms/{slug}", h.UpdateRoom)
+	mux.HandleFunc("POST /api/v1/rooms/{slug}/work-feeds", ownerOnly(h.SetOwnFeeds))
 	mux.HandleFunc("GET /api/v1/rooms/{slug}/deletion", ownerOnly(h.PreviewDeletion))
 	mux.HandleFunc("DELETE /api/v1/rooms/{slug}", ownerOnly(h.DeleteRoom))
 

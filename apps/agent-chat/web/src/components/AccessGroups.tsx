@@ -257,6 +257,14 @@ export function AccessGroups({
           setConfirm(false);
         }}
       />
+      <label className="turn-follow">
+        <input
+          type="checkbox"
+          checked={!!draft.archive_channels}
+          onChange={(e) => update({ archive_channels: e.target.checked })}
+        />
+        Team leads in this group may archive and restore channels they belong to
+      </label>
       <section className="group-stack">
         <div className="group-heading">
           <strong>Members</strong>

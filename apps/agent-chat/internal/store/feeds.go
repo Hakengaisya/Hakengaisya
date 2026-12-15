@@ -13,8 +13,9 @@ import (
 
 // Derived channels follow the source invitation. A stale client listing only
 // the source must neither lose its feeds nor retain one after dropping the source.
+// The pair a server shares follows every invitation of that server.
 func expandFeedChannels(ctx context.Context, tx *sql.Tx, a *domain.Access) error {
-	rows, err := tx.QueryContext(ctx, `SELECT f.source,f.destination,r.min_role,r.archived
+	rows, err := tx.QueryContext(ctx, `SELECT f.source,f.destination,r.min_role,r.archived,f.server_id IS NOT NULL
  FROM company_feeds f JOIN rooms r ON r.slug=f.destination WHERE r.server_id=?`, a.ServerID)
 	if err != nil {
 		return err
@@ -27,9 +28,15 @@ func expandFeedChannels(ctx context.Context, tx *sql.Tx, a *domain.Access) error
 	for rows.Next() {
 		var source sql.NullString
 		var dest, floor string
-		var archived bool
-		if err := rows.Scan(&source, &dest, &floor, &archived); err != nil {
+		var archived, shared bool
+		if err := rows.Scan(&source, &dest, &floor, &archived, &shared); err != nil {
 			return err
+		}
+		if shared {
+			if !archived && !selected[dest] {
+				a.Channels = append(a.Channels, dest)
+			}
+			continue
 		}
 		if selected[source.String] && source.Valid && !archived && domain.Rank(a.Role) >= domain.Rank(floor) {
 			if !selected[dest] {
@@ -118,6 +125,67 @@ func createWorkFeed(ctx context.Context, tx *sql.Tx, src domain.Room, purpose st
 	return dest, fillFeedSeats(ctx, tx, src, dest)
 }
 
+func sharedFeedSpec(serverID, purpose string) domain.EnsureChannelInput {
+	title, kind := "Progress", "announcement"
+	if purpose == "review" {
+		title, kind = "Review", "review"
+	}
+	return domain.EnsureChannelInput{
+		ServerID: serverID, Key: domain.WorkFeedKeyPrefix + "server:" + purpose + ":" + domain.NewID("f"),
+		Title:   title,
+		Topic:   "Automatic " + strings.ToLower(title) + " updates from every Work board on this server. Open Work in the named channel to see the original task.",
+		Channel: domain.Channel{Category: "Work updates", ChannelType: kind, MinRole: "worker"},
+	}
+}
+
+// createSharedFeed opens one of the pair a server shares and seats every invitation of the
+// server in it.
+func createSharedFeed(ctx context.Context, tx *sql.Tx, serverID, purpose string) (string, error) {
+	dest, created, _, err := EnsureChannelTx(ctx, tx, sharedFeedSpec(serverID, purpose))
+	if err != nil {
+		return "", err
+	}
+	if !created {
+		return "", companyConflict()
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO company_feeds(destination,purpose,server_id) VALUES(?,?,?)", dest, purpose, serverID); err != nil {
+		return "", err
+	}
+	return dest, fillSharedSeats(ctx, tx, serverID, dest)
+}
+
+// Keep an explicit removal on the feed itself. Only fill invitations with no seat.
+func fillSharedSeats(ctx context.Context, tx *sql.Tx, serverID, dest string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.name,a.role FROM workspace_access a WHERE a.server_id=?
+ AND NOT EXISTS (SELECT 1 FROM workspace_seats s WHERE s.room_slug=? AND s.access_id=a.id)`, serverID, dest)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type invite struct{ id, name, role string }
+	var members []invite
+	for rows.Next() {
+		var a invite
+		if err = rows.Scan(&a.id, &a.name, &a.role); err != nil {
+			return err
+		}
+		if a.name == "" {
+			a.name = pendingName(a.id, a.role)
+		}
+		members = append(members, a)
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	now := formatTime(time.Now().UTC())
+	for _, a := range members {
+		if _, err = grantSeat(ctx, tx, a.id, a.name, a.role, dest, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Keep an explicit removal on the feed itself. Only fill invitations with no seat.
 func fillFeedSeats(ctx context.Context, tx *sql.Tx, src domain.Room, dest string) error {
 	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.name,a.role,m.role FROM workspace_seats s
@@ -158,7 +226,7 @@ func fillFeedSeats(ctx context.Context, tx *sql.Tx, src domain.Room, dest string
 
 // Reconcile linked seats in the same transaction as source membership changes.
 func syncWorkFeeds(ctx context.Context, tx *sql.Tx, slug string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT f.destination,COALESCE(f.source,''),COALESCE(r.server_id,''),COALESCE(r.min_role,'owner'),COALESCE(r.archived,1),d.archived
+	rows, err := tx.QueryContext(ctx, `SELECT f.destination,COALESCE(f.source,''),COALESCE(r.server_id,''),COALESCE(r.min_role,'owner'),COALESCE(r.archived,1),d.archived,COALESCE(f.server_id,'')
  FROM company_feeds f JOIN rooms d ON f.destination=d.slug LEFT JOIN rooms r ON f.source=r.slug AND r.server_id=d.server_id
  WHERE ?='' OR f.source=? OR f.destination=?`, slug, slug, slug)
 	if err != nil {
@@ -169,11 +237,12 @@ func syncWorkFeeds(ctx context.Context, tx *sql.Tx, slug string) error {
 		dest     string
 		source   domain.Room
 		archived bool
+		shared   string
 	}
 	var links []link
 	for rows.Next() {
 		var l link
-		if err = rows.Scan(&l.dest, &l.source.Slug, &l.source.ServerID, &l.source.MinRole, &l.source.Archived, &l.archived); err != nil {
+		if err = rows.Scan(&l.dest, &l.source.Slug, &l.source.ServerID, &l.source.MinRole, &l.source.Archived, &l.archived, &l.shared); err != nil {
 			return err
 		}
 		links = append(links, l)
@@ -182,6 +251,15 @@ func syncWorkFeeds(ctx context.Context, tx *sql.Tx, slug string) error {
 		return err
 	}
 	for _, l := range links {
+		if l.shared != "" {
+			// A restored shared feed seats the invitations made while it was archived.
+			if !l.archived {
+				if err = fillSharedSeats(ctx, tx, l.shared, l.dest); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		// Archived source channels hide related feeds. Keep their membership for restoration.
 		ids, err := tx.QueryContext(ctx, `SELECT d.member_id FROM workspace_seats d JOIN members dm ON dm.member_id=d.member_id
    WHERE d.room_slug=? AND dm.removed=0 AND NOT EXISTS (
@@ -217,6 +295,85 @@ func syncWorkFeeds(ctx context.Context, tx *sql.Tx, slug string) error {
 		}
 	}
 	return nil
+}
+
+// SetOwnFeeds gives a project channel Progress and Review feeds of its own, restoring the ones
+// it had, or archives them so its updates return to the pair the server shares. The owner or
+// a Lead seated in the channel may do either. It returns the feeds it opened, restored or
+// archived.
+func (s *Store) SetOwnFeeds(ctx context.Context, slug string, own bool) ([]domain.FeedUpdate, error) {
+	norm, err := domain.ValidateSlug(slug)
+	if err != nil {
+		return nil, err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	src, err := scanRoom(tx.QueryRowContext(ctx, "SELECT "+roomSelectCols+" FROM rooms r WHERE r.slug=?", norm))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, domain.NewError(domain.ErrRoomNotFound, "room not found: "+norm, "")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if a := domain.Scope(ctx); a != nil {
+		var lead bool
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM workspace_access WHERE id=? AND server_id=? AND role='lead')", a.ID, src.ServerID).Scan(&lead); err != nil {
+			return nil, err
+		}
+		seat, err := liveSeat(ctx, tx, a.ID, src.Slug)
+		if err != nil {
+			return nil, err
+		}
+		if !lead || seat == "" {
+			return nil, domain.NewError(domain.ErrPermissionDenied, "Only the owner or a Lead in this channel can change its Work feeds.", "")
+		}
+	}
+	if src.Archived || src.Feed != nil || src.ChannelType == "roadmap" || src.ChannelType == "announcement" {
+		return nil, badInput("Choose a project channel.")
+	}
+	now := formatTime(time.Now().UTC())
+	var changed []domain.FeedUpdate
+	for _, purpose := range []string{"progress", "review"} {
+		var dest string
+		var archived, created bool
+		err = tx.QueryRowContext(ctx, "SELECT f.destination,d.archived FROM company_feeds f JOIN rooms d ON d.slug=f.destination WHERE f.source=? AND f.purpose=?", src.Slug, purpose).Scan(&dest, &archived)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			if !own {
+				continue
+			}
+			if dest, err = createWorkFeed(ctx, tx, src, purpose); err != nil {
+				return nil, err
+			}
+			created = true
+		case err != nil:
+			return nil, err
+		case archived == own:
+			if _, err = tx.ExecContext(ctx, "UPDATE rooms SET archived=?,updated_at=? WHERE slug=?", boolToInt(!own), now, dest); err != nil {
+				return nil, err
+			}
+			if err = syncWorkFeeds(ctx, tx, dest); err != nil {
+				return nil, err
+			}
+		default:
+			continue
+		}
+		update := domain.FeedUpdate{Created: created}
+		if update.Room, err = scanRoom(tx.QueryRowContext(ctx, "SELECT "+roomSelectCols+" FROM rooms r WHERE r.slug=?", dest)); err != nil {
+			return nil, err
+		}
+		// Feed events carry the owner snapshot. Invited sockets rehydrate their own view.
+		if err = roomAttention(domain.WithAccess(ctx, nil), tx, &update.Room); err != nil {
+			return nil, err
+		}
+		changed = append(changed, update)
+	}
+	return changed, tx.Commit()
 }
 
 func appendFeedNotice(ctx context.Context, tx *sql.Tx, room *domain.Room, body string, review domain.ReviewStatus, now time.Time) (*domain.Message, error) {
@@ -268,14 +425,17 @@ func routeWork(ctx context.Context, tx *sql.Tx, c *domain.CompanyCommit, origin 
 	canCreate := origin.AuthorIsHuman || a != nil && a.Role == "lead"
 	var updates []domain.FeedUpdate
 	for _, purpose := range []string{"progress", "review"} {
+		// A channel's own live feed takes its updates; otherwise they go to the pair its server
+		// shares, opened on first use. An archived shared feed stays silent.
 		var dest string
 		created := false
-		err = tx.QueryRowContext(ctx, "SELECT destination FROM company_feeds WHERE source=? AND purpose=?", src.Slug, purpose).Scan(&dest)
+		err = tx.QueryRowContext(ctx, `SELECT f.destination FROM company_feeds f JOIN rooms d ON d.slug=f.destination
+ WHERE f.purpose=? AND (f.source=? AND d.archived=0 OR f.server_id=?) ORDER BY f.server_id IS NOT NULL LIMIT 1`, purpose, src.Slug, src.ServerID).Scan(&dest)
 		if errors.Is(err, sql.ErrNoRows) {
 			if !canCreate || src.Paused || src.MaxAutoTurns > 0 && src.AutoTurnsUsed >= src.MaxAutoTurns {
 				continue
 			}
-			slug, err := createWorkFeed(ctx, tx, src, purpose)
+			slug, err := createSharedFeed(ctx, tx, src.ServerID, purpose)
 			if err != nil {
 				return nil, fmt.Errorf("create Work feed: %w", err)
 			}
@@ -291,7 +451,7 @@ func routeWork(ctx context.Context, tx *sql.Tx, c *domain.CompanyCommit, origin 
 		if err != nil {
 			return nil, err
 		}
-		if room.Archived || room.Paused || room.ServerID != src.ServerID || room.Feed == nil || room.Feed.Source != src.Slug {
+		if room.Archived || room.Paused || room.ServerID != src.ServerID || room.Feed == nil || !room.Feed.Shared && room.Feed.Source != src.Slug {
 			continue
 		}
 		update := domain.FeedUpdate{Room: room, Created: created}

@@ -1605,7 +1605,7 @@ test('invited CLI asks for open feedback without taking over an MCP seat or answ
   assert.ok((await lead.inbox()).items.length > 0);
 });
 
-test('Work creates scoped progress and review channels once and keeps dispatch on the source', async (t) => {
+test('Work shares one progress and review pair per server, a project may take its own, and dispatch stays on the source', async (t) => {
   const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-feeds-')), 'room.db');
   let hub = await launch(db);
   t.after(() => hub.stop());
@@ -1619,7 +1619,7 @@ test('Work creates scoped progress and review channels once and keeps dispatch o
   });
   type Channel = {
     slug: string;
-    feed?: { source: string; purpose: string };
+    feed?: { source: string; purpose: string; shared?: boolean };
     latest_seq: number;
     auto_turns_used: number;
     channel_type: string;
@@ -1660,21 +1660,14 @@ test('Work creates scoped progress and review channels once and keeps dispatch o
   assert.ok(progress && review);
   assert.equal(progress.channel_type, 'announcement');
   assert.equal(review.channel_type, 'review');
-  assert.ok(feeds.every((r) => r.feed?.source === 'general' && !r.join_code));
-  assert.deepEqual(await channels(outsider), []);
+  assert.ok(feeds.every((r) => r.feed?.shared && !r.feed.source && !r.join_code));
+  // Every invitation of the server reads the shared pair; the project itself stays closed.
+  const slugs = (rooms: Channel[]) => rooms.map((r) => r.slug).sort();
+  assert.deepEqual(slugs(await channels(outsider)), slugs(feeds));
   assert.equal((await messages(progress.slug, colleague.token)).length, 1);
+  assert.equal((await messages(progress.slug, outsider)).length, 1);
   assert.equal((await messages(review.slug)).length, 0);
-  await assert.rejects(messages(progress.slug, outsider), /FORBIDDEN/);
-  const untrusted = await directory(outsider);
-  await assert.rejects(
-    hub.request(`access/${untrusted.id}`, 'PATCH', {
-      name: 'Outsider',
-      server_id: 'home',
-      role: 'lead',
-      channels: ['delivery', review.slug],
-    }),
-    /source channel/,
-  );
+  await assert.rejects(messages('general', outsider), /FORBIDDEN/);
   await assert.rejects(
     hub.request(`rooms/${progress.slug}/messages`, 'POST', { content: 'spoof' }, colleague.token),
     /FORBIDDEN/,
@@ -1695,8 +1688,8 @@ test('Work creates scoped progress and review channels once and keeps dispatch o
     role: 'worker',
     channels: ['delivery'],
   });
-  assert.equal((await channels(next.token)).length, 0);
-  await assert.rejects(messages(review.slug, next.token), /FORBIDDEN/);
+  assert.equal((await channels(next.token)).length, 2);
+  await assert.rejects(messages('general', next.token), /FORBIDDEN/);
   const start = await lead.act({ op: 'start', id: task.id, version: 1 });
   assert.equal(start.dispatch?.actor_context, lead.member);
   await lead.act({
@@ -1731,14 +1724,87 @@ test('Work creates scoped progress and review channels once and keeps dispatch o
   assert.equal((await channels()).length, 2);
   assert.equal((await messages(progress.slug)).length, 2);
   await hub.request(`rooms/${progress.slug}`, 'PATCH', { archived: true });
-  await restored.act({
-    ...intake,
-    title: 'Second check',
-    request_id: 'second-check',
-    writes: ['app/second'],
-  });
+  const second = (
+    await restored.act({
+      ...intake,
+      title: 'Second check',
+      request_id: 'second-check',
+      writes: ['app/second'],
+    })
+  ).board.jobs.find((j) => j.id !== task.id);
+  assert.ok(second);
   assert.equal((await messages(progress.slug)).length, 2);
   assert.equal((await channels(lead.token)).length, 1);
+  await hub.request(`rooms/${progress.slug}`, 'PATCH', { archived: false });
+
+  // The project takes a pair of its own through MCP and later folds it back.
+  const peer = await hub.join('Colleague', colleague.token);
+  await assert.rejects(peer.tool('set_work_feeds', { own: true }), /PERMISSION_DENIED/);
+  const own = (await restored.tool('set_work_feeds', { own: true })) as {
+    changed: { room: string; purpose: string; archived: boolean }[];
+  };
+  assert.deepEqual(
+    own.changed.map((c) => c.purpose),
+    ['progress', 'review'],
+  );
+  const ownProgress = own.changed[0].room;
+  await restored.act({ op: 'start', id: second.id, version: second.version });
+  assert.match((await messages(ownProgress))[0].content, /Started.*Second check/);
+  assert.equal((await messages(progress.slug)).length, 2);
+  await assert.rejects(messages(ownProgress, outsider), /FORBIDDEN/);
+  const folded = (await restored.tool('set_work_feeds', { own: false })) as typeof own;
+  assert.ok(folded.changed.length === 2 && folded.changed.every((c) => c.archived));
+  await restored.act({
+    op: 'submit',
+    id: second.id,
+    version: second.version + 1,
+    result: 'second.csv',
+    evidence: 'second evidence',
+  });
+  assert.equal((await messages(own.changed[1].room)).length, 0);
+  assert.match((await messages(review.slug))[2].content, /Review requested.*Second check/);
+  assert.equal((await restored.tool('set_work_feeds', { own: true })).changed[0].room, ownProgress);
+
+  // A Lead archives and restores a spare channel only after the owner allows its group to.
+  const spare = (
+    await hub.request<{ room: Channel }>(
+      'channels',
+      'POST',
+      { key: 'scratch', title: 'Scratch', channel_type: 'work' },
+      lead.token,
+    )
+  ).room.slug;
+  const archive = (who: typeof restored, room: string, archived: boolean) =>
+    who.tool('archive_channel', { room, archived });
+  await assert.rejects(archive(restored, spare, true), /None of your groups/);
+  const steward = await directory(lead.token);
+  await hub.request('groups', 'POST', {
+    server_id: 'home',
+    name: 'Stewards',
+    color: 'green',
+    access_ids: [steward.id],
+    archive_channels: true,
+  });
+  assert.equal(
+    (await restored.tool('join_room', { agent_name: 'Project lead' })).groups[0].archive_channels,
+    true,
+  );
+  assert.equal((await archive(restored, spare, true)).archived, true);
+  const visible = async () =>
+    (await hub.request<{ rooms: Channel[] }>('rooms', 'GET', undefined, lead.token)).rooms.some(
+      (r) => r.slug === spare,
+    );
+  assert.equal(await visible(), false);
+  assert.equal((await archive(restored, spare, false)).archived, false);
+  assert.equal(await visible(), true);
+  await assert.rejects(archive(restored, 'general', true), /General channel/);
+  await assert.rejects(archive(restored, progress.slug, true), /set_work_feeds/);
+  await assert.rejects(archive(restored, 'delivery', true), /PERMISSION_DENIED/);
+  await assert.rejects(archive(peer, 'general', true), /PERMISSION_DENIED/);
+  await assert.rejects(
+    hub.request(`rooms/${spare}`, 'PATCH', { archived: true }, lead.token),
+    /FORBIDDEN/,
+  );
 });
 
 test('GitHub rules combine scopes per invited seat and reevaluate every action against the live policy', async (t) => {

@@ -281,6 +281,28 @@ func (h *Handlers) UpdateRoom(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"room": room})
 }
 
+// SetOwnFeeds gives a project channel Work feeds of its own or returns it to the shared pair:
+// {"own": bool}.
+func (h *Handlers) SetOwnFeeds(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Own *bool `json:"own"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	if in.Own == nil {
+		writeDomainError(w, domain.NewError(domain.ErrInvalidArgument, "Set own to true or false.", ""))
+		return
+	}
+	rooms, err := h.svc.SetOwnFeeds(r.Context(), r.PathValue("slug"), *in.Own)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"rooms": rooms})
+}
+
 func (h *Handlers) PreviewDeletion(w http.ResponseWriter, r *http.Request) {
 	p, err := h.svc.DeletionPreview(r.Context(), r.PathValue("slug"))
 	if err != nil {

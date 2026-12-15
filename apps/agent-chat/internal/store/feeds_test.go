@@ -43,14 +43,20 @@ func TestFeedSourceIdentityAndRevocation(t *testing.T) {
 		return feed
 	}
 	first := run("delivery", false)
-	if len(first) != 2 {
-		t.Fatal("expected two feeds")
+	if len(first) != 2 || !first[0].Room.Feed.Shared {
+		t.Fatal("expected the shared pair")
 	}
 	if _, err = st.GetRoom(ctx, first[0].Room.Slug); err == nil {
 		t.Fatal("rollback left a feed")
 	}
-	first = run("delivery", true)
+	first, err = st.SetOwnFeeds(ctx, "delivery", true)
+	if err != nil || len(first) != 2 || !first[0].Created || first[0].Room.Feed.Source != "delivery" {
+		t.Fatalf("own feeds: %+v %v", first, err)
+	}
 	progress := first[0].Room.Slug
+	if updates := run("delivery", true); len(updates) != 1 || updates[0].Room.Slug != progress {
+		t.Fatalf("a channel with feeds of its own used another: %+v", updates)
+	}
 	if p, err := st.DeletionPreview(ctx, progress); err != nil || p.Blocked == "" {
 		t.Fatalf("linked feed could be deleted: %+v %v", p, err)
 	}

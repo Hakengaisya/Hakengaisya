@@ -10,11 +10,14 @@ import (
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
+// A feed row with server_id is one of the pair that server shares and has no source. A row
+// without it belongs to its source channel, or to none once that channel is deleted.
 const companySchema = `
 CREATE TABLE IF NOT EXISTS company_feeds (
     destination TEXT PRIMARY KEY REFERENCES rooms(slug) ON DELETE CASCADE,
     source TEXT REFERENCES rooms(slug) ON DELETE SET NULL,
     purpose TEXT NOT NULL CHECK (purpose IN ('progress','review')),
+    server_id TEXT,
     UNIQUE(source,purpose)
 );
 CREATE TABLE IF NOT EXISTS company_rooms (
@@ -47,6 +50,20 @@ BEGIN
     );
 END;
 `
+
+func migrateSharedFeeds(ctx context.Context, db *sql.DB) error {
+	cols, err := tableColumns(ctx, db, "company_feeds")
+	if err != nil {
+		return err
+	}
+	if !cols["server_id"] {
+		if _, err = db.ExecContext(ctx, "ALTER TABLE company_feeds ADD COLUMN server_id TEXT"); err != nil {
+			return err
+		}
+	}
+	_, err = db.ExecContext(ctx, "CREATE UNIQUE INDEX IF NOT EXISTS company_shared_feeds ON company_feeds(server_id,purpose) WHERE server_id IS NOT NULL")
+	return err
+}
 
 // Invitations grant authority independently of user-editable job titles and of the client a
 // member bound to its seat, so the policy receives every invitation seat and the Lead ones.

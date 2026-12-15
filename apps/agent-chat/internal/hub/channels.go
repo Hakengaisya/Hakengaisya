@@ -136,6 +136,28 @@ func (s *Service) joinChannels(ctx context.Context, a *domain.Access, name strin
 	return out
 }
 
+// SetOwnFeeds switches a project channel between Work feeds of its own and the pair its
+// server shares, and returns the feed channels it opened, restored or archived.
+func (s *Service) SetOwnFeeds(ctx context.Context, slug string, own bool) ([]domain.Room, error) {
+	changed, err := s.store.SetOwnFeeds(ctx, slug, own)
+	if err != nil {
+		return nil, err
+	}
+	rooms := make([]domain.Room, 0, len(changed))
+	for _, feed := range changed {
+		if feed.Created {
+			s.emit("room.created", feed.Room.Slug, feed.Room)
+		} else {
+			s.emit("room.updated", feed.Room.Slug, feed.Room)
+		}
+		rooms = append(rooms, feed.Room)
+	}
+	if len(rooms) > 0 {
+		s.emit("workspace.changed", "", struct{}{})
+	}
+	return rooms, nil
+}
+
 // WorkFeedKeyPrefix marks channel keys the Work controller keeps for its feeds; clients
 // cannot ensure those channels themselves.
 const WorkFeedKeyPrefix = domain.WorkFeedKeyPrefix

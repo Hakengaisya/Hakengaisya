@@ -42,7 +42,7 @@ func scanRoom(sc scanner) (domain.Room, error) {
 		&updatedAt,
 		&r.OnlineCount,
 		&r.MemberCount,
-		&r.OpenQuestionCount, &r.ServerID, &r.Category, &r.ChannelType, &r.MinRole, &r.FollowServer, &r.CommentsEnabled, &r.HistoryRevision, &feed.Source, &feed.Purpose,
+		&r.OpenQuestionCount, &r.ServerID, &r.Category, &r.ChannelType, &r.MinRole, &r.FollowServer, &r.CommentsEnabled, &r.HistoryRevision, &feed.Source, &feed.Purpose, &feed.Shared,
 	)
 	if err != nil {
 		return domain.Room{}, err
@@ -67,7 +67,8 @@ const roomSelectCols = `
 	COALESCE((SELECT COUNT(*) FROM members m WHERE m.room_slug = r.slug AND m.removed = 0 AND m.is_human = 0), 0) AS member_count,
 	COALESCE((SELECT COUNT(*) FROM questions q WHERE q.room_slug = r.slug AND q.status = 'open'), 0) AS open_question_count, r.server_id, r.category, r.channel_type, r.min_role,r.follow_server,r.comments_enabled,r.history_revision,
     COALESCE((SELECT source FROM company_feeds WHERE destination=r.slug),''),
-    COALESCE((SELECT purpose FROM company_feeds WHERE destination=r.slug),'')
+    COALESCE((SELECT purpose FROM company_feeds WHERE destination=r.slug),''),
+    COALESCE((SELECT server_id IS NOT NULL FROM company_feeds WHERE destination=r.slug),0)
 `
 
 func (s *Store) hydrateRooms(ctx context.Context, rooms []domain.Room) error {
@@ -380,6 +381,11 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 	if err != nil {
 		return domain.Room{}, "", fmt.Errorf("load room for update: %w", err)
 	}
+	if a := domain.Scope(ctx); a != nil {
+		if err := leadArchive(ctx, tx, a, norm, in); err != nil {
+			return domain.Room{}, "", err
+		}
+	}
 
 	if c := in.Channel; c != nil {
 		if err := c.Validate(); err != nil {
@@ -530,11 +536,52 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 		return domain.Room{}, "", s.translateErr(fmt.Errorf("commit update room: %w", err))
 	}
 
-	updated, err := s.GetRoom(ctx, norm)
+	// A Lead's own view no longer holds a channel it archived; events carry the owner snapshot.
+	updated, err := s.GetRoom(domain.WithAccess(ctx, nil), norm)
 	if err != nil {
 		return domain.Room{}, "", err
 	}
 	return updated, event, nil
+}
+
+// leadArchive admits the one channel change an invitation may make: a Lead archiving or
+// restoring a channel it sits in, while one of its groups allows that. The server's default
+// channel and Work feeds are not its to archive, nor a channel with work or delivery
+// decisions in flight.
+func leadArchive(ctx context.Context, tx *sql.Tx, a *domain.Access, slug string, in domain.UpdateRoomInput) error {
+	if in.Archived == nil || in != (domain.UpdateRoomInput{Archived: in.Archived}) {
+		return domain.NewError(domain.ErrPermissionDenied, "Only the owner can change this channel.", "")
+	}
+	var (
+		server              string
+		lead, seated, group bool
+		feed                bool
+		active, cards       int
+	)
+	err := tx.QueryRowContext(ctx, `SELECT r.server_id,
+ EXISTS(SELECT 1 FROM workspace_access w WHERE w.id=? AND w.server_id=r.server_id AND w.role='lead'),
+ EXISTS(SELECT 1 FROM workspace_seats s JOIN members m ON m.member_id=s.member_id AND m.removed=0 WHERE s.access_id=? AND s.room_slug=r.slug),
+ EXISTS(SELECT 1 FROM workspace_group_access x JOIN workspace_groups g ON g.id=x.group_id WHERE x.access_id=? AND g.server_id=r.server_id AND g.archive_channels=1),
+ EXISTS(SELECT 1 FROM company_feeds f WHERE f.destination=r.slug),
+ (SELECT count(*) FROM json_each(b.board,'$.jobs') j WHERE json_extract(j.value,'$.state') NOT IN ('accepted','cancelled')),
+ (SELECT count(*) FROM delivery_cards d JOIN questions q ON q.id=d.question_id WHERE q.status='open' AND (d.project=r.slug OR q.room_slug=r.slug))
+ FROM rooms r LEFT JOIN company_rooms b ON b.room_slug=r.slug WHERE r.slug=?`, a.ID, a.ID, a.ID, slug).Scan(&server, &lead, &seated, &group, &feed, &active, &cards)
+	if err != nil {
+		return err
+	}
+	switch {
+	case !lead || !seated:
+		return domain.NewError(domain.ErrPermissionDenied, "Only the owner or a Lead in this channel can archive it.", "")
+	case !group:
+		return domain.NewError(domain.ErrPermissionDenied, "None of your groups allows archiving channels.", "Ask the owner to allow it for one of your groups.")
+	case slug == domain.DefaultRoomSlug || slug == server+"-general":
+		return badInput("The default General channel is required by this server.")
+	case feed:
+		return badInput("Work feeds follow their project. Use set_work_feeds on the project channel.")
+	case *in.Archived && active+cards > 0:
+		return badInput("Finish or cancel the active Work tasks and delivery decisions before archiving this channel.")
+	}
+	return nil
 }
 
 func (s *Store) DeleteRoom(ctx context.Context, slug string) error {

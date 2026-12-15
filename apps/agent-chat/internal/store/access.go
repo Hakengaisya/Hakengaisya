@@ -61,7 +61,7 @@ func seedChannels(ctx context.Context, tx *sql.Tx, id, prefix, now string) error
 }
 
 func (s *Store) permissions(ctx context.Context, digest string) ([]domain.Access, error) {
-	query := `SELECT a.id,a.server_id,a.name,a.role,r.slug,r.server_id,r.min_role,r.channel_type,m.member_id,(r.archived OR (f.destination IS NOT NULL AND NOT EXISTS(
+	query := `SELECT a.id,a.server_id,a.name,a.role,r.slug,r.server_id,r.min_role,r.channel_type,m.member_id,(r.archived OR (f.destination IS NOT NULL AND f.server_id IS NULL AND NOT EXISTS(
  SELECT 1 FROM workspace_seats ss JOIN members sm ON sm.member_id=ss.member_id AND sm.removed=0
  JOIN rooms sr ON sr.slug=ss.room_slug AND sr.archived=0 AND sr.server_id=a.server_id
  WHERE ss.room_slug=f.source AND ss.access_id=a.id AND (sr.min_role='worker' OR sr.min_role='lead' AND a.role='lead'))))

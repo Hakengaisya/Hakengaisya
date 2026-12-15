@@ -703,7 +703,17 @@ export function Editor({
   const [key, issued] = useState("");
   const [copied, copy] = useState("");
   const picked = eligible.filter((r) => selected.includes(r.slug) && level[r.min_role] <= level[role]);
-  const linked = rooms.filter((r) => r.feed && !r.archived && picked.some((s) => s.slug === r.feed?.source));
+  const linked = rooms.filter(
+    (r) =>
+      r.feed &&
+      !r.archived &&
+      (r.feed.shared ? r.server_id === server.id && picked.length > 0 : picked.some((s) => s.slug === r.feed?.source)),
+  );
+  // Work update channels that belong to one project instead of the pair the server shares.
+  const ownFeeds = rooms.filter((r) => r.server_id === server.id && r.feed && !r.feed.shared && !r.archived);
+  const hasOwnFeeds = ownFeeds.some((r) => r.feed?.source === room.slug);
+  const project = edit && !room.feed && !room.archived && room.channel_type !== "roadmap" && room.channel_type !== "announcement";
+  const [folding, confirmFold] = useState(false);
   const visible = [...picked, ...linked];
   const readonly = visible.filter(
     (r) => !!r.feed || ((r.channel_type === "announcement" && !r.comments_enabled || r.channel_type === "roadmap") && role === "worker"),
@@ -751,6 +761,24 @@ export function Editor({
       report(e instanceof Error ? e.message : "Could not delete this channel.");
     } finally { pending(false); }
   }
+  async function changeFeeds(change: () => Promise<unknown>) {
+    if (busy || self) return;
+    report("");
+    pending(true);
+    try {
+      await change();
+      confirmFold(false);
+      await refresh(room.slug);
+    } catch (e) {
+      report(e instanceof Error ? e.message : "Could not change the Work update channels.");
+    } finally {
+      pending(false);
+    }
+  }
+  const foldAll = () =>
+    changeFeeds(async () => {
+      for (const feed of ownFeeds) await api.updateRoom(feed.slug, { archived: true });
+    });
   async function save(data: FormData, revoke = false) {
     if (busy) return;
     report("");
@@ -1089,7 +1117,8 @@ export function Editor({
               </div>
               <small>
                 {kinds[kind].hint}{" "}
-                {edit && room.feed ? "Manage access in the source channel." :
+                {edit && room.feed?.shared ? "Every invitation on this server reads this channel." :
+                  edit && room.feed ? "Manage access in the source channel." :
                   floor === "owner" ? "This channel is private." : "Other members still need an invitation."}
               </small>
               {kind === "announcement" && !(edit && room.feed) && (
@@ -1112,6 +1141,55 @@ export function Editor({
                   placeholder="What belongs in this channel?"
                 />
               </label>
+              {edit && !self && (project || !!room.feed) && (
+                <section className="channel-picker">
+                  <strong>Work updates</strong>
+                  {project && (
+                    <>
+                      <small>
+                        {hasOwnFeeds
+                          ? "This channel has Progress and Review channels of its own."
+                          : "Updates from this channel go to the Progress and Review channels the server shares."}
+                      </small>
+                      <div className="form-buttons">
+                        <button
+                          type="button"
+                          className="secondary"
+                          disabled={busy}
+                          onClick={() => void changeFeeds(() => api.setOwnFeeds(room.slug, !hasOwnFeeds))}
+                        >
+                          {hasOwnFeeds ? "Use the shared channels" : "Give this channel its own"}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                  {ownFeeds.length > 0 && (
+                    <>
+                      <small>
+                        {ownFeeds.length} Work update {ownFeeds.length === 1 ? "channel belongs" : "channels belong"} to
+                        single projects on this server. Archiving them sends those updates to the shared pair and keeps
+                        their messages.
+                      </small>
+                      <div className="form-buttons">
+                        {folding ? (
+                          <>
+                            <button type="button" className="danger" disabled={busy} onClick={() => void foldAll()}>
+                              Archive {ownFeeds.length} {ownFeeds.length === 1 ? "channel" : "channels"}
+                            </button>
+                            <button type="button" className="secondary" disabled={busy} onClick={() => confirmFold(false)}>
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <button type="button" className="secondary" disabled={busy} onClick={() => confirmFold(true)}>
+                            Archive all of them
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </section>
+              )}
               <details>
                 <summary>Agent and routing settings</summary>
                 <label>

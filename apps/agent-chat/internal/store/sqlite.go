@@ -584,6 +584,14 @@ func openStore(ctx context.Context, dbPath string, starter bool, opts ...OpenOpt
 		_ = writer.Close()
 		return nil, err
 	}
+	if err := migrateSharedFeeds(ctx, writer); err != nil {
+		_ = writer.Close()
+		return nil, err
+	}
+	if err := migrateGroupArchive(ctx, writer); err != nil {
+		_ = writer.Close()
+		return nil, err
+	}
 	if err := migrateRoadmapColumns(ctx, writer); err != nil {
 		_ = writer.Close()
 		return nil, err

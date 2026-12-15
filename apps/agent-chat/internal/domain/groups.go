@@ -33,6 +33,8 @@ type AccessGroup struct {
 	GitHub    []GitHubRule `json:"github,omitempty"`
 	GitPush   *PushTarget  `json:"git_push,omitempty"`
 	AccessIDs []string     `json:"access_ids,omitempty"`
+	// ArchiveChannels lets the group's Leads archive and restore channels they sit in.
+	ArchiveChannels bool `json:"archive_channels,omitempty"`
 }
 
 type PushPolicy struct {

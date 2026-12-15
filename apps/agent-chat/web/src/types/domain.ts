@@ -46,6 +46,7 @@ export interface AccessGroup extends Tag {
   revision: number;
   access_ids?: string[];
   git_push?: { repository: string; branch: string };
+  archive_channels?: boolean;
 }
 export interface Directory {
   groups?: AccessGroup[];
@@ -96,7 +97,8 @@ export interface Room {
   cleared_questions?: number;
   attention?: Attention;
   follow_server?: boolean;
-  feed?: { source: string; purpose: "progress" | "review" };
+  // shared marks the pair a server keeps for every channel without Work feeds of its own.
+  feed?: { source: string; purpose: "progress" | "review"; shared?: boolean };
   server_id: string;
   category: string;
   channel_type: ChannelType;

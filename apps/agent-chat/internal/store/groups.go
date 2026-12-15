@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS workspace_groups (
  id TEXT PRIMARY KEY, server_id TEXT NOT NULL REFERENCES workspace_servers(id),
  name TEXT NOT NULL COLLATE NOCASE, color TEXT NOT NULL,
  repository TEXT NOT NULL, branch TEXT NOT NULL, revision INTEGER NOT NULL,
+ archive_channels INTEGER NOT NULL DEFAULT 0,
  UNIQUE(server_id, name)
 );
 CREATE TABLE IF NOT EXISTS workspace_group_access (
@@ -28,6 +29,15 @@ CREATE TABLE IF NOT EXISTS workspace_github_rules (
 );
 `
 
+func migrateGroupArchive(ctx context.Context, db *sql.DB) error {
+	cols, err := tableColumns(ctx, db, "workspace_groups")
+	if err != nil || cols["archive_channels"] {
+		return err
+	}
+	_, err = db.ExecContext(ctx, "ALTER TABLE workspace_groups ADD COLUMN archive_channels INTEGER NOT NULL DEFAULT 0")
+	return err
+}
+
 func (s *Store) InvitationGroups(ctx context.Context) ([]domain.AccessGroup, error) {
 	a := domain.Scope(ctx)
 	if a == nil {
@@ -37,7 +47,7 @@ func (s *Store) InvitationGroups(ctx context.Context) ([]domain.AccessGroup, err
 }
 
 func (s *Store) accessGroups(ctx context.Context, a *domain.Access) ([]domain.AccessGroup, error) {
-	query := `SELECT g.id,g.server_id,g.name,g.color,g.repository,g.branch,g.revision,x.access_id,coalesce(gr.rules_json,'[]')
+	query := `SELECT g.id,g.server_id,g.name,g.color,g.repository,g.branch,g.revision,x.access_id,coalesce(gr.rules_json,'[]'),g.archive_channels
  FROM workspace_groups g LEFT JOIN workspace_group_access x ON g.id=x.group_id LEFT JOIN workspace_github_rules gr ON gr.group_id=g.id`
 	var args []any
 	if a != nil {
@@ -55,7 +65,7 @@ func (s *Store) accessGroups(ctx context.Context, a *domain.Access) ([]domain.Ac
 		var target domain.PushTarget
 		var raw string
 		var id sql.NullString
-		if err := rows.Scan(&g.ID, &g.ServerID, &g.Name, &g.Color, &target.Repository, &target.Branch, &g.Revision, &id, &raw); err != nil {
+		if err := rows.Scan(&g.ID, &g.ServerID, &g.Name, &g.Color, &target.Repository, &target.Branch, &g.Revision, &id, &raw, &g.ArchiveChannels); err != nil {
 			return nil, err
 		}
 		if len(groups) == 0 || groups[len(groups)-1].ID != g.ID {
@@ -166,9 +176,9 @@ func (s *Store) SaveGroup(ctx context.Context, id string, g domain.AccessGroup, 
 	g.Revision++
 	if id == "" {
 		id = domain.NewID("group")
-		_, err = tx.ExecContext(ctx, `INSERT INTO workspace_groups(id,server_id,name,color,repository,branch,revision) VALUES(?,?,?,?,?,?,?)`, id, g.ServerID, g.Name, g.Color, target.Repository, target.Branch, g.Revision)
+		_, err = tx.ExecContext(ctx, `INSERT INTO workspace_groups(id,server_id,name,color,repository,branch,revision,archive_channels) VALUES(?,?,?,?,?,?,?,?)`, id, g.ServerID, g.Name, g.Color, target.Repository, target.Branch, g.Revision, g.ArchiveChannels)
 	} else {
-		_, err = tx.ExecContext(ctx, `UPDATE workspace_groups SET name=?,color=?,repository=?,branch=?,revision=? WHERE id=?`, g.Name, g.Color, target.Repository, target.Branch, g.Revision, id)
+		_, err = tx.ExecContext(ctx, `UPDATE workspace_groups SET name=?,color=?,repository=?,branch=?,revision=?,archive_channels=? WHERE id=?`, g.Name, g.Color, target.Repository, target.Branch, g.Revision, g.ArchiveChannels, id)
 	}
 	if err != nil {
 		return g, err

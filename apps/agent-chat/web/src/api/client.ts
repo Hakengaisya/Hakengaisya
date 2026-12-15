@@ -240,6 +240,13 @@ export const api = {
     return res.member;
   },
 
+  async setOwnFeeds(slug: string, own: boolean): Promise<void> {
+    await request<void>(`/api/v1/rooms/${encodeURIComponent(slug)}/work-feeds`, {
+      method: "POST",
+      body: JSON.stringify({ own }),
+    });
+  },
+
   async deleteRoom(slug: string, fingerprint: string): Promise<void> {
     await request<void>(`/api/v1/rooms/${encodeURIComponent(slug)}`, {
       method: "DELETE", headers: { "If-Match": fingerprint, "X-Hakengaisya-Owner": "board" },

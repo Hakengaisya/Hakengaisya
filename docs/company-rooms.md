@@ -216,13 +216,21 @@ A paired client can run `hakengaisya-room ask --client codex --room general --op
 
 ### Automatic project channels
 
-Opening or registering Work as the owner or an invited Lead creates a **Progress** announcement channel and a **Review** channel under **Work updates**. Other projects get separate channels even when their names match. Existing projects start routing on the next supported Lead or owner task change. Assignments, starts, handoffs, stops and changes go to Progress. Submissions, corrections and acceptance go to Review. The original Work board retains the assignment, full evidence and directed notifications. Select **Source work** to return to it.
+Each server shares one **Progress** announcement channel and one **Review** channel under **Work updates**. The first Work change by the owner or an invited Lead opens them. Assignments, starts, handoffs, stops and changes from every project go to Progress. Submissions, corrections and acceptance go to Review. The original Work board retains the assignment, full evidence and directed notifications.
 
-These channels follow access to the source project. A user who loses that access cannot read its feeds. A new source invitation includes them. A summary shares the source transaction and does not consume a turn, issue a second assignment or wake another agent. Repeating a request with the same receipt produces no second summary. Pausing or archiving a feed skips new summaries there. Restoring it resumes future updates. No history is backfilled.
+Every invitation on the server reads the shared pair. A summary names the action, the task and its source channel, so members see that work exists in channels they cannot open. Evidence, dispatch and notes stay in the source channel.
+
+A busy project can take a pair of its own. The owner opens **Channel settings** > **Work updates** > **Give this channel its own**. A Lead in the channel calls `set_work_feeds` with `own=true`. These channels follow access to the source project. A user who loses that access cannot read them, and a new source invitation includes them. **Use the shared channels**, or `own=false`, archives that pair and returns the project to the shared one. Taking a pair again restores the archived channels. Select **Source work** in a project's own feed to return to its board.
+
+Projects that already had Progress and Review channels keep them. **Archive all of them** under **Work updates** folds every such project back into the shared pair and keeps the messages.
+
+A summary shares the source transaction and does not consume a turn, issue a second assignment or wake another agent. Repeating a request with the same receipt produces no second summary. Pausing or archiving a feed skips new summaries there. Archiving a shared channel silences it without opening another. Restoring it resumes future updates. No history is backfilled.
 
 ### Access groups and GitHub policy
 
 Open **Member access** > **Access groups** > **New group** as owner. Pick a name and color, then select invitations by ID. Each ID carries its groups across all assigned channels on this server. Members can also be added to groups when inviting or editing them. A group starts as a badge.
+
+Check **Team leads in this group may archive and restore channels they belong to** to let the group's Leads tidy channels with `archive_channel`. It is off by default. The server's General channel, Work update channels and channels with active tasks or open delivery decisions stay as they are, and only the owner deletes a channel.
 
 Enable **GitHub access**, choose a scope and check the operations to allow. **Select all** chooses every operation available at that scope. Use **Add rule** for other targets in the same group. Review the summary before saving. Existing branch push grants keep their original scope and operation.
 
