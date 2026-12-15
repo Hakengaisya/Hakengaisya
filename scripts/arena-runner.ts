@@ -56,10 +56,14 @@ function git(cwd: string, args: string[]) {
   }).trim();
 }
 
+// The native variant also restores the on-disk letter case on Windows, where Git writes
+// canonical paths but a channel workspace may be typed in any case.
+const realPath = realpathSync.native;
+
 /** The real location of a path whose tail may not exist yet, so links cannot hide where it is. */
 function realLocation(location: string): string {
   const parent = path.dirname(location);
-  if (existsSync(location) || parent === location) return realpathSync(location);
+  if (existsSync(location) || parent === location) return realPath(location);
   return path.join(realLocation(parent), path.basename(location));
 }
 
@@ -85,7 +89,7 @@ export function prepareWorktree(request: Pick<RunnerRequest, 'repo' | 'root'>, p
       request.repo,
       git(request.repo, ['rev-parse', '--git-common-dir']),
     );
-    if (realpathSync(common) !== realpathSync(expected))
+    if (realPath(common) !== realPath(expected))
       throw new Error(`${p.path_key} is not a worktree of this repository`);
     if (git(target, ['rev-parse', '--abbrev-ref', 'HEAD']) !== p.branch)
       throw new Error(`${p.path_key} is not on ${p.branch}`);

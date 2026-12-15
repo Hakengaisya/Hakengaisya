@@ -63,6 +63,14 @@ test('a proposal worktree is created once on its own branch outside the live che
     base: s.base,
   });
   assert.equal(again.created, false);
+  if (process.platform === 'win32') {
+    // Windows paths ignore case; a workspace typed in another case is the same checkout.
+    const differentCase = prepareWorktree(
+      { repo: s.repo.toUpperCase(), root: s.request.root.toLowerCase() },
+      { path_key: 'x7-t7a', branch: 'arena/X7/T7a', base: s.base },
+    );
+    assert.equal(differentCase.created, false);
+  }
   assert.throws(
     () =>
       prepareWorktree(
