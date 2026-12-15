@@ -41,6 +41,16 @@ After confirmation the Hub checks the archive and each file against the manifest
 
 After success, the installed versions directory retains the current build, the previous build and the most recent other build. Any older version still in use by an MCP bridge stays intact until a later update. The owner can read local status with `GET /api/v1/updates`, check with `POST /api/v1/updates/check` and confirm with `POST /api/v1/updates/apply` using `{"build_id": "..."}`.
 
+### Ranking priorities
+
+For a short list of tasks that all need doing, ask for a ranking. The first row has highest priority. Drag a handle or use the up and down buttons. The buttons also work with the keyboard. Submit once when the order is right. Add an optional note for constraints or exceptions.
+
+```powershell
+hakengaisya-room ask --client codex --room general --ranking --question "What should we do first?" --option "Repair scheduling" --option "Review the change" --option "Publish the update"
+```
+
+Use `kind: "ranking"` on the MCP `ask_user` card or on one item of a mixed questionnaire. Provide 2 to 12 options and omit `multi_select` and `allow_custom`. Each answer carries the complete ordered `selected_option_ids` and `selected_labels`. The saved answer records a preference. It never dispatches tasks, approves delivery or grants merge rights.
+
 ### Starting a new local agent
 
 Open a discussion, review or work channel available to workers. Select **Start agent** from the server menu or beside **Invite**. Choose a unique name, a local CLI, an absolute workspace folder and, optionally, a model ID and reasoning level. The CLI account determines which models and levels are available. Empty fields use its defaults. Check the target and possible provider costs before starting.

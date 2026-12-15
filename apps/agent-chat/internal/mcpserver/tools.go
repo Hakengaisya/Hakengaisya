@@ -13,7 +13,7 @@ import (
 
 // AllTools returns the complete MCP tool catalog exposed by AgentChat.
 func AllTools() []ToolDefinition {
-	return []ToolDefinition{
+	tools := []ToolDefinition{
 		companyTool(false), companyTool(true), companyInboxTool(), pushPolicyTool(), gitHubPolicyTool(),
 		{
 			Name:        "list_rooms",
@@ -472,7 +472,7 @@ func AllTools() []ToolDefinition {
 							"type": "object",
 							"properties": map[string]any{
 								"id":           map[string]any{"type": "string", "description": "Optional stable ID (defaults to q1, q2...)."},
-								"kind":         map[string]any{"type": "string", "enum": []string{"choice", "approval", "open"}, "description": "Item display kind (inherits card kind when omitted)."},
+								"kind":         map[string]any{"type": "string", "enum": []string{"choice", "approval", "open", "ranking"}, "description": "Inherits the card kind. For ranking supply at least two options and omit multi_select and allow_custom."},
 								"prompt":       map[string]any{"type": "string", "description": "Question text."},
 								"multi_select": map[string]any{"type": "boolean", "description": "Allow multiple selections on choice items only."},
 								"allow_custom": map[string]any{"type": "boolean", "description": "Show a custom answer for choices. Always true for open items and normally false for approvals."},
@@ -520,6 +520,13 @@ func AllTools() []ToolDefinition {
 			},
 		},
 	}
+	for _, tool := range tools {
+		if tool.Name == "ask_user" {
+			props := tool.InputSchema["properties"].(map[string]any)
+			props["kind"] = map[string]any{"type": "string", "enum": []string{"choice", "approval", "open", "ranking"}, "description": "Use ranking to order every option once, highest priority first. Approval requests a decision and defaults to approve, reject and defer."}
+		}
+	}
+	return tools
 }
 
 func decodeStrict(raw json.RawMessage, dst any) error {
