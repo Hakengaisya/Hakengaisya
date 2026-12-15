@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -157,8 +158,7 @@ func applyArenaRunner(ctx context.Context, request map[string]any, timeout time.
 	}
 	cmd := exec.CommandContext(child, node, "--input-type=commonjs", "-")
 	hideWindowAttr(cmd)
-	// Checks need the host toolchain, but never the Hub's credentials.
-	cmd.Env = memberEnvironment()
+	cmd.Env = arenaEnvironment()
 	var code bytes.Buffer
 	code.WriteString("globalThis.arenaRequest = JSON.parse(Buffer.from('")
 	code.WriteString(base64.StdEncoding.EncodeToString(data))
@@ -248,6 +248,7 @@ func (s *Service) arenaStep(ctx context.Context, slug string) bool {
 		}
 		for _, p := range prepare {
 			s.markArenaFailed(slug + "/prepare/" + p.PathKey)
+			s.arenaNote(ctx, slug, disputeOfKey(p.PathKey), fmt.Sprintf("worktree %s could not be prepared: %v", p.PathKey, err))
 		}
 		return true
 	}
@@ -257,17 +258,39 @@ func (s *Service) arenaStep(ctx context.Context, slug string) bool {
 			s.arenaNote(ctx, slug, disputeOfKey(p.PathKey), fmt.Sprintf("worktree %s could not be prepared: %s", p.PathKey, p.Error))
 		}
 	}
-	if run != nil && result.Result != nil {
-		change := map[string]any{"op": "dispute_check_result", "dispute": run.dispute, "run": run.Run, "observed": result.Result.Observed}
-		if result.Result.Note != "" {
-			change["note"] = truncateNote(result.Result.Note)
-		}
-		body, _ := json.Marshal(change)
-		if _, err := s.companyAction(ctx, slug, "", "", true, false, body, nil, nil, true); err != nil {
-			s.markArenaFailed(slug + "/run/" + run.dispute + "/" + run.Run)
-		}
+	if run == nil {
+		return true
+	}
+	if result.Result == nil {
+		// Without this the same run would be picked again on every pass.
+		s.markArenaFailed(slug + "/run/" + run.dispute + "/" + run.Run)
+		s.arenaNote(ctx, slug, run.dispute, fmt.Sprintf("%s returned no result", run.Run))
+		return true
+	}
+	change := map[string]any{"op": "dispute_check_result", "dispute": run.dispute, "run": run.Run, "observed": result.Result.Observed}
+	if result.Result.Note != "" {
+		change["note"] = truncateNote(result.Result.Note)
+	}
+	body, _ := json.Marshal(change)
+	if _, err := s.companyAction(ctx, slug, "", "", true, false, body, nil, nil, true); err != nil {
+		s.markArenaFailed(slug + "/run/" + run.dispute + "/" + run.Run)
+		s.arenaNote(ctx, slug, run.dispute, fmt.Sprintf("%s result could not be recorded: %v", run.Run, err))
 	}
 	return true
+}
+
+// arenaEnvironment is the host environment without any Hub or AgentChat variables: the
+// runner, Git and every check inherit it.
+func arenaEnvironment() []string {
+	env := []string{}
+	for _, e := range os.Environ() {
+		k, _, _ := strings.Cut(e, "=")
+		k = strings.ToUpper(k)
+		if !strings.HasPrefix(k, "HAKENGAISYA_") && !strings.HasPrefix(k, "AGENTCHAT_") {
+			env = append(env, e)
+		}
+	}
+	return env
 }
 
 func (s *Service) markArenaFailed(key string) {
@@ -325,7 +348,11 @@ func arenaPreflight(room domain.Room, change json.RawMessage) error {
 		out, err := cmd.Output()
 		return strings.TrimSpace(string(out)), err
 	}
-	if _, err := git("cat-file", "-e", open.Base.Commit+"^{commit}"); open.Base.Commit == "" || err != nil {
+	// Policy validates the hash only after this check; never hand Git an unchecked argument.
+	if !commitPattern.MatchString(open.Base.Commit) {
+		return domain.NewError(domain.ErrInvalidArgument, "Supply a full or abbreviated lowercase commit hash.", "")
+	}
+	if _, err := git("cat-file", "-e", open.Base.Commit+"^{commit}"); err != nil {
 		return domain.NewError(domain.ErrInvalidArgument, "The base commit is not in the bound checkout.", "Fetch it first.")
 	}
 	remotes, err := git("remote", "-v")
@@ -333,14 +360,18 @@ func arenaPreflight(room domain.Room, change json.RawMessage) error {
 		return domain.NewError(domain.ErrInvalidArgument, "The bound workspace is not a Git checkout.", "")
 	}
 	want := normalizeRemote(open.Base.Repository)
+	// Lines read "<name>\t<url> (fetch)"; local URLs may contain spaces.
 	for _, line := range strings.Split(remotes, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && (fields[0] == open.Base.Repository || normalizeRemote(fields[1]) == want) {
+		name, rest, ok := strings.Cut(line, "\t")
+		url, fetch := strings.CutSuffix(strings.TrimRight(rest, "\r"), " (fetch)")
+		if ok && fetch && (name == open.Base.Repository || normalizeRemote(url) == want) {
 			return nil
 		}
 	}
 	return domain.NewError(domain.ErrInvalidArgument, "The bound checkout has no remote named or located at the base repository.", "")
 }
+
+var commitPattern = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 
 func normalizeRemote(url string) string {
 	return strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(strings.TrimSpace(url)), "/"), ".git")

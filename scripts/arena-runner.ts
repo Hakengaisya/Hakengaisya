@@ -7,6 +7,7 @@ import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createWriteStream, existsSync, mkdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+import { finished } from 'node:stream/promises';
 
 export interface PrepareRequest {
   path_key: string;
@@ -55,14 +56,22 @@ function git(cwd: string, args: string[]) {
   }).trim();
 }
 
+/** The real location of a path whose tail may not exist yet, so links cannot hide where it is. */
+function realLocation(location: string): string {
+  const parent = path.dirname(location);
+  if (existsSync(location) || parent === location) return realpathSync(location);
+  return path.join(realLocation(parent), path.basename(location));
+}
+
 /** Resolves a proposal worktree and refuses any location inside the live checkout. */
 export function worktreePath(request: Pick<RunnerRequest, 'repo' | 'root'>, pathKey: string) {
   if (!pathKeyPattern.test(pathKey)) throw new Error(`Invalid worktree key ${pathKey}`);
-  const repo = path.resolve(request.repo);
   const target = path.resolve(request.root, pathKey);
-  const relative = path.relative(repo, target);
-  if (!relative.startsWith('..') && !path.isAbsolute(relative))
-    throw new Error('Proposal worktrees must lie outside the live checkout');
+  const relative = path.relative(realLocation(path.resolve(request.repo)), realLocation(target));
+  // "..foo" is a child named "..foo"; only ".." itself or a "../" prefix leaves the checkout.
+  const outside =
+    relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
+  if (!outside) throw new Error('Proposal worktrees must lie outside the live checkout');
   return target;
 }
 
@@ -107,6 +116,7 @@ function staleObservation(): Observation {
 
 /** Whether the worktree sits exactly on the submitted commit with no local changes. */
 export function worktreeMatches(target: string, commit: string) {
+  if (!/^[0-9a-f]{7,64}$/.test(commit)) return `invalid commit ${JSON.stringify(commit)}`;
   const head = git(target, ['rev-parse', 'HEAD']);
   if (!head.startsWith(commit)) return `HEAD is ${head.slice(0, 12)}, not ${commit}`;
   const dirty = git(target, ['status', '--porcelain=v2', '--untracked-files=all', '--ignored=no']);
@@ -153,6 +163,12 @@ export async function runCheck(
   mkdirSync(logs, { recursive: true });
   const stdoutLog = createWriteStream(path.join(logs, `${r.path_key}-${r.run}.out`));
   const stderrLog = createWriteStream(path.join(logs, `${r.path_key}-${r.run}.err`));
+  // A log that cannot be written must not crash the runner; the digest is still exact.
+  let logError = '';
+  for (const log of [stdoutLog, stderrLog])
+    log.on('error', (error) => {
+      logError ||= `log not written: ${error.message}`;
+    });
   const hash = createHash('sha256');
   const metrics: Record<string, number> = {};
   let pending = '';
@@ -170,13 +186,11 @@ export async function runCheck(
   const { promise, resolve } = Promise.withResolvers<{ observed: Observation; note?: string }>();
   let timedOut = false;
   let settled = false;
-  const finish = (exit: number, note?: string, stale = false) => {
+  const finish = (exit: number, reason?: string, stale = false) => {
     if (settled) return;
     settled = true;
     clearTimeout(timer);
     if (pending) scan(pending);
-    stdoutLog.end();
-    stderrLog.end();
     const observed: Observation = stale
       ? staleObservation()
       : {
@@ -186,7 +200,12 @@ export async function runCheck(
           stdout_sha256: hash.digest('hex'),
           duration_ms: Math.round(performance.now() - started),
         };
-    resolve(note ? { observed, note } : { observed });
+    // Resolve once both logs are closed, so the files are complete when the Hub records the run.
+    const closed = [stdoutLog, stderrLog].map((log) => finished(log.end()).catch(() => {}));
+    void Promise.all(closed).then(() => {
+      const note = [reason, logError].filter(Boolean).join('; ');
+      resolve(note ? { observed, note } : { observed });
+    });
   };
   const child = spawn(r.argv[0], r.argv.slice(1), {
     cwd: target,

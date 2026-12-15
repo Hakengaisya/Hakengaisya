@@ -59,6 +59,47 @@ func waitFor(t *testing.T, what string, done func() bool) {
 	}
 }
 
+func TestDisputeOpenMatchesFetchRemotesWithSpacesAndRefusesUncheckedCommits(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is required")
+	}
+	ctx := context.Background()
+	h := newChannelHub(t)
+	repo := filepath.Join(t.TempDir(), "live")
+	if out, err := exec.Command("git", "init", "-q", "-b", "main", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	arenaGit(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
+	base := arenaGit(t, repo, "rev-parse", "HEAD")
+	spaced := "file:///C:/My Repos/app"
+	arenaGit(t, repo, "remote", "add", "origin", spaced)
+	arenaGit(t, repo, "remote", "add", "mirror", "https://example.invalid/mirror.git")
+	arenaGit(t, repo, "remote", "set-url", "--push", "mirror", "https://example.invalid/push-only.git")
+	if _, err := h.svc.UpdateRoom(ctx, "delivery", domain.UpdateRoomInput{Workspace: &repo}); err != nil {
+		t.Fatal(err)
+	}
+	open := func(repository, commit string) error {
+		body, _ := json.Marshal(map[string]any{
+			"op": "dispute_open", "title": "Digest", "acceptance": "Pick the faster digest",
+			"base":   map[string]any{"repository": repository, "commit": commit},
+			"checks": map[string]any{"pass": map[string]any{"argv": []string{"node", "-e", "0"}, "description": "Runs"}},
+		})
+		_, err := h.svc.CompanyAction(ctx, "delivery", "", "", true, body)
+		return err
+	}
+	if err := open(spaced, "--output=x"); err == nil || !strings.Contains(err.Error(), "lowercase commit hash") {
+		t.Fatalf("an option-like commit reached Git: %v", err)
+	}
+	if err := open("https://example.invalid/push-only", base); err == nil || !strings.Contains(err.Error(), "no remote named") {
+		t.Fatalf("a push-only URL counted as the base repository: %v", err)
+	}
+	// Past the preflight the policy rejects the payload for its own reasons (no project, no
+	// proposals); a remote mismatch would have stopped it before that.
+	if err := open(spaced, base); err == nil || strings.Contains(err.Error(), "no remote named") || strings.Contains(err.Error(), "base commit") {
+		t.Fatalf("a fetch URL with spaces was not recognised: %v", err)
+	}
+}
+
 func TestDisputeChecksRunInProposalWorktreesAndOnlyTheHubRecordsThem(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is required")

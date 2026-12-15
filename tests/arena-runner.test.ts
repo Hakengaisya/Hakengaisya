@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { prepareWorktree, runCheck, runnerEnvironment } from '../scripts/arena-runner.ts';
+import {
+  prepareWorktree,
+  runCheck,
+  runnerEnvironment,
+  worktreePath,
+} from '../scripts/arena-runner.ts';
 
 const node = process.execPath;
 
@@ -72,6 +77,24 @@ test('a proposal worktree is created once on its own branch outside the live che
   );
 });
 
+test('a root that only looks outside the checkout is refused', (t) => {
+  const s = setup(t);
+  // "<repo>/..foo" is a folder inside the checkout whose name starts with two dots.
+  assert.throws(
+    () => worktreePath({ repo: s.repo, root: path.join(s.repo, '..foo') }, 'x7-t7b'),
+    /outside the live checkout/,
+  );
+  // A link beside the checkout that points into it.
+  mkdirSync(path.join(s.repo, 'nested'));
+  const link = path.join(s.dir, 'link');
+  symlinkSync(path.join(s.repo, 'nested'), link, 'junction');
+  assert.throws(
+    () => worktreePath({ repo: s.repo, root: path.join(link, 'work') }, 'x7-t7b'),
+    /outside the live checkout/,
+  );
+  assert.equal(worktreePath(s.request, 'x7-t7b'), path.join(s.request.root, 'x7-t7b'));
+});
+
 test('a check runs in the worktree, hashes all output and reads metrics past 4 KiB', async (t) => {
   const s = setup(t);
   const { observed, note } = await runCheck(s.request, run(s.base.slice(0, 7), [node, 'check.js']));
@@ -99,6 +122,13 @@ test('a dirty or moved worktree is stale, not a pass or a fail', async (t) => {
   assert.match(moved.note ?? '', /HEAD is/);
   const missing = await runCheck(s.request, { ...run(s.base, [node]), path_key: 'x7-t7z' });
   assert.equal(missing.observed.stale, true);
+});
+
+test('a run without a valid commit is stale', async (t) => {
+  const s = setup(t);
+  const result = await runCheck(s.request, run('', [node, 'check.js']));
+  assert.equal(result.observed.stale, true);
+  assert.match(result.note ?? '', /invalid commit/);
 });
 
 test('a command that cannot start verifies nothing', async (t) => {
