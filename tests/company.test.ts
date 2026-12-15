@@ -34,6 +34,51 @@ function fixture() {
 
 const scope = { title: 'Export', acceptance: 'Consistent totals', writes: ['src/export'] };
 
+test('dedicated chat sessions stay out of work, including assignment and review', () => {
+  for (const client of ['codex-worker', 'omp-worker', 'claude-worker']) {
+    const { input, apply } = fixture();
+    const producer = input.roster.find((seat) => seat.member_id === 'producer');
+    assert.ok(producer);
+    producer.client_type = client;
+    assert.throws(
+      () =>
+        apply('director', { op: 'department', member: 'producer', title: 'Review', capacity: 1 }),
+      /chat-only/,
+    );
+    apply('director', { op: 'department', member: 'manager', title: 'Export', capacity: 2 });
+    assert.throws(
+      () => apply('manager', { op: 'staff', department: 'D2', member: 'producer' }),
+      /chat-only/,
+    );
+    assert.throws(() => nextCompanyWork({ ...input, actor: 'producer' }), /connected work seat/);
+    assert.throws(
+      () =>
+        apply('manager', {
+          op: 'create',
+          department: 'D2',
+          ...scope,
+          review_policy: {
+            mode: 'cross_review',
+            required_count: 1,
+            pass_ratio: 100,
+            reviewers: ['producer'],
+          },
+        }),
+      /chat-only/,
+    );
+    producer.client_type =
+      client === 'omp-worker' ? 'omp' : client === 'claude-worker' ? 'claude-code' : 'codex';
+    apply('manager', { op: 'staff', department: 'D2', member: 'producer' });
+    const queued = apply('manager', { op: 'create', department: 'D2', ...scope });
+    assert.deepEqual(queued.targets, ['producer']);
+    producer.client_type = client;
+    assert.throws(
+      () => apply('manager', { op: 'assign', id: queued.id, version: 1, worker: 'producer' }),
+      /chat-only/,
+    );
+  }
+});
+
 test('old queued duplicates keep history and the first card remains assignable', () => {
   const { apply } = fixture();
   const { board } = apply('director', {

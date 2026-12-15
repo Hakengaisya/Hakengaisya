@@ -16,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { APIError, api, request } from "../api/client";
-import type { Access, Member, RoadmapItem, Room, Server } from "../types/domain";
+import { isChatWorker, type Access, type Member, type RoadmapItem, type Room, type Server } from "../types/domain";
 import { Dialog } from "./Workspace";
 import { PolicyForm, readPolicy } from "./PeerReview";
 import "../styles/tasks.css";
@@ -598,7 +598,7 @@ export function TaskForm({
               !m.muted &&
               !m.removed &&
               m.status !== "offline" &&
-              m.client_type !== "codex-worker",
+              !isChatWorker(m.client_type),
           ),
         );
         if (!self && !v.board) {
@@ -608,7 +608,7 @@ export function TaskForm({
               !m.muted &&
               !m.removed &&
               m.status !== "offline" &&
-              m.client_type !== "codex-worker" &&
+              !isChatWorker(m.client_type) &&
               (!v.invited_seats.includes(m.member_id) || v.lead_seats.includes(m.member_id)),
           );
           setLeaders(candidates);

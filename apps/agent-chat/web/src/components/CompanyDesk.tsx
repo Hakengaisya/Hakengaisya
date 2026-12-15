@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { request } from "../api/client";
-import type { Access, Member, Room } from "../types/domain";
+import { isChatWorker, type Access, type Member, type Room } from "../types/domain";
 import "../styles/company.css";
 import {
   ReviewMeter,
@@ -177,7 +177,7 @@ export function CompanyDesk({
   const reserved = new Set([board?.director, ...teams.flatMap((d) => [d.lead, ...d.staff])]);
   const free = employees.filter(
     (m) =>
-      !reserved.has(m.member_id) && !m.muted && m.status !== "offline" && m.client_type !== "codex-worker",
+      !reserved.has(m.member_id) && !m.muted && m.status !== "offline" && !isChatWorker(m.client_type),
   );
   const actor = owner ? "human_" + room.slug : self?.seats[room.slug];
   const readonly = room.archived || (!owner && (!actor || !self?.writable[room.slug]));
@@ -194,7 +194,7 @@ export function CompanyDesk({
     );
   const up = (id: string) =>
     employees.some(
-      (m) => m.member_id === id && m.status !== "offline" && !m.muted && m.client_type !== "codex-worker",
+      (m) => m.member_id === id && m.status !== "offline" && !m.muted && !isChatWorker(m.client_type),
     );
   const begin = (f: Form) => {
     if (readonly || (locked && f.op !== "stopped")) return;

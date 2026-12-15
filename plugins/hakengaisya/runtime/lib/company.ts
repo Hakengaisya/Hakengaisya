@@ -155,6 +155,8 @@ function reviewField(value: unknown, field: string, required: boolean) {
   return label(value, field);
 }
 const live = (j: Job) => !['cancelled', 'accepted'].includes(j.state);
+const chatOnly = (s: Seat) =>
+  ['codex-worker', 'omp-worker', 'claude-worker'].includes(s.client_type);
 function context(s: Seat) {
   return sha256Digest([
     s.client_type,
@@ -263,7 +265,7 @@ export function nextCompanyWork(input: CompanyRequest) {
   const { room, actor, roster, board, held, workerOnly } = input;
   const seat = roster.find((m) => m.member_id === actor && !m.is_human);
   check(
-    seat && !seat.muted && seat.status !== 'offline' && seat.client_type !== 'codex-worker',
+    seat && !seat.muted && seat.status !== 'offline' && !chatOnly(seat),
     'Use a connected work seat',
   );
   const view = {
@@ -433,7 +435,7 @@ export function changeCompany(input: CompanyRequest) {
     const s = roster.find((m) => m.member_id === id && !m.is_human);
     check(s, 'Choose a room employee');
     check(
-      s.client_type !== 'codex-worker',
+      !chatOnly(s),
       'Dedicated chat-only sessions cannot operate the task tools. Choose a connected MCP session.',
     );
     check(!s.muted && s.status !== 'offline', 'Employee is offline or muted');
@@ -1120,10 +1122,7 @@ export function changeCompany(input: CompanyRequest) {
         if (
           !roster.some(
             (s) =>
-              s.member_id === next.worker &&
-              s.status !== 'offline' &&
-              !s.muted &&
-              s.client_type !== 'codex-worker',
+              s.member_id === next.worker && s.status !== 'offline' && !s.muted && !chatOnly(s),
           )
         )
           next.worker = '';
@@ -1296,7 +1295,7 @@ export function changeCompany(input: CompanyRequest) {
             m.is_human ||
             m.muted ||
             m.status === 'offline' ||
-            m.client_type === 'codex-worker' ||
+            chatOnly(m) ||
             !canVote(board, j, m)
           )
             continue;
@@ -1654,7 +1653,7 @@ export function changeCompany(input: CompanyRequest) {
         s &&
         !s.muted &&
         s.status !== 'offline' &&
-        s.client_type !== 'codex-worker' &&
+        !chatOnly(s) &&
         !job.review_policy?.reviewers?.includes(member) &&
         !busy(board, member)
       )
