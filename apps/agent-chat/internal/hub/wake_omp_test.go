@@ -91,4 +91,16 @@ func TestOMPSeatResumesItsSessionWithThePromptOnStdin(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("a missing session counted as woken: %v", err)
 	}
+
+	// A reference shaped like an option never starts the harness.
+	if err = os.Remove(filepath.Join(record, "args")); err != nil {
+		t.Fatal(err)
+	}
+	member := domain.Member{ClientType: "omp", ConversationRef: " --auto-approve", Workspace: workspace}
+	if _, _, err = (&Service{}).defaultResumeRunner(context.Background(), member.ClientType, domain.Room{}, member, "hi"); err == nil {
+		t.Fatal("an option was accepted as a session")
+	}
+	if _, err = os.Stat(filepath.Join(record, "args")); !os.IsNotExist(err) {
+		t.Fatalf("the harness ran with an option for a session: %v", err)
+	}
 }

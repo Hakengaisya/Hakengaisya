@@ -128,6 +128,15 @@ func (s *Service) defaultResumeRunner(
 			"Bind your real session/conversation ID via join_room or update_member first.",
 		)
 	}
+	// A member reports its own conversation_ref; one that starts with a dash would reach the
+	// harness as an option instead of a session.
+	if strings.HasPrefix(sessionID, "-") {
+		return 0, nil, domain.NewError(
+			domain.ErrInvalidArgument,
+			"member conversation_ref is not a session ID; cannot resume session",
+			"Bind your real session/conversation ID via join_room or update_member first.",
+		)
+	}
 
 	binPath, err := resolveHarnessExecutable(binName)
 	if err != nil {
