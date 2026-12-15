@@ -40,6 +40,10 @@ type Board = {
       reviewer?: string;
       state: string;
       reuse?: boolean;
+      change_request?: { actor: string; version: number; revision: number };
+      supersedes?: { id: string; version: number; revision: number };
+      superseded_by?: string;
+      stop_receipt?: { actor: string; evidence: string; revision: number };
       title: string;
       source?: string;
       from?: string;
@@ -297,6 +301,8 @@ test('two departments use the real embedded policy, room messages and separate M
   const start = (job: typeof a) => ({ op: 'start', id: job.id, version: job.version });
   await Promise.all([worker.act(start(a)), other.act(start(b))]);
   const revision = (await owner()).revision;
+  const untouched = (await other.inbox()).items.find((item: { id: string }) => item.id === b.id);
+  assert.equal(untouched.action, 'submit');
   await assert.rejects(worker.act(start(a)), /task changed/);
   assert.equal((await owner()).revision, revision);
   const requested = await owner({
@@ -305,10 +311,22 @@ test('two departments use the real embedded policy, room messages and separate M
     id: a.id,
     version: 2,
     title: 'Import instead',
+    acceptance: 'Import a recorded order with its original price',
     writes: ['src/import'],
   });
   assert.equal(requested.board.jobs[0].state, 'stopping');
   assert.equal(requested.board.jobs[1].state, 'working');
+  assert.deepEqual(requested.board.jobs[0].change_request, {
+    actor: 'human_general',
+    version: 2,
+    revision: requested.revision,
+  });
+  assert.equal(requested.board.jobs.length, 2);
+  assert.deepEqual(
+    (await other.inbox()).items.find((item: { id: string }) => item.id === b.id),
+    untouched,
+  );
+  assert.equal((await worker.inbox()).items[0].action, 'stopped');
   const stale = { op: 'submit', id: a.id, version: 2, result: 'old.json', evidence: 'old check' };
   await assert.rejects(worker.act(stale), /task changed/);
   const replaced = await worker.act({
@@ -322,7 +340,29 @@ test('two departments use the real embedded policy, room messages and separate M
   assert.equal(next.reuse, true);
   assert.equal(replaced.board.jobs[0].state, 'cancelled');
   assert.equal(replaced.board.jobs[1].version, 2);
-  await worker.act(start(next));
+  assert.equal(replaced.board.jobs[0].superseded_by, next.id);
+  assert.deepEqual(replaced.board.jobs[0].stop_receipt, {
+    actor: worker.member,
+    evidence: 'Pending writes stopped',
+    revision: replaced.revision,
+  });
+  const prior = { id: a.id, version: 2, revision: requested.revision };
+  assert.deepEqual(next.supersedes, prior);
+  assert.deepEqual((await worker.inbox()).items[0].supersedes, prior);
+  const startedNext = await worker.act(start(next));
+  assert.ok(startedNext.dispatch);
+  assert.deepEqual(startedNext.dispatch.acceptance, [
+    'Import a recorded order with its original price',
+  ]);
+  assert.deepEqual(
+    startedNext.dispatch.inputs.find((x) => x.id === 'replaced_task')?.external,
+    prior,
+  );
+  assert.deepEqual(
+    (await other.inbox()).items.find((item: { id: string }) => item.id === b.id),
+    untouched,
+  );
+  await assert.rejects(worker.act(stale), /task changed/);
   const report = await worker.act({
     op: 'submit',
     id: next.id,

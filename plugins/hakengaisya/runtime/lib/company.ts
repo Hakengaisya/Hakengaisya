@@ -69,6 +69,10 @@ interface Job extends Scope, ReviewState {
   from?: string;
   source?: string;
   replacement?: Scope;
+  supersedes?: { id: string; version: number; revision: number };
+  superseded_by?: string;
+  change_request?: { actor: string; revision: number; version: number };
+  stop_receipt?: { actor: string; revision: number; evidence: string };
   binding?: string;
   result?: string;
   evidence?: string;
@@ -287,6 +291,7 @@ export function nextCompanyWork(input: CompanyRequest) {
       state: j.state,
       title: j.title,
       acceptance: j.acceptance,
+      ...(j.supersedes ? { supersedes: j.supersedes } : {}),
     };
     if (j.worker === actor && j.state !== 'review') {
       check(j.binding === context(seat), 'Use the assigned conversation');
@@ -598,6 +603,16 @@ export function changeCompany(input: CompanyRequest) {
     id = job.id;
     board.jobs.push(job);
     return job;
+  };
+  const replaceTask = (j: Job, scope: Scope) => {
+    const replacement = addJob(scope, j.from ? board.jobs.find((v) => v.id === j.from) : undefined);
+    // A pre-upgrade stop request may have no structured change record.
+    if (j.change_request) {
+      const { version, revision } = j.change_request;
+      replacement.supersedes = { id: j.id, version, revision };
+    }
+    j.superseded_by = replacement.id;
+    return replacement;
   };
   const requestID =
     c.request_id === undefined ? undefined : label(c.request_id, 'a stable request ID', 128);
@@ -1080,6 +1095,7 @@ export function changeCompany(input: CompanyRequest) {
         );
       }
       const prior = describe(j);
+      j.change_request = { actor: human ? ownerID : actor, revision, version: j.version };
       j.version++;
       if (j.state === 'working') {
         j.state = 'stopping';
@@ -1096,12 +1112,7 @@ export function changeCompany(input: CompanyRequest) {
       } else {
         j.state = 'cancelled';
         message = `Closed · ${prior}`;
-        if (replacement)
-          message +=
-            ' → ' +
-            describe(
-              addJob(replacement, j.from ? board.jobs.find((v) => v.id === j.from) : undefined),
-            );
+        if (replacement) message += ` → ${describe(replaceTask(j, replacement))}`;
       }
       tell(previous);
       tell(d.lead);
@@ -1110,14 +1121,18 @@ export function changeCompany(input: CompanyRequest) {
     case 'stopped': {
       const j = current();
       check(j.state === 'stopping', 'No stop pending');
-      if (human) label(c.evidence, 'evidence that the worker has stopped');
-      else asWorker(j);
+      if (!human) asWorker(j);
+      const evidence = label(
+        c.evidence,
+        human ? 'evidence that the worker has stopped' : 'stop evidence',
+      );
+      j.stop_receipt = { actor: human ? ownerID : actor, revision, evidence };
       const next = j.replacement;
       delete j.dispatch;
       delete j.replacement;
       j.state = 'cancelled';
       j.version++;
-      message = `Stop confirmed · ${j.id} · ${label(c.evidence, 'stop evidence')}`;
+      message = `Stop confirmed · ${j.id} · ${evidence}`;
       if (next) {
         if (
           !roster.some(
@@ -1126,10 +1141,7 @@ export function changeCompany(input: CompanyRequest) {
           )
         )
           next.worker = '';
-        const replacement = addJob(
-          next,
-          j.from ? board.jobs.find((v) => v.id === j.from) : undefined,
-        );
+        const replacement = replaceTask(j, next);
         message += ` → ${describe(replacement)}`;
       }
       tell(department(board, j.department).lead);
@@ -1165,6 +1177,7 @@ export function changeCompany(input: CompanyRequest) {
               ])
             : tree;
       const contextInputs: Record<string, unknown> = {};
+      if (j.supersedes) contextInputs.replaced_task = j.supersedes;
       if (j.from) {
         const source = board.jobs.find((job) => job.id === j.from);
         check(

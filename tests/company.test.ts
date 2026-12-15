@@ -246,6 +246,34 @@ test('a stop request keeps the conflicting queue quiet until writes actually sto
   assert.deepEqual(stopped.targets, ['producer']);
 });
 
+test('revising queued work records its original version without inventing a stop receipt', () => {
+  const { apply } = fixture();
+  apply('director', { op: 'department', member: 'manager', title: 'Export', capacity: 1 });
+  const { id } = apply('manager', { op: 'create', department: 'D2', ...scope });
+  const revised = apply('manager', {
+    op: 'revise',
+    id,
+    version: 1,
+    ...scope,
+    acceptance: 'Line items match',
+  });
+  const [old, next] = revised.board.jobs;
+  assert.equal(old.state, 'cancelled');
+  assert.equal(old.acceptance, scope.acceptance);
+  assert.equal(old.stop_receipt, undefined);
+  assert.equal(old.superseded_by, next.id);
+  assert.deepEqual(old.change_request, {
+    actor: 'manager',
+    revision: revised.revision,
+    version: 1,
+  });
+  assert.deepEqual(next.supersedes, { id, revision: revised.revision, version: 1 });
+  assert.equal(next.acceptance, 'Line items match');
+  assert.equal(next.from, undefined);
+  assert.equal(next.source, undefined);
+  assert.throws(() => apply('manager', { op: 'revise', id, version: 1, ...scope }), /task changed/);
+});
+
 test('a claim retry only reuses the original receipt for the same seat and version', () => {
   const { input, apply } = fixture();
   apply('director', { op: 'department', member: 'manager', title: 'Export', capacity: 1 });

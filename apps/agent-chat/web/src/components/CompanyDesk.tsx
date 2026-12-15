@@ -50,7 +50,11 @@ interface Task extends ReviewData {
   evidence?: string;
   feedback?: string;
   reuse?: boolean;
-  replacement?: { title: string; worker?: string };
+  replacement?: { title: string; worker?: string; acceptance: string; writes: string[] };
+  supersedes?: { id: string; version: number; revision: number };
+  superseded_by?: string;
+  change_request?: { actor: string; revision: number; version: number };
+  stop_receipt?: { actor: string; revision: number; evidence: string };
   writes: string[];
   usage?: {
     input_tokens: number | null;
@@ -58,6 +62,21 @@ interface Task extends ReviewData {
     output_tokens: number | null;
   };
 }
+function TaskChange({ previous, name }: { previous?: Task; name: (id: string) => string }) {
+  if (!previous) return <p>Earlier task unavailable</p>;
+  const change = previous.change_request;
+  const receipt = previous.stop_receipt;
+  return (
+    <>
+      {change && <p>Changed by {name(change.actor)} · Board revision {change.revision}</p>}
+      <p>Previous goal · {previous.title}</p>
+      <p>Previous check · {previous.acceptance}</p>
+      <p>Previous writes · {previous.writes.join(", ") || "Read only"}</p>
+      {receipt && <p>Stop confirmed by {name(receipt.actor)} · {receipt.evidence}</p>}
+    </>
+  );
+}
+
 interface Board {
   director: string;
   objective: string;
@@ -432,7 +451,20 @@ export function CompanyDesk({
                 </p>
               )}
               {j.feedback && <p className="company-note">Review · {j.feedback}</p>}
-              {j.replacement && <p className="company-note">Next · {j.replacement.title}</p>}
+              {j.supersedes && (
+                <details className="task-change">
+                  <summary>Replaces {j.supersedes.id} v{j.supersedes.version} · Change #{j.supersedes.revision}</summary>
+                  <TaskChange previous={jobs.find(job => job.id === j.supersedes?.id)} name={name} />
+                </details>
+              )}
+              {j.replacement && (
+                <div className="task-change">
+                  <strong>Waiting for {name(j.worker)} to stop</strong>
+                  <p>Next · {j.replacement.title}</p>
+                  <p>New check · {j.replacement.acceptance}</p>
+                  <p>Proposed writes · {j.replacement.writes.join(", ") || "Read only"}</p>
+                </div>
+              )}
               {view?.approvals?.[j.id] && <DeliveryStatus card={view.approvals[j.id]!} />}
               {(j.state !== "queued" || !j.signed_by) && <ReviewMeter item={j} />}
               <div className="review-actions">
@@ -575,9 +607,10 @@ export function CompanyDesk({
             {work
               .filter((j) => j.state === "cancelled")
               .map((j) => (
-                <p key={j.id}>
-                  {j.id} · {j.title}
-                </p>
+                <details className="task-change" key={j.id}>
+                  <summary>{j.id} · {j.title}{j.superseded_by && " → " + j.superseded_by}</summary>
+                  <TaskChange previous={j} name={name} />
+                </details>
               ))}
           </details>
         )}
@@ -1006,6 +1039,14 @@ export function CompanyDesk({
               </label>
             )}
             {op === "cancel" && <p>Cancel “{draft.job?.title}” without pausing the room?</p>}
+            {op === "revise" && draft.job && (
+              <div className="task-change">
+                <strong>Changing {draft.job.id} v{draft.job.version}</strong>
+                <p>Current check · {draft.job.acceptance}</p>
+                <p>Current writes · {draft.job.writes.join(", ") || "Read only"}</p>
+                <p>Other active assignments stay in place · {jobs.filter(j => j.id !== draft.job?.id && j.state === "working").length}</p>
+              </div>
+            )}
             {(op === "cancel" || op === "revise") && draft.job?.state === "working" && (
               <p className="company-note">
                 The current employee must stop writing before their replacement task can start. Other

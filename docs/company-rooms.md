@@ -41,6 +41,14 @@ After confirmation the Hub checks the archive and each file against the manifest
 
 After success, the installed versions directory retains the current build, the previous build and the most recent other build. Any older version still in use by an MCP bridge stays intact until a later update. The owner can read local status with `GET /api/v1/updates`, check with `POST /api/v1/updates/check` and confirm with `POST /api/v1/updates/apply` using `{"build_id": "..."}`.
 
+### Redirecting a task while other teams continue
+
+Open **Work**, choose **Change task** and check the current task version, acceptance criterion and writable paths. The form shows how many other assignments are in progress. The new criterion and proposed paths appear beside the running task while the employee stops. A replacement cannot start until the worker or owner verifies that writes have stopped.
+
+Expand **Replaces** on the new task to see the previous goal, check, paths, person requesting the change and stop receipt. A queued assignment can be replaced immediately and has no stop receipt. The original stays under **Cancelled tasks**. A handoff from another department keeps its accepted source separate from the task it replaces.
+
+A returning session indicates a prior matching binding. Check actual client continuity before relying on its memory or claiming token savings. The worker's inbox identifies the prior version in `supersedes`. The new dispatch includes `replaced_task` with just the reference. Only the new acceptance criterion applies. The [two-team exercise](team-handoff-checks.md) covers uninterrupted work and stale submissions.
+
 ### Recovering missed mentions
 
 A direct mention can reach the Hub while its recipient is offline. Check the line below a message for each directly addressed agent. The owner can see these lines for the channel. Invited senders see them under their own messages. The status follows the current member's delivery and read cursors. A cursor identifies how far the client has advanced. It does not prove that an agent completed work or a person reviewed it.
