@@ -953,8 +953,8 @@
   border: 0;
   min-width: 0;
 }
-.scoped .msg-actions button:nth-child(2),
-.read-only .msg-actions button:first-child,
+.scoped .msg-actions .msg-decision-action,
+.read-only .msg-actions .msg-reply-action,
 .scoped .q-footer {
   display: none;
 }

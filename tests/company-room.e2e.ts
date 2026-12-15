@@ -43,6 +43,7 @@ type Board = {
       change_request?: { actor: string; version: number; revision: number };
       supersedes?: { id: string; version: number; revision: number };
       superseded_by?: string;
+      message_source?: { seq: number; id: number; created_at: string; edited_at?: string };
       stop_receipt?: { actor: string; evidence: string; revision: number };
       title: string;
       source?: string;
@@ -220,6 +221,70 @@ function connectFixture(startup: string, stop: () => Promise<void>) {
     stop,
   };
 }
+
+test('chat intake queues a same-room task with an exact source version and no copied content', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Delivery lead');
+  const worker = await hub.invite('Source', 'worker');
+  const message = (
+    await worker.tool('post_message', {
+      member_id: worker.member,
+      content: 'Private draft details stay in chat',
+    })
+  ).message;
+  const ref = { id: message.id, seq: message.seq, created_at: message.created_at };
+  const change = {
+    op: 'create',
+    title: 'Review totals',
+    acceptance: 'Add three subtotals',
+    writes: [],
+    request_id: 'chat-1-totals',
+    message_source: { room: 'general', ...ref },
+  };
+  await assert.rejects(worker.act(change), /owner or an invited Lead/);
+  await assert.rejects(
+    lead.act({ ...change, message_source: { ...change.message_source, room: 'delivery' } }),
+    /from this channel/,
+  );
+  await assert.rejects(lead.act({ ...change, worker: worker.member }), /Queue a chat request/);
+  await assert.rejects(
+    lead.act({ ...change, message_source: { ...change.message_source, id: message.id + 1 } }),
+    /source message changed/,
+  );
+  const [one, two] = await Promise.all([lead.act(change), lead.web(change)]);
+  assert.equal(one.receipt?.seq, two.receipt?.seq);
+  assert.notEqual(one.receipt?.reused, two.receipt?.reused);
+  const job = one.board.jobs[0];
+  assert.equal(one.board.jobs.length, 1);
+  assert.equal(job.state, 'queued');
+  assert.deepEqual(job.message_source, ref);
+  assert.equal(JSON.stringify(one.board).includes(message.content), false);
+  assert.equal((await lead.inbox()).items[0].message_source.seq, ref.seq);
+  const edited = (
+    await worker.tool('edit_message', {
+      member_id: worker.member,
+      seq: ref.seq,
+      content: 'A different request',
+    })
+  ).message;
+  await assert.rejects(lead.act(change), /source message changed/);
+  const next = {
+    ...change,
+    title: 'Prepare summary',
+    request_id: 'chat-1-summary',
+    message_source: { ...change.message_source, edited_at: edited.edited_at },
+  };
+  const revised = await lead.act(next);
+  assert.equal(revised.board.jobs.length, 2);
+  assert.equal(revised.board.jobs[1].message_source?.edited_at, edited.edited_at);
+  assert.deepEqual(revised.board.jobs[0].message_source, ref);
+  await worker.tool('recall_message', { member_id: worker.member, seq: ref.seq });
+  await assert.rejects(lead.act(next), /source message changed/);
+  const final = await hub.owner();
+  assert.equal(final.board.jobs.length, 2);
+  assert.equal(JSON.stringify(final.board).includes('A different request'), false);
+});
 
 test('a missed review remains actionable across two restarts without reissuing it', {
   timeout: 30000,

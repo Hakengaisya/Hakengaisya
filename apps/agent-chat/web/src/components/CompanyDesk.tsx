@@ -55,6 +55,7 @@ interface Task extends ReviewData {
   replacement?: { title: string; worker?: string; acceptance: string; writes: string[] };
   supersedes?: { id: string; version: number; revision: number };
   superseded_by?: string;
+  message_source?: { seq: number };
   change_request?: { actor: string; revision: number; version: number };
   stop_receipt?: { actor: string; revision: number; evidence: string };
   writes: string[];
@@ -457,6 +458,11 @@ export function CompanyDesk({
                   </div>
                 )}
               </dl>
+              {j.message_source && (
+                <button type="button" className="task-source-link" onClick={() => openChat(room.slug, j.message_source!.seq)}>
+                  Source message #{j.message_source.seq}
+                </button>
+              )}
               {j.from && (
                 <p className="company-note">
                   From {j.from} · {j.source}

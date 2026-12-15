@@ -69,6 +69,7 @@ interface Job extends Scope, ReviewState {
   from?: string;
   source?: string;
   replacement?: Scope;
+  message_source?: { seq: number; id: number; created_at: string; edited_at?: string };
   supersedes?: { id: string; version: number; revision: number };
   superseded_by?: string;
   change_request?: { actor: string; revision: number; version: number };
@@ -133,6 +134,8 @@ interface Action {
   proposal?: string;
 }
 export interface CompanyRequest {
+  /** A chat reference validated by the Hub before commit. */
+  messageSource?: Job['message_source'] & { room: string };
   room: string;
   actor: string;
   human: boolean;
@@ -292,6 +295,7 @@ export function nextCompanyWork(input: CompanyRequest) {
       title: j.title,
       acceptance: j.acceptance,
       ...(j.supersedes ? { supersedes: j.supersedes } : {}),
+      ...(j.message_source ? { message_source: j.message_source } : {}),
     };
     if (j.worker === actor && j.state !== 'review') {
       check(j.binding === context(seat), 'Use the assigned conversation');
@@ -611,9 +615,21 @@ export function changeCompany(input: CompanyRequest) {
       const { version, revision } = j.change_request;
       replacement.supersedes = { id: j.id, version, revision };
     }
+    if (j.message_source) replacement.message_source = j.message_source;
     j.superseded_by = replacement.id;
     return replacement;
   };
+  const src = input.messageSource;
+  if (src) {
+    check(
+      c.op === 'create' &&
+        src.room === room &&
+        (human || input.lead) &&
+        !!c.request_id &&
+        !c.worker,
+      'Queue a chat request with a stable request ID before assignment',
+    );
+  }
   const requestID =
     c.request_id === undefined ? undefined : label(c.request_id, 'a stable request ID', 128);
   if (requestID)
@@ -977,8 +993,25 @@ export function changeCompany(input: CompanyRequest) {
       }
       const scope = makeScope(d);
       const prior = existing(scope, source);
-      if (prior) return reuse(prior.id, Number(prior.id.slice(1)));
+      if (prior) {
+        if (src)
+          check(
+            prior.message_source?.id === src.id &&
+              prior.message_source.seq === src.seq &&
+              prior.message_source.created_at === src.created_at &&
+              prior.message_source.edited_at === src.edited_at,
+            'This work already exists. Open the original task.',
+          );
+        return reuse(prior.id, Number(prior.id.slice(1)));
+      }
       const j = addJob(scope, source);
+      if (src)
+        j.message_source = {
+          seq: src.seq,
+          id: src.id,
+          created_at: src.created_at,
+          edited_at: src.edited_at,
+        };
       j.request_id = requestID;
       message = (source ? `Handoff from ${source.id} · ` : 'New work · ') + describe(j);
       if (j.source) message += ` · Input ${j.source}`;

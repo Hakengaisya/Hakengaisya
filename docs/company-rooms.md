@@ -41,6 +41,14 @@ After confirmation the Hub checks the archive and each file against the manifest
 
 After success, the installed versions directory retains the current build, the previous build and the most recent other build. Any older version still in use by an MCP bridge stays intact until a later update. The owner can read local status with `GET /api/v1/updates`, check with `POST /api/v1/updates/check` and confirm with `POST /api/v1/updates/apply` using `{"build_id": "..."}`.
 
+### From a conversation to a task
+
+An owner or a Lead with access to Work can open an ordinary chat message and choose **Create task from message**. The draft stays in that channel. Enter an objective and an acceptance criterion, review the department and write scope, then create the task. This queues work for assignment or claim. The action never grants access or runs a worker. Open **Source message** on the Work card to return to the original conversation.
+
+The task stores a reference to the message version used when the task was created. Chat text and attachments are not automatically copied into the objective. If the message changes or is recalled while the draft is open, review the source again. Editing the original after creation leaves the saved task unchanged. Use **Change task** for a new requirement.
+
+A Lead using MCP can pass `message_source` in a `company_action` create request. Supply the current channel as `room` and the exact `seq`, `id`, `created_at` and optional `edited_at` from the message. Use a stable `request_id` for a retry of the same deliverable. Omit the worker. Keep the chat reference separate from roadmap conversion and accepted departmental handoffs.
+
 ### Redirecting a task while other teams continue
 
 Open **Work**, choose **Change task** and check the current task version, acceptance criterion and writable paths. The form shows how many other assignments are in progress. The new criterion and proposed paths appear beside the running task while the employee stops. A replacement cannot start until the worker or owner verifies that writes have stopped.

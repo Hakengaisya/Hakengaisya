@@ -301,6 +301,21 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 	if access != nil && (owner || access.Seats[room.Slug] != memberID || !access.CanWrite(room)) {
 		return empty, domain.NewError(domain.ErrInvalidArgument, "Use your own writable room seat.", "")
 	}
+	var origin struct {
+		Op     string                `json:"op"`
+		Source *domain.MessageSource `json:"message_source"`
+	}
+	if err = json.Unmarshal(change, &origin); err != nil {
+		return empty, domain.NewError(domain.ErrInvalidArgument, "Invalid action or chat reference.", "")
+	}
+	if origin.Source != nil {
+		if origin.Op != "create" || runner || source != nil || delivery != nil || !owner && (access == nil || access.Role != "lead") {
+			return empty, domain.NewError(domain.ErrPermissionDenied, "Only the owner or an invited Lead may create a task from chat.", "")
+		}
+		if err = s.store.CheckMessageSource(ctx, room.Slug, origin.Source); err != nil {
+			return empty, err
+		}
+	}
 	if owner && !runner {
 		if err = arenaPreflight(room, change); err != nil {
 			return empty, err
@@ -336,13 +351,16 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 		result, err := applyCompanyPolicy(ctx, map[string]any{
 			"room": room.Slug, "actor": memberID, "human": owner, "runner": owner && runner,
 			"lead": access != nil && access.Role == "lead", "workerOnly": access != nil && access.Role != "lead",
-			"board": view.Board, "change": change, "roster": members, "leadSeats": view.LeadSeats, "invitedSeats": view.InvitedSeats,
+			"board": view.Board, "change": change, "messageSource": origin.Source, "roster": members, "leadSeats": view.LeadSeats, "invitedSeats": view.InvitedSeats,
 		})
 		if err != nil {
 			return empty, err
 		}
 		receipt := &domain.CompanyReceipt{ID: result.ID, Revision: result.Revision, Reused: result.Reused}
 		if result.Reused {
+			if err = s.store.CheckMessageSource(ctx, room.Slug, origin.Source); err != nil {
+				return empty, err
+			}
 			if source != nil {
 				if !s.StillAllowed(ctx, source.Room) {
 					return empty, domain.NewError(domain.ErrMemberRemoved, "Checklist access changed.", "")
@@ -363,7 +381,7 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 			return s.actionView(ctx, room.Slug, view)
 		}
 		commit := &domain.CompanyCommit{
-			Delivery: delivery, Source: source, ID: result.ID, Revision: result.Revision, Board: result.Board, Targets: result.Targets,
+			Delivery: delivery, Source: source, MessageSource: origin.Source, ID: result.ID, Revision: result.Revision, Board: result.Board, Targets: result.Targets,
 			Roster: members, Session: session, MemberBoard: memberBoard, Action: change, LeadSeats: view.LeadSeats,
 			InvitedSeats: view.InvitedSeats,
 		}

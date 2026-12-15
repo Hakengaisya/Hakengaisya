@@ -160,6 +160,9 @@ func commitCompany(ctx context.Context, tx *sql.Tx, slug string, actor domain.Me
 			return companyConflict()
 		}
 	}
+	if err := checkMessageSource(ctx, tx, slug, c.MessageSource); err != nil {
+		return err
+	}
 	if err := syncDeliveryCommit(ctx, tx, slug, actor.MemberID, c, seq); err != nil {
 		return err
 	}

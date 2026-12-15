@@ -201,6 +201,7 @@ export const App: React.FC = () => {
   const [taskFocus, setTaskFocus] = useState<string>();
   const [decisionTarget, setDecisionTarget] = useState<{slug:string;seq:number}>();
   const [origin, setOrigin] = useState<TaskOrigin>();
+  const [taskMessage, setTaskMessage] = useState<Message>();
   const [bootError, setBootError] = useState("");
   const sequence = useRef(0);
   const drafts = useRef(new Map<string, string>());
@@ -514,6 +515,7 @@ export const App: React.FC = () => {
     setShowTasks(false);
     setTaskFocus(undefined);
     setOrigin(undefined);
+    setTaskMessage(undefined);
     setTypingMap({});
     setHasOlderMessages(false);
   }, []);
@@ -1666,6 +1668,8 @@ export const App: React.FC = () => {
               members={authors}
               roster={members}
               viewerSeat={activeSeat}
+              createTask={!activeRoom.archived && !activeRoom.feed &&
+                (owner || (self?.role === "lead" && self.writable[activeSlug])) ? setTaskMessage : undefined}
               openQuestions={openQuestions}
               onlyDecisions={onlyDecisions}
               searchQuery={searchQuery}
@@ -1728,6 +1732,12 @@ export const App: React.FC = () => {
         </>}
       </main>
 
+      {taskMessage && taskMessage.room_slug === activeRoom.slug &&
+        (owner || (self?.role === "lead" && self.writable[activeSlug])) && (
+        <TaskForm message={taskMessage} server={server} rooms={rooms} self={self} active={activeSlug}
+          openWork={openProjectTask} close={() => setTaskMessage(undefined)}
+          onSaved={(room, id) => { setTaskMessage(undefined); notify("Task linked to message"); openProjectTask(room, id); }} />
+      )}
       {origin && <TaskForm origin={origin} server={server} rooms={rooms} self={self} active={activeSlug}
         openWork={openProjectTask} close={() => setOrigin(undefined)}
         onSaved={(room, id) => { setOrigin(undefined); notify("Task created"); openProjectTask(room, id); }} />}

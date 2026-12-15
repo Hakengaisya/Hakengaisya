@@ -2,8 +2,18 @@ package domain
 
 import "encoding/json"
 
+// MessageSource is a same-channel reference. It never carries chat content.
+type MessageSource struct {
+	Room      string `json:"room"`
+	ID        int64  `json:"id"`
+	Seq       int64  `json:"seq"`
+	CreatedAt string `json:"created_at"`
+	EditedAt  string `json:"edited_at,omitempty"`
+}
+
 // CompanyCommit is built by the Hub after the policy engine validates a room action.
 type CompanyCommit struct {
+	MessageSource     *MessageSource
 	ChangedDeliveries []string
 	ChangedVerdicts   []string
 	Delivery          *DeliveryWrite

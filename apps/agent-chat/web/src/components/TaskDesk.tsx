@@ -16,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { APIError, api, request } from "../api/client";
-import { isChatWorker, type Access, type Member, type RoadmapItem, type Room, type Server } from "../types/domain";
+import { isChatWorker, type Access, type Member, type Message, type RoadmapItem, type Room, type Server } from "../types/domain";
 import { Dialog } from "./Workspace";
 import { PolicyForm, readPolicy } from "./PeerReview";
 import "../styles/tasks.css";
@@ -544,16 +544,19 @@ export function TaskForm({
   self,
   active,
   origin,
+  message,
   openWork,
   close,
   onSaved,
 }: Scope & {
   origin?: TaskOrigin;
+  message?: Message;
   close: () => void;
   onSaved: (room: string, id: string) => void;
 }) {
   const choices = rooms.filter(
     (r) =>
+      (!message || message.room_slug === r.slug) &&
       r.server_id === server.id &&
       !r.archived &&
       !r.feed &&
@@ -575,6 +578,7 @@ export function TaskForm({
   const [leaders, setLeaders] = useState<Member[]>([]);
   const [peers, setPeers] = useState<Member[]>([]);
   const [title, setTitle] = useState(origin?.item.title ?? "");
+  const [requestID] = useState(() => message ? "chat-" + message.id + "-" + crypto.randomUUID() : "");
   const [afterCancel, setAfterCancel] = useState<string>();
   const path = "/api/v1/rooms/" + encodeURIComponent(slug) + "/company";
   useEffect(() => {
@@ -667,7 +671,11 @@ export function TaskForm({
         method: "POST",
         headers: scopeHeaders(self),
         body: JSON.stringify(
-          origin ? { ...base, room: slug, after_cancel: afterCancel } : { ...base, op: "create" },
+          origin ? { ...base, room: slug, after_cancel: afterCancel } : message ? {
+            ...base, op: "create", request_id: requestID,
+            message_source: { room: message.room_slug, seq: message.seq, id: message.id,
+              created_at: message.created_at, edited_at: message.edited_at || undefined },
+          } : { ...base, op: "create" },
         ),
       });
       onSaved(slug, result.id ?? result.receipt?.id ?? result.task?.id ?? "");
@@ -680,7 +688,7 @@ export function TaskForm({
   }
   return (
     <Dialog
-      title={origin ? "Create task from list" : "New task"}
+      title={origin ? "Create task from list" : message ? "Create task from message" : "New task"}
       close={() => {
         if (!busy) close();
       }}
@@ -696,9 +704,16 @@ export function TaskForm({
         }}
       >
         {origin && <p>From {origin.item.title}</p>}
+        {message && (
+          <div className="task-source">
+            <strong>#{message.room_slug} · Message #{message.seq} · {message.author_name}</strong>
+            <blockquote>{message.content || "Attachment only"}</blockquote>
+            <small>Write the objective and check below. The task links to this message without copying its text or files.</small>
+          </div>
+        )}
         <label>
           Project channel
-          <select value={slug} required onChange={(e) => choose(e.target.value)} disabled={busy}>
+          <select value={slug} required onChange={(e) => choose(e.target.value)} disabled={busy || !!message}>
             {!choices.length && <option value="">No eligible channels</option>}
             {choices.map((r) => (
               <option value={r.slug} key={r.slug}>

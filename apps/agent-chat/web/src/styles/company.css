@@ -1,3 +1,30 @@
+.task-source {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px;
+  background: var(--room-well);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.task-source blockquote {
+  max-height: 8em;
+  overflow: auto;
+  margin: 0;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--signal-accent);
+  white-space: pre-wrap;
+  color: var(--ink-secondary);
+}
+.task-source-link {
+  color: var(--signal-accent);
+  font-weight: 600;
+  font-size: 12px;
+  padding-block: 4px;
+  text-align: start;
+}
+.task-source-link:hover {text-decoration: underline;}
+.task-source-link:focus-visible {outline: 2px solid var(--signal-accent);}
 .task-change {
   border-inline-start: 2px solid var(--signal-accent);
   background: var(--soft);

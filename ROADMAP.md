@@ -45,6 +45,7 @@ A project owner should be able to change one assignment while the rest of the te
 | --- | --- | --- |
 | P0 | D39 and D40, local candidates | The owner can identify a paired conversation or start a separate channel worker. Show the chosen client and distinguish a launched process from a completed turn and an observed reply. Validate each supported client separately. |
 | P0 | D42, local candidate | The sender and owner see unconfirmed direct mentions. The recipient can recover references from the Work inbox after reconnect. Test real clients, transport gaps and notification behavior before acceptance. |
+| P1 | D03 and D05, local intake | An owner or a writable Lead can draft a task from a current chat message. The board rechecks the source and stores only a same-channel reference with the separate task objective and acceptance. Real client execution and final acceptance remain open. |
 | P1 | D43, local exercise | The board records the prior task version, change request and stop receipt. In an isolated two-team exercise the modified worker received the new criterion after stopping and the unrelated assignment stayed unchanged. Real client reuse, cost comparison, project-wide goal history and owner acceptance remain open. |
 | Supporting | D41, local candidate | Rank all proposed tasks in one answer and preserve the chosen order on readback. Applying that order to the board remains a separate action. |
 

@@ -58,6 +58,7 @@ interface MessageListProps {
   members: readonly Author[];
   roster: readonly Member[];
   viewerSeat?: string;
+  createTask?: (message: Message) => void;
   openQuestions: Question[];
   onlyDecisions: boolean;
   searchQuery: string;
@@ -219,6 +220,7 @@ const AttachmentFileCard: React.FC<{
 };
 
 interface MessageRowProps {
+  createTask?: (message: Message) => void;
   delivery?: string;
   names: MentionIndex;
   msg: Message;
@@ -244,6 +246,7 @@ interface MessageRowProps {
 const MessageRow: React.FC<MessageRowProps> = React.memo(
   ({
     msg,
+    createTask,
     delivery,
     names,
     displayName,
@@ -534,9 +537,16 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
 
         {!isRecalled && (
           <div className="msg-actions">
+            {createTask && !msg.question_id && !msg.no_broadcast_wake && !msg.announcement && !msg.timeline_hidden &&
+              msg.kind !== "system" && (
+              <button type="button" className="icon-btn" title="Create task from message"
+                aria-label={"Create task from message #" + msg.seq} onClick={() => createTask(msg)}>
+                <ClipboardList size={14} />
+              </button>
+            )}
             <button
               type="button"
-              className="icon-btn"
+              className="icon-btn msg-reply-action"
               title={`Reply to #${msg.seq}`}
               aria-label={`Reply to message #${msg.seq}`}
               onClick={() => onReply(msg)}
@@ -545,7 +555,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
             </button>
             <button
               type="button"
-              className="icon-btn"
+              className="icon-btn msg-decision-action"
               title={msg.is_decision ? "Unmark Decision" : "Mark as Decision"}
               aria-label={msg.is_decision ? "Unmark Decision" : "Mark as Decision"}
               onClick={() => void onToggleDecision(msg)}
@@ -600,6 +610,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
     members,
     roster,
     viewerSeat,
+    createTask,
     openQuestions: openQuestionsProp,
     onlyDecisions,
     searchQuery,
@@ -1066,6 +1077,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
                 <MessageRow
                   key={m.seq}
                   msg={m}
+                  createTask={m.room_slug === room.slug ? createTask : undefined}
                   delivery={owner || viewerSeat === m.member_id ? deliveryLine(m, seats) : undefined}
                   names={names}
                   displayName={displayName}
