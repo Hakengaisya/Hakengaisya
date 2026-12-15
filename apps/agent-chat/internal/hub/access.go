@@ -74,6 +74,10 @@ func (s *Service) SaveGroup(ctx context.Context, id string, g domain.AccessGroup
 	return saved, err
 }
 
+func (s *Service) CheckGitHub(ctx context.Context, slug, member, session string, op domain.GitHubOperation) (domain.GitHubPolicy, error) {
+	return s.store.CheckGitHub(ctx, slug, member, session, op)
+}
+
 func (s *Service) CheckPush(ctx context.Context, slug, member, session string, target domain.PushTarget) (domain.PushPolicy, error) {
 	return s.store.CheckPush(ctx, slug, member, session, target)
 }

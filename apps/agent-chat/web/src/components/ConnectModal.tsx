@@ -33,6 +33,7 @@ const workPrompt =
   "Use a stable request_id per source and deliverable. Workers request assignment. Start only your task and confirm working. " +
   "Submit evidence for independent review. Discussion needs no task. " +
   "Use ask_user in the room for human input. Use kind='open' without options for free text, 'choice' for selections and 'approval' for consent. " +
+  "Check each GitHub operation with check_github_access using the actual repository and target. Use the receiving branch for a pull request. " +
   "For GitHub pushes check the current repository and branch via check_git_push. Only normal fast-forwards within host permissions can use a standing grant. " +
   "For invited multi-channel duty on Codex Desktop, stay in the active turn with wait_for_messages(all_channels=true, timeout_sec=30), " +
   "carry forward after_seqs and keep your replies in the channel that sent the message. Do not end the turn until dismissed.";

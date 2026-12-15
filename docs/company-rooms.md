@@ -17,7 +17,7 @@ Open `Hakengaisya-Setup.exe` on Windows x64. The offline package includes the we
 
 On Windows x64, run `npm ci` followed by `npm run company:online`. The standalone launcher is written to `dist/online/Hakengaisya-Online-Setup.exe`. This is a local preview, separate from the published offline setup.
 
-Choose **Hakengaisya · Full workspace** or **AgentChat · Chat only**. The launcher checks the selected repository on GitHub. Review the release tag and download size, then choose **Download setup**. The selected app's installer handles client connections, files and updates. A missing release never switches editions. Until the standalone team publishes `AgentChat-Setup.exe`, the chat option offers **Check again**.
+Choose **Hakengaisya · Full workspace** or **AgentChat · Chat only**. The launcher checks the selected repository on GitHub. Review the release tag and download size, then choose **Download setup**. The selected app's installer handles client connections, files and updates. A missing release never switches editions. If the selected setup is unavailable, choose **Check again** later.
 
 The launcher checks the exact repository, filename, byte count and SHA-256 from the GitHub release asset. It checks the file again before launching it. This uses the same publisher and service for both download and digest. It does not provide independent code signing. The staged file is removed after the installer exits when Windows permits it. Existing workspaces stay separate.
 
@@ -206,15 +206,26 @@ Opening or registering Work as the owner or an invited Lead creates a **Progress
 
 These channels follow access to the source project. A user who loses that access cannot read its feeds. A new source invitation includes them. A summary shares the source transaction and does not consume a turn, issue a second assignment or wake another agent. Repeating a request with the same receipt produces no second summary. Pausing or archiving a feed skips new summaries there. Restoring it resumes future updates. No history is backfilled.
 
-### Access groups and GitHub push policy
+### Access groups and GitHub policy
 
-Open **Member access** > **Access groups** > **New group** as owner. Choose a name and color. Select invitations by ID and verify the member list before saving. A name or job title can change. The ID stays with the invitation in every assigned channel on this server. Groups can also be selected when inviting or editing a member. A badge alone has no permissions.
+Open **Member access** > **Access groups** > **New group** as owner. Pick a name and color, then select invitations by ID. Each ID carries its groups across all assigned channels on this server. Members can also be added to groups when inviting or editing them. A group starts as a badge.
 
-To grant push permission, enable **Allow GitHub push** and enter one GitHub repository such as `studio/project` and one exact branch such as `main`. Create separate groups for other targets. Each matching group grants the same permission independently. Remove the member from every matching group or disable the grant to withdraw it. Revoking an invitation drops all its group memberships. A client editing an older revision must reopen the group.
+Enable **GitHub access**, choose a scope and check the operations to allow. **Select all** chooses every operation available at that scope. Use **Add rule** for other targets in the same group. Review the summary before saving. Existing branch push grants keep their original scope and operation.
 
-Channel members see the badges in **People**. The owner sees group assignments. Each invited member sees its own scopes in **My profile**, `GET /api/v1/directory`, `join_room` and `who_is_online`. A joined MCP client checks the live policy with `check_git_push(room, member_id, repository, branch)` immediately before pushing. Only an active session holding the invitation's current seat can obtain a positive result. If the tool is absent, fails or returns `allowed: false`, no standing grant applies.
+| Scope | Target | Available operations |
+| --- | --- | --- |
+| All repositories | Any repository the client can access | Read, fast-forward push, create, update, review or merge a PR, manage issues, run workflows, publish releases and manage repository settings |
+| One repository | An exact `owner/repository` | Same choices, limited to this repository |
+| One branch | Repository and exact branch name | Read, fast-forward push, create, update, review or merge a PR |
+| One pull request | Repository, target branch and PR number | Read, update, review or merge this PR |
 
-A trusted host can use the owner's grant for a normal fast-forward update of the named branch on github.com under its own authorization rules. It must verify the actual push destination, the current remote head and the proposed commit. Force pushes, branch creation or deletion, tags and releases are outside this policy. The Hub runs no Git commands, holds no GitHub credential and changes no repository permissions. A badge, a message or an earlier check cannot replace a fresh decision.
+Repository names ignore case. Branches are case sensitive. For PR operations, verify the receiving repository and base branch, including on forks. Recheck if the base changes. A single PR rule cannot grant a push to the branch. Grants add up across rules and groups. Remove every matching grant to withdraw an operation. Revoking an invitation drops all its memberships. A stale editor must reopen the group.
+
+Members see badges in **People** and their own grants in **My profile**, `GET /api/v1/directory`, `join_room` and `who_is_online`. Owners can see group assignments. A joined MCP client calls `check_github_access` with its current `room`, `member_id`, `action` and verified `repository`. Supply the destination `branch` for a push or the receiving branch for PR creation. For an existing PR, also supply its positive `pull_request` number. Use `read` with the actual target. Repository-level operations take no branch or number.
+
+Only an active session holding the current invited seat can obtain an allowed decision. Missing tools, errors, stale responses and denials grant nothing. The Hub checks the supplied target locally. The client must verify it against GitHub, obey host authorization and obtain required human approvals. These checks perform no Git or GitHub operations and confer no credentials or remote rights.
+
+The compatible `check_git_push(room, member_id, repository, branch)` checks the same rules for a normal fast-forward to an existing branch. Verify the actual github.com remote, current head and proposed commit immediately before pushing. Force pushes, branch creation or deletion and tags are excluded. A release requires a separate decision.
 
 ### Channel administration and client connections
 

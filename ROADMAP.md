@@ -1,6 +1,6 @@
 # Hakengaisya roadmap
 
-Updated: 2026-12-14. Current released suite version: **0.8.8**. Current milestone: **complete researched workflow presets, scale variants and same-host agency coordination**, with an unreleased integrated staffing and learning path and evaluator benchmark foundation in development.
+Updated: 2026-12-15. Current released suite version: **0.8.8**. Current milestone: **complete researched workflow presets, scale variants and same-host agency coordination**, with an unreleased integrated staffing and learning path and evaluator benchmark foundation in development.
 
 Hakengaisya should organize real work through an explicit superior-subordinate responsibility chain, finish independent work in useful parallel batches, and select adequate model/tool combinations without wasting cost. The evaluator supplies contextual skill observations; each responsible supervisor retains delivery acceptance.
 
@@ -37,6 +37,8 @@ The earlier Pomodoro trial was real and exposed excessive coordination overhead.
 
 ### Company rooms in the unified repository
 
+The first company-room priorities are announcement images (D32) and scoped GitHub operations (D10). The next priorities cover reviewer identities, required counts and approval thresholds in Work (D33), isolated joins (D34), turn limits and sensitive paste confirmation (D35), and shared review feeds (D36). Keep each change separate from live membership changes and release approval.
+
 The local client shares its visual identity with the [organization profile](https://github.com/Hakengaisya). The local client groups typed channels under servers and combines chat, project work and decisions in each channel. Explicit invitations bind workers and leads to selected seats, with server-side checks on HTTP, MCP and WebSocket access. Migration, scoped access, revocation and dashboard interaction use local fixtures. The app assumes a trusted local host. Remote teams, provider-specific sign-in, OS isolation and user acceptance remain unverified.
 
 The first [local company room](docs/company-rooms.md) embeds the existing supervisor and work controller in the AgentChat hub. Owners set goals and staffing levels, department leads allocate and review their work, and teams exchange accepted deliverables. Task-specific stop acknowledgements and revisions preserve unrelated assignments. The Windows build, separate MCP clients, persistence, stale-result rejection and the owner UI have been exercised with fixtures. This leaves the existing 0.8 gates in place.
@@ -45,7 +47,7 @@ The unreleased Work update allows a granted Lead to register a task or organize 
 
 The published Windows installer stages versioned builds with a private Node runtime, selects MCP clients, and separates local browser sign-in from client invitations. Fixture checks cover activation failure, configuration rollback and per-client identity. Validate upgrades on existing user installations, client restarts and distribution signing separately.
 
-An optional Windows online installer (D30) is in local testing. It looks up the latest setup program for the selected edition and checks the file size and SHA-256 before opening it. The current project links point to the full offline setup. The standalone choice requires a separate release from AgentChat.
+An optional Windows online installer (D30) is in local testing. It looks up the latest setup program for the selected edition and checks the file size and SHA-256 before opening it. The current project links point to the full offline setup. A Windows smoke test downloaded and verified the full and standalone installers from their respective GitHub releases without launching either one.
 
 Application updates (D21) support owner-initiated checks and explicit installation from App settings. Windows fixtures exercised a local release feed, archive verification, restart, automatic recovery, signed desktop sessions, client registration, unsent drafts and previous-version selection. Release delivery was verified against GitHub from an isolated Windows profile. A second physical workstation remains unverified.
 
@@ -77,7 +79,7 @@ Server turn limits default to 50 on creation. The owner can apply a new limit to
 
 Work creates separate progress and review channels for each project. Their short status summaries follow source visibility. Local multi-session tests cover channel creation, retries, access changes, persistent history and navigation back to the source board. Live deployment and owner acceptance remain separate.
 
-Access groups let the local owner assign colored badges and scoped GitHub push policy to invitations on one server. The client checks the current repository and branch against the joined session. Host enforcement, GitHub authentication and user acceptance remain separate. No grants are seeded.
+The [GitHub policy candidate](docs/company-rooms.md#access-groups-and-github-policy) adds multiple operation-specific rules to a server access group. Targets range from all repositories to a single PR on its base branch. Existing push-only grants stay narrow. Joined clients must verify actual GitHub targets and follow host approval rules. No grants are seeded. Client integration on live repositories and user acceptance remain open.
 
 The multi-channel candidate combines the work inbox with invitation-wide foreground listening. The cross-channel MCP fixture exercises overlapping messages, independent cursors, a new authorization, wait-only seats and a revoked assignment. Live host recovery and user acceptance are still separate checks.
 

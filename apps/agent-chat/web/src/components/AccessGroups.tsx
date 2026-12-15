@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Check, ChevronLeft, ChevronRight, GitBranch, Plus, ShieldCheck, Tags, Trash2 } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Plus, ShieldCheck, Tags, Trash2 } from "lucide-react";
 import { request } from "../api/client";
 import type { Access, AccessGroup, Server, Tag, TagColor } from "../types/domain";
+import { GitHubRules, RuleSummary, cleanRule, incomplete, rulesOf } from "./GitHubRules";
 import "../styles/access-groups.css";
 
 const colors: TagColor[] = ["violet", "blue", "green", "amber", "rose"];
@@ -20,11 +21,13 @@ export function Badges({ tags }: { tags?: Tag[] }) {
 }
 
 function Scope({ group }: { group: AccessGroup }) {
-  const target = group.git_push;
-  return target ? (
-    <small className="group-scope">
-      <GitBranch size={13} /> Push to {target.repository} / {target.branch}
-    </small>
+  const rules = rulesOf(group);
+  return rules.length ? (
+    <>
+      {rules.map((rule, i) => (
+        <RuleSummary key={i} rule={rule} />
+      ))}
+    </>
   ) : (
     <small>Label only</small>
   );
@@ -111,19 +114,20 @@ export function AccessGroups({
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [filter, setFilter] = useState("");
-  const [target, setTarget] = useState({ repository: "", branch: "main" });
+  const [rules, setRules] = useState<ReturnType<typeof rulesOf>>([]);
   function open(group?: AccessGroup) {
     setError("");
     setConfirm(false);
     setFilter("");
-    setTarget(group?.git_push ?? { repository: "", branch: "main" });
+    setRules(rulesOf(group));
     setDraft(group);
   }
   if (!draft)
     return (
       <div className="ws-fields group-admin">
         <p>
-          Group members in {server.name} by responsibility. Add a GitHub push permission only where needed.
+          Group members in {server.name} by responsibility. Grant GitHub access by repository, branch or pull
+          request.
         </p>
         {!groups.length && (
           <div className="group-empty">
@@ -166,7 +170,7 @@ export function AccessGroups({
   const matches = people.filter((p) =>
     (p.name + " " + p.id).toLowerCase().includes(filter.trim().toLowerCase()),
   );
-  const push = !!draft.git_push;
+  const invalid = rules.some(incomplete);
   const stale = editing && groups.find((g) => g.id === draft.id)?.revision !== draft.revision;
   function update(changes: Partial<AccessGroup>) {
     setError("");
@@ -174,7 +178,7 @@ export function AccessGroups({
     setDraft({ ...draft!, ...changes });
   }
   async function save(remove = false) {
-    if (!draft || busy || stale) return;
+    if (!draft || busy || stale || (!remove && (invalid || !draft.name.trim()))) return;
     setBusy(true);
     setError("");
     try {
@@ -183,9 +187,8 @@ export function AccessGroups({
         : {
             ...draft,
             name: draft.name.trim(),
-            git_push: push
-              ? { repository: target.repository.trim(), branch: target.branch.trim() }
-              : undefined,
+            git_push: undefined,
+            github: rules.map(cleanRule),
           };
       await request("/api/v1/groups" + (editing ? "/" + draft.id : ""), {
         method: remove ? "DELETE" : editing ? "PATCH" : "POST",
@@ -246,49 +249,14 @@ export function AccessGroups({
           </button>
         ))}
       </div>
-      <section className="group-permission">
-        <label className="group-line">
-          <GitBranch size={17} />
-          <span>Allow GitHub push</span>
-          <input
-            type="checkbox"
-            checked={push}
-            onChange={(e) => update({ git_push: e.target.checked ? target : undefined })}
-          />
-        </label>
-        {push && (
-          <div className="group-target">
-            <div className="two-fields">
-              <label>
-                Repository
-                <input
-                  required
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  placeholder="owner/repository"
-                  value={target.repository}
-                  onChange={(e) => setTarget({ ...target, repository: e.target.value })}
-                />
-              </label>
-              <label>
-                Branch
-                <input
-                  required
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  placeholder="main"
-                  value={target.branch}
-                  onChange={(e) => setTarget({ ...target, branch: e.target.value })}
-                />
-              </label>
-            </div>
-            <small>
-              Only fast-forward pushes to this branch. Clients still need GitHub access and must follow
-              their host rules.
-            </small>
-          </div>
-        )}
-      </section>
+      <GitHubRules
+        rules={rules}
+        change={(next) => {
+          setRules(next);
+          setError("");
+          setConfirm(false);
+        }}
+      />
       <section className="group-stack">
         <div className="group-heading">
           <strong>Members</strong>
@@ -330,19 +298,21 @@ export function AccessGroups({
           </div>
         )}
       </section>
-      {push && (
+      {rules.length > 0 && (
         <div className="group-summary">
           <ShieldCheck size={16} />
           <span>
-            {ids.length} {ids.length === 1 ? "invitation" : "invitations"} can push to{" "}
-            <strong>{target.repository || "your repository"}</strong> on{" "}
-            <strong>{target.branch || "your branch"}</strong> after saving.
+            {ids.length} {ids.length === 1 ? "invitation" : "invitations"} · {rules.length} GitHub{" "}
+            {rules.length === 1 ? "rule" : "rules"}
+            {invalid ? (
+              <small>Complete each target and choose at least one operation.</small>
+            ) : (
+              rules.map((rule, i) => <RuleSummary key={i} rule={cleanRule(rule)} />)
+            )}
           </span>
         </div>
       )}
-      {stale && (
-        <p role="alert">This group changed. Go back and reopen it to see the latest permissions.</p>
-      )}
+      {stale && <p role="alert">This group changed. Go back and reopen it to see the latest permissions.</p>}
       {error && <p role="alert">{error}</p>}
       {confirm && <p role="alert">Delete this group and remove its permissions from all members?</p>}
       <footer>
@@ -366,15 +336,7 @@ export function AccessGroups({
           Cancel
         </button>
         {!confirm && (
-          <button
-            className="primary"
-            disabled={
-              busy ||
-              stale ||
-              !draft.name.trim() ||
-              (push && (!target.repository.trim() || !target.branch.trim()))
-            }
-          >
+          <button className="primary" disabled={busy || stale || !draft.name.trim() || invalid}>
             {busy ? "Saving..." : editing ? "Save group" : "Create group"}
           </button>
         )}

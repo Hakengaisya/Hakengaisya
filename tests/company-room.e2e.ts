@@ -1636,6 +1636,107 @@ test('Work creates scoped progress and review channels once and keeps dispatch o
   assert.equal((await channels(lead.token)).length, 1);
 });
 
+test('GitHub rules combine scopes per invited seat and reevaluate every action against the live policy', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const worker = await hub.invite('Author', 'worker');
+  const peer = await hub.invite('Other');
+  const { self } = await hub.request<{ self: { id: string } }>(
+    'directory',
+    'GET',
+    undefined,
+    worker.token,
+  );
+  const repository = 'studio/tools';
+  const target = { repository, branch: 'main' };
+  const pr = { ...target, pull_request: 42 };
+  const group = {
+    server_id: 'home',
+    name: 'Delivery',
+    color: 'green',
+    access_ids: [self.id],
+    github: [
+      { scope: 'all', actions: ['read'] },
+      { scope: 'repo', repository, actions: ['issues'] },
+      { scope: 'branch', repository, branch: 'docs', actions: ['push', 'pr_create'] },
+      { scope: 'pr', ...pr, actions: ['pr_review', 'pr_merge'] },
+    ],
+  };
+  const check = (action: string, args: object = {}) =>
+    worker.tool('check_github_access', { member_id: worker.member, action, repository, ...args });
+  const push = (branch: string) =>
+    worker.tool('check_git_push', { member_id: worker.member, repository, branch });
+  assert.equal((await check('read')).allowed, false);
+  await assert.rejects(hub.request('groups', 'POST', group, worker.token), /FORBIDDEN/);
+  await assert.rejects(
+    hub.request('groups', 'POST', { ...group, git_push: target }),
+    /legacy|INVALID_ARGUMENT/,
+  );
+  const saved = await hub.request<typeof group & { id: string; revision: number }>(
+    'groups',
+    'POST',
+    group,
+  );
+  assert.deepEqual(saved.github, group.github);
+  const route = `groups/${saved.id}`;
+  const joined = await worker.tool('join_room', { agent_name: 'Author' });
+  assert.deepEqual(joined.groups[0].github, group.github);
+  assert.equal(joined.groups[0].access_ids, undefined);
+  assert.equal(
+    JSON.stringify((await peer.tool('who_is_online', {})).members).includes('studio/tools'),
+    false,
+  );
+  assert.equal(
+    (await peer.tool('check_github_access', { member_id: peer.member, action: 'read', repository }))
+      .allowed,
+    false,
+  );
+  const other = await hub.session(worker.token);
+  await assert.rejects(
+    other('check_github_access', { member_id: worker.member, action: 'read', repository }),
+    /acting session/,
+  );
+  assert.equal((await check('read', { repository: 'other/project' })).allowed, true);
+  assert.equal((await check('issues', { repository: 'Studio/Tools' })).allowed, true);
+  assert.equal((await check('issues', { repository: 'other/project' })).allowed, false);
+  assert.equal((await check('pr_create', { branch: 'docs' })).allowed, true);
+  assert.equal((await check('pr_create', { branch: 'main' })).allowed, false);
+  const approved = await check('pr_review', pr);
+  assert.equal(approved.allowed, true);
+  assert.deepEqual(approved.groups, [
+    { id: saved.id, name: saved.name, color: saved.color, scope: 'pr', revision: saved.revision },
+  ]);
+  assert.equal((await check('pr_merge', pr)).allowed, true);
+  assert.equal((await check('pr_update', pr)).allowed, false);
+  assert.equal((await check('pr_review', { ...pr, branch: 'Main' })).allowed, false);
+  assert.equal((await check('pr_review', { ...pr, pull_request: 43 })).allowed, false);
+  assert.equal((await check('pr_review', { ...pr, repository: 'fork/tools' })).allowed, false);
+  await assert.rejects(check('pr_merge', { pull_request: 42 }), /branch/);
+  await assert.rejects(check('push', { branch: 'docs', force: true }), /unknown field|invalid/i);
+  assert.equal((await push('main')).allowed, false);
+  assert.equal((await push('docs')).allowed, true);
+  assert.equal((await check('push', { branch: 'docs' })).fast_forward_only, true);
+  assert.equal((await check('releases')).allowed, false);
+  const shared = await hub.request<typeof saved>('groups', 'POST', {
+    ...group,
+    name: 'Backup',
+    github: [{ scope: 'repo', repository, actions: ['push'] }],
+  });
+  assert.equal((await check('push', { branch: 'docs' })).groups.length, 2);
+  assert.equal((await push('main')).allowed, true);
+  const updated = await hub.request<typeof saved>(route, 'PATCH', { ...saved, github: [] });
+  assert.equal((await check('pr_review', pr)).allowed, false);
+  assert.equal((await check('issues')).allowed, false);
+  assert.equal((await push('docs')).allowed, true);
+  await assert.rejects(hub.request(route, 'PATCH', saved), /GROUP_CONFLICT/);
+  await hub.request(`groups/${shared.id}`, 'DELETE', shared);
+  assert.equal((await push('docs')).allowed, false);
+  await hub.request(route, 'PATCH', { ...updated, github: group.github });
+  assert.equal((await check('read')).allowed, true);
+  await hub.request(`access/${self.id}`, 'DELETE');
+  await assert.rejects(check('read'));
+});
+
 test('joined members check current group policy without inheriting another invitation or session', async (t) => {
   const hub = await launch(':memory:');
   t.after(() => hub.stop());

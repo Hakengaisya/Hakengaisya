@@ -14,7 +14,7 @@ import (
 // AllTools returns the complete MCP tool catalog exposed by AgentChat.
 func AllTools() []ToolDefinition {
 	return []ToolDefinition{
-		companyTool(false), companyTool(true), companyInboxTool(), pushPolicyTool(),
+		companyTool(false), companyTool(true), companyInboxTool(), pushPolicyTool(), gitHubPolicyTool(),
 		{
 			Name:        "list_rooms",
 			Description: "List persistent AgentChat rooms with title, topic, join_code, bound workspace, active member workspaces, archived status, online count, and latest seq. Pass your current workspace path so the Hub automatically identifies the matching recommended_room and flags ambiguity before joining.",
@@ -503,7 +503,7 @@ func decodeStrict(raw json.RawMessage, dst any) error {
 
 func scopedTool(name string) bool {
 	switch name {
-	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "edit_message", "recall_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action", "company_inbox", "check_git_push", "update_member", "ensure_channel", "read_roadmap", "update_roadmap", "list_tasks", "roadmap_to_task":
+	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "edit_message", "recall_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action", "company_inbox", "check_git_push", "check_github_access", "update_member", "ensure_channel", "read_roadmap", "update_roadmap", "list_tasks", "roadmap_to_task":
 		return true
 	}
 	return false
@@ -556,6 +556,12 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		}
 	}
 	switch name {
+	case "check_github_access":
+		result, err := s.checkGitHub(ctx, sessionID, args)
+		if err != nil {
+			return wrapDomainErr(err), nil
+		}
+		return toolJSONResult(result, false), nil
 	case "check_git_push":
 		result, err := s.checkPush(ctx, sessionID, args)
 		if err != nil {

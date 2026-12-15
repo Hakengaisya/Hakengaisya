@@ -31,7 +31,17 @@ export interface Tag {
   name: string;
   color: TagColor;
 }
+export type GitHubScope = "all" | "repo" | "branch" | "pr";
+export type GitHubAction = "read" | "push" | "pr_create" | "pr_update" | "pr_review" | "pr_merge" | "issues" | "actions" | "releases" | "admin";
+export interface GitHubRule {
+  scope: GitHubScope;
+  repository?: string;
+  branch?: string;
+  pull_request?: number;
+  actions: GitHubAction[];
+}
 export interface AccessGroup extends Tag {
+  github?: GitHubRule[];
   server_id: string;
   revision: number;
   access_ids?: string[];

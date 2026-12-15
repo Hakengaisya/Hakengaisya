@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
@@ -21,6 +22,10 @@ CREATE TABLE IF NOT EXISTS workspace_group_access (
  PRIMARY KEY(group_id,access_id)
 );
 CREATE INDEX IF NOT EXISTS workspace_groups_by_access ON workspace_group_access(access_id);
+CREATE TABLE IF NOT EXISTS workspace_github_rules (
+ group_id TEXT PRIMARY KEY REFERENCES workspace_groups(id) ON DELETE CASCADE,
+ rules_json TEXT NOT NULL
+);
 `
 
 func (s *Store) InvitationGroups(ctx context.Context) ([]domain.AccessGroup, error) {
@@ -32,8 +37,8 @@ func (s *Store) InvitationGroups(ctx context.Context) ([]domain.AccessGroup, err
 }
 
 func (s *Store) accessGroups(ctx context.Context, a *domain.Access) ([]domain.AccessGroup, error) {
-	query := `SELECT g.id,g.server_id,g.name,g.color,g.repository,g.branch,g.revision,x.access_id
- FROM workspace_groups g LEFT JOIN workspace_group_access x ON g.id=x.group_id`
+	query := `SELECT g.id,g.server_id,g.name,g.color,g.repository,g.branch,g.revision,x.access_id,coalesce(gr.rules_json,'[]')
+ FROM workspace_groups g LEFT JOIN workspace_group_access x ON g.id=x.group_id LEFT JOIN workspace_github_rules gr ON gr.group_id=g.id`
 	var args []any
 	if a != nil {
 		query += " WHERE x.access_id=? AND g.server_id=?"
@@ -48,11 +53,15 @@ func (s *Store) accessGroups(ctx context.Context, a *domain.Access) ([]domain.Ac
 	for rows.Next() {
 		var g domain.AccessGroup
 		var target domain.PushTarget
+		var raw string
 		var id sql.NullString
-		if err := rows.Scan(&g.ID, &g.ServerID, &g.Name, &g.Color, &target.Repository, &target.Branch, &g.Revision, &id); err != nil {
+		if err := rows.Scan(&g.ID, &g.ServerID, &g.Name, &g.Color, &target.Repository, &target.Branch, &g.Revision, &id, &raw); err != nil {
 			return nil, err
 		}
 		if len(groups) == 0 || groups[len(groups)-1].ID != g.ID {
+			if err := json.Unmarshal([]byte(raw), &g.GitHub); err != nil {
+				return nil, err
+			}
 			if target.Repository != "" {
 				g.GitPush = &target
 			}
@@ -165,6 +174,19 @@ func (s *Store) SaveGroup(ctx context.Context, id string, g domain.AccessGroup, 
 		return g, err
 	}
 	g.ID = id
+	if len(g.GitHub) == 0 {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM workspace_github_rules WHERE group_id=?", id); err != nil {
+			return g, err
+		}
+	} else {
+		encoded, err := json.Marshal(g.GitHub)
+		if err != nil {
+			return g, err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO workspace_github_rules(group_id,rules_json) VALUES(?,?) ON CONFLICT(group_id) DO UPDATE SET rules_json=excluded.rules_json", id, string(encoded)); err != nil {
+			return g, err
+		}
+	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM workspace_group_access WHERE group_id=?", id); err != nil {
 		return g, err
 	}
@@ -187,20 +209,37 @@ func (s *Store) CheckPush(ctx context.Context, slug, member, session string, tar
 	if err := target.Validate(); err != nil {
 		return result, err
 	}
+	policy, err := s.CheckGitHub(ctx, slug, member, session, domain.GitHubOperation{Repository: target.Repository, Branch: target.Branch, Action: "push"})
+	if err != nil {
+		return result, err
+	}
+	result.Allowed = policy.Allowed
+	for _, m := range policy.Groups {
+		result.Groups = append(result.Groups, m.Tag)
+	}
+	return result, nil
+}
+
+func (s *Store) CheckGitHub(ctx context.Context, slug, member, session string, target domain.GitHubOperation) (domain.GitHubPolicy, error) {
+	result := domain.GitHubPolicy{GitHubOperation: target, FastForwardOnly: target.Action == "push", Groups: []domain.GitHubMatch{}}
+	if err := target.Validate(); err != nil {
+		return result, err
+	}
 	a := domain.Scope(ctx)
 	if a == nil || a.Seats[slug] != member || member == "" || session == "" {
 		return result, badInput("Use your joined invitation.")
 	}
-	rows, err := s.reader.QueryContext(ctx, `SELECT g.id,g.name,g.color FROM workspace_access a
+	rows, err := s.reader.QueryContext(ctx, `SELECT g.id,g.name,g.color,coalesce(g.repository,''),coalesce(g.branch,''),coalesce(g.revision,0),coalesce(gr.rules_json,'[]') FROM workspace_access a
  JOIN workspace_seats s ON s.access_id=a.id
  JOIN members m ON s.member_id=m.member_id AND s.room_slug=m.room_slug
  JOIN rooms r ON r.slug=s.room_slug AND r.server_id=a.server_id
  LEFT JOIN workspace_group_access x ON x.access_id=a.id
- LEFT JOIN workspace_groups g ON g.id=x.group_id AND g.server_id=a.server_id AND g.repository=? COLLATE NOCASE AND g.branch=?
+ LEFT JOIN workspace_groups g ON g.id=x.group_id AND g.server_id=a.server_id
+ LEFT JOIN workspace_github_rules gr ON gr.group_id=g.id
  WHERE a.id=? AND a.digest=? AND s.room_slug=? AND s.member_id=? AND m.mcp_session_id=?
  AND m.is_human=0 AND m.removed=0 AND m.muted=0 AND m.status<>'offline' AND r.archived=0
  AND (r.min_role='worker' OR (r.min_role='lead' AND a.role='lead')) ORDER BY g.name`,
-		target.Repository, target.Branch, a.ID, a.Digest, slug, member, session)
+		a.ID, a.Digest, slug, member, session)
 	if err != nil {
 		return result, err
 	}
@@ -208,12 +247,31 @@ func (s *Store) CheckPush(ctx context.Context, slug, member, session string, tar
 	current := false
 	for rows.Next() {
 		var id, name, color sql.NullString
-		if err = rows.Scan(&id, &name, &color); err != nil {
+		var raw string
+		var g domain.AccessGroup
+		var legacy domain.PushTarget
+		if err = rows.Scan(&id, &name, &color, &legacy.Repository, &legacy.Branch, &g.Revision, &raw); err != nil {
 			return result, err
 		}
 		current = true
-		if id.Valid {
-			result.Groups = append(result.Groups, domain.Tag{ID: id.String, Name: name.String, Color: color.String})
+		if !id.Valid {
+			continue
+		}
+		g.Tag = domain.Tag{ID: id.String, Name: name.String, Color: color.String}
+		if legacy.Repository != "" {
+			g.GitPush = &legacy
+		}
+		if err = json.Unmarshal([]byte(raw), &g.GitHub); err != nil {
+			return result, err
+		}
+		if g.GitPush != nil && len(g.GitHub) > 0 {
+			continue
+		}
+		for _, rule := range g.Rules() {
+			if rule.Matches(target) {
+				result.Groups = append(result.Groups, domain.GitHubMatch{Tag: g.Tag, Revision: g.Revision, Scope: rule.Scope})
+				break
+			}
 		}
 	}
 	if err = rows.Err(); err != nil {
