@@ -23,6 +23,9 @@ type LocalClient struct {
 }
 
 type CLIRequest struct {
+	Name         string `json:"name,omitempty"`
+	Model        string `json:"model,omitempty"`
+	Effort       string `json:"effort,omitempty"`
 	Action       string `json:"action"`
 	Client       string `json:"client"`
 	MemberID     string `json:"member_id,omitempty"`
@@ -77,6 +80,9 @@ func (s *Service) LocalCLI(ctx context.Context, slug string, in CLIRequest) (CLI
 	client, _, err := canonicalHarness(in.Client)
 	if err != nil || client != in.Client || domain.Scope(ctx) != nil {
 		return empty, cliError("Select a supported local CLI as the owner.")
+	}
+	if in.Action == "start" {
+		return s.startAgent(ctx, slug, in)
 	}
 	s.mu.RLock()
 	url := s.hubURL

@@ -350,7 +350,7 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 		seat := ""
 		if a != nil {
 			for _, m := range members {
-				if m.MemberID == a.Seats[r.Slug] && !m.Removed && !m.Muted && m.Status != domain.StatusOffline && m.ClientType != "codex-worker" {
+				if m.MemberID == a.Seats[r.Slug] && !m.Removed && !m.Muted && m.Status != domain.StatusOffline && !managedClient(m.ClientType) {
 					seat = m.MemberID
 					break
 				}

@@ -25,7 +25,9 @@ func (s *Store) ConnectCLI(ctx context.Context, a *domain.Access, before, next d
 		AND EXISTS (SELECT 1 FROM workspace_seats s JOIN workspace_access a ON a.id=s.access_id
 		  JOIN rooms r ON r.slug=s.room_slug AND r.server_id=a.server_id
 		  WHERE s.member_id=members.member_id AND s.room_slug=members.room_slug AND a.digest=?
-		  AND r.archived=0 AND r.paused=0 AND (r.min_role='worker' OR a.role='lead'))
+		  AND r.archived=0 AND r.paused=0 AND r.channel_type NOT IN ('announcement','roadmap')
+		  AND NOT EXISTS(SELECT 1 FROM company_feeds WHERE destination=r.slug)
+		  AND (r.min_role='worker' OR a.role='lead' AND r.min_role='lead'))
 		AND NOT EXISTS (SELECT 1 FROM members m LEFT JOIN workspace_seats other ON other.member_id=m.member_id
 		  WHERE m.removed=0 AND m.is_human=0 AND lower(m.conversation_ref)=lower(?)
 		  AND (other.access_id IS NULL OR other.access_id<>? OR m.client_type<>? OR m.workspace<>?))`,

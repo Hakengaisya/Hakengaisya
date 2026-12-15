@@ -22,7 +22,7 @@ func (s *Service) workerInbox(ctx context.Context, m domain.Member, seq int64) (
 		return "", nil
 	}
 	if fresh.Removed || fresh.Muted || !fresh.AutoWake || fresh.Status == domain.StatusOffline ||
-		fresh.ConversationRef != m.ConversationRef || fresh.Workspace != m.Workspace || fresh.ClientType != codexWorkerClient {
+		fresh.ConversationRef != m.ConversationRef || fresh.Workspace != m.Workspace || fresh.ClientType != m.ClientType || !managedClient(fresh.ClientType) {
 		return "", errors.New("worker is no longer eligible")
 	}
 	after := fresh.LastReadSeq
@@ -65,7 +65,7 @@ func (s *Service) deliverWorkerReply(ctx context.Context, m domain.Member, seq i
 		Reply *string `json:"reply"`
 	}
 	if json.Unmarshal([]byte(answer), &result) != nil || result.Seq == nil || *result.Seq != seq || result.Reply == nil {
-		return fmt.Errorf("Codex did not return a valid response for trigger #%d", seq)
+		return fmt.Errorf("agent did not return a valid response for trigger #%d", seq)
 	}
 	if seq == 0 {
 		return nil

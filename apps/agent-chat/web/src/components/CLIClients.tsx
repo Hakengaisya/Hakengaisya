@@ -19,9 +19,9 @@ export type CLIProps = {
   wakeResults: Record<string, "finished" | "failed">;
 };
 
-const names = { omp: "OMP", codex: "Codex", "claude-code": "Claude Code", antigravity: "Antigravity" };
+export const names = { omp: "OMP", codex: "Codex", "claude-code": "Claude Code", antigravity: "Antigravity" };
 type Harness = keyof typeof names;
-type Client = {
+export type Client = {
   client: Harness;
   command: string;
   path?: string;
@@ -30,7 +30,7 @@ type Client = {
   paired: boolean;
 };
 type Receipt = { id: string; after: number; member: string; pid?: number };
-const headers = { "X-Hakengaisya-Owner": "board" };
+export const headers = { "X-Hakengaisya-Owner": "board" };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function readiness(c: Client) {

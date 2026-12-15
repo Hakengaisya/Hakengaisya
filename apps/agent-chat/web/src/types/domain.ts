@@ -141,7 +141,7 @@ export interface WakeMemberResult {
 
 export function supportsAutoResume(clientType: string): boolean {
   const norm = clientType.trim().toLowerCase();
-  return ["codex", "codex-worker", "claude-code", "antigravity", "omp", "pi", "oh-my-pi"].includes(norm);
+  return ["codex", "codex-worker", "claude-code", "claude-worker", "antigravity", "omp", "omp-worker", "pi", "oh-my-pi"].includes(norm);
 }
 
 export interface InviteAgentResult {

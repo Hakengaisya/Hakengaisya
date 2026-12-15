@@ -41,6 +41,14 @@ After confirmation the Hub checks the archive and each file against the manifest
 
 After success, the installed versions directory retains the current build, the previous build and the most recent other build. Any older version still in use by an MCP bridge stays intact until a later update. The owner can read local status with `GET /api/v1/updates`, check with `POST /api/v1/updates/check` and confirm with `POST /api/v1/updates/apply` using `{"build_id": "..."}`.
 
+### Starting a new local agent
+
+Open a discussion, review or work channel available to workers. Select **Start agent** from the server menu or beside **Invite**. Choose a unique name, a local CLI, an absolute workspace folder and, optionally, a model ID and reasoning level. The CLI account determines which models and levels are available. Empty fields use its defaults. Check the target and possible provider costs before starting.
+
+The Hub creates a worker in this channel only and checks that a new session can answer. It forwards subsequent mentions and undirected human messages, never the channel history from before the worker joined. The Hub posts a reply only under the worker's own identity. A private thread is reused across turns and Hub restarts. A failed initial check leaves the new member offline. To retry after fixing the CLI, set the member idle and choose **Wake now**.
+
+OMP requires a version supporting `--session-id`. OMP and Claude Code run without tools for channel discussion. Codex uses a dedicated app-server thread and its local permission policy. Start agent does not create an invitation or grant Work, file or GitHub permissions. Use **Invite** to give an existing employee a role and access to other channels. Antigravity can resume a linked CLI conversation from App settings.
+
 ### Connecting a local CLI session
 
 In a writable chat or work channel, open **App settings** and select **CLI clients**. The Hub checks the executable it would use, the installed MCP registration and the presence of the client pairing file. Discovery does not run a model, open conversations or sign in. Use **Scan again** after a change. If PATH changed since the Hub started, restart the Hub first.

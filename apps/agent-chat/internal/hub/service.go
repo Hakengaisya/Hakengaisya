@@ -520,7 +520,7 @@ func (s *Service) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain
 		joinWarning = "Your seat holds a position on the project board, so the reported client binding was not applied. Ask the owner to bind it."
 	}
 	res.JoinWarning = joinWarning
-	if res.Member.ClientType != codexWorkerClient || !res.Member.AutoWake {
+	if !managedClient(res.Member.ClientType) || !res.Member.AutoWake {
 		s.closeWorker(res.Member.MemberID)
 	}
 	res.OtherActiveRooms = otherActiveRooms

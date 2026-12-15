@@ -61,11 +61,11 @@ func SupportsAutoResume(clientType string) (string, string, bool) {
 	switch norm {
 	case "codex", codexWorkerClient:
 		return "codex", "codex", true
-	case "claude-code":
+	case "claude-code", claudeWorkerClient:
 		return "claude-code", "claude", true
 	case "antigravity":
 		return "antigravity", "agy", true
-	case "omp":
+	case "omp", ompWorkerClient:
 		return "omp", "omp", true
 	default:
 		return "", "", false
@@ -475,7 +475,7 @@ func (s *Service) buildAutoWakePrompt(room domain.Room, member domain.Member, tr
 
 	var b strings.Builder
 	app := profile.Current.AppName
-	if member.ClientType == codexWorkerClient {
+	if managedClient(member.ClientType) {
 		seq := int64(0)
 		if trigger != nil {
 			seq = trigger.Seq
@@ -614,7 +614,7 @@ func (s *Service) WakeMember(ctx context.Context, in domain.WakeMemberInput) (do
 		}
 	}
 
-	if member.ClientType == codexWorkerClient && member.AutoWake && member.Status != domain.StatusOffline {
+	if managedClient(member.ClientType) && member.AutoWake && member.Status != domain.StatusOffline {
 		pending, err := s.store.PendingWakes(ctx)
 		if err != nil {
 			return domain.WakeMemberResult{}, err
@@ -726,6 +726,7 @@ func (s *Service) launchMemberResume(
 	trigger *domain.Message,
 	reason string,
 	bypassCooldown bool,
+	initial ...bool,
 ) (domain.WakeMemberResult, error) {
 	normHarness, _, ok := SupportsAutoResume(member.ClientType)
 	if !ok {
@@ -793,12 +794,12 @@ func (s *Service) launchMemberResume(
 	var pid int
 	var waitFn func() error
 	var err error
-	if member.ClientType == codexWorkerClient && s.resumeRunner == nil {
+	if managedClient(member.ClientType) && s.resumeRunner == nil {
 		var seq int64
 		if trigger != nil {
 			seq = trigger.Seq
 		}
-		pid, waitFn, err = s.runCodexWorker(runCtx, member, prompt, seq)
+		pid, waitFn, err = s.runLocalWorker(runCtx, member, prompt, seq)
 	} else {
 		pid, waitFn, err = runner(runCtx, normHarness, room, member, prompt)
 	}
@@ -833,13 +834,22 @@ func (s *Service) launchMemberResume(
 
 		finishCtx, finishCancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer finishCancel()
-		if waitErr == nil && trigger != nil && member.ClientType == codexWorkerClient {
+		if waitErr == nil && trigger != nil && managedClient(member.ClientType) {
 			fresh, readErr := s.store.GetMember(finishCtx, room.Slug, member.MemberID)
 			if readErr != nil || fresh.LastReadSeq < triggerSeq {
-				waitErr = fmt.Errorf("Codex finished without acknowledging message #%d; still pending", triggerSeq)
+				waitErr = fmt.Errorf("Worker finished without acknowledging message #%d; still pending", triggerSeq)
 			}
 		}
 
+		if len(initial) > 0 && initial[0] && waitErr != nil && managedClient(member.ClientType) {
+			if updated, changed, e := s.store.SetMemberStatus(finishCtx, room.Slug, member.MemberID, domain.StatusOffline, domain.StatusWorking); e == nil && changed {
+				s.onMemberWentOffline(updated)
+				s.emit("member.updated", room.Slug, updated)
+				if fresh, e := s.store.GetRoom(finishCtx, room.Slug); e == nil {
+					s.emit("room.updated", room.Slug, fresh)
+				}
+			}
+		}
 		// Transition back to idle once the resumed CLI turn exits cleanly (unless it already
 		// entered wait_for_messages), so subsequent messages can safely wake it again.
 		if !s.isWaiting(member.MemberID) {
@@ -860,7 +870,7 @@ func (s *Service) launchMemberResume(
 		// Preserve all remaining per-room unread wake triggers (e.g. rooms B & C while A ran)
 		// and schedule the next eligible room cleanly without dropping any other room's pending seq.
 		if waitErr == nil {
-			if trigger == nil || member.ClientType == codexWorkerClient {
+			if trigger == nil || managedClient(member.ClientType) {
 				s.emit("member.wake_confirmed", room.Slug, map[string]any{
 					"wake_id":   wakeID,
 					"member_id": member.MemberID, "display_name": member.DisplayName, "seq": triggerSeq,
@@ -934,7 +944,7 @@ func (s *Service) launchMemberResume(
 
 	return domain.WakeMemberResult{
 		WakeID:          wakeID,
-		Woken:           member.ClientType != codexWorkerClient,
+		Woken:           !managedClient(member.ClientType),
 		Pending:         true,
 		MemberID:        member.MemberID,
 		DisplayName:     member.DisplayName,
