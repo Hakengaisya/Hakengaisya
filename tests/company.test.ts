@@ -282,3 +282,119 @@ test('an intake retry remains bound to its original department as more teams joi
   assert.throws(() => apply('manager', { ...intake, department: 'D3' }), /Request ID/);
   assert.equal(input.board?.revision, 3);
 });
+
+test('ten independent peers need ten decisions and eight approvals before supervisor acceptance', () => {
+  const { input, apply } = fixture();
+  const peers = Array.from({ length: 11 }, (_, i) => `reviewer-${i}`);
+  for (const member_id of peers)
+    input.roster.push({
+      ...input.roster[0],
+      member_id,
+      conversation_ref: member_id,
+      display_name: member_id,
+    });
+  const policy = {
+    mode: 'cross_review' as const,
+    required_count: 10,
+    pass_ratio: 80,
+    reviewers: peers.slice(0, 10),
+  };
+  const open = { op: 'intake', ...scope, review_policy: policy, request_id: 'export-review' };
+  const id = apply('director', open).id;
+  assert.throws(
+    () => apply('director', { ...open, review_policy: { ...policy, pass_ratio: 50 } }),
+    /different work/,
+  );
+  apply('director', { op: 'start', id, version: 1 });
+  const submitted = apply('director', {
+    op: 'submit',
+    id,
+    version: 2,
+    result: 'output.csv',
+    evidence: 'sum=24',
+  });
+  assert.equal(submitted.targets.length, 10);
+  const review = { id, version: 3, evidence: 'verified', note: 'Independent check' };
+  const sign = (revision?: number) =>
+    changeCompany({
+      ...input,
+      actor: 'human_work',
+      human: true,
+      change: { op: 'accept', ...review, review_revision: revision },
+    });
+  const cast = (
+    who: string,
+    decision: 'approve' | 'changes' | 'withdraw',
+    vote_revision?: number,
+  ) => apply(who, { ...review, op: 'vote', decision, vote_revision });
+  assert.throws(() => cast('director', 'approve'), /eligible independent/);
+  assert.throws(() => cast('reviewer-10', 'approve'), /eligible independent/);
+  const first = cast('reviewer-0', 'approve');
+  assert.throws(() => cast('reviewer-0', 'approve'), /vote changed/);
+  const second = cast('reviewer-0', 'changes', first.revision);
+  assert.throws(() => cast('reviewer-0', 'withdraw', first.revision), /vote changed/);
+  const withdrawn = cast('reviewer-0', 'withdraw', second.revision);
+  assert.equal(withdrawn.board.jobs[0].review_votes?.length, 0);
+  for (let i = 0; i < 9; i++) cast(peers[i], i < 8 ? 'approve' : 'changes');
+  const incomplete = input.board?.jobs[0];
+  assert.equal(incomplete?.review_outcome, 'pending');
+  assert.throws(() => sign(incomplete?.review_revision), /requires all votes/);
+  const complete = cast('reviewer-9', 'changes').board.jobs[0];
+  assert.equal(complete.review_outcome, 'passed');
+  assert.equal(complete.review_votes?.length, 10);
+  assert.equal(complete.state, 'review');
+  assert.throws(() => sign(incomplete?.review_revision), /votes changed/);
+  const firstVote = complete.review_votes?.find((v) => v.member === peers[0]);
+  const failed = cast(peers[0], 'changes', firstVote?.revision);
+  assert.equal(failed.board.jobs[0].review_outcome, 'failed');
+  assert.throws(() => sign(failed.revision), /requires all votes/);
+  const passed = cast(peers[0], 'approve', failed.revision);
+  assert.equal(sign(passed.revision).board.jobs[0].state, 'accepted');
+});
+
+test('human-only tasks bypass peer review and keep the owner as the sole signatory', () => {
+  const { input, apply } = fixture();
+  const d = apply('director', {
+    op: 'department',
+    title: 'Reports',
+    member: 'manager',
+    capacity: 1,
+  }).id;
+  apply('manager', { op: 'staff', member: 'producer', department: d });
+  const policy = { mode: 'human_only' as const, required_count: 1, pass_ratio: 100 };
+  const id = apply('manager', {
+    op: 'create',
+    department: d,
+    worker: 'producer',
+    ...scope,
+    review_policy: policy,
+  }).id;
+  const working = apply('producer', { op: 'start', id, version: 1 });
+  assert.ok('dispatch' in working);
+  assert.equal(working.dispatch?.supervision?.acceptance_authority, 'human_work');
+  apply('producer', { op: 'submit', id, version: 2, result: 'file', evidence: 'checks' });
+  const review = { id, version: 3, note: 'Read file', evidence: 'Checked' };
+  assert.throws(
+    () => apply('manager', { op: 'vote', ...review, decision: 'approve' }),
+    /eligible independent/,
+  );
+  assert.throws(() => apply('manager', { op: 'accept', ...review }), /direct lead/);
+  assert.throws(
+    () =>
+      apply('manager', {
+        op: 'revise',
+        ...scope,
+        id,
+        version: 3,
+        review_policy: { ...policy, mode: 'cross_review' },
+      }),
+    /Only the owner/,
+  );
+  const approved = changeCompany({
+    ...input,
+    human: true,
+    actor: 'human_work',
+    change: { op: 'accept', ...review },
+  });
+  assert.equal(approved.board.jobs[0].signed_by, 'human_work');
+});

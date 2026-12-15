@@ -96,6 +96,7 @@ func publicCompany(view domain.CompanyView) (domain.CompanyView, error) {
 		delete(job, "run")
 		delete(job, "dispatch")
 		delete(job, "binding")
+		delete(job, "review_bindings")
 	}
 	delete(board, "sessions")
 	board["jobs"], _ = json.Marshal(jobs)

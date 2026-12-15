@@ -1,0 +1,282 @@
+import { useState } from "react";
+import { Check, CircleCheck, CircleUserRound, ClipboardCheck, LockKeyhole, Users } from "lucide-react";
+import { getClientVisual, type Member } from "../types/domain";
+import "../styles/peer-review.css";
+
+export type ReviewPolicy = {
+  mode: "human_only" | "cross_review";
+  required_count: number;
+  pass_ratio: number;
+  reviewers?: string[];
+};
+type Vote = {
+  member: string;
+  revision: number;
+  decision: "approve" | "changes";
+  evidence: string;
+  note: string;
+};
+export type ReviewData = {
+  review_policy?: ReviewPolicy;
+  review_votes?: Vote[];
+  review_revision?: number;
+  review_outcome?: "pending" | "passed" | "failed";
+  signed_by?: string;
+};
+export function readPolicy(form: FormData): ReviewPolicy {
+  if (form.get("reviewMode") === "human_only")
+    return { mode: "human_only", required_count: 1, pass_ratio: 100 };
+  const selected = form.getAll("reviewMembers").map(String);
+  return {
+    mode: "cross_review",
+    required_count: Number(form.get("requiredPeers")),
+    pass_ratio: Number(form.get("passPercent")),
+    ...(selected.length ? { reviewers: selected } : {}),
+  };
+}
+
+export function PolicyForm({ original, employees }: { original?: ReviewPolicy; employees: Member[] }) {
+  const [mode, setMode] = useState(original?.mode ?? "cross_review");
+  const [count, setCount] = useState(original?.required_count ?? 1);
+  const [percent, setPercent] = useState(original?.pass_ratio ?? 100);
+  const [selected, setSelected] = useState(original?.reviewers ?? []);
+  return (
+    <fieldset className="policy-form">
+      <legend>Review policy</legend>
+      <div className="policy-mode">
+        <button type="button" aria-pressed={mode === "cross_review"} onClick={() => setMode("cross_review")}>
+          <Users size={15} /> Peer review
+        </button>
+        <button type="button" aria-pressed={mode === "human_only"} onClick={() => setMode("human_only")}>
+          <LockKeyhole size={14} /> Human only
+        </button>
+      </div>
+      <input type="hidden" name="reviewMode" value={mode} />
+      {mode === "human_only" ? (
+        <small>Only the workspace owner can sign off. No agent votes.</small>
+      ) : (
+        <>
+          <div className="policy-numbers">
+            <label>
+              Reviewers required
+              <input
+                type="number"
+                name="requiredPeers"
+                className="input"
+                min={1}
+                max={100}
+                required
+                value={count || ""}
+                onChange={(e) => setCount(Number(e.target.value))}
+              />
+            </label>
+            <label>
+              Approval rate (%)
+              <input
+                type="number"
+                name="passPercent"
+                className="input"
+                min={1}
+                max={100}
+                required
+                value={percent || ""}
+                onChange={(e) => setPercent(Number(e.target.value))}
+              />
+            </label>
+          </div>
+          {selected.map((id) => (
+            <input type="hidden" name="reviewMembers" value={id} key={id} />
+          ))}
+          <details>
+            <summary>
+              {selected.length ? selected.length + " selected" : "Choose reviewers"} <span>Optional</span>
+            </summary>
+            <div className="review-choices">
+              {employees.map((m) => (
+                <label key={m.member_id}>
+                  <input
+                    type="checkbox"
+                    value={m.member_id}
+                    checked={selected.includes(m.member_id)}
+                    onChange={(e) =>
+                      setSelected(
+                        e.target.checked
+                          ? [...selected, m.member_id]
+                          : selected.filter((id) => id !== m.member_id),
+                      )
+                    }
+                  />
+                  {m.display_name}
+                </label>
+              ))}
+              {selected
+                .filter((id) => !employees.some((m) => m.member_id === id))
+                .map((id) => (
+                  <label key={id}>
+                    <input
+                      type="checkbox"
+                      checked
+                      onChange={() => setSelected(selected.filter((member) => member !== id))}
+                    />
+                    {id} · Unavailable
+                  </label>
+                ))}
+              {!employees.length && !selected.length && <small>No available peers yet.</small>}
+            </div>
+          </details>
+          {selected.length > 0 && selected.length < count && (
+            <small role="alert">Choose at least {count} people or clear your selection.</small>
+          )}
+          <small>
+            {count === 1 && !selected.length
+              ? "An independent project member can review. The assigned supervisor can also review directly."
+              : "All " +
+                count +
+                " must vote. At least " +
+                Math.ceil((count * percent) / 100) +
+                " must approve before supervisor acceptance."}{" "}
+            Authors cannot review their own work.
+          </small>
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+export function peersPending(item: ReviewData) {
+  const p = item.review_policy;
+  return (
+    p?.mode === "cross_review" &&
+    (p.required_count > 1 || !!p.reviewers || !!item.review_votes?.length) &&
+    item.review_outcome !== "passed"
+  );
+}
+
+export function ReviewMeter({ item }: { item: ReviewData }) {
+  const p = item.review_policy;
+  if (!p) return null;
+  if (p.mode === "human_only")
+    return (
+      <div className="peer-meter">
+        <LockKeyhole size={14} />
+        Human review only
+      </div>
+    );
+  const votes = item.review_votes ?? [];
+  if (!votes.length && p.required_count === 1 && !p.reviewers) return null;
+  const yes = votes.filter((v) => v.decision === "approve").length;
+  return (
+    <div className="peer-meter" data-result={item.review_outcome}>
+      <ClipboardCheck size={15} />
+      <b>
+        {votes.length}/{p.required_count} reviewed
+      </b>
+      <div
+        className="peer-track"
+        role="progressbar"
+        aria-label="Reviewers"
+        aria-valuenow={votes.length}
+        aria-valuemin={0}
+        aria-valuemax={p.required_count}
+      >
+        <i style={{ width: (100 * yes) / p.required_count + "%" }} />
+        <i style={{ width: (100 * (votes.length - yes)) / p.required_count + "%" }} />
+      </div>
+      <span>
+        {yes} approved · {p.pass_ratio}% required
+      </span>
+      {item.review_outcome === "passed" ? (
+        <b>
+          <CircleCheck size={13} /> Passed
+        </b>
+      ) : item.review_outcome === "failed" ? (
+        <b>Changes needed</b>
+      ) : null}
+    </div>
+  );
+}
+
+export function Reviewers({
+  item,
+  members,
+  name,
+  signer,
+}: {
+  item: ReviewData;
+  members: Member[];
+  name: (id: string) => string;
+  signer: string;
+}) {
+  const votes = item.review_votes ?? [];
+  const list = votes.map((v) => v.member);
+  if (signer && !list.includes(signer)) list.push(signer);
+  if (!list.length) return null;
+  const avatars = (
+    <div className="reviewers-row">
+      <div className="reviewer-avatars">
+        {list.slice(0, 6).map((id) => {
+          const peer = members.find((m) => m.member_id === id);
+          const human = id.startsWith("human_");
+          const vote = votes.find((v) => v.member === id);
+          const signed = item.signed_by === id;
+          const label =
+            name(id) +
+            " · " +
+            (vote
+              ? vote.decision === "approve"
+                ? "Approved"
+                : "Changes requested"
+              : signed
+                ? "Reviewed"
+                : "Assigned reviewer");
+          const vis = getClientVisual(peer?.client_type ?? "", human);
+          return (
+            <span
+              key={id}
+              className="peer-avatar"
+              data-vote={vote?.decision}
+              title={label}
+              aria-label={label}
+              role="img"
+              style={{ color: vis.color, backgroundColor: vis.bg }}
+            >
+              {human ? (
+                <CircleUserRound size={18} />
+              ) : vis.monogram === "AI" ? (
+                name(id).slice(0, 2).toUpperCase()
+              ) : (
+                vis.monogram
+              )}
+              {vote?.decision === "approve" && <Check size={10} strokeWidth={3} />}
+            </span>
+          );
+        })}
+        {list.length > 6 && <span className="peer-avatar">+{list.length - 6}</span>}
+      </div>
+      <span>
+        {votes.length
+          ? "Review notes · " + votes.length
+          : (item.signed_by ? "Reviewed by " : "Review by ") + name(signer)}
+      </span>
+    </div>
+  );
+  if (!votes.length) return avatars;
+  return (
+    <details className="peer-notes">
+      <summary>{avatars}</summary>
+      {votes.map((v) => (
+        <div key={v.member}>
+          <b>
+            {name(v.member)} · {v.decision === "approve" ? "Approved" : "Changes requested"}
+          </b>
+          <p>{v.note}</p>
+          <small>{v.evidence}</small>
+        </div>
+      ))}
+      <small>
+        {item.signed_by ? "Signed by " : "Final review by "}
+        {name(signer)}
+      </small>
+    </details>
+  );
+}

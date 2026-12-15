@@ -68,6 +68,11 @@ func TestRoadmapItemsBecomeClaimableTasksAndFollowThem(t *testing.T) {
 	if len(made.Item.Tasks) != 1 || made.Item.Tasks[0].State != "queued" || made.Item.Status != domain.RoadmapPending {
 		t.Fatalf("the item does not show its queued task: %+v", made.Item)
 	}
+	changed := convert
+	changed.ReviewPolicy = &domain.ReviewPolicy{Mode: "human_only", Required: 1, PassRatio: 100}
+	if _, err := h.svc.RoadmapToTask(leadCtx, slug, badges, changed); err == nil {
+		t.Fatal("replaying a conversion with a different review policy must fail")
+	}
 	again, err := h.svc.RoadmapToTask(leadCtx, slug, badges, convert)
 	if err != nil || again.ID != made.ID {
 		t.Fatalf("repeating the request made another task: %+v %v", again, err)
@@ -225,9 +230,23 @@ func TestRoadmapItemsBecomeClaimableTasksAndFollowThem(t *testing.T) {
 		t.Fatal("stale retry restored a later cancellation")
 	}
 	retry.AfterCancel = fresh.ID
+	retry.ReviewPolicy = changed.ReviewPolicy
 	renewed, err := h.svc.RoadmapToTask(leadCtx, slug, archive, retry)
 	if err != nil || renewed.ID == fresh.ID || len(renewed.Item.Tasks) != 4 {
 		t.Fatal("second replacement failed", err)
+	}
+	var result struct {
+		Jobs []struct {
+			ID     string               `json:"id"`
+			Policy *domain.ReviewPolicy `json:"review_policy"`
+		} `json:"jobs"`
+	}
+	if err := json.Unmarshal(renewed.Company.Board, &result); err != nil {
+		t.Fatal(err)
+	}
+	last := result.Jobs[len(result.Jobs)-1]
+	if last.ID != renewed.ID || last.Policy == nil || last.Policy.Mode != "human_only" {
+		t.Fatal("the conversion lost its review policy")
 	}
 }
 

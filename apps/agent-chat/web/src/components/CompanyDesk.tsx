@@ -16,6 +16,7 @@ import {
 import { request } from "../api/client";
 import type { Access, Member, Room } from "../types/domain";
 import "../styles/company.css";
+import { ReviewMeter, Reviewers, PolicyForm, readPolicy, peersPending, type ReviewData } from "./PeerReview";
 import { DeliveryRequest, DeliveryStatus, type Delivery } from "./DeliveryApproval";
 
 interface Team {
@@ -26,7 +27,7 @@ interface Team {
   capacity: number;
   staff: string[];
 }
-interface Task {
+interface Task extends ReviewData {
   id: string;
   title: string;
   acceptance: string;
@@ -71,6 +72,8 @@ const labels: Record<string, string> = {
   claim: "Claim task",
   start: "Start work",
   submit: "Submit for review",
+  vote: "Record peer review",
+  withdraw: "Withdraw vote",
   accept: "Accept delivery",
   return: "Return for changes",
   director: "Replace director",
@@ -199,8 +202,19 @@ export function CompanyDesk({
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!draft || busy) return;
-    const data = Object.fromEntries(new FormData(e.currentTarget));
+    const form = new FormData(e.currentTarget);
+    const data = Object.fromEntries(form);
     const action: Record<string, unknown> = { op: draft.op, ...data };
+    if (form.has("reviewMode")) {
+      action.review_policy = readPolicy(form);
+      for (const key of ["reviewMode", "requiredPeers", "passPercent", "reviewMembers"]) delete action[key];
+    }
+    if (op === "vote" || op === "withdraw") {
+      action.op = "vote";
+      action.vote_revision = draft.job?.review_votes?.find((v) => v.member === actor)?.revision;
+      if (op === "withdraw") action.decision = "withdraw";
+    }
+    if (op === "accept" || op === "return") action.review_revision = draft.job?.review_revision;
     if (draft.team && draft.op !== "handoff") action.department = draft.team.id;
     if (op === "release" && draft.member) action.member = draft.member;
     if (op === "director" || op === "lead") action.previous = draft.member ?? draft.team?.lead;
@@ -235,6 +249,21 @@ export function CompanyDesk({
     }
   };
   const op = draft?.op;
+  const myVote = (job?: Task) => job?.review_votes?.find((v) => v.member === actor);
+  const mayVote = (j: Task) => {
+    const p = j.review_policy;
+    return !!(
+      !owner &&
+      !readonly &&
+      actor &&
+      !locked &&
+      j.state === "review" &&
+      p?.mode === "cross_review" &&
+      j.worker !== actor &&
+      (p.reviewers ? p.reviewers.includes(actor) : reserved.has(actor)) &&
+      (myVote(j) || (j.review_votes?.length ?? 0) < p.required_count)
+    );
+  };
   const needsWorker = op === "assign" || op === "create" || op === "revise";
   const needsScope = op === "intake" || op === "create" || op === "revise" || op === "handoff";
   const canManageSelected = owner || (lead && selectedTeam?.lead === actor);
@@ -245,9 +274,7 @@ export function CompanyDesk({
       (op === "lead" && !selectedTeam?.parent && board.director !== selectedTeam?.lead));
   const managerChoices = free.filter(
     (m) =>
-      op === "staff" ||
-      !view?.invited_seats.includes(m.member_id) ||
-      view.lead_seats.includes(m.member_id),
+      op === "staff" || !view?.invited_seats.includes(m.member_id) || view.lead_seats.includes(m.member_id),
   );
   function teamSection(d: Team, depth = 0): React.ReactNode {
     const manage = !readonly && (owner || (lead && d.lead === actor));
@@ -343,110 +370,174 @@ export function CompanyDesk({
                 <strong>{j.title}</strong>
                 <span className={"company-status " + j.state}>{states[j.state]}</span>
               </div>
-              <p className="company-note">
-                {j.worker ? name(j.worker) : "Unassigned"}
-                {j.reviewer && <> · Review by {name(j.reviewer)}</>}
-                {j.reuse ? " · Returning session" : ""} · {j.acceptance}
-              </p>
+              <dl className="delivery-facts">
+                <div>
+                  <dt>Assigned to</dt>
+                  <dd>
+                    {j.worker ? name(j.worker) : "Unassigned"}
+                    {j.reuse ? " · Returning session" : ""}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Acceptance</dt>
+                  <dd>{j.acceptance}</dd>
+                </div>
+                {j.result && (
+                  <div>
+                    <dt>Deliverable</dt>
+                    <dd>
+                      <code>{j.result}</code>
+                    </dd>
+                  </div>
+                )}
+                {j.evidence && (
+                  <div>
+                    <dt>Evidence</dt>
+                    <dd>{j.evidence}</dd>
+                  </div>
+                )}
+              </dl>
               {j.from && (
                 <p className="company-note">
                   From {j.from} · {j.source}
                 </p>
               )}
               {j.writes.length > 0 && <p className="company-note mono">{j.writes.join(" · ")}</p>}
-              {j.result && (
-                <p className="company-note">
-                  Output · {j.result} · {j.evidence}
-                </p>
-              )}
               {j.usage && (
                 <p className="company-note tabular">
-                  Tokens · {j.usage.input_tokens ?? "Unknown"} in ·{" "}
-                  {j.usage.cached_input_tokens ?? "Unknown"} cached · {j.usage.output_tokens ?? "Unknown"}{" "}
-                  out
+                  Tokens · {j.usage.input_tokens ?? "Unknown"} in · {j.usage.cached_input_tokens ?? "Unknown"}{" "}
+                  cached · {j.usage.output_tokens ?? "Unknown"} out
                 </p>
               )}
               {j.feedback && <p className="company-note">Review · {j.feedback}</p>}
               {j.replacement && <p className="company-note">Next · {j.replacement.title}</p>}
               {view?.approvals?.[j.id] && <DeliveryStatus card={view.approvals[j.id]!} />}
-              <div className="company-row company-actions">
-                {view?.approvals?.[j.id]?.question_id ? (
-                  <button type="button" className="btn" onClick={() => openChat(view.approvals![j.id]!.chat,view.approvals![j.id]!.message_seq)}>
-                    Open decision card
-                  </button>
-                ) : j.state === "review" && !readonly && !locked && view?.approvals?.[j.id] &&
-                  (owner || actor === j.worker || actor === j.reviewer) && (
-                  <button type="button" className="btn" onClick={() => setDelivery(view.approvals![j.id])}>
-                    Request decisions
-                  </button>
-                )}
-                {!readonly && !locked && actor === j.worker && j.state === "assigned" && (
-                  <button
-                    className="btn btn-primary"
-                    onClick={() => begin({ op: "start", team: d, job: j })}
-                  >
-                    Start work
-                  </button>
-                )}
-                {!readonly && !locked && actor === j.worker && j.state === "working" && (
-                  <button
-                    className="btn btn-primary"
-                    onClick={() => begin({ op: "submit", team: d, job: j })}
-                  >
-                    Submit for review
-                  </button>
-                )}
-                {!readonly &&
-                  !locked &&
-                  (owner || lead) &&
-                  actor !== j.worker &&
-                  actor === (j.reviewer ?? d.lead) &&
-                  j.state === "review" && (
+              <ReviewMeter item={j} />
+              <div className="review-actions">
+                <Reviewers item={j} members={members} name={name} signer={j.signed_by ?? j.reviewer ?? ""} />
+                <div className="company-row company-actions">
+                  {mayVote(j) && (
                     <>
                       <button
                         className="btn btn-primary"
-                        onClick={() => begin({ op: "accept", team: d, job: j })}
+                        onClick={() => begin({ op: "vote", team: d, job: j })}
                       >
-                        Accept
+                        {myVote(j) ? "Change vote" : "Peer review"}
                       </button>
-                      <button className="btn" onClick={() => begin({ op: "return", team: d, job: j })}>
-                        Return
+                      {myVote(j) && (
+                        <button className="btn" onClick={() => begin({ op: "withdraw", team: d, job: j })}>
+                          Withdraw vote
+                        </button>
+                      )}
+                    </>
+                  )}
+
+                  {view?.approvals?.[j.id]?.question_id ? (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() =>
+                        openChat(view.approvals![j.id]!.chat, view.approvals![j.id]!.message_seq)
+                      }
+                    >
+                      Open decision card
+                    </button>
+                  ) : (
+                    j.state === "review" &&
+                    !readonly &&
+                    !locked &&
+                    view?.approvals?.[j.id] &&
+                    (owner || actor === j.worker || actor === j.reviewer) && (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => setDelivery(view.approvals![j.id])}
+                      >
+                        Request decisions
+                      </button>
+                    )
+                  )}
+                  {!readonly && !locked && actor === j.worker && j.state === "assigned" && (
+                    <button
+                      className="btn btn-primary"
+                      onClick={() => begin({ op: "start", team: d, job: j })}
+                    >
+                      Start work
+                    </button>
+                  )}
+                  {!readonly && !locked && actor === j.worker && j.state === "working" && (
+                    <button
+                      className="btn btn-primary"
+                      onClick={() => begin({ op: "submit", team: d, job: j })}
+                    >
+                      Submit for review
+                    </button>
+                  )}
+                  {!readonly &&
+                    !locked &&
+                    (owner || lead) &&
+                    actor !== j.worker &&
+                    actor === (j.reviewer ?? d.lead) &&
+                    j.state === "review" && (
+                      <>
+                        <button
+                          className="btn btn-primary"
+                          disabled={!!peersPending(j)}
+                          title={peersPending(j) ? "Peer approval required" : undefined}
+                          onClick={() => begin({ op: "accept", team: d, job: j })}
+                        >
+                          Accept
+                        </button>
+                        <button className="btn" onClick={() => begin({ op: "return", team: d, job: j })}>
+                          Return
+                        </button>
+                      </>
+                    )}
+                  {!readonly &&
+                    !owner &&
+                    actor &&
+                    !locked &&
+                    j.state === "queued" &&
+                    !isBusy(actor) &&
+                    !j.review_policy?.reviewers?.includes(actor) &&
+                    (actor === d.lead || d.staff.includes(actor)) && (
+                      <button
+                        className="btn btn-primary"
+                        onClick={() => begin({ op: "claim", team: d, job: j })}
+                      >
+                        Claim
+                      </button>
+                    )}
+                  {manage && !locked && j.state === "queued" && (
+                    <button className="btn" onClick={() => begin({ op: "assign", team: d, job: j })}>
+                      Assign
+                    </button>
+                  )}
+                  {manage && !locked && isLive(j) && j.state !== "stopping" && (
+                    <>
+                      <button className="btn" onClick={() => begin({ op: "revise", team: d, job: j })}>
+                        Change task
+                      </button>
+                      <button
+                        className="btn btn-ghost"
+                        onClick={() => begin({ op: "cancel", team: d, job: j })}
+                      >
+                        Cancel task
                       </button>
                     </>
                   )}
-                {!readonly && !owner && actor && !locked && j.state === "queued" && !isBusy(actor)
-                  && (actor === d.lead || d.staff.includes(actor)) && (
-                   <button className="btn btn-primary" onClick={() => begin({ op:"claim",team:d,job:j })}>Claim</button>
-                )}
-                {manage && !locked && j.state === "queued" && (
-                  <button className="btn" onClick={() => begin({ op: "assign", team: d, job: j })}>
-                    Assign
-                  </button>
-                )}
-                {manage && !locked && isLive(j) && j.state !== "stopping" && (
-                  <>
-                    <button className="btn" onClick={() => begin({ op: "revise", team: d, job: j })}>
-                      Change task
+                  {!readonly && (owner || actor === j.worker) && j.state === "stopping" && (
+                    <button className="btn" onClick={() => begin({ op: "stopped", team: d, job: j })}>
+                      Verify stop
                     </button>
-                    <button
-                      className="btn btn-ghost"
-                      onClick={() => begin({ op: "cancel", team: d, job: j })}
-                    >
-                      Cancel task
+                  )}
+                  {manage && !locked && j.state === "accepted" && teams.length > 1 && (
+                    <button className="btn" onClick={() => begin({ op: "handoff", team: d, job: j })}>
+                      <ArrowRightLeft size={13} />
+                      Hand off
                     </button>
-                  </>
-                )}
-                {!readonly && (owner || actor === j.worker) && j.state === "stopping" && (
-                  <button className="btn" onClick={() => begin({ op: "stopped", team: d, job: j })}>
-                    Verify stop
-                  </button>
-                )}
-                {manage && !locked && j.state === "accepted" && teams.length > 1 && (
-                  <button className="btn" onClick={() => begin({ op: "handoff", team: d, job: j })}>
-                    <ArrowRightLeft size={13} />
-                    Hand off
-                  </button>
-                )}
+                  )}
+                </div>
               </div>
             </div>
           ))}
@@ -605,7 +696,15 @@ export function CompanyDesk({
           {teams.filter((t) => !t.parent).map((t) => teamSection(t))}
         </div>
       )}
-      {delivery && <DeliveryRequest task={delivery} rooms={rooms} owner={owner} close={() => setDelivery(undefined)} done={openChat}/>}
+      {delivery && (
+        <DeliveryRequest
+          task={delivery}
+          rooms={rooms}
+          owner={owner}
+          close={() => setDelivery(undefined)}
+          done={openChat}
+        />
+      )}
       <dialog
         className="company-form"
         ref={dialog}
@@ -631,11 +730,12 @@ export function CompanyDesk({
             {op === "open" && !owner && (
               <p className="company-note">You will direct this project from your current seat.</p>
             )}
-            {op === "claim" && <p>Claim {draft.job?.title}? Start work separately after the assignment is confirmed.</p>}
+            {op === "claim" && (
+              <p>Claim {draft.job?.title}? Start work separately after the assignment is confirmed.</p>
+            )}
             {op === "intake" && (
               <p className="company-note">
-                Create a Delivery team and assign the task to yourself. The project owner reviews your
-                submission.
+                Register your task for independent review. Your supervisor signs off.
               </p>
             )}
             {op === "remove_department" && (
@@ -784,7 +884,15 @@ export function CompanyDesk({
                   <option value="">{op === "assign" ? "Select employee" : "Let the lead assign"}</option>
                   {selectedTeam &&
                     [selectedTeam.lead, ...selectedTeam.staff].map((id) => (
-                      <option key={id} value={id} disabled={!up(id) || isBusy(id)}>
+                      <option
+                        key={id}
+                        value={id}
+                        disabled={
+                          !up(id) ||
+                          isBusy(id) ||
+                          (op === "assign" && draft.job?.review_policy?.reviewers?.includes(id))
+                        }
+                      >
                         {name(id)}
                         {id === selectedTeam.lead ? " · Lead" : ""}
                         {!up(id)
@@ -796,6 +904,34 @@ export function CompanyDesk({
                               : ""}
                       </option>
                     ))}
+                </select>
+              </label>
+            )}
+            {needsScope && (op !== "revise" || owner) && (
+              <PolicyForm
+                original={op === "revise" ? draft.job?.review_policy : undefined}
+                employees={employees.filter(
+                  (m) => up(m.member_id) && (op !== "intake" || m.member_id !== actor),
+                )}
+              />
+            )}
+            {op === "withdraw" && (
+              <p>Withdraw your review of {draft.job?.title}? The approval count will be recalculated.</p>
+            )}
+            {op === "vote" && (
+              <label>
+                Your assessment
+                <select
+                  className="input"
+                  name="decision"
+                  required
+                  defaultValue={myVote(draft.job)?.decision ?? ""}
+                >
+                  <option disabled value="">
+                    Choose a verdict
+                  </option>
+                  <option value="approve">Approve</option>
+                  <option value="changes">Request changes</option>
                 </select>
               </label>
             )}
@@ -811,21 +947,33 @@ export function CompanyDesk({
                 <input className="input" required maxLength={500} name="result" />
               </label>
             )}
-            {(op === "accept" || op === "return") && (
+            {(op === "vote" || op === "accept" || op === "return") && (
               <>
                 <p className="company-note">
                   Check {draft.job?.acceptance} against {draft.job?.result} · {draft.job?.evidence}
                 </p>
                 <label>
                   Review note
-                  <input className="input" required maxLength={500} name="note" />
+                  <input
+                    className="input"
+                    required
+                    maxLength={500}
+                    name="note"
+                    defaultValue={op === "vote" ? myVote(draft.job)?.note : undefined}
+                  />
                 </label>
               </>
             )}
-            {(op === "submit" || op === "accept" || op === "return") && (
+            {(op === "vote" || op === "submit" || op === "accept" || op === "return") && (
               <label>
                 Verification evidence
-                <input className="input" required maxLength={500} name="evidence" />
+                <input
+                  className="input"
+                  required
+                  maxLength={500}
+                  name="evidence"
+                  defaultValue={op === "vote" ? myVote(draft.job)?.evidence : undefined}
+                />
               </label>
             )}
             {op === "cancel" && <p>Cancel “{draft.job?.title}” without pausing the room?</p>}

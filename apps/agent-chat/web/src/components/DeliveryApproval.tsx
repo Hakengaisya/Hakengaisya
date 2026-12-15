@@ -3,6 +3,7 @@ import { ArrowUpRight, ClipboardCheck, GitMerge, RotateCw } from "lucide-react";
 import { APIError, request } from "../api/client";
 import type { Question, Room } from "../types/domain";
 import { Dialog } from "./Workspace";
+import { ReviewMeter, peersPending, type ReviewData } from "./PeerReview";
 import "../styles/delivery-approval.css";
 
 export type DeliveryRef = {
@@ -23,28 +24,29 @@ type Receipt = {
   evidence?: string;
   note?: string;
 };
-export type Delivery = DeliveryRef & {
-  question_id?: string;
-  message_seq?: number;
-  chat: string;
-  project_title: string;
-  worker: string;
-  worker_name: string;
-  reviewer: string;
-  reviewer_name: string;
-  result: string;
-  evidence: string;
-  acceptance: string;
-  title: string;
-  state: string;
-  current_version: number;
-  review?: Receipt;
-  merge?: Receipt;
-  stale: boolean;
-  closed: boolean;
-  can_review: boolean;
-  can_merge: boolean;
-};
+export type Delivery = DeliveryRef &
+  ReviewData & {
+    question_id?: string;
+    message_seq?: number;
+    chat: string;
+    project_title: string;
+    worker: string;
+    worker_name: string;
+    reviewer: string;
+    reviewer_name: string;
+    result: string;
+    evidence: string;
+    acceptance: string;
+    title: string;
+    state: string;
+    current_version: number;
+    review?: Receipt;
+    merge?: Receipt;
+    stale: boolean;
+    closed: boolean;
+    can_review: boolean;
+    can_merge: boolean;
+  };
 
 export const DeliveryContext = createContext<{
   open: (slug: string, id?: string) => void;
@@ -131,8 +133,8 @@ export function DeliveryRequest({
           </select>
         </label>
         <p>
-          Only people with access to both channels can see the delivery details. The assigned
-          reviewer decides acceptance. The owner decides local merge permission.
+          Only people with access to both channels can see the delivery details. The assigned reviewer decides
+          acceptance. The owner decides local merge permission.
         </p>
         {error && <p role="alert">{error}</p>}
         <footer>
@@ -219,6 +221,7 @@ export function DeliveryApproval({ question }: { question: Question }) {
   const { open, refresh, owner } = useContext(DeliveryContext);
   const [card, setCard] = useState<Delivery>();
   const [review, setReview] = useState("");
+  const [seenVotes, setSeenVotes] = useState<number>();
   const [merge, setMerge] = useState("");
   const [note, setNote] = useState("");
   const [evidence, setEvidence] = useState("");
@@ -249,15 +252,25 @@ export function DeliveryApproval({ question }: { question: Question }) {
       });
     return () => abort.abort();
   }, [path, question.status, refresh, retry]);
-  const selectedReview = card?.can_review ? review : "";
+  const staleVote = Boolean(review && seenVotes !== card?.review_revision);
+  const selectedReview = card?.can_review && !staleVote ? review : "";
   const selectedMerge = card?.can_merge ? merge : "";
   const needsEvidence = ["accept", "return"].includes(selectedReview);
   const invalid = selectedReview === "return" && selectedMerge === "allow";
   async function submit() {
-    if (!card || busy || invalid || (!selectedReview && !selectedMerge)) return;
+    if (
+      !card ||
+      busy ||
+      invalid ||
+      staleVote ||
+      (!selectedReview && !selectedMerge) ||
+      (selectedReview === "accept" && peersPending(card))
+    )
+      return;
     const data = {
       ...reference(card),
       review: selectedReview,
+      review_revision: selectedReview ? card.review_revision : undefined,
       merge: selectedMerge,
       evidence: needsEvidence ? evidence.trim() : "",
       note: needsEvidence ? note.trim() : "",
@@ -282,9 +295,7 @@ export function DeliveryApproval({ question }: { question: Question }) {
       setNote("");
       pending.current = undefined;
     } catch (e) {
-      setError(
-        e instanceof Error ? e.message : "No verified receipt. Retry these choices or refresh.",
-      );
+      setError(e instanceof Error ? e.message : "No verified receipt. Retry these choices or refresh.");
       if (e instanceof APIError && e.status === 409) setRetry((n) => n + 1);
       if (e instanceof APIError && [403, 404].includes(e.status)) setCard(undefined);
     } finally {
@@ -340,9 +351,12 @@ export function DeliveryApproval({ question }: { question: Question }) {
               )}
               {card.merge && (
                 <p>
-                  Workspace owner · {card.merge.decision === "expired" ? "Previously allowed" : label[card.merge.decision]} ·{" "}
+                  Workspace owner ·{" "}
+                  {card.merge.decision === "expired" ? "Previously allowed" : label[card.merge.decision]} ·{" "}
                   {new Date(card.merge.at).toLocaleString()}
-                  {card.merge.expired_at && <> · Expired {new Date(card.merge.expired_at).toLocaleString()}</>}
+                  {card.merge.expired_at && (
+                    <> · Expired {new Date(card.merge.expired_at).toLocaleString()}</>
+                  )}
                 </p>
               )}
               {card.merge?.decision === "allow" && !card.stale && (
@@ -365,6 +379,11 @@ export function DeliveryApproval({ question }: { question: Question }) {
             {card.state === "review" && " · Review by " + card.reviewer_name}
             {card.closed && !card.review && " · Card closed"}
           </p>
+          <ReviewMeter item={card} />
+          {staleVote && <p role="alert">Peer votes changed. Check the current evidence and choose again.</p>}
+          {card.can_review && peersPending(card) && (
+            <p className="delivery-meta">Peer approval required. Open Work to see votes and evidence.</p>
+          )}
           {canDecide && (
             <form
               onSubmit={(e) => {
@@ -375,11 +394,14 @@ export function DeliveryApproval({ question }: { question: Question }) {
               {card.can_review && (
                 <Choices
                   legend="Review this delivery"
-                  value={review}
-                  set={setReview}
+                  value={selectedReview}
+                  set={(choice) => {
+                    setSeenVotes(card.review_revision);
+                    setReview(choice);
+                  }}
                   disabled={busy}
                   options={[
-                    ["accept", "Accept"],
+                    ...(!peersPending(card) ? [["accept", "Accept"] as [string, string]] : []),
                     ["return", "Return for changes"],
                     ["defer", "Decide later"],
                   ]}
@@ -423,16 +445,18 @@ export function DeliveryApproval({ question }: { question: Question }) {
                 />
               )}
               <p className="delivery-meta">
-                Acceptance frees the worker’s seat. Merge permission applies only to this version.
-                No merge, push or release will run.
+                Acceptance frees the worker’s seat. Merge permission applies only to this version. No merge,
+                push or release will run.
               </p>
               {invalid && <p role="alert">A returned delivery needs changes before merging.</p>}
               <button
                 className="primary"
                 disabled={
                   busy ||
+                  staleVote ||
                   invalid ||
                   (!selectedReview && !selectedMerge) ||
+                  (selectedReview === "accept" && !!peersPending(card)) ||
                   (needsEvidence && (!note.trim() || !evidence.trim()))
                 }
               >
