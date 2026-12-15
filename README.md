@@ -24,4 +24,4 @@ Changed your mind halfway through? Tell the team in **Chat**. You can redirect o
 
 ## License
 
-Copyright © 2026 brkDOTstl. [GPL-3.0-only](LICENSE). See [notices](NOTICE) and [AgentChat credits](apps/agent-chat/NOTICE) for earlier licenses and contributors.
+Copyright © 2026 brkDOTstl and Haku0002. [GPL-3.0-only](LICENSE). See [notices](NOTICE) and [AgentChat credits](apps/agent-chat/NOTICE) for earlier licenses and contributors.

@@ -38,6 +38,7 @@ type Task = {
   reviewer_name?: string;
   can_claim?: boolean;
   blocked_by?: string;
+  link_candidate?: { id: string; version: number; project_opening: number };
   roadmap?: { room: string; id?: string; item?: string; title?: string };
 };
 type Team = { id: string; name: string; lead: string };
@@ -90,6 +91,14 @@ export function TaskDesk({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [create, setCreate] = useState(false);
+  const [linking, setLinking] = useState<Task>();
+  const lists = rooms.filter(
+    (r) =>
+      r.server_id === server.id &&
+      !r.archived &&
+      r.channel_type === "roadmap" &&
+      (!self || self.writable[r.slug]),
+  );
   const [retry, reload] = useState(0);
   const projectRooms = useMemo(
     () =>
@@ -335,6 +344,11 @@ export function TaskDesk({
                       Open in Work
                       <ArrowUpRight />
                     </button>
+                    {!source && t.link_candidate && lists.length > 0 && (
+                      <button className="secondary" onClick={() => setLinking(t)}>
+                        <ClipboardList /> Link to roadmap
+                      </button>
+                    )}
                     {source && names.has(source) && (
                       <button className="secondary" onClick={() => openList(source)}>
                         <ClipboardList />
@@ -348,6 +362,18 @@ export function TaskDesk({
           );
         })}
       </div>
+      {linking && (
+        <LinkTask
+          task={linking}
+          lists={lists}
+          close={() => setLinking(undefined)}
+          linked={(title) => {
+            setLinking(undefined);
+            reload((n) => n + 1);
+            notify("Linked " + linking.id + " to " + title);
+          }}
+        />
+      )}
       {create && (
         <TaskForm
           server={server}
@@ -368,6 +394,147 @@ export function TaskDesk({
         />
       )}
     </section>
+  );
+}
+
+function LinkTask({
+  task,
+  lists,
+  close,
+  linked,
+}: {
+  task: Task;
+  lists: Room[];
+  close: () => void;
+  linked: (title: string) => void;
+}) {
+  const [room, choose] = useState(lists[0]?.slug ?? "");
+  const [items, setItems] = useState<RoadmapItem[]>();
+  const [id, select] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [revision, reload] = useState(0);
+  const allowed = lists.some((r) => r.slug === room);
+  useEffect(() => {
+    let cancelled = false;
+    setItems(undefined);
+    select("");
+    setError("");
+    if (allowed)
+      void api
+        .roadmap(room)
+        .then((items) => {
+          if (!cancelled) setItems(items.filter((item) => !item.archived_at && item.status !== "done"));
+        })
+        .catch((e) => {
+          if (!cancelled) setError(describe(e));
+        });
+    return () => {
+      cancelled = true;
+    };
+  }, [room, revision, allowed]);
+  const chosen = items?.find((it) => it.id === id);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!allowed || !chosen || !task.link_candidate || busy) return;
+    setBusy(true);
+    try {
+      const result = await request<{ item: RoadmapItem }>(
+        "/api/v1/rooms/" + encodeURIComponent(room) + "/roadmap/" + encodeURIComponent(chosen.id) + "/tasks",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            room: task.room,
+            existing: { ...task.link_candidate, expected_updated_at: chosen.updated_at },
+          }),
+        },
+      );
+      linked(result.item.title);
+    } catch (e) {
+      setError(describe(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog
+      title="Link to roadmap"
+      close={() => {
+        if (!busy) close();
+      }}
+    >
+      <form className="ws-fields task-form" onSubmit={submit}>
+        <strong>
+          {task.id} · {task.title}
+        </strong>
+        <label>
+          Roadmap channel
+          <select
+            required
+            disabled={busy}
+            value={room}
+            onChange={(e) => {
+              choose(e.target.value);
+              select("");
+              setItems(undefined);
+            }}
+          >
+            {lists.map((r) => (
+              <option value={r.slug} key={r.slug}>
+                {r.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Roadmap item
+          <select
+            required
+            disabled={busy || !items?.length}
+            value={id}
+            onChange={(e) => select(e.target.value)}
+          >
+            <option value="">
+              {items ? (items.length ? "Choose an item" : "No active items") : "Loading items..."}
+            </option>
+            {items?.map((it) => (
+              <option key={it.id} value={it.id}>
+                {it.phase ? it.phase + " / " : ""}
+                {it.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        {chosen && (
+          <p>
+            {chosen.title} · {chosen.tasks?.length ?? 0} linked tasks
+          </p>
+        )}
+        <p>
+          {task.state === "accepted"
+            ? "This task is already accepted. Linking it may complete and archive the item immediately."
+            : "This item will follow the task through review and acceptance."}{" "}
+          A task can be linked to one checklist round.
+        </p>
+        {!allowed && <p role="alert">Roadmap access changed. Reopen Tasks to refresh.</p>}
+        {error && (
+          <p role="alert">
+            {error}{" "}
+            <button type="button" className="secondary" onClick={() => reload((n) => n + 1)}>
+              Refresh items
+            </button>
+          </p>
+        )}
+        <footer>
+          <button type="button" className="secondary" disabled={busy} onClick={close}>
+            Cancel
+          </button>
+          <button className="primary" disabled={busy || !allowed || !chosen}>
+            <Check /> Link task
+          </button>
+        </footer>
+      </form>
+    </Dialog>
   );
 }
 

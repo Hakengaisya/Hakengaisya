@@ -240,6 +240,6 @@ See [Sources and design boundaries](sources-and-boundaries.md) for reference pro
 
 ## License
 
-Copyright (c) 2026 brkDOTstl. This version of Hakengaisya, including the integrated client, evaluator and both plugins, is licensed under the [GNU General Public License, version 3 only](../LICENSE) (`GPL-3.0-only`). You may use, modify and redistribute the software under those terms. It comes without warranty to the extent permitted by law.
+Copyright (c) 2026 brkDOTstl and Haku0002. This version of Hakengaisya, including the integrated client, evaluator and both plugins, is licensed under the [GNU General Public License, version 3 only](../LICENSE) (`GPL-3.0-only`). You may use, modify and redistribute the software under those terms. It comes without warranty to the extent permitted by law.
 
 See [NOTICE](../NOTICE) and the [AgentChat attribution](../apps/agent-chat/NOTICE) for earlier MIT-licensed code. Previous releases retain their original terms. Third-party components keep their own licenses.

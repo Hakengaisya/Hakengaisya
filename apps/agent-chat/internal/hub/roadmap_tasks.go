@@ -149,7 +149,7 @@ func (s *Service) RoadmapToTask(ctx context.Context, slug, itemID string, in dom
 		return empty, domain.NewError(domain.ErrInvalidArgument, "No roadmap item "+itemID+" in this channel.", "")
 	}
 	item := items[i]
-	if item.Status == domain.RoadmapDone {
+	if item.Status == domain.RoadmapDone && in.Existing == nil {
 		return empty, domain.NewError(domain.ErrInvalidArgument, "This item is done. Reopen it before making new tasks from it.", "")
 	}
 	target, err := s.store.GetRoom(ctx, in.Room)
@@ -161,6 +161,33 @@ func (s *Service) RoadmapToTask(ctx context.Context, slug, itemID string, in dom
 	}
 	if err := checkWorkChannel(target); err != nil {
 		return empty, err
+	}
+	if in.Existing != nil {
+		if in.Acceptance != "" || in.Title != "" || in.Department != "" || in.AfterCancel != "" || in.ReviewPolicy != nil || in.Member != "" || in.Writes != nil {
+			return empty, domain.NewError(domain.ErrInvalidArgument, "Existing tasks accept only the task reference and roadmap timestamp.", "")
+		}
+		source := domain.ChecklistSource{Room: room.Slug, Item: item.ID, Round: item.ReworkCount}
+		changed, err := s.store.LinkExistingTask(ctx, source, target.Slug, *in.Existing)
+		if err != nil {
+			return empty, err
+		}
+		if changed {
+			s.emit("roadmap.updated", room.Slug, []domain.RoadmapItem{})
+			s.emit("company.updated", target.Slug, map[string]any{"links_changed": true})
+		}
+		if !s.StillAllowed(ctx, room.Slug) || !s.StillAllowed(ctx, target.Slug) {
+			return empty, domain.NewError(domain.ErrMemberRemoved, "Access changed.", "")
+		}
+		updated, err := s.Roadmap(ctx, room.Slug)
+		if err != nil {
+			return empty, err
+		}
+		for _, entry := range updated {
+			if entry.ID == source.Item {
+				return domain.RoadmapTaskResult{Room: target.Slug, ID: in.Existing.ID, Item: entry}, nil
+			}
+		}
+		return empty, domain.NewError(domain.ErrRoomMismatch, "Refresh the roadmap.", "")
 	}
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
@@ -308,6 +335,14 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 		for _, m := range members {
 			names[m.MemberID] = m.DisplayName
 		}
+		hints, err := s.store.LinkableTasks(ctx, r.Slug)
+		if err != nil {
+			return nil, err
+		}
+		candidates := map[string]domain.RoadmapLinkCandidate{}
+		for _, h := range hints {
+			candidates[h.Task.ID] = h.Task
+		}
 		links, err := s.store.RoadmapLinksIntoRoom(domain.WithAccess(ctx, nil), r.Slug)
 		if err != nil {
 			return nil, err
@@ -332,6 +367,9 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 				Room: r.Slug, RoomTitle: r.Title, ID: j.ID, Version: j.Version, Title: j.Title, Acceptance: j.Acceptance,
 				Department: j.Department, State: j.State, Worker: j.Worker, WorkerName: names[j.Worker],
 				Reviewer: j.Reviewer, ReviewerName: names[j.Reviewer],
+			}
+			if candidate, ok := candidates[j.ID]; ok && candidate.Version == j.Version {
+				e.LinkCandidate = &candidate
 			}
 			if j.State == "queued" {
 				e.BlockedBy = tb.blockedBy(idx)

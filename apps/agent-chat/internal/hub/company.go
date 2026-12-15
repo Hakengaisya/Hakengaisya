@@ -196,7 +196,41 @@ func (s *Service) CompanyInbox(ctx context.Context, slug, id, session string) (j
 		latest.Archived || snapshot.Revision != view.Revision || held != nowHeld {
 		return nil, domain.NewError(domain.ErrRoomMismatch, "Channel changed. Read company_inbox again.", "")
 	}
-	return s.withDeliveryReceipts(ctx, room.Slug, id, view.Board, result.Inbox)
+	inbox, err := s.withDeliveryReceipts(ctx, room.Slug, id, view.Board, result.Inbox)
+	if err != nil || held || access == nil || access.Role != "lead" {
+		return inbox, err
+	}
+	hints, err := s.store.LinkableTasks(ctx, room.Slug)
+	if err != nil || len(hints) == 0 {
+		return inbox, err
+	}
+	var payload map[string]json.RawMessage
+	if err = json.Unmarshal(inbox, &payload); err != nil {
+		return nil, err
+	}
+	if len(hints) > 12 {
+		hints = hints[:12]
+	}
+	payload["roadmap_sync_hint"], err = json.Marshal(hints)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(payload)
+}
+
+func (s *Service) actionView(ctx context.Context, slug string, view domain.CompanyView) (domain.CompanyView, error) {
+	if view.Receipt != nil && strings.HasPrefix(view.Receipt.ID, "T") {
+		// A committed action must still return its receipt if optional suggestions fail.
+		if hints, err := s.store.LinkableTasks(ctx, slug); err == nil {
+			for _, h := range hints {
+				if h.Task.ID == view.Receipt.ID {
+					view.RoadmapSyncHint = []domain.RoadmapSyncHint{h}
+					break
+				}
+			}
+		}
+	}
+	return publicCompany(view)
 }
 
 func (s *Service) CompanyAction(ctx context.Context, slug, memberID, session string, owner bool, change json.RawMessage) (domain.CompanyView, error) {
@@ -284,7 +318,7 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 			}
 			receipt.Seq = seq
 			view.Receipt = receipt
-			return publicCompany(view)
+			return s.actionView(ctx, room.Slug, view)
 		}
 		commit := &domain.CompanyCommit{
 			Delivery: delivery, Source: source, ID: result.ID, Revision: result.Revision, Board: result.Board, Targets: result.Targets,
@@ -322,7 +356,7 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 			s.emit("roadmap.updated", roadmap, []domain.RoadmapItem{})
 		}
 		receipt.Seq = posted.Message.Seq
-		return publicCompany(domain.CompanyView{Revision: result.Revision, Board: result.Board, Receipt: receipt, Dispatch: result.Dispatch, LeadSeats: view.LeadSeats, InvitedSeats: view.InvitedSeats})
+		return s.actionView(ctx, room.Slug, domain.CompanyView{Revision: result.Revision, Board: result.Board, Receipt: receipt, Dispatch: result.Dispatch, LeadSeats: view.LeadSeats, InvitedSeats: view.InvitedSeats})
 	}
 	return empty, domain.NewError(domain.ErrRoomMismatch, "Concurrent change, refresh the project.", "")
 }

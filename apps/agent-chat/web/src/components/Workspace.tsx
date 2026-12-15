@@ -1018,7 +1018,7 @@ export function Editor({
           )}
           {panel === "profile" && (
             <small className="license-links">
-              Hakengaisya © 2026 brkDOTstl · Includes work by AgentChat Contributors.
+              Hakengaisya © 2026 brkDOTstl and Haku0002 · Includes work by AgentChat Contributors.
               <br />
               You may modify and redistribute this software under{" "}
               <a href="/license.txt" target="_blank" rel="noopener noreferrer">

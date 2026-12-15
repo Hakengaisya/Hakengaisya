@@ -15,7 +15,17 @@ test('distributed packages carry the same GPLv3 text and retain upstream notices
   );
   const suite = text('NOTICE');
   assert.match(suite, /SPDX-License-Identifier: GPL-3\.0-only/);
-  assert.ok(suite.includes('Copyright (c) 2026 brkDOTstl'));
+  const credit = '2026 brkDOTstl and Haku0002';
+  assert.ok(suite.startsWith(`Hakengaisya\nCopyright (c) ${credit}\n`));
+  assert.ok(suite.includes('MIT License\n\nCopyright (c) 2026 brkDOTstl\n'));
+  for (const page of [
+    'README.md',
+    'docs/developer-guide.md',
+    'apps/agent-chat/web/src/components/Workspace.tsx',
+    'packages/evaluator/web/index.html',
+  ]) {
+    assert.ok(text(page).includes(credit), page);
+  }
   for (const dir of [
     'plugins/hakengaisya',
     'packages/evaluator',
@@ -37,7 +47,12 @@ test('distributed packages carry the same GPLv3 text and retain upstream notices
     'plugins/hakengaisya/.codex-plugin/plugin.json',
     'packages/evaluator/plugins/hakengaisya-evaluator/.codex-plugin/plugin.json',
   ]) {
-    assert.equal(JSON.parse(text(manifest)).license, 'GPL-3.0-only', manifest);
+    const meta = JSON.parse(text(manifest));
+    assert.equal(meta.license, 'GPL-3.0-only', manifest);
+    if (manifest.endsWith('plugin.json')) {
+      assert.equal(meta.author.name, 'brkDOTstl and Haku0002', manifest);
+      if (meta.interface) assert.equal(meta.interface.developerName, meta.author.name, manifest);
+    }
   }
   for (const lock of ['package-lock.json', 'apps/agent-chat/web/package-lock.json']) {
     assert.equal(JSON.parse(text(lock)).packages[''].license, 'GPL-3.0-only', lock);

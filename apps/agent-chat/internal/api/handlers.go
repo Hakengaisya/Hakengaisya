@@ -148,7 +148,7 @@ func (h *Handlers) LicenseText(w http.ResponseWriter, r *http.Request) {
 	writePlainText(w, agentchat.LicenseText)
 }
 
-// NoticeText serves the embedded NOTICE and earlier MIT grant text offline.
+// NoticeText serves copyright, historical and third-party notices offline.
 func (h *Handlers) NoticeText(w http.ResponseWriter, r *http.Request) {
 	writePlainText(w, agentchat.NoticeText)
 }

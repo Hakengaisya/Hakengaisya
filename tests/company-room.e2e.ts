@@ -1387,6 +1387,157 @@ test('a real file crosses joined seats through dispatch, independent review, res
   assert.deepEqual((await finalReviewer.inbox()).items, []);
 });
 
+test('direct Work tasks link in place with structured hints and no extra chat receipts', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Release lead');
+  const other = await hub.invite('Another lead');
+  const worker = await hub.invite('Release worker', 'worker');
+  const channel = await hub.request<{ room: { slug: string } }>('channels', 'POST', {
+    channel_type: 'roadmap',
+    title: 'Release plan',
+    key: 'existing-work',
+    members: [lead.member, other.member, worker.member],
+  });
+  const room = channel.room.slug;
+  const cli = (action: string, token: string, input?: string) =>
+    spawnSync(
+      path.resolve('dist', process.platform === 'win32' ? 'hakengaisya.exe' : 'hakengaisya'),
+      ['roadmap', action, '--hub', hub.base, '--room', room],
+      {
+        env: { ...process.env, HAKENGAISYA_TOKEN: token },
+        input,
+        windowsHide: true,
+        encoding: 'utf8',
+        timeout: 10000,
+      },
+    );
+  const body = JSON.stringify({
+    changes: [
+      { op: 'add', title: 'Check package' },
+      { op: 'add', title: 'Another target' },
+    ],
+  });
+  assert.notEqual(cli('update', worker.token, body).status, 0);
+  assert.notEqual(cli('update', lead.token, body + body).status, 0);
+  assert.notEqual(
+    cli(
+      'update',
+      lead.token,
+      JSON.stringify({ changes: [{ op: 'add', title: 'Bad', admin: true }] }),
+    ).status,
+    0,
+  );
+  const added = cli('update', lead.token, body);
+  assert.equal(added.status, 0, added.stderr);
+  const read = () => JSON.parse(cli('read', worker.token).stdout).items;
+  const [item, second] = read();
+  assert.equal(item.title, 'Check package');
+  const task = await lead.act(intake);
+  type Ref = { id: string; version: number; project_opening: number };
+  type Hint = { task: Ref; action: string; state: string };
+  const hint = (result: Board) =>
+    (result as Board & { roadmap_sync_hint?: Hint[] }).roadmap_sync_hint?.[0];
+  const first = hint(task);
+  assert.ok(first);
+  assert.equal(first.action, 'link_if_relevant');
+  assert.equal(first.task.id, task.board.jobs[0].id);
+  assert.equal(first.state, 'assigned');
+  assert.deepEqual((await lead.inbox()).roadmap_sync_hint, [first]);
+  assert.equal((await other.inbox()).roadmap_sync_hint, undefined);
+  assert.equal((await worker.inbox()).roadmap_sync_hint, undefined);
+  const { id } = first.task;
+  const input = { room, item: item.id, target_room: 'general' };
+  const link = (task: Ref, updated = item.updated_at, member = lead) =>
+    member.tool('roadmap_to_task', {
+      ...input,
+      existing: { ...task, expected_updated_at: updated },
+    });
+  const updated = await lead.act({ op: 'start', id, version: 1 });
+  const current = hint(updated)?.task;
+  assert.ok(current);
+  await assert.rejects(link(first.task), /changed/);
+  await assert.rejects(
+    link({ ...current, project_opening: current.project_opening + 1 }),
+    /changed/,
+  );
+  await assert.rejects(link(current, item.updated_at, other), /department lead/);
+  await assert.rejects(
+    link(current, item.updated_at, worker),
+    /outside|Lead|permission|invitation/i,
+  );
+  const edit = cli(
+    'update',
+    lead.token,
+    JSON.stringify({
+      changes: [
+        { op: 'update', id: item.id, details: '[ ] Confirm', expected_updated_at: item.updated_at },
+      ],
+    }),
+  );
+  assert.equal(edit.status, 0, edit.stderr);
+  await assert.rejects(link(current), /changed/);
+  const stamp = read()[0].updated_at;
+  const cursor = async () =>
+    (await hub.request<{ room: { latest_seq: number } }>('rooms/general/members')).room.latest_seq;
+  const before = await cursor();
+  const linked = await Promise.all([link(current, stamp), link(current, stamp)]);
+  assert.ok(
+    linked.every(
+      (x) => x.id === id && x.item.status === 'in_progress' && x.item.tasks.length === 1,
+    ),
+  );
+  assert.equal(await cursor(), before);
+  assert.equal((await lead.inbox()).roadmap_sync_hint, undefined);
+  assert.equal((await hub.owner()).revision, updated.revision);
+  await assert.rejects(
+    lead.tool('roadmap_to_task', {
+      ...input,
+      item: second.id,
+      existing: { ...current, expected_updated_at: second.updated_at },
+    }),
+    /only one/,
+  );
+  await lead.act({ op: 'submit', id, version: 2, result: 'output.csv', evidence: 'verified' });
+  await hub.owner({ op: 'accept', id, version: 3, evidence: 'verified', note: 'Accepted' });
+  assert.equal(read()[0].status, 'done');
+  const later = await lead.act({
+    ...intake,
+    title: 'Accepted export',
+    request_id: 'direct-task-2',
+  });
+  const next = later.board.jobs.at(-1)?.id;
+  await lead.act({ op: 'start', id: next, version: 1 });
+  await lead.act({ op: 'submit', id: next, version: 2, result: 'later.csv', evidence: 'verified' });
+  const accepted = await hub.owner({
+    op: 'accept',
+    id: next,
+    version: 3,
+    evidence: 'fixture',
+    note: 'Accepted',
+  });
+  const acceptedRef = hint(accepted)?.task;
+  assert.ok(acceptedRef);
+  assert.deepEqual((await lead.inbox()).roadmap_sync_hint[0].task, acceptedRef);
+  const endpoint = `rooms/${room}/roadmap/${second.id}/tasks`;
+  const payload = {
+    room: 'general',
+    existing: { ...acceptedRef, expected_updated_at: second.updated_at },
+  };
+  await assert.rejects(
+    hub.request(endpoint, 'POST', { ...payload, acceptance: 'mixed' }),
+    /only the task reference/,
+  );
+  const saved = await hub.request<{ item: { status: string } }>(endpoint, 'POST', payload);
+  assert.equal(saved.item.status, 'done');
+  assert.equal(
+    (await hub.request<{ item: { status: string } }>(endpoint, 'POST', payload)).item.status,
+    'done',
+  );
+  assert.equal((await hub.owner()).board.jobs.length, 2);
+  assert.equal((await lead.inbox()).roadmap_sync_hint, undefined);
+});
+
 test('two workers race for one list task, one starts it, and rework keeps its source identity', async (t) => {
   const hub = await launch(':memory:');
   t.after(() => hub.stop());
