@@ -21,10 +21,11 @@ import (
 )
 
 const (
-	manifestAsset = "manifest.json"
-	platform      = "windows-x64"
-	maxManifest   = 64 << 10
-	maxArchive    = 512 << 20
+	manifestAsset   = "manifest.json"
+	appArchiveAsset = "hakengaisya-app-windows-x64.zip"
+	platform        = "windows-x64"
+	maxManifest     = 64 << 10
+	maxArchive      = 512 << 20
 )
 
 // bundleFiles are the archive entries an installation needs; the installer adds the notices.
@@ -38,27 +39,32 @@ type fileEntry struct {
 
 // Manifest is published next to the archive and pins every byte that gets installed.
 type Manifest struct {
-	Schema   int         `json:"schema"`
-	Platform string      `json:"platform"`
-	Version  string      `json:"version"`
-	Commit   string      `json:"commit"`
-	BuiltAt  string      `json:"built_at"`
-	BuildID  string      `json:"build_id"`
-	Archive  fileEntry   `json:"archive"`
-	Files    []fileEntry `json:"files"`
+	Schema     int             `json:"schema"`
+	Platform   string          `json:"platform"`
+	Version    string          `json:"version"`
+	Commit     string          `json:"commit"`
+	BuiltAt    string          `json:"built_at"`
+	BuildID    string          `json:"build_id"`
+	Archive    fileEntry       `json:"archive"`
+	AppArchive json.RawMessage `json:"app_archive,omitempty"`
+	Files      []fileEntry     `json:"files"`
 }
 
 // Release is what the settings page shows about the newest published build.
 type Release struct {
-	Version     string `json:"version"`
-	BuildID     string `json:"build_id"`
-	Commit      string `json:"commit"`
-	BuiltAt     string `json:"built_at"`
-	PublishedAt string `json:"published_at"`
-	Notes       string `json:"notes"`
-	URL         string `json:"url"`
-	Size        int64  `json:"size"`
+	Version      string `json:"version"`
+	BuildID      string `json:"build_id"`
+	Commit       string `json:"commit"`
+	BuiltAt      string `json:"built_at"`
+	PublishedAt  string `json:"published_at"`
+	Notes        string `json:"notes"`
+	URL          string `json:"url"`
+	Size         int64  `json:"size"`
+	FullSize     int64  `json:"full_size,omitempty"`
+	ReuseRuntime bool   `json:"reuse_runtime,omitempty"`
 
+	appURL     string
+	appZip     fileEntry
 	manifest   Manifest
 	archiveURL string
 }
@@ -220,9 +226,20 @@ func (s *source) latestRelease(ctx context.Context) (*Release, error) {
 	if r := []rune(notes); len(r) > 4000 {
 		notes = string(r[:4000])
 	}
-	return &Release{
+	result := &Release{
 		Version: m.Version, BuildID: m.BuildID, Commit: m.Commit, BuiltAt: m.BuiltAt,
 		PublishedAt: feed.PublishedAt, Notes: notes, URL: feed.HTMLURL, Size: m.Archive.Size,
 		manifest: m, archiveURL: archiveURL,
-	}, nil
+	}
+	// Older feeds have no app archive. A malformed optional asset leaves the full path intact.
+	var small fileEntry
+	if json.Unmarshal(m.AppArchive, &small) == nil && small.Name == appArchiveAsset && small.Name != m.Archive.Name &&
+		small.Size > 0 && small.Size < m.Archive.Size && hex64(small.SHA256) {
+		raw, n := asset(small.Name)
+		u, parseErr := url.Parse(raw)
+		if raw != "" && n == small.Size && parseErr == nil && s.allowed(u) {
+			result.appURL, result.appZip = raw, small
+		}
+	}
+	return result, nil
 }

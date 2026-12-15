@@ -6,6 +6,8 @@ export type Build = {
   published_at?: string;
   notes?: string;
   size?: number;
+  full_size?: number;
+  reuse_runtime?: boolean;
 };
 
 export type UpdateState =
@@ -59,6 +61,9 @@ export function parseInfo(data: UpdateInfo) {
     (data.latest?.notes != null && typeof data.latest.notes !== "string") ||
     (data.latest?.published_at != null && typeof data.latest.published_at !== "string") ||
     (data.latest?.size != null && !Number.isFinite(data.latest.size)) ||
+    (data.latest?.reuse_runtime != null && typeof data.latest.reuse_runtime !== "boolean") ||
+    (data.latest?.full_size != null && (!Number.isSafeInteger(data.latest.full_size) || data.latest.full_size <= 0)) ||
+    (data.latest?.reuse_runtime && (!data.latest.size || data.latest.size < 0 || !data.latest.full_size || data.latest.size >= data.latest.full_size)) ||
     (data.progress && (!Number.isFinite(data.progress.done) || !Number.isFinite(data.progress.total))) ||
     (data.last_result?.error != null && typeof data.last_result.error !== "string") ||
     typeof data.current?.version !== "string" ||
