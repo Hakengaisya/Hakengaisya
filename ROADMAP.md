@@ -95,7 +95,7 @@ The multi-channel candidate combines the work inbox with invitation-wide foregro
 
 Next, connect evaluator-backed staffing advice and measured cache usage to the room workflow. Validate real client interruption, recovery and cost per accepted task with authorized providers. Management should retain goals and decisions while production contexts receive scoped work. Keep role authority separate from message visibility and treat technical review, department acceptance and customer acceptance as distinct decisions.
 
-Remote cooperation between independently owned companies and optional Arena experiments are future design topics. Their networking, trust model, judging and merge policy remain open. No network service or competition is implied by this local integration.
+Remote cooperation between independently owned companies remains a future design topic. Its networking and trust model remain open. Same-host adversarial development (D11) is now a required 0.8 workstream; see [the adversarial development workstream](#adversarial-development-workstream---required-in-08). No network service or public competition is implied by it.
 
 ### Integrated staffing and learning path, unreleased
 
@@ -148,6 +148,22 @@ The user added same-host multi-client agency coordination to the 0.8 scope. Trac
 | F05 | Pending | Complete supported Desktop/Desktop, CLI/CLI and both mixed-direction contracts, recovery and documentation; preserve the direct router path |
 
 The first target is several clients on one computer. Cross-machine coordination is deferred. No scheduler, GUI automation, other conversation or external model is started just by declaring this feature. A router-capable agency can keep ordinary model calls internal and outsource only when the project warrants it.
+
+## Adversarial development workstream - required in 0.8
+
+The user added adversarial development (design item D11) to the 0.8 scope on 2026-12-15. Competing teams build mutually exclusive proposals for one objective in separate worktrees, argue with claims and rebuttals bound to checks that a runner executes, and the owner records a verdict with a written rationale and the dissent. The mode extends the Work board; supervision, independent review and local merge permission stay as they are. See [the design](docs/adversarial-mode.md).
+
+| ID | Status | Deliverable |
+| --- | --- | --- |
+| A01 | Design draft written; owner review pending | [Adversarial mode design](docs/adversarial-mode.md): protocol, board model, trust boundary, verdict card, increments and open decisions |
+| A02 | Planned | Board model and policy ops: disputes, proposal jobs with worktree workspaces, workspace-aware scope and duplicate checks, claims, rebuttals, rounds and the decision package |
+| A03 | Planned | Worktree preparation and a check runner outside the policy process; only the runner identity records results |
+| A04 | Planned | Verdict card (adopt / split / defer, rationale required), escalation posted on the owner side despite exhausted turn budgets |
+| A05 | Planned | Dispute view in review channels |
+| A06 | Planned | Dissent in the decision ledger, blind pairwise comparison with B03/O06 and separately stored arena scores |
+| A07 | Deferred | Remote participants; requires an OS sandbox for check execution and the D22 remote trust model |
+
+The first target is invited participants on one computer. On one host, checks execute proposal code under the owner's account, which is the trust level local agent clients already have; it is not a sandbox. The mode must not be opened to remote or untrusted participants before A07. Structural and synthetic tests do not validate the mode; a real dispute with live clients and owner acceptance is a separate check.
 
 ## Harness2 integration workstream
 
@@ -257,6 +273,7 @@ These boxes define each preset's contract. They do not state that the whole libr
 
 - [ ] P02-P10 are complete with linked artifacts and checks.
 - [ ] F01-F05 have the declared same-host adapter/coordination contracts and implementation required for the supported client scope; unconnected paths remain explicit blockers.
+- [ ] A01-A05 deliver same-host adversarial development with runner-executed checks and an owner verdict; A06 and A07 remain explicit later work.
 - [ ] Every required family has a complete preset and applicable scale coverage, or an explicitly recorded scope decision.
 - [ ] Preset selection/expansion preserves deliverable dependencies and superior-subordinate authority.
 - [ ] Cross-preset structural tests, negative paths, clean-checkout build, documentation and privacy checks pass.
