@@ -398,3 +398,38 @@ test('human-only tasks bypass peer review and keep the owner as the sole signato
   });
   assert.equal(approved.board.jobs[0].signed_by, 'human_work');
 });
+
+test('an unchanged review policy survives a reviewer disconnect during owner revisions', () => {
+  const { input, apply } = fixture();
+  const review_policy = {
+    mode: 'cross_review' as const,
+    required_count: 1,
+    pass_ratio: 100,
+    reviewers: ['manager'],
+  };
+  const id = apply('director', { ...scope, op: 'intake', review_policy }).id;
+  input.roster[1].status = 'offline';
+  const owner = { ...input, actor: 'human_work', human: true };
+  const edit = {
+    ...scope,
+    op: 'revise',
+    id,
+    version: 1,
+    title: 'Updated export',
+    worker: 'director',
+    review_policy,
+  };
+  const revised = changeCompany({ ...owner, change: edit });
+  assert.deepEqual(revised.board.jobs.at(-1)?.review_policy, review_policy);
+  assert.throws(
+    () =>
+      changeCompany({
+        ...owner,
+        change: {
+          ...edit,
+          review_policy: { ...review_policy, reviewers: ['manager', 'producer'] },
+        },
+      }),
+    /offline/,
+  );
+});

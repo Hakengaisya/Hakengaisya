@@ -440,12 +440,11 @@ export function changeCompany(input: CompanyRequest) {
     const policy = normalizePolicy(
       c.review_policy === undefined ? original?.review_policy : c.review_policy,
     );
+    const samePolicy =
+      original?.review_policy && sha256Digest(policy) === sha256Digest(original.review_policy);
     if (original?.review_policy && !human)
-      check(
-        sha256Digest(policy) === sha256Digest(original.review_policy),
-        'Only the owner can change a review policy during revision',
-      );
-    if (policy.reviewers && (!original || c.review_policy)) {
+      check(samePolicy, 'Only the owner can change a review policy during revision');
+    if (policy.reviewers && !samePolicy) {
       const recipients = policy.reviewers.map((id) => seat(id));
       check(
         new Set(recipients.map(peerContext)).size === recipients.length,

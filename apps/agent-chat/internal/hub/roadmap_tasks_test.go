@@ -68,6 +68,11 @@ func TestRoadmapItemsBecomeClaimableTasksAndFollowThem(t *testing.T) {
 	if len(made.Item.Tasks) != 1 || made.Item.Tasks[0].State != "queued" || made.Item.Status != domain.RoadmapPending {
 		t.Fatalf("the item does not show its queued task: %+v", made.Item)
 	}
+	invalidPolicy := convert
+	invalidPolicy.ReviewPolicy = &domain.ReviewPolicy{Mode: "cross_review", Required: 1, PassRatio: 100, Reviewers: []string{}}
+	if _, err := h.svc.RoadmapToTask(leadCtx, slug, badges, invalidPolicy); err == nil {
+		t.Fatal("explicit empty reviewer list changed to automatic review")
+	}
 	changed := convert
 	changed.ReviewPolicy = &domain.ReviewPolicy{Mode: "human_only", Required: 1, PassRatio: 100}
 	if _, err := h.svc.RoadmapToTask(leadCtx, slug, badges, changed); err == nil {

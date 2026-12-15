@@ -201,6 +201,9 @@ func (s *Service) RoadmapToTask(ctx context.Context, slug, itemID string, in dom
 		"request_id": requestID,
 	}
 	if in.ReviewPolicy != nil {
+		if in.ReviewPolicy.Reviewers != nil && len(in.ReviewPolicy.Reviewers) == 0 {
+			return empty, domain.NewError(domain.ErrInvalidArgument, "Omit the reviewer list or select eligible members.", "")
+		}
 		payload["review_policy"] = in.ReviewPolicy
 	}
 	if in.Department != "" {

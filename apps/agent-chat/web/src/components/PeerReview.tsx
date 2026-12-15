@@ -35,7 +35,15 @@ export function readPolicy(form: FormData): ReviewPolicy {
   };
 }
 
-export function PolicyForm({ original, employees }: { original?: ReviewPolicy; employees: Member[] }) {
+export function PolicyForm({
+  original,
+  employees,
+  name,
+}: {
+  original?: ReviewPolicy;
+  employees: Member[];
+  name?: (id: string) => string;
+}) {
   const [mode, setMode] = useState(original?.mode ?? "cross_review");
   const [count, setCount] = useState(original?.required_count ?? 1);
   const [percent, setPercent] = useState(original?.pass_ratio ?? 100);
@@ -118,7 +126,7 @@ export function PolicyForm({ original, employees }: { original?: ReviewPolicy; e
                       checked
                       onChange={() => setSelected(selected.filter((member) => member !== id))}
                     />
-                    {id} · Unavailable
+                    {name?.(id) || "Reviewer"} · Unavailable
                   </label>
                 ))}
               {!employees.length && !selected.length && <small>No available peers yet.</small>}
@@ -201,7 +209,9 @@ export function Reviewers({
   members,
   name,
   signer,
+  previous = false,
 }: {
+  previous?: boolean;
   item: ReviewData;
   members: Member[];
   name: (id: string) => string;
@@ -254,6 +264,7 @@ export function Reviewers({
         {list.length > 6 && <span className="peer-avatar">+{list.length - 6}</span>}
       </div>
       <span>
+        {previous ? "Previous round · " : ""}
         {votes.length
           ? "Review notes · " + votes.length
           : (item.signed_by ? "Reviewed by " : "Review by ") + name(signer)}

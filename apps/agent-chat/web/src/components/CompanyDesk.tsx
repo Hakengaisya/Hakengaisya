@@ -412,9 +412,15 @@ export function CompanyDesk({
               {j.feedback && <p className="company-note">Review · {j.feedback}</p>}
               {j.replacement && <p className="company-note">Next · {j.replacement.title}</p>}
               {view?.approvals?.[j.id] && <DeliveryStatus card={view.approvals[j.id]!} />}
-              <ReviewMeter item={j} />
+              {(j.state !== "queued" || !j.signed_by) && <ReviewMeter item={j} />}
               <div className="review-actions">
-                <Reviewers item={j} members={members} name={name} signer={j.signed_by ?? j.reviewer ?? ""} />
+                <Reviewers
+                  previous={j.state === "queued"}
+                  item={j}
+                  members={members}
+                  name={name}
+                  signer={j.signed_by ?? j.reviewer ?? ""}
+                />
                 <div className="company-row company-actions">
                   {mayVote(j) && (
                     <>
@@ -909,6 +915,7 @@ export function CompanyDesk({
             )}
             {needsScope && (op !== "revise" || owner) && (
               <PolicyForm
+                name={name}
                 original={op === "revise" ? draft.job?.review_policy : undefined}
                 employees={employees.filter(
                   (m) => up(m.member_id) && (op !== "intake" || m.member_id !== actor),
