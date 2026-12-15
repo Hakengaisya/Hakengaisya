@@ -154,6 +154,8 @@ export function DisputeDesk({
   const review = () => {
     if (!draft || draft.op === "open" || !target) return;
     setDraft({ ...draft, version: target.version });
+    // The owner reviews the new version from scratch: a proposal may no longer be eligible.
+    setChoice("");
     setConflict(false);
     setError("");
   };

@@ -101,7 +101,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
   };
 
   const submitNow = async () => {
-    if (!isOpen || submitting || unansweredCount > 0) return;
+    if (!isOpen || submitting || unansweredCount > 0 || (question.verdict && !note.trim())) return;
     const answers: QuestionItemAnswer[] = question.items.map((item) => ({
       question_id: item.id,
       selected_option_ids: selectedByQ[item.id] ?? [],
