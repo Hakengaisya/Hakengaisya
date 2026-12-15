@@ -221,6 +221,68 @@ function connectFixture(startup: string, stop: () => Promise<void>) {
   };
 }
 
+test('a missed review remains actionable across two restarts without reissuing it', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-recovery-')), 'room.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const reviewer = await hub.invite('Lead');
+  const agent = await hub.invite('Author', 'worker');
+  await agent.tool('set_status', { member_id: agent.member, status: 'offline' });
+  const result = await reviewer.tool('post_message', {
+    member_id: reviewer.member,
+    content: 'Check the migration again',
+    mentions: [agent.member],
+    review_status: 'changes_requested',
+  });
+  const seq = result.message.seq;
+  assert.deepEqual(result.delivery_warnings, [
+    { member_id: agent.member, seq, state: 'offline_undelivered' },
+  ]);
+  await hub.stop();
+  hub = await launch(db);
+  const resumed = await hub.join('Author', agent.token);
+  assert.equal(resumed.member, agent.member);
+  const reference = {
+    room: 'general',
+    seq,
+    after_seq: seq - 1,
+    review_status: 'changes_requested',
+    delivered: false,
+  };
+  for (let i = 0; i < 2; i++)
+    assert.deepEqual((await resumed.inbox()).pending_mentions, [reference]);
+  const received = await resumed.tool('wait_for_messages', {
+    member_id: resumed.member,
+    after_seq: seq - 1,
+    timeout_sec: 1,
+  });
+  assert.deepEqual(
+    received.messages.map((m: { seq: number }) => m.seq),
+    [seq],
+  );
+  assert.deepEqual((await resumed.inbox()).pending_mentions, [{ ...reference, delivered: true }]);
+  await hub.stop();
+  hub = await launch(db);
+  const back = await hub.join('Author', agent.token);
+  assert.deepEqual((await back.inbox()).pending_mentions, [{ ...reference, delivered: true }]);
+  const source = await back.tool('read_messages', {
+    member_id: back.member,
+    after_seq: seq - 1,
+    mark_read: false,
+  });
+  assert.equal(source.messages.length, 1);
+  assert.equal(source.messages[0].content, 'Check the migration again');
+  assert.equal((await back.inbox()).pending_mentions.length, 1);
+  await back.tool('mark_read', { member_id: back.member, last_read_seq: seq });
+  assert.equal((await back.inbox()).pending_mentions, undefined);
+  await assert.rejects(
+    back.tool('company_inbox', { member_id: reviewer.member }),
+    /outside this invitation/,
+  );
+});
+
 test('two departments use the real embedded policy, room messages and separate MCP sessions', {
   timeout: 40000,
 }, async (t) => {

@@ -72,7 +72,7 @@ function TaskChange({ previous, name }: { previous?: Task; name: (id: string) =>
       <p>Previous goal · {previous.title}</p>
       <p>Previous check · {previous.acceptance}</p>
       <p>Previous writes · {previous.writes.join(", ") || "Read only"}</p>
-      {receipt && <p>Stop confirmed by {name(receipt.actor)} · {receipt.evidence}</p>}
+      {receipt && <p>Stop confirmed by {name(receipt.actor)} · Board revision {receipt.revision} · {receipt.evidence}</p>}
     </>
   );
 }
@@ -1044,7 +1044,7 @@ export function CompanyDesk({
                 <strong>Changing {draft.job.id} v{draft.job.version}</strong>
                 <p>Current check · {draft.job.acceptance}</p>
                 <p>Current writes · {draft.job.writes.join(", ") || "Read only"}</p>
-                <p>Other active assignments stay in place · {jobs.filter(j => j.id !== draft.job?.id && j.state === "working").length}</p>
+                <p>Other tasks currently working · {jobs.filter(j => j.id !== draft.job?.id && j.state === "working").length}</p>
               </div>
             )}
             {(op === "cancel" || op === "revise") && draft.job?.state === "working" && (
