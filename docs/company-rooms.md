@@ -271,6 +271,22 @@ Choose **New task** or open a Todo or Roadmap item and select **Create task**. P
 
 For MCP use `roadmap_to_task`. For HTTP use `POST /api/v1/rooms/{slug}/roadmap/{item}/tasks` with `room`, `acceptance`, and optional `department`, `title`, `writes` or initial project lead `member`. An item can generate several tasks. Repeating an identical conversion in the same round reuses the existing task. The task, link and checklist status commit together. Linked tasks only appear in channels the viewer can open. Only independent acceptance of all remaining tasks completes the item. Cancelled tasks do not count as approvals. If every task in the current round is cancelled, the item returns to manual tracking and keeps its history. To issue identical work again, choose **Create replacement** when prompted. The API returns `TASK_CANCELLED` with the cancelled task ID in `hint`. Use this ID as `after_cancel` only when requesting a replacement. Retrying this replacement reuses the new task.
 
+### Link existing work
+
+Open **Tasks**, expand a task and select **Link to roadmap**. Select the matching list and item. The workspace owner or the task's department lead needs access to both channels. The link preserves the task, version and dispatch. It adds no chat message. Linking an accepted task can complete and archive an item immediately. An existing task belongs to one checklist round.
+
+A Lead's `company_inbox` returns up to twelve recent `roadmap_sync_hint` suggestions when an editable checklist exists. The relevant action receipt can also include a hint. These suggestions have no effect on the work queue. Check the target with `read_roadmap`. To link, call `roadmap_to_task` with the roadmap `room`, `item`, project `target_room` and `existing`. Copy `existing.id`, `existing.version` and `existing.project_opening` from the hint's `task` or the task list's `link_candidate`. Copy the item's exact `updated_at` into `existing.expected_updated_at`. Leave all creation fields out. Refresh after a conflict.
+
+The CLI uses the same room permissions. Replace the example room, client and item IDs with the current values. Read the item before updating it.
+
+```powershell
+hakengaisya-room roadmap read --room plan --client codex
+'{"changes":[{"op":"update","id":"rm_example","status":"in_progress"}]}' |
+  hakengaisya-room roadmap update --room plan --client codex
+```
+
+The update command takes one JSON object on standard input. An invalid batch makes no changes. Use `expected_updated_at` on edits to protect against concurrent changes.
+
 ### Completed items and rework
 
 Completing an item moves it to **Archive** within that list. Expand it to see completion dates and history. Imported entries without a known completion date show **Date unknown**. The member who marked an item complete can use **Undo** within five seconds. An undo restores the prior status without counting as rework.

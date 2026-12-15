@@ -92,6 +92,8 @@ func main() {
 		err = runSend(args)
 	case "ask":
 		err = runAsk(args)
+	case "roadmap":
+		err = runRoadmap(args)
 	case "wait":
 		err = runWait(args)
 	case "listen":
@@ -152,6 +154,7 @@ Usage:
   %[3]s wait       --room <slug> --as <name> --after-seq <n> [--timeout 30] [--only-mentions] [--only-wake] [--until-wake] [--follow] [--format json|jsonl|text]
   %[3]s wait       --all-channels [--client <name>] --as <name> [--timeout 30] [--only-mentions] [--only-wake] [--until-wake] [--follow] [--format json|jsonl|text]
   %[3]s listen     [--room general] [--as CLI-Listener] [--role listener] [--after-seq -1] [--timeout 30] [--only-mentions] [--only-wake] [--format jsonl|text] [--mark-read]
+  %[3]s roadmap    read|update --room <slug> [--client <name>]  Update takes a JSON changes object on stdin
   %[3]s read       --room <slug> [--member-id <id>] [--after-seq <n>] [--mark-read] [--limit 50]
   %[3]s search     [--room <slug>] [--commit <sha>] [--q <text>] [--review-status <status>]
   %[3]s who        --room <slug>
@@ -1856,7 +1859,7 @@ func ownerToken(path string) (string, error) {
 // runLicense prints embedded NOTICE and LICENSE texts offline without touching any Hub or DB.
 func runLicense(args []string) error {
 	fs := flag.NewFlagSet("license", flag.ContinueOnError)
-	noticeOnly := fs.Bool("notice", false, "Print copyright and earlier-MIT notices only")
+	noticeOnly := fs.Bool("notice", false, "Print current copyright, historical and third-party notices")
 	licenseOnly := fs.Bool("license", false, "Print full GPL-3.0-only license text only")
 	if err := fs.Parse(args); err != nil {
 		return err

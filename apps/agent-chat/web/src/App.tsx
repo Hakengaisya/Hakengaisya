@@ -573,6 +573,7 @@ export const App: React.FC = () => {
           void bootstrap();
           break;
         case "roadmap.updated":
+          setBoardRefresh((r) => r + 1);
           if (ev.room_slug === activeSlugRef.current) setRoadmapUpdate({ slug: ev.room_slug, items: ev.payload });
           break;
         case "workspace.changed":

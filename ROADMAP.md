@@ -37,7 +37,7 @@ The earlier Pomodoro trial was real and exposed excessive coordination overhead.
 
 ### Company rooms in the unified repository
 
-Windows build 4b3b4bf includes the server activity ring (D37), announcement images (D32) and scoped GitHub operations (D10). Atomic invitation joins (D34) are on main. Current priorities cover roadmap checklists and Work updates (D38), reviewer identities, required counts and approval thresholds (D33), turn limits and sensitive paste confirmation (D35) and shared review feeds (D36). Keep each change separate from live membership changes and release approval.
+Windows build 4b3b4bf includes the server activity ring (D37), announcement images (D32) and scoped GitHub operations (D10). Windows build 07710ac includes atomic invitation joins (D34), peer reviews (D33) and expanded roadmap checklists. Current work covers linking existing tasks (D38), turn limits and sensitive paste confirmation (D35) and shared review feeds (D36). Keep each change separate from live membership changes and release approval.
 
 The local client shares its visual identity with the [organization profile](https://github.com/Hakengaisya). The local client groups typed channels under servers and combines chat, project work and decisions in each channel. Explicit invitations bind workers and leads to selected seats, with server-side checks on HTTP, MCP and WebSocket access. Migration, scoped access, revocation and dashboard interaction use local fixtures. The app assumes a trusted local host. Remote teams, provider-specific sign-in, OS isolation and user acceptance remain unverified.
 
@@ -65,7 +65,7 @@ The channel settings candidate adds owner-only deletion with a server preview, e
 
 CLI joins on main claim invitation names in the same transaction as the first successful join. New CLI conversations use per-invitation identifiers for joining and sending. Cross-server and rejected-join fixtures cover separate bindings and rollback. Existing stored names and older client executables remain unchanged.
 
-The [Work peer review candidate](docs/company-rooms.md#peer-review-in-work) supports named reviewers, human-only signoff, required counts, percentage thresholds, reviewer avatars and updated or withdrawn votes. Policy fixtures exercise ten reviewers at 80 percent. Independent browser and MCP seats exercised a two-reviewer flow, restart, stale decisions and linked cards. Host identity, live model participation and owner acceptance remain open.
+The [Work peer review flow](docs/company-rooms.md#peer-review-in-work) supports named reviewers, human-only signoff, required counts, percentage thresholds, reviewer avatars and updated or withdrawn votes. Policy fixtures exercise ten reviewers at 80 percent. Independent browser and MCP seats exercised a two-reviewer flow, restart, stale decisions and linked cards. Host identity, live model participation and owner acceptance remain open.
 
 The delivery decision candidate separates local merge permission from Work acceptance. The assigned reviewer and workspace owner can make their respective decisions on the same card. The Hub pins the project, version and evidence, checks access to both channels and commits a board review and its receipt together. Local tests exercise distinct reviewers, no automatic Git operation, conflicting requests, reloads and subsequent work. Owner acceptance and real project use remain open.
 
@@ -77,7 +77,7 @@ The Tasks view lists eligible work across authorized channels. A checklist item 
 
 The [server activity ring](docs/company-rooms.md#server-activity) cycles only active colors. Only explicit mentions have a left badge. Required decisions pulse on the right for the person who can answer. The reduced-motion setting keeps the ring and counts steady. Isolated tests cover unread cursors, delivery roles and questionnaire persistence. Live channel acceptance remains open.
 
-The [roadmap checklist](docs/company-rooms.md#tasks-and-linked-checklists) candidate renders nested detail checks and partial progress, highlights updated rows and separates current Work acceptance from manual checks. Isolated tests cover simultaneous edits, worker and archive read-only views, live updates and small screens. Direct attachment of existing tasks, structured inbox guidance, the roadmap CLI and live user acceptance remain open.
+The [roadmap checklist](docs/company-rooms.md#tasks-and-linked-checklists) renders nested detail checks and partial progress, highlights updated rows and separates current Work acceptance from manual checks. Isolated tests cover simultaneous edits, worker and archive read-only views, live updates and small screens. The [existing task link](docs/company-rooms.md#link-existing-work) candidate adds structured inbox suggestions and CLI read and update commands. Isolated checks cover role boundaries, duplicate links, stale versions and completed tasks. Adoption by live model clients remains open.
 
 Server turn limits default to 50 on creation. The owner can apply a new limit to all channels in one server, keep custom limits or affect only future channels. Local tests cover persistence, rollback, keyed channels and preserved counters.
 

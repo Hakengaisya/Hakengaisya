@@ -36,19 +36,20 @@ type ChecklistSource struct {
 
 // TaskEntry is one Work task as the task list shows it across a server's channels.
 type TaskEntry struct {
-	Room           string `json:"room"`
-	RoomTitle      string `json:"room_title"`
-	ID             string `json:"id"`
-	Version        int    `json:"version"`
-	Title          string `json:"title"`
-	Acceptance     string `json:"acceptance"`
-	Department     string `json:"department"`
-	DepartmentName string `json:"department_name"`
-	State          string `json:"state"`
-	Worker         string `json:"worker,omitempty"`
-	WorkerName     string `json:"worker_name,omitempty"`
-	Reviewer       string `json:"reviewer,omitempty"`
-	ReviewerName   string `json:"reviewer_name,omitempty"`
+	LinkCandidate  *RoadmapLinkCandidate `json:"link_candidate,omitempty"`
+	Room           string                `json:"room"`
+	RoomTitle      string                `json:"room_title"`
+	ID             string                `json:"id"`
+	Version        int                   `json:"version"`
+	Title          string                `json:"title"`
+	Acceptance     string                `json:"acceptance"`
+	Department     string                `json:"department"`
+	DepartmentName string                `json:"department_name"`
+	State          string                `json:"state"`
+	Worker         string                `json:"worker,omitempty"`
+	WorkerName     string                `json:"worker_name,omitempty"`
+	Reviewer       string                `json:"reviewer,omitempty"`
+	ReviewerName   string                `json:"reviewer_name,omitempty"`
 	// CanClaim tells the caller it may claim the task now; the claim itself decides.
 	CanClaim  bool   `json:"can_claim"`
 	BlockedBy string `json:"blocked_by,omitempty"`
@@ -71,16 +72,35 @@ type RoadmapTask struct {
 	State string `json:"state"`
 }
 
+// The opening event distinguishes a recreated project with the same room and task IDs.
+type RoadmapLinkCandidate struct {
+	ID             string `json:"id"`
+	Version        int    `json:"version"`
+	ProjectOpening int64  `json:"project_opening"`
+}
+
+type RoadmapLinkInput struct {
+	RoadmapLinkCandidate
+	ExpectedUpdatedAt string `json:"expected_updated_at"`
+}
+
+type RoadmapSyncHint struct {
+	Task   RoadmapLinkCandidate `json:"task"`
+	State  string               `json:"state"`
+	Action string               `json:"action"`
+}
+
 // RoadmapTaskInput turns a roadmap item into a task in a Work channel's department.
 type RoadmapTaskInput struct {
-	ReviewPolicy *ReviewPolicy `json:"review_policy,omitempty"`
-	AfterCancel  string        `json:"after_cancel,omitempty"`
-	Member       string        `json:"member,omitempty"`
-	Room         string        `json:"room"`
-	Department   string        `json:"department"`
-	Title        string        `json:"title,omitempty"`
-	Acceptance   string        `json:"acceptance"`
-	Writes       []string      `json:"writes,omitempty"`
+	Existing     *RoadmapLinkInput `json:"existing,omitempty"`
+	ReviewPolicy *ReviewPolicy     `json:"review_policy,omitempty"`
+	AfterCancel  string            `json:"after_cancel,omitempty"`
+	Member       string            `json:"member,omitempty"`
+	Room         string            `json:"room"`
+	Department   string            `json:"department"`
+	Title        string            `json:"title,omitempty"`
+	Acceptance   string            `json:"acceptance"`
+	Writes       []string          `json:"writes,omitempty"`
 }
 
 type RoadmapTaskResult struct {
@@ -91,11 +111,12 @@ type RoadmapTaskResult struct {
 }
 
 type CompanyView struct {
-	Approvals    map[string]DeliveryCard `json:"approvals,omitempty"`
-	Dispatch     json.RawMessage         `json:"dispatch,omitempty"`
-	LeadSeats    []string                `json:"lead_seats"`
-	InvitedSeats []string                `json:"invited_seats"`
-	Receipt      *CompanyReceipt         `json:"receipt,omitempty"`
-	Revision     int64                   `json:"revision"`
-	Board        json.RawMessage         `json:"board"`
+	RoadmapSyncHint []RoadmapSyncHint       `json:"roadmap_sync_hint,omitempty"`
+	Approvals       map[string]DeliveryCard `json:"approvals,omitempty"`
+	Dispatch        json.RawMessage         `json:"dispatch,omitempty"`
+	LeadSeats       []string                `json:"lead_seats"`
+	InvitedSeats    []string                `json:"invited_seats"`
+	Receipt         *CompanyReceipt         `json:"receipt,omitempty"`
+	Revision        int64                   `json:"revision"`
+	Board           json.RawMessage         `json:"board"`
 }
