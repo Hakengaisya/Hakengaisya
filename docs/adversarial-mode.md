@@ -71,7 +71,7 @@ An argued round moves through three phases: `submit`, `rebut` and `respond`. A p
 3. **Respond.** The owner of a contested claim may defend it (one more check run), revise it (the old claim becomes `superseded`, the revised claim is checked immediately) or withdraw it.
 4. **Close.** The policy counts open points. The dispute moves to `decision` when there are no open points (`converged`), when `max_rounds` is reached, or when the count did not shrink for `no_shrink_rounds` consecutive rounds (`no_shrink`). Otherwise the next round starts. A withdrawal that leaves fewer than two live proposals also ends the argument (`withdrawn`); the owner or opener can escalate at any time (`owner`).
 
-Only teams with contested claims owe a response. A team may submit a new commit in a later round. A new commit revises the whole proposal: its supported and contested claims return to `pending` and are re-executed on the new commit, so contests filed against the old commit no longer hold. An unchanged commit is not re-executed. A stale or moved worktree makes a claim `unverified` and a rebuttal `invalid`.
+Only teams with contested claims owe a response. A team may submit a new commit in a later round. A new commit revises the whole proposal: its supported and contested claims return to `pending` and are re-executed on the new commit, and valid rebuttals and defenses measured on the old commit become `moot`, so the decision package never mixes evidence from two commits. An unchanged commit is not re-executed. A stale or moved worktree is neither a pass nor a fail: the claim, rebuttal or defense behind that run becomes `unverified`. Withdrawing a proposal abandons every pending run against it; rebuttals of it become `moot`.
 
 ### Rebuttal validity
 
@@ -111,7 +111,7 @@ Unchanged: producer-versus-acceptor separation (`accept`/`return` in `lib/compan
 
 | Op | Allowed actor | Notes |
 | --- | --- | --- |
-| `dispute_open` | Owner only | Freezes base commit, checks and rules. Creates one proposal job per department (2 to 6). Accepts a `request_id` for retries. At most 8 undecided disputes per board. |
+| `dispute_open` | Owner only | Freezes base commit, checks and rules. Creates one proposal job per department (2 to 6). Accepts a `request_id` for retries; a replay with a different normalized request is refused, like task intake. At most 8 undecided disputes per board. |
 | Ordinary `assign` / `claim` / `start` on a proposal job | As today | Workers start in their worktree before filing. |
 | `dispute_submit` | Worker (bound session) or lead of that proposal | Commit plus up to `max_claims` new claims, once per round. |
 | `dispute_rebut` | Worker or lead of a proposal | Up to `max_rebuttals` rebuttals against other proposals' claims, possibly none, once per round. |
@@ -186,7 +186,7 @@ Each increment states the evidence level it reaches. Structural or synthetic che
 | ID | Deliverable | Acceptance evidence |
 | --- | --- | --- |
 | A01 | This design, roadmap workstream and owner review | Done 2026-12-15: owner accepted the operating choices |
-| A02 | Board model and policy ops: disputes, proposal jobs with worktree workspaces, workspace-aware scope checks, claims, rebuttals, defenses, rounds, stop reasons, decision package, and the policy side of verdict / reopen / withdraw / cancel | Done 2026-12-15 at the synthetic level: `tests/company-dispute.test.ts` (13 tests) covers parallel proposals on overlapping paths with unchanged live-workspace conflicts, authority for every op, refutation at submission, invalid / same-check / different-check rebuttals, revise and defend, converged / max_rounds / no_shrink / withdrawn, re-checks after a new commit, stale worktrees, adopt / split / defer / reopen and request-ID retries. The ops are not reachable from the Hub until A03 |
+| A02 | Board model and policy ops: disputes, proposal jobs with worktree workspaces, workspace-aware scope checks, claims, rebuttals, defenses, rounds, stop reasons, decision package, and the policy side of verdict / reopen / withdraw / cancel | Done 2026-12-15 at the synthetic level: `tests/company-dispute.test.ts` (16 tests) covers parallel proposals on overlapping paths with unchanged live-workspace conflicts, authority for every op, refutation at submission, invalid / same-check / different-check rebuttals, revise and defend, converged / max_rounds / no_shrink / withdrawn, re-checks after a new commit with old-commit evidence mooted, stale worktrees as unverified, withdrawal among three proposals, adopt / split / defer / reopen and request-ID retries with mismatch refusal. The ops are not reachable from the Hub until A03 |
 | A03 | Worktree preparation and the check runner; Hub wiring of the dispute ops and the runner flag | Runner tests with real temporary git repositories: clean pass, failing check, timeout, dirty or moved worktree produces `stale`, agent seat cannot post results; Hub e2e: results land on the board |
 | A04 | Verdict card and escalation posted on the owner side; the card submits `dispute_verdict` | Go store and hub tests for card creation, stale fingerprint, mandatory rationale, refused generic cancel, atomic adopt, escalation at an exhausted turn budget |
 | A05 | `DisputeDesk` UI in review channels | Pure-module tests, typecheck, browser check on desktop and 375 px |

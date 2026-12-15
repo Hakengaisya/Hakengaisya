@@ -221,6 +221,7 @@ function originalTask(board: Board, job: Job) {
         live(other) &&
         other.department === job.department &&
         other.from === job.from &&
+        other.dispute === job.dispute &&
         taskKey(other) === taskKey(job),
     ) ?? job
   );
@@ -1432,12 +1433,6 @@ export function changeCompany(input: CompanyRequest) {
     case 'dispute_open': {
       // Checks run as commands under the owner's account, so only the owner defines them.
       owner();
-      const prior = requestID && board.disputes?.find((d) => d.request_id === requestID);
-      if (prior) return reuse(prior.id, prior.opened_revision);
-      check(
-        (board.disputes ?? []).filter(undecided).length < 8,
-        'Decide or cancel an open dispute first; at most 8 can be undecided',
-      );
       const spec = normalizeDisputeSpec({ base: c.base, checks: c.checks, rules: c.rules });
       check(
         Array.isArray(c.proposals) && c.proposals.length >= 2 && c.proposals.length <= 6,
@@ -1458,11 +1453,32 @@ export function changeCompany(input: CompanyRequest) {
       const policy = normalizePolicy(c.review_policy);
       const writes = normalizeWrites(c.writes ?? []);
       check(writes.length <= 32 && writes.every((s) => s.length < 256), 'Write scope is too large');
+      const requestDigest = sha256Digest([
+        title,
+        objective,
+        spec,
+        policy,
+        writes,
+        entries.map((e) => [e.team.id, e.title, e.worker]),
+      ]);
+      const prior = requestID && board.disputes?.find((d) => d.request_id === requestID);
+      if (prior) {
+        check(
+          prior.request_digest === requestDigest,
+          'Request ID already used for a different dispute. Check the original dispute.',
+        );
+        return reuse(prior.id, prior.opened_revision);
+      }
+      check(
+        (board.disputes ?? []).filter(undecided).length < 8,
+        'Decide or cancel an open dispute first; at most 8 can be undecided',
+      );
       const dispute: Dispute = {
         id: disputeID,
         version: 1,
         opened_revision: revision,
         ...(requestID ? { request_id: requestID } : {}),
+        request_digest: requestDigest,
         title,
         objective,
         opener: ownerID,

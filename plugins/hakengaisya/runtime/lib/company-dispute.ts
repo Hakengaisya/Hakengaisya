@@ -60,7 +60,7 @@ export interface Rebuttal {
   text: string;
   check: string;
   expect: Expect;
-  status: 'pending' | 'valid' | 'invalid' | 'moot';
+  status: 'pending' | 'valid' | 'invalid' | 'moot' | 'unverified';
 }
 export interface Defense {
   id: string;
@@ -69,7 +69,7 @@ export interface Defense {
   text: string;
   check: string;
   expect: Expect;
-  status: 'pending' | 'holds' | 'fails';
+  status: 'pending' | 'holds' | 'fails' | 'moot' | 'unverified';
 }
 export interface EvidenceRun {
   id: string;
@@ -121,6 +121,8 @@ export interface Dispute {
   version: number;
   opened_revision: number;
   request_id?: string;
+  /** Digest of the normalized open request, compared when a request ID is replayed. */
+  request_digest: string;
   title: string;
   objective: string;
   opener: string;
@@ -292,8 +294,10 @@ export function normalizeDisputeSpec(input: {
       Array.isArray(spec.argv) &&
         spec.argv.length >= 1 &&
         spec.argv.length <= 64 &&
-        spec.argv.every((a) => typeof a === 'string' && a.length > 0 && a.length <= 512),
-      `Check ${id} needs an argv list of 1 to 64 non-empty arguments`,
+        spec.argv.every(
+          (a) => typeof a === 'string' && a.length > 0 && a.length <= 512 && !a.includes('\0'),
+        ),
+      `Check ${id} needs an argv list of 1 to 64 non-empty arguments without NUL characters`,
     );
     if (spec.metric !== undefined)
       check(
@@ -383,14 +387,18 @@ export function submitProposal(
   const changed = p.commit !== commit;
   p.commit = commit;
   if (changed) {
-    // A new commit revises the whole proposal: earlier statements are re-checked and
-    // contests filed against the old commit no longer hold.
+    // A new commit revises the whole proposal: earlier statements are re-checked, and
+    // rebuttals and defenses measured on the old commit no longer bear on them.
     for (const claim of d.claims) {
       if (claim.proposal !== job || !['supported', 'contested', 'pending'].includes(claim.status))
         continue;
       claim.status = 'pending';
       claim.commit = commit;
       queueRun(d, 'claim', claim.id, job, claim.check);
+      for (const rebuttal of d.rebuttals)
+        if (rebuttal.target === claim.id && rebuttal.status === 'valid') rebuttal.status = 'moot';
+      for (const defense of d.defenses)
+        if (defense.claim === claim.id && defense.status !== 'pending') defense.status = 'moot';
     }
   }
   for (const draft of drafts) {
@@ -497,12 +505,23 @@ export function recordRun(d: Dispute, runID: unknown, observedValue: unknown) {
   check(run.status === 'pending', `Run ${run.id} is already ${run.status}`);
   const observed = normalizeObserved(observedValue);
   run.observed = observed;
-  run.status = observed.stale ? 'stale' : 'done';
+  // A dirty or moved worktree verifies nothing: neither pass nor fail.
+  if (observed.stale) {
+    run.status = 'stale';
+    const entry =
+      run.kind === 'claim'
+        ? d.claims.find((c) => c.id === run.ref)
+        : run.kind === 'defense'
+          ? d.defenses.find((f) => f.id === run.ref)
+          : d.rebuttals.find((b) => b.id === run.ref);
+    if (entry?.status === 'pending') entry.status = 'unverified';
+    return run;
+  }
+  run.status = 'done';
   if (run.kind === 'claim') {
     const claim = d.claims.find((c) => c.id === run.ref) as Claim;
     run.holds = evaluate(claim.expect, observed);
-    if (claim.status === 'pending')
-      claim.status = observed.stale ? 'unverified' : run.holds ? 'supported' : 'refuted';
+    if (claim.status === 'pending') claim.status = run.holds ? 'supported' : 'refuted';
     return run;
   }
   if (run.kind === 'defense') {
@@ -563,7 +582,9 @@ export function decisionPackage(d: Dispute, stop: StopReason): DecisionPackage {
     rebuttals: d.rebuttals
       .filter((b) => b.target === claim.id && b.status === 'valid')
       .map((b) => b.id),
-    defenses: d.defenses.filter((f) => f.claim === claim.id).map((f) => f.id),
+    defenses: d.defenses
+      .filter((f) => f.claim === claim.id && f.status !== 'moot')
+      .map((f) => f.id),
   }));
   const live = proposals.filter((p) => !p.withdrawn);
   const best = Math.max(...live.map((p) => p.score));
@@ -664,9 +685,15 @@ export function withdrawProposal(d: Dispute, job: string) {
   check(!p.withdrawn, 'This proposal was already withdrawn');
   p.withdrawn = true;
   d.filed = d.filed.filter((id) => id !== job);
-  for (const run of d.runs)
-    if (run.status === 'pending' && run.job === job && run.kind !== 'rebuttal')
-      run.status = 'abandoned';
+  // Runs against the withdrawn proposal, rebuttals of it included, are no longer needed.
+  for (const run of d.runs) {
+    if (run.status !== 'pending' || run.job !== job) continue;
+    run.status = 'abandoned';
+    const rebuttal = run.kind === 'rebuttal' && d.rebuttals.find((b) => b.id === run.ref);
+    if (rebuttal) rebuttal.status = 'moot';
+    const defense = run.kind === 'defense' && d.defenses.find((f) => f.id === run.ref);
+    if (defense) defense.status = 'moot';
+  }
   for (const claim of d.claims)
     if (claim.proposal === job && claim.status === 'pending') claim.status = 'unverified';
 }

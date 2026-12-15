@@ -390,6 +390,111 @@ test('a new commit re-checks the proposal and a stale worktree verifies nothing'
   assert.equal(f.dispute().runs.at(-1)?.status, 'stale');
 });
 
+test('a stale worktree leaves rebuttals and defenses unverified instead of failing them', () => {
+  const f = fixture();
+  f.argue();
+  const [alphaClaim] = f.dispute().claims;
+  f.file('betaDev', f.beta, {
+    op: 'dispute_rebut',
+    rebuttals: [
+      { target: alphaClaim.id, text: 'Breaks records', check: 'interop', expect: { exit_not: 0 } },
+    ],
+  });
+  f.file('alphaDev', f.alpha, { op: 'dispute_rebut', rebuttals: [] });
+  f.report(f.pending()[0].id, 3, {}, true);
+  assert.equal(f.dispute().rebuttals[0].status, 'unverified');
+  assert.equal(f.dispute().claims[0].status, 'supported', 'nothing was contested');
+  assert.equal(f.dispute().runs.at(-1)?.holds, undefined);
+});
+
+test('a new commit moots rebuttals and defenses measured on the old commit', () => {
+  const f = fixture({ max_rounds: 2, no_shrink_rounds: 5 });
+  f.argue();
+  const alphaClaim = f.contestAlpha();
+  f.file('alphaDev', f.alpha, {
+    op: 'dispute_respond',
+    responses: [
+      {
+        claim: alphaClaim.id,
+        action: 'defend',
+        text: 'Builds',
+        check: 'build',
+        expect: { exit: 0 },
+      },
+    ],
+  });
+  f.report(f.pending()[0].id, 0, {}, true);
+  assert.equal(f.dispute().defenses[0].status, 'unverified');
+  // Round 2: alpha moves to a new commit; the old contest and defense no longer apply.
+  f.file('alphaDev', f.alpha, { op: 'dispute_submit', commit: 'e'.repeat(40), claims: [] });
+  f.file('betaDev', f.beta, { op: 'dispute_submit', commit: betaCommit, claims: [] });
+  assert.equal(f.dispute().rebuttals[0].status, 'moot');
+  assert.equal(f.dispute().defenses[0].status, 'moot');
+  f.report(f.pending()[0].id, 0, { ops: 990 });
+  const second = f.contestAlpha();
+  assert.equal(second.id, alphaClaim.id);
+  f.file('alphaDev', f.alpha, { op: 'dispute_respond', responses: [] });
+  const d = f.dispute();
+  assert.equal(d.package?.stop, 'max_rounds');
+  assert.deepEqual(d.package?.open_points, [
+    { claim: alphaClaim.id, proposal: f.alpha, rebuttals: [d.rebuttals[1].id], defenses: [] },
+  ]);
+});
+
+test('withdrawing one of three proposals drops the pending runs against it', () => {
+  const f = fixture();
+  f.apply('director', { op: 'department', member: 'other', title: 'Gamma', capacity: 1 });
+  const gammaDept = f.input.board?.departments.at(-1)?.id;
+  const opened = f.apply(owner, {
+    op: 'dispute_open',
+    title: 'Three ways',
+    acceptance: 'Pick one',
+    base,
+    checks,
+    proposals: [
+      { department: 'D2', title: 'a', worker: 'alphaLead' },
+      { department: 'D3', title: 'b', worker: 'betaLead' },
+      { department: gammaDept, title: 'c', worker: 'other' },
+    ],
+  });
+  const d = () => f.input.board?.disputes?.find((x) => x.id === opened.id) as Dispute;
+  const [a, b, c] = d().proposals.map((p) => p.job);
+  const workers: Record<string, string> = { [a]: 'alphaLead', [b]: 'betaLead', [c]: 'other' };
+  const file = (job: string, change: Record<string, unknown>) =>
+    f.apply(workers[job], { ...change, dispute: opened.id, id: job } as CompanyRequest['change']);
+  const report = (run: string) =>
+    f.apply(
+      owner,
+      {
+        op: 'dispute_check_result',
+        dispute: opened.id,
+        run,
+        observed: { exit: 0, timed_out: false, stdout_sha256: '0'.repeat(64), duration_ms: 1 },
+      },
+      true,
+    );
+  for (const job of [a, b, c]) {
+    f.start(workers[job], job);
+    file(job, {
+      op: 'dispute_submit',
+      commit: 'f'.repeat(40),
+      claims: [{ text: 'Builds', check: 'build', expect: { exit: 0 } }],
+    });
+  }
+  for (const run of d().runs.filter((r) => r.status === 'pending')) report(run.id);
+  const cClaim = d().claims.find((claim) => claim.proposal === c)?.id;
+  file(a, {
+    op: 'dispute_rebut',
+    rebuttals: [{ target: cClaim, text: 'No', check: 'interop', expect: { exit_not: 0 } }],
+  });
+  file(c, { op: 'dispute_withdraw' });
+  const run = d().runs.at(-1);
+  assert.equal(run?.job, c);
+  assert.equal(run?.status, 'abandoned');
+  assert.equal(d().rebuttals[0].status, 'moot');
+  assert.equal(d().state, 'arguing', 'two proposals remain');
+});
+
 test('the owner adopts one proposal; losers stop, dissent is kept and the winner goes to review', () => {
   const f = fixture({ max_rounds: 1 });
   f.argue();
@@ -514,6 +619,10 @@ test('a request ID retry returns the original dispute and undecided disputes are
   assert.equal(again.reused, true);
   assert.equal(again.id, first.id);
   assert.equal(f.input.board?.disputes?.length, 2);
+  assert.throws(
+    () => f.apply(owner, { ...open, checks: { build: checks.build } }),
+    /already used for a different dispute/,
+  );
   for (let i = 0; i < 6; i++)
     f.apply(owner, { ...open, request_id: undefined, title: `Another ${i}` });
   assert.throws(
@@ -539,6 +648,10 @@ test('the catalog rejects host paths and expectations must be machine-checkable'
     /not by a host path/,
   );
   assert.throws(() => open({ checks: { 'Bad ID': checks.build } }), /lowercase letters/);
+  assert.throws(
+    () => open({ checks: { build: { argv: ['node', 'a\0b'], description: 'x' } } }),
+    /without NUL characters/,
+  );
   assert.throws(
     () =>
       open({
