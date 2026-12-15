@@ -336,13 +336,15 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 		content := domain.FormatQuestionMarkdown(humanName, title, desc, items)
 		newSeq := latestSeq + 1
 
+		// A verdict card is opened by the Hub, not by the owner: it must not broadcast-wake agents.
+		noBroadcastWake := in.Verdict != nil
 		res, err := tx.ExecContext(ctx, `
 			INSERT INTO messages (
 				room_slug, seq, member_id, author_name, author_is_human,
 				kind, content, reply_to_seq, mentions_json, is_decision,
-				commit_sha, review_status, attachments_json, question_id, created_at
-			) VALUES (?, ?, ?, ?, ?, 'chat', ?, NULL, ?, 0, '', '', '[]', ?, ?)
-		`, slug, newSeq, member.MemberID, member.DisplayName, boolToInt(member.IsHuman), content, string(mentionsBytes), qid, nowStr)
+				commit_sha, review_status, attachments_json, question_id, created_at, no_broadcast_wake
+			) VALUES (?, ?, ?, ?, ?, 'chat', ?, NULL, ?, 0, '', '', '[]', ?, ?, ?)
+		`, slug, newSeq, member.MemberID, member.DisplayName, boolToInt(member.IsHuman), content, string(mentionsBytes), qid, nowStr, boolToInt(noBroadcastWake))
 		if err != nil {
 			return fmt.Errorf("insert question message: %w", err)
 		}
@@ -441,9 +443,10 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 			Kind:          domain.KindChat,
 			Content:       content,
 			Mentions:      mentions,
-			QuestionID:    qid,
-			Question:      &qCopy,
-			CreatedAt:     nowTime,
+			QuestionID:      qid,
+			Question:        &qCopy,
+			NoBroadcastWake: noBroadcastWake,
+			CreatedAt:       nowTime,
 		}
 		return nil
 	}()

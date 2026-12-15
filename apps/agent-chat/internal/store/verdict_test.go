@@ -41,6 +41,49 @@ func verdictProject(t *testing.T) (*store.Store, *sql.DB, domain.Member) {
 	return s, db, owner
 }
 
+func TestVerdictCardIsNotTheOwnerSpeaking(t *testing.T) {
+	ctx := context.Background()
+	s, _, owner := verdictProject(t)
+	agent, err := s.JoinRoom(ctx, domain.JoinRoomInput{Room: "proj", AgentName: "Alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := s.GetRoom(ctx, "proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := room.LatestSeq
+	_, card, _, _, err := s.CreateQuestion(ctx, verdictCardInput(owner.MemberID, "X1", 3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := s.ReadMessages(ctx, domain.ReadMessagesInput{Room: "proj", AfterSeq: card.Seq - 1, Limit: 1})
+	if err != nil || len(stored.Messages) != 1 {
+		t.Fatalf("card message not readable: %v", err)
+	}
+	for _, m := range []domain.Message{card, stored.Messages[0]} {
+		if domain.MessageWakesMember(m, agent.Member) {
+			t.Fatal("a Hub-opened verdict card broadcast-wakes agents")
+		}
+	}
+	res, _, _, err := s.PostMessage(ctx, domain.PostMessageInput{Room: "proj", MemberID: agent.Member.MemberID, Content: "Next step", ExpectedLastSeq: &seen, AbortIfHuman: true})
+	if err != nil || !res.Posted || res.HasHumanInterjection {
+		t.Fatalf("a verdict card counted as the owner speaking: %+v %v", res, err)
+	}
+
+	// A questionnaire the owner asks is still the owner speaking.
+	seen = res.CurrentSeq
+	ask := verdictCardInput(owner.MemberID, "", 0)
+	ask.Verdict, ask.Blocking = nil, false
+	if _, _, _, _, err := s.CreateQuestion(ctx, ask); err != nil {
+		t.Fatal(err)
+	}
+	res, _, _, err = s.PostMessage(ctx, domain.PostMessageInput{Room: "proj", MemberID: agent.Member.MemberID, Content: "Next step", ExpectedLastSeq: &seen, AbortIfHuman: true})
+	if err != nil || res.Posted || !res.HasHumanInterjection {
+		t.Fatalf("an owner questionnaire no longer counts as a human interjection: %+v %v", res, err)
+	}
+}
+
 func TestVerdictCardKeepsTheTurnBudgetAndOpensOncePerDisputeVersion(t *testing.T) {
 	ctx := context.Background()
 	s, db, owner := verdictProject(t)

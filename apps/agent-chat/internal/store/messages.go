@@ -605,6 +605,7 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 		missed := make([]domain.Message, 0)
 		stale := false
 		hasHumanInterjection := false
+		var humanQuestions []string
 		if in.ExpectedLastSeq != nil && currentSeq > *in.ExpectedLastSeq {
 			stale = true
 			mRows, err := tx.QueryContext(ctx, `
@@ -622,11 +623,26 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 					return err
 				}
 				if mm.AuthorIsHuman && mm.RecalledAt == nil {
-					hasHumanInterjection = true
+					if mm.QuestionID != "" {
+						humanQuestions = append(humanQuestions, mm.QuestionID)
+					} else {
+						hasHumanInterjection = true
+					}
 				}
 				missed = append(missed, mm)
 			}
 			mRows.Close()
+			// A verdict card is posted by the Hub on the owner's seat; it is not the human speaking.
+			for _, qid := range humanQuestions {
+				if hasHumanInterjection {
+					break
+				}
+				var hubCard bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM verdict_cards WHERE question_id = ?)`, qid).Scan(&hubCard); err != nil {
+					return fmt.Errorf("check verdict card: %w", err)
+				}
+				hasHumanInterjection = !hubCard
+			}
 			if len(missed) == 0 {
 				// Only pass messages advanced seq; not meaningfully stale.
 				stale = false
