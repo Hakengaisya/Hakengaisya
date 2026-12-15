@@ -111,3 +111,46 @@ func TestMissedReviewAndDeliveryCursors(t *testing.T) {
 		t.Fatal("revoked session saw inbox")
 	}
 }
+
+func TestOfflineMutedAndRepeatedReads(t *testing.T) {
+	h := newChannelHub(t)
+	ctx := t.Context()
+	recipient, a := h.grant("", "Sleeper", "worker", "general")
+	id := a.Seats["general"]
+	if _, err := h.svc.UpdateMember(ctx, "general", id, domain.UpdateMemberInput{Muted: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	sent, err := h.svc.PostHumanMessage(ctx, "general", "Owner", "Check this", domain.KindChat, nil, []string{id}, "", "", nil)
+	if err != nil || len(sent.DeliveryWarnings) != 1 || sent.DeliveryWarnings[0].State != "offline_muted" {
+		t.Fatalf("warning: %v %v", sent.DeliveryWarnings, err)
+	}
+	if _, err = h.svc.UpdateMember(ctx, "general", id, domain.UpdateMemberInput{Muted: new(false)}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.svc.JoinRoom(recipient, domain.JoinRoomInput{Room: "general", AgentName: "Sleeper", MCPSessionID: "new"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, events := h.svc.Broker().SubscribeEvents()
+	defer h.svc.Broker().UnsubscribeEvents(sub)
+	for i := range 2 {
+		got, err := h.svc.ReadMessages(recipient, domain.ReadMessagesInput{Room: "general", MemberID: id, AfterSeq: 0, MarkRead: true})
+		if err != nil || got.ReadAdvanced != (i == 0) || got.LastReadSeq != sent.Message.Seq {
+			t.Fatalf("pass %d read result: %+v %v", i, got, err)
+		}
+	}
+	count := 0
+	for {
+		select {
+		case event := <-events:
+			if event.Type == "member.updated" {
+				count++
+			}
+		default:
+			if count != 1 {
+				t.Fatalf("expected one read event, got %d", count)
+			}
+			return
+		}
+	}
+}

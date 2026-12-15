@@ -192,6 +192,11 @@ export function CompanyDesk({
     jobs.some(
       (j) => isLive(j) && (j.worker === id || j.replacement?.worker === id) && j.id !== draft?.job?.id,
     );
+  const unavailableReason = (id: string) => {
+    const member = employees.find((m) => m.member_id === id);
+    if (member && isChatWorker(member.client_type)) return "Chat only";
+    return member?.muted ? "Muted" : "Offline";
+  };
   const up = (id: string) =>
     employees.some(
       (m) => m.member_id === id && m.status !== "offline" && !m.muted && !isChatWorker(m.client_type),
@@ -370,7 +375,7 @@ export function CompanyDesk({
                 >
                   <span className={"company-dot " + (up(id) ? (active ? "active" : "available") : "")} />
                   {name(id)}
-                  <small>{active?.id ?? (up(id) ? "Standby" : "Offline")}</small>
+                  <small>{active?.id ?? (up(id) ? "Standby" : unavailableReason(id))}</small>
                   {manage && !locked && <X size={12} />}
                 </button>
               );
@@ -919,7 +924,7 @@ export function CompanyDesk({
                         {name(id)}
                         {id === selectedTeam.lead ? " · Lead" : ""}
                         {!up(id)
-                          ? " · Offline"
+                          ? " · " + unavailableReason(id)
                           : isBusy(id)
                             ? " · Busy"
                             : id === draft.job?.worker

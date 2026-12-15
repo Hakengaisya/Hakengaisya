@@ -68,7 +68,11 @@ func offlineTargets(message *domain.Message, roster []domain.Member) []domain.De
 		if !targets[m.MemberID] || m.MemberID == message.MemberID || m.IsHuman || m.Removed || m.Status != domain.StatusOffline || m.LastDeliveredSeq >= message.Seq || m.LastReadSeq >= message.Seq {
 			continue
 		}
-		warnings = append(warnings, domain.DeliveryWarning{MemberID: m.MemberID, Seq: message.Seq, State: "offline_undelivered"})
+		state := "offline_undelivered"
+		if m.Muted {
+			state = "offline_muted"
+		}
+		warnings = append(warnings, domain.DeliveryWarning{MemberID: m.MemberID, Seq: message.Seq, State: state})
 	}
 	return warnings
 }

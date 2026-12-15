@@ -652,12 +652,13 @@ type ReadMessagesInput struct {
 }
 
 type ReadMessagesResult struct {
-	RoomState   RoomState `json:"room_state"`
-	Messages    []Message `json:"messages"`
-	AfterSeq    int64     `json:"after_seq"`
-	LastReadSeq int64     `json:"last_read_seq,omitempty"`
-	HasMore     bool      `json:"has_more"`
-	LatestSeq   int64     `json:"latest_seq"`
+	ReadAdvanced bool      `json:"-"`
+	RoomState    RoomState `json:"room_state"`
+	Messages     []Message `json:"messages"`
+	AfterSeq     int64     `json:"after_seq"`
+	LastReadSeq  int64     `json:"last_read_seq,omitempty"`
+	HasMore      bool      `json:"has_more"`
+	LatestSeq    int64     `json:"latest_seq"`
 }
 
 type SearchMessagesInput struct {

@@ -22,14 +22,22 @@ export function deliveryLine(msg: Message, seats: ReadonlyMap<string, Member>) {
         : (seat.last_delivered_seq ?? 0) >= msg.seq
           ? "Delivered, unread"
           : seat.status === "offline"
-            ? "Offline, delivery unconfirmed"
+            ? seat.muted
+              ? "Offline, muted"
+              : "Offline, delivery unconfirmed"
             : "Unconfirmed";
     const names = groups.get(status) ?? [];
     names.push(seat.display_name);
     groups.set(status, names);
   }
   if (!groups.size) return;
-  const priority = ["Offline, delivery unconfirmed", "Unconfirmed", "Delivered, unread", "Read"];
+  const priority = [
+    "Offline, muted",
+    "Offline, delivery unconfirmed",
+    "Unconfirmed",
+    "Delivered, unread",
+    "Read",
+  ];
   return Array.from(
     [...groups].sort(([a], [b]) => priority.indexOf(a) - priority.indexOf(b)),
     ([state, names]) =>

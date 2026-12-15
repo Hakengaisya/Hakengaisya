@@ -212,10 +212,15 @@ func (s *Service) CompanyInbox(ctx context.Context, slug, id, session string) (j
 		return nil, err
 	}
 	if current.LastReadSeq < latest.LatestSeq {
-		if refs, e := s.store.PendingMentions(ctx, room.Slug, id, session); e == nil && len(refs) > 0 {
+		refs, e := s.store.PendingMentions(ctx, room.Slug, id, session)
+		if e != nil || len(refs) > 0 {
 			var body map[string]json.RawMessage
 			if err = json.Unmarshal(inbox, &body); err != nil {
 				return nil, err
+			}
+			if e != nil {
+				body["mentions_unavailable"] = json.RawMessage("true")
+				return json.Marshal(body)
 			}
 			if len(refs) > 12 {
 				refs = refs[:12]

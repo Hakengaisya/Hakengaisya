@@ -156,7 +156,7 @@ function reviewField(value: unknown, field: string, required: boolean) {
 }
 const live = (j: Job) => !['cancelled', 'accepted'].includes(j.state);
 const chatOnly = (s: Seat) =>
-  ['codex-worker', 'omp-worker', 'claude-worker'].includes(s.client_type);
+  ['codex-worker', 'omp-worker', 'claude-worker'].includes(s.client_type.trim().toLowerCase());
 function context(s: Seat) {
   return sha256Digest([
     s.client_type,
