@@ -65,6 +65,8 @@ The channel settings candidate adds owner-only deletion with a server preview, e
 
 CLI joins on main claim invitation names in the same transaction as the first successful join. New CLI conversations use per-invitation identifiers for joining and sending. Cross-server and rejected-join fixtures cover separate bindings and rollback. Existing stored names and older client executables remain unchanged.
 
+The owner acceptance candidate makes notes and extra evidence optional for new and previously issued deliveries. A task may require either field. Agent reviews, returns, quorum gates and merge decisions are unchanged. The isolated upgrade check accepted a pending card from the previous client without rewriting its original evidence. Live owner acceptance remains separate.
+
 The [Work peer review flow](docs/company-rooms.md#peer-review-in-work) supports named reviewers, human-only signoff, required counts, percentage thresholds, reviewer avatars and updated or withdrawn votes. Policy fixtures exercise ten reviewers at 80 percent. Independent browser and MCP seats exercised a two-reviewer flow, restart, stale decisions and linked cards. Host identity, live model participation and owner acceptance remain open.
 
 The delivery decision candidate separates local merge permission from Work acceptance. The assigned reviewer and workspace owner can make their respective decisions on the same card. The Hub pins the project, version and evidence, checks access to both channels and commits a board review and its receipt together. Local tests exercise distinct reviewers, no automatic Git operation, conflicting requests, reloads and subsequent work. Owner acceptance and real project use remain open.

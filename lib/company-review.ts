@@ -5,6 +5,8 @@ export interface ReviewPolicy {
   required_count: number;
   pass_ratio: number;
   reviewers?: string[];
+  require_owner_note?: boolean;
+  require_owner_evidence?: boolean;
 }
 
 export interface PeerVote {
@@ -28,11 +30,31 @@ export function normalizePolicy(policy?: ReviewPolicy): ReviewPolicy {
   check(policy && ['cross_review', 'human_only'].includes(policy.mode), 'Choose a review mode');
   check(
     Object.keys(policy).every((k) =>
-      ['mode', 'required_count', 'pass_ratio', 'reviewers'].includes(k),
+      [
+        'mode',
+        'required_count',
+        'pass_ratio',
+        'reviewers',
+        'require_owner_note',
+        'require_owner_evidence',
+      ].includes(k),
     ),
     'Unknown review policy field',
   );
-  const { mode, required_count, pass_ratio, reviewers } = policy;
+  const {
+    mode,
+    required_count,
+    pass_ratio,
+    reviewers,
+    require_owner_note,
+    require_owner_evidence,
+  } = policy;
+  for (const flag of [require_owner_note, require_owner_evidence]) {
+    check(
+      flag === undefined || typeof flag === 'boolean',
+      'Owner review settings must be booleans',
+    );
+  }
   check(
     Number.isSafeInteger(required_count) && required_count >= 1 && required_count <= 100,
     'Choose 1 to 100 reviewers',
@@ -62,6 +84,8 @@ export function normalizePolicy(policy?: ReviewPolicy): ReviewPolicy {
     required_count,
     pass_ratio,
     ...(reviewers ? { reviewers: [...reviewers].sort() } : {}),
+    ...(require_owner_note ? { require_owner_note: true } : {}),
+    ...(require_owner_evidence ? { require_owner_evidence: true } : {}),
   };
 }
 

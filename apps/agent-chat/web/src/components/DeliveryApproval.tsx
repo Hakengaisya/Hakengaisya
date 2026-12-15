@@ -3,7 +3,7 @@ import { ArrowUpRight, ClipboardCheck, GitMerge, RotateCw } from "lucide-react";
 import { APIError, request } from "../api/client";
 import type { Question, Room } from "../types/domain";
 import { Dialog } from "./Workspace";
-import { ReviewMeter, peersPending, type ReviewData } from "./PeerReview";
+import { ReviewMeter, peersPending, reviewRequirements, type ReviewData } from "./PeerReview";
 import "../styles/delivery-approval.css";
 
 export type DeliveryRef = {
@@ -255,13 +255,18 @@ export function DeliveryApproval({ question }: { question: Question }) {
   const staleVote = Boolean(review && seenVotes !== card?.review_revision);
   const selectedReview = card?.can_review && !staleVote ? review : "";
   const selectedMerge = card?.can_merge ? merge : "";
-  const needsEvidence = ["accept", "return"].includes(selectedReview);
+  const showReviewFields = ["accept", "return"].includes(selectedReview);
+  const requiredReview = reviewRequirements(owner, selectedReview, card?.review_policy);
+  const incompleteReview =
+    showReviewFields &&
+    ((requiredReview.note && !note.trim()) || (requiredReview.evidence && !evidence.trim()));
   const invalid = selectedReview === "return" && selectedMerge === "allow";
   async function submit() {
     if (
       !card ||
       busy ||
       invalid ||
+      incompleteReview ||
       staleVote ||
       (!selectedReview && !selectedMerge) ||
       (selectedReview === "accept" && peersPending(card))
@@ -272,8 +277,8 @@ export function DeliveryApproval({ question }: { question: Question }) {
       review: selectedReview,
       review_revision: selectedReview ? card.review_revision : undefined,
       merge: selectedMerge,
-      evidence: needsEvidence ? evidence.trim() : "",
-      note: needsEvidence ? note.trim() : "",
+      evidence: showReviewFields ? evidence.trim() : "",
+      note: showReviewFields ? note.trim() : "",
     };
     const body = JSON.stringify(data);
     if (!pending.current || pending.current.body !== body)
@@ -366,11 +371,11 @@ export function DeliveryApproval({ question }: { question: Question }) {
               )}
             </details>
           )}
-          {card.review?.evidence && (
+          {(card.review?.evidence || card.review?.note) && (
             <details>
-              <summary>Review evidence</summary>
-              <p>{card.review.evidence}</p>
-              <p>{card.review.note}</p>
+              <summary>Review details</summary>
+              {card.review.evidence && <p>Evidence · {card.review.evidence}</p>}
+              {card.review.note && <p>Note · {card.review.note}</p>}
             </details>
           )}
           <p className="delivery-meta" role="status">
@@ -407,24 +412,24 @@ export function DeliveryApproval({ question }: { question: Question }) {
                   ]}
                 />
               )}
-              {needsEvidence && (
+              {showReviewFields && (
                 <div className="delivery-notes">
                   <label>
-                    Review evidence
+                    Review evidence{requiredReview.evidence ? "" : " (optional)"}
                     <input
                       value={evidence}
                       disabled={busy}
-                      required
+                      required={requiredReview.evidence}
                       maxLength={500}
                       onChange={(e) => setEvidence(e.target.value)}
                     />
                   </label>
                   <label>
-                    Review note
+                    Review note{requiredReview.note ? "" : " (optional)"}
                     <input
                       value={note}
                       disabled={busy}
-                      required
+                      required={requiredReview.note}
                       maxLength={500}
                       onChange={(e) => setNote(e.target.value)}
                     />
@@ -457,7 +462,7 @@ export function DeliveryApproval({ question }: { question: Question }) {
                   invalid ||
                   (!selectedReview && !selectedMerge) ||
                   (selectedReview === "accept" && !!peersPending(card)) ||
-                  (needsEvidence && (!note.trim() || !evidence.trim()))
+                  incompleteReview
                 }
               >
                 {busy ? "Saving…" : "Submit selected decisions"}

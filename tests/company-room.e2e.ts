@@ -551,7 +551,14 @@ type DecisionCard = {
   closed: boolean;
   can_review: boolean;
   can_merge: boolean;
-  review?: { decision: string; version: number; seq: number; actor: string };
+  review?: {
+    decision: string;
+    version: number;
+    seq: number;
+    actor: string;
+    note?: string;
+    evidence?: string;
+  };
   merge?: { decision: string; actor: string; at: string; expired_at?: string };
   reused?: boolean;
 };
@@ -561,7 +568,11 @@ function decisionRef(card: DecisionCard) {
   return { server, project, task, version, fingerprint };
 }
 
-async function submittedDelivery(hub: ReturnType<typeof connectFixture>, delegated = false) {
+async function submittedDelivery(
+  hub: ReturnType<typeof connectFixture>,
+  delegated = false,
+  policy?: object,
+) {
   const director = await hub.invite('Project director');
   const lead = await hub.invite('Engineering lead');
   const producer = delegated ? lead : director;
@@ -578,7 +589,7 @@ async function submittedDelivery(hub: ReturnType<typeof connectFixture>, delegat
     id = (await lead.act({ ...intake, op: 'create', department: team, worker: lead.member })).board
       .jobs[0].id;
   } else {
-    id = (await director.act(intake)).board.jobs[0].id;
+    id = (await director.act({ ...intake, review_policy: policy })).board.jobs[0].id;
   }
   await producer.act({ op: 'start', id, version: 1 });
   await producer.act({
@@ -739,7 +750,7 @@ test('a linked delivery records separate decisions and safely replays after rest
   assert.equal(merge.state, 'review');
   assert.equal(merge.current_version, 3);
   assert.equal(merge.closed, false);
-  await assert.rejects(decide({ ...decision, note: '' }), /review note/);
+  await assert.rejects(decide({ ...decision, note: 'x'.repeat(501) }), /review note/);
   assert.equal((await read()).review, undefined);
   const pair = await Promise.all([decide(decision), decide(decision)]);
   assert.equal(pair.filter((r) => r.reused).length, 1);
@@ -832,6 +843,75 @@ test('the actual director reviews a producing lead while the owner controls loca
   assert.equal(denied.closed, true);
 });
 
+test('owner acceptance has optional fields and keeps explicit task requirements on both paths', async (t) => {
+  for (const [note, evidence] of [
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true],
+  ]) {
+    const h = await launch(':memory:');
+    t.after(() => h.stop());
+    const policy =
+      note || evidence
+        ? {
+            mode: 'human_only',
+            required_count: 1,
+            pass_ratio: 100,
+            require_owner_note: note,
+            require_owner_evidence: evidence,
+          }
+        : undefined;
+    const { id, decide, read, ref } = await submittedDelivery(h, false, policy);
+    const accept = { op: 'accept', id, version: ref.version };
+    const request = { review: 'accept', request_id: 'owner-optional' };
+    const values = { note: note ? 'Owner note' : '', evidence: evidence ? 'Owner evidence' : '' };
+    if (note) {
+      await assert.rejects(
+        decide({ ...request, merge: 'allow', ...values, note: '  ' }),
+        /review note/,
+      );
+      await assert.rejects(h.owner({ ...accept, evidence: 'proof' }), /review note/);
+    }
+    if (evidence) {
+      await assert.rejects(
+        decide({ ...request, merge: 'allow', ...values, evidence: '' }),
+        /review evidence/,
+      );
+      await assert.rejects(h.owner({ ...accept, note: 'checked' }), /review evidence/);
+    }
+    await assert.rejects(
+      decide({ review: 'return', request_id: 'return-empty', evidence: 'proof' }),
+      /review note/,
+    );
+    await assert.rejects(
+      h.owner({ op: 'return', id, version: ref.version, note: 'fix' }),
+      /review evidence/,
+    );
+    assert.equal((await read()).merge, undefined);
+    assert.equal((await read()).review, undefined);
+    if (note && evidence) await h.owner({ ...accept, ...values });
+    else await decide({ ...request, ...(note || evidence ? values : {}) });
+    const result = await read();
+    assert.equal(result.state, 'accepted');
+    assert.equal(result.merge, undefined);
+    assert.equal(result.review?.note, values.note || undefined);
+    assert.equal(result.review?.evidence, values.evidence || undefined);
+    if (!note && !evidence) assert.equal((await decide(request)).reused, true);
+  }
+});
+
+test('an agent reviewer still needs independent notes and evidence', async (t) => {
+  const h = await launch(':memory:');
+  t.after(() => h.stop());
+  const { director, id, decide, ref } = await submittedDelivery(h, true);
+  await assert.rejects(decide({ ...decision, evidence: '' }, director.token), /review evidence/);
+  await assert.rejects(
+    director.act({ op: 'accept', id, version: ref.version, evidence: 'checked' }),
+    /review note/,
+  );
+});
+
 test('delivery choices defer, return or accept without unintended permission', async (t) => {
   for (const review of ['return', 'accept']) {
     const h = await launch(':memory:');
@@ -840,7 +920,10 @@ test('delivery choices defer, return or accept without unintended permission', a
     const deferred = await decide({ review: 'defer', merge: 'defer', request_id: 'defer-test' });
     assert.equal(deferred.state, 'review');
     assert.equal(deferred.closed, false);
-    await assert.rejects(decide({ ...decision, merge: 'allow', evidence: '' }), /review evidence/);
+    await assert.rejects(
+      decide({ ...decision, merge: 'allow', evidence: 'x'.repeat(501) }),
+      /review evidence/,
+    );
     assert.equal((await read()).merge?.decision, 'defer');
     const result = await decide({
       ...decision,

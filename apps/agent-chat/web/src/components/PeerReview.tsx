@@ -8,6 +8,8 @@ export type ReviewPolicy = {
   required_count: number;
   pass_ratio: number;
   reviewers?: string[];
+  require_owner_note?: boolean;
+  require_owner_evidence?: boolean;
 };
 type Vote = {
   member: string;
@@ -23,12 +25,24 @@ export type ReviewData = {
   review_outcome?: "pending" | "passed" | "failed";
   signed_by?: string;
 };
+export function reviewRequirements(owner: boolean, decision: string | undefined, policy?: ReviewPolicy) {
+  const accept = owner && decision === "accept";
+  return {
+    note: !accept || !!policy?.require_owner_note,
+    evidence: !accept || !!policy?.require_owner_evidence,
+  };
+}
 export function readPolicy(form: FormData): ReviewPolicy {
+  const flags = {
+    ...(form.has("requireOwnerNote") ? { require_owner_note: true } : {}),
+    ...(form.has("requireOwnerEvidence") ? { require_owner_evidence: true } : {}),
+  };
   if (form.get("reviewMode") === "human_only")
-    return { mode: "human_only", required_count: 1, pass_ratio: 100 };
+    return { mode: "human_only", required_count: 1, pass_ratio: 100, ...flags };
   const selected = form.getAll("reviewMembers").map(String);
   return {
     mode: "cross_review",
+    ...flags,
     required_count: Number(form.get("requiredPeers")),
     pass_ratio: Number(form.get("passPercent")),
     ...(selected.length ? { reviewers: selected } : {}),
@@ -147,6 +161,26 @@ export function PolicyForm({
           </small>
         </>
       )}
+      <div className="accept-requirements">
+        <strong>When the owner accepts</strong>
+        <label>
+          <input
+            type="checkbox"
+            name="requireOwnerNote"
+            defaultChecked={original?.require_owner_note ?? false}
+          />{" "}
+          Require a review note
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            name="requireOwnerEvidence"
+            defaultChecked={original?.require_owner_evidence ?? false}
+          />{" "}
+          Require separate evidence
+        </label>
+        <small>Returns and agent reviews always require a note and evidence.</small>
+      </div>
     </fieldset>
   );
 }

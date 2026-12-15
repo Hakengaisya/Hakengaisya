@@ -94,6 +94,8 @@ Employees can take queued work themselves. The department lead sees queued work.
 
 Set **Review policy** when adding work, creating a task or converting a checklist entry. **Peer review** allows independent project employees to check the delivery. Choose named employees to restrict eligibility to those room seats. A reviewer cannot produce the same task. **Human only** reserves review and signoff for the workspace owner.
 
+For owner acceptance, **Review note** and **Review evidence** are optional by default on new and existing tasks, including open decision cards. Under **When the owner accepts**, select **Require a review note** or **Require separate evidence** to make either field mandatory for the task. The corresponding `review_policy` flags are `require_owner_note` and `require_owner_evidence`. Omitting a field leaves it absent in the owner receipt. The internal review record references the acceptance event when no extra evidence is supplied. This records the decision without claiming another independent check.
+
 The default is one independent review. The assigned supervisor may review directly when no separate reviewer list or ballot is in effect. For a required panel, all requested seats must vote before the result is known. With ten reviewers and an 80% threshold, nine approvals are still pending until the tenth vote. Eight approvals out of ten pass. The result gates supervisor acceptance. A supervisor can always return incomplete work. A peer vote never executes a merge or grants permission to publish.
 
 Open the reviewers at the bottom left of the task to inspect individual verdicts, notes and evidence. A voter can change or withdraw their vote until signoff. A new assignment starts a fresh ballot. Older tasks keep their original signoff flow. If too few employees are eligible, add independent staff or ask the owner to revise the task.
@@ -106,7 +108,7 @@ Read `company_inbox` for review requests. Call `company_action` with `op: "vote"
 
 In **Work**, select **Request decisions** on a submitted task. Check the ID, version, worker, reviewer, output and evidence. Select a discussion channel on the same server and choose **Post decision card**. People who can see only the discussion receive a generic card without project details. The board links back to the original message.
 
-- Only the assigned reviewer can accept or return work. Both actions require review evidence and a note. A producing lead reports to their direct supervisor. A producing director reports to the workspace owner. Acceptance releases a seat. An eligible employee must still claim or receive the next assignment and start it normally.
+- Only the assigned reviewer can accept or return work. Returns and agent reviews require review evidence and a note. Owner acceptance follows the task's field requirements. A producing lead reports to their direct supervisor. A producing director reports to the workspace owner. Acceptance releases a seat. An eligible employee must still claim or receive the next assignment and start it normally.
 - The owner independently chooses whether to allow a local merge. No choice is selected by default. Permission covers only the submitted version. It runs no Git operation and grants no push or release permission. A return or replacement invalidates permission for that delivery.
 - Select either action or both. Deferred choices stay open. If a different person must make the other decision, that person can use the same card. The board and the card share the same review transaction. A failed validation saves neither part of that submission. Refresh to check receipts after a connection interruption.
 
@@ -167,7 +169,7 @@ Use separate joined MCP sessions and the returned member IDs. Obtain the current
 | Employee | start | id, version. Wait for the working state before editing files |
 | Employee | stopped | id, version, evidence that writing has stopped |
 | Employee | submit | id, version, result reference, evidence and optional observed usage |
-| Designated independent reviewer | accept or return | id, version, evidence and note |
+| Designated independent reviewer | accept or return | id and version, plus evidence and note for agent review, all returns and any required owner fields |
 | Sending lead or owner | handoff | accepted id, version, destination department, title, acceptance and writes. The receiving lead controls internal assignment |
 
 The controller creates a scoped software work run for each started task and applies the shared assignment, start, submission and independent review checks. A department acceptance can become an input to another department. It does not close the overall project or record human acceptance. The separate full-graph planner and evaluator remain available. This first board uses explicitly chosen seats. It does not infer the best model, issue automatic benchmark runs, or replay room data into the evaluator.

@@ -112,6 +112,10 @@ const label = (s: unknown, field: string, limit = 500) => {
   check(isText(s) && s.trim().length <= limit, `Supply ${field} (up to ${limit} characters)`);
   return s.trim();
 };
+function reviewField(value: unknown, field: string, required: boolean) {
+  if (!required && (value === undefined || (typeof value === 'string' && !value.trim()))) return '';
+  return label(value, field);
+}
 const live = (j: Job) => !['cancelled', 'accepted'].includes(j.state);
 function context(s: Seat) {
   return sha256Digest([
@@ -1039,7 +1043,7 @@ export function changeCompany(input: CompanyRequest) {
           department: source.department,
           reference: source.result,
           evidence: source.evidence,
-          review: source.feedback,
+          ...(source.feedback ? { review: source.feedback } : {}),
         };
       }
       if (j.feedback) contextInputs.review_feedback = j.feedback;
@@ -1240,8 +1244,19 @@ export function changeCompany(input: CompanyRequest) {
       j.signed_by = actor;
       if (j.review_policy?.mode === 'cross_review' && !needsPeerVotes(j))
         j.review_outcome = accepted ? 'passed' : 'failed';
-      const evidence = label(c.evidence, 'review evidence');
-      j.feedback = label(c.note, 'review note');
+      const ownerAccept = human && accepted;
+      const evidence = reviewField(
+        c.evidence,
+        'review evidence',
+        !ownerAccept || !!j.review_policy?.require_owner_evidence,
+      );
+      const feedback = reviewField(
+        c.note,
+        'review note',
+        !ownerAccept || !!j.review_policy?.require_owner_note,
+      );
+      if (feedback) j.feedback = feedback;
+      else delete j.feedback;
       j.run = applyEvents(j.run, [
         {
           type: 'review',
@@ -1255,8 +1270,9 @@ export function changeCompany(input: CompanyRequest) {
             {
               index: 0,
               result: accepted ? 'pass' : 'fail',
-              evidence_reference: evidence,
-              note: j.feedback,
+              // Reference the recorded decision without attributing generated text to the owner.
+              evidence_reference: evidence || `company-event:${room}/${revision}`,
+              note: feedback || 'Owner accepted without a separate note.',
             },
           ],
         },
@@ -1277,11 +1293,7 @@ export function changeCompany(input: CompanyRequest) {
       }
       message =
         (accepted ? 'Department accepted · ' : 'Returned for correction · ') +
-        describe(j) +
-        ' · ' +
-        j.feedback +
-        ' · ' +
-        evidence;
+        [describe(j), feedback, evidence].filter(Boolean).join(' · ');
       break;
     }
     default:

@@ -17,10 +17,12 @@ func companyInboxTool() ToolDefinition {
 
 func reviewPolicySchema() map[string]any {
 	return map[string]any{"type": "object", "additionalProperties": false, "required": []string{"mode", "required_count", "pass_ratio"}, "properties": map[string]any{
-		"mode":           map[string]any{"type": "string", "enum": []string{"cross_review", "human_only"}},
-		"required_count": map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
-		"pass_ratio":     map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
-		"reviewers":      map[string]any{"type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true, "items": map[string]string{"type": "string"}},
+		"mode":                   map[string]any{"type": "string", "enum": []string{"cross_review", "human_only"}},
+		"required_count":         map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
+		"pass_ratio":             map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
+		"require_owner_note":     map[string]any{"type": "boolean", "description": "Require a note when the workspace owner accepts. Default false."},
+		"require_owner_evidence": map[string]any{"type": "boolean", "description": "Require separate evidence when the workspace owner accepts. Default false."},
+		"reviewers":              map[string]any{"type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true, "items": map[string]string{"type": "string"}},
 	}}
 }
 
@@ -37,7 +39,7 @@ func companyTool(write bool) ToolDefinition {
 			"A Lead can rename_department(department,title), staff/release(department,member), create(department,title,acceptance,writes,worker?), assign(id,version,worker), revise(id,version,title,acceptance,writes,worker?), cancel(id,version) or handoff(id,version,department,title,acceptance,writes). " +
 			"A free department member may claim(id,version) a queued task. The first claim wins. " +
 			"The assigned worker must start(id,version) and confirm working before writes. Follow the returned dispatch or recover it from company_inbox, then submit(id,version,result,evidence,usage?). Confirm stopped(id,version,evidence) only after yielding the write scope. " +
-			"New work takes review_policy(mode,required_count,pass_ratio,reviewers?). Set human_only for owner signoff or cross_review for independent peer review. Percentages are whole numbers. Inspect company_inbox for vote requests. " +
+			"New work takes review_policy(mode,required_count,pass_ratio,reviewers?,require_owner_note?,require_owner_evidence?). Set human_only for owner signoff or cross_review for independent peer review. Percentages are whole numbers. Inspect company_inbox for vote requests. " +
 			"Eligible peers use vote(id,version,decision,evidence,note,vote_revision?). Send your previous vote revision to change or withdraw it. The designated supervisor uses accept/return(id,version,evidence,note,review_revision?) after checking the current votes. Merge permission is separate."
 		props["member_id"] = map[string]string{"type": "string"}
 		fields := map[string]any{"op": map[string]any{"type": "string", "enum": []string{"open", "intake", "rename_department", "remove_department", "department", "capacity", "staff", "release", "create", "assign", "claim", "revise", "cancel", "start", "submit", "stopped", "accept", "return", "vote", "handoff"}}}

@@ -489,7 +489,7 @@ func syncDeliveryCommit(ctx context.Context, tx *sql.Tx, slug, actor string, com
 		if current.DeliveryRef != snapshot.DeliveryRef || actor != snapshot.Reviewer || actor == snapshot.Worker {
 			return staleDelivery()
 		}
-		receipt := domain.DecisionReceipt{Decision: action.Op, Actor: actor, At: formatTime(time.Now().UTC()), RequestID: fmt.Sprintf("board-%d", commit.Revision), Version: action.Version + 1, Revision: commit.Revision, Seq: seq, Evidence: action.Evidence, Note: action.Note}
+		receipt := domain.DecisionReceipt{Decision: action.Op, Actor: actor, At: formatTime(time.Now().UTC()), RequestID: fmt.Sprintf("board-%d", commit.Revision), Version: action.Version + 1, Revision: commit.Revision, Seq: seq, Evidence: strings.TrimSpace(action.Evidence), Note: strings.TrimSpace(action.Note)}
 		if err := saveDecision(ctx, tx, id, &receipt, nil); err != nil {
 			return err
 		}

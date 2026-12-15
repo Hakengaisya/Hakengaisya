@@ -33,10 +33,12 @@ type DecisionReceipt struct {
 }
 
 type ReviewPolicy struct {
-	Mode      string   `json:"mode"`
-	Required  int      `json:"required_count"`
-	PassRatio int      `json:"pass_ratio"`
-	Reviewers []string `json:"reviewers,omitempty"`
+	Mode                 string   `json:"mode"`
+	Required             int      `json:"required_count"`
+	PassRatio            int      `json:"pass_ratio"`
+	Reviewers            []string `json:"reviewers,omitempty"`
+	RequireOwnerNote     bool     `json:"require_owner_note,omitempty"`
+	RequireOwnerEvidence bool     `json:"require_owner_evidence,omitempty"`
 }
 
 type PeerVote struct {

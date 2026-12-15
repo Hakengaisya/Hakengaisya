@@ -433,3 +433,28 @@ test('an unchanged review policy survives a reviewer disconnect during owner rev
     /offline/,
   );
 });
+
+test('legacy owner acceptance without extra fields preserves the actual decision and clears earlier feedback', () => {
+  const { input, apply } = fixture();
+  const id = apply('director', { ...scope, op: 'intake' }).id;
+  apply('director', { op: 'start', id, version: 1 });
+  apply('director', { op: 'submit', id, version: 2, result: 'report', evidence: 'worker check' });
+  const job = input.board?.jobs[0];
+  assert.ok(job);
+  delete job.review_policy;
+  job.feedback = 'Prior correction';
+  const result = changeCompany({
+    ...input,
+    actor: 'human_work',
+    human: true,
+    change: { op: 'accept', id, version: 3 },
+  });
+  const accepted = result.board.jobs[0];
+  assert.equal(accepted.state, 'accepted');
+  assert.equal(accepted.feedback, undefined);
+  assert.equal(accepted.evidence, 'worker check');
+  assert.equal(result.message.includes('undefined'), false);
+  const checkpoint = accepted.run?.packets.work_delivery.review?.checks[0];
+  assert.equal(checkpoint?.evidence_reference, `company-event:work/${result.revision}`);
+  assert.equal(checkpoint?.note, 'Owner accepted without a separate note.');
+});

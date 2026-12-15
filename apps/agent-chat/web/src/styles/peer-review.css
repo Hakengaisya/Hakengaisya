@@ -215,7 +215,7 @@
   overflow: auto;
   margin-top: 6px;
 }
-:is(.company-form,.ws-fields) .review-choices label {
+:is(.company-form, .ws-fields) .review-choices label {
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -236,4 +236,24 @@
   .review-actions .company-actions {
     margin-inline-start: 0;
   }
+}
+.policy-form .accept-requirements {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+  font-size: 13px;
+}
+.policy-form .accept-requirements label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.accept-requirements input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--signal-accent);
 }

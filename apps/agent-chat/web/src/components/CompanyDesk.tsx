@@ -16,7 +16,15 @@ import {
 import { request } from "../api/client";
 import type { Access, Member, Room } from "../types/domain";
 import "../styles/company.css";
-import { ReviewMeter, Reviewers, PolicyForm, readPolicy, peersPending, type ReviewData } from "./PeerReview";
+import {
+  ReviewMeter,
+  Reviewers,
+  PolicyForm,
+  readPolicy,
+  reviewRequirements,
+  peersPending,
+  type ReviewData,
+} from "./PeerReview";
 import { DeliveryRequest, DeliveryStatus, type Delivery } from "./DeliveryApproval";
 
 interface Team {
@@ -207,7 +215,15 @@ export function CompanyDesk({
     const action: Record<string, unknown> = { op: draft.op, ...data };
     if (form.has("reviewMode")) {
       action.review_policy = readPolicy(form);
-      for (const key of ["reviewMode", "requiredPeers", "passPercent", "reviewMembers"]) delete action[key];
+      for (const key of [
+        "reviewMode",
+        "requiredPeers",
+        "passPercent",
+        "reviewMembers",
+        "requireOwnerNote",
+        "requireOwnerEvidence",
+      ])
+        delete action[key];
     }
     if (op === "vote" || op === "withdraw") {
       action.op = "vote";
@@ -249,6 +265,7 @@ export function CompanyDesk({
     }
   };
   const op = draft?.op;
+  const requiredReview = reviewRequirements(owner, op, draft?.job?.review_policy);
   const myVote = (job?: Task) => job?.review_votes?.find((v) => v.member === actor);
   const mayVote = (j: Task) => {
     const p = j.review_policy;
@@ -960,10 +977,10 @@ export function CompanyDesk({
                   Check {draft.job?.acceptance} against {draft.job?.result} · {draft.job?.evidence}
                 </p>
                 <label>
-                  Review note
+                  Review note{requiredReview.note ? "" : " (optional)"}
                   <input
                     className="input"
-                    required
+                    required={requiredReview.note}
                     maxLength={500}
                     name="note"
                     defaultValue={op === "vote" ? myVote(draft.job)?.note : undefined}
@@ -973,10 +990,10 @@ export function CompanyDesk({
             )}
             {(op === "vote" || op === "submit" || op === "accept" || op === "return") && (
               <label>
-                Verification evidence
+                Verification evidence{requiredReview.evidence ? "" : " (optional)"}
                 <input
                   className="input"
-                  required
+                  required={requiredReview.evidence}
                   maxLength={500}
                   name="evidence"
                   defaultValue={op === "vote" ? myVote(draft.job)?.evidence : undefined}
