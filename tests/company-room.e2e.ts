@@ -1839,6 +1839,46 @@ test('invited CLI asks for open feedback without taking over an MCP seat or answ
   assert.ok((await lead.inbox()).items.length > 0);
 });
 
+test('a lead can fold old announcement and roadmap feeds without creating new ones', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Operations lead');
+  const worker = await hub.invite('Writer', 'worker');
+  const own = (room: string, flag: boolean) => lead.tool('set_work_feeds', { room, own: flag });
+  for (const kind of ['announcement', 'roadmap']) {
+    const created = await hub.request<{ room: { slug: string } }>('channels', 'POST', {
+      title: `Legacy ${kind}`,
+      key: `old-${kind}`,
+      channel_type: 'work',
+      members: [lead.member, worker.member],
+    });
+    const room = created.room.slug;
+    const split = await own(room, true);
+    assert.equal(split.changed.length, 2);
+    const path = `rooms/${room}`;
+    await hub.request(path, 'PATCH', {
+      channel: { channel_type: kind, category: 'Old work', min_role: 'worker' },
+    });
+    await assert.rejects(own(room, true), /project channel/);
+    await assert.rejects(
+      worker.tool('set_work_feeds', { room, own: false }),
+      /outside|permission|invitation/i,
+    );
+    await assert.rejects(
+      hub.request(`${path}/work-feeds`, 'POST', { own: false }, lead.token),
+      /FORBIDDEN/,
+    );
+    const folded = await own(room, false);
+    assert.equal(folded.changed.length, 2);
+    assert.ok(folded.changed.every((entry: { archived: boolean }) => entry.archived));
+    assert.deepEqual((await own(room, false)).changed, []);
+    await assert.rejects(own(room, true), /project channel/);
+    const src = await hub.request<{ room: { channel_type: string; archived: boolean } }>(path);
+    assert.equal(src.room.channel_type, kind);
+    assert.equal(src.room.archived, false);
+  }
+});
+
 test('Work shares one progress and review pair per server, a project may take its own, and dispatch stays on the source', async (t) => {
   const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-feeds-')), 'room.db');
   let hub = await launch(db);

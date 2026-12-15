@@ -77,6 +77,8 @@ Invited clients can ask the owner through open, choice and approval cards in wri
 
 The Tasks view lists eligible work across authorized channels. A checklist item can create tasks and keep its history through rework. Local tests cover simultaneous claims, same-session retries, wake after conflicting writes stop, independent acceptance, rollback, replacement after cancellation and stable IDs. Cross-project write locking, unattended operation on every client and user acceptance remain unverified.
 
+The legacy feed fix lets owners and authorized Leads fold existing feeds after a channel becomes an announcement or a roadmap. The owner can do the same on an archived source. Creation and restoration stay limited to active project channels. The regression fixtures keep the original message and shared pair intact.
+
 Shared Work updates default to one Progress and Review pair per server. Project leads can split out dedicated feeds and merge them back. Owners can archive existing per-channel feeds in Channel settings. Existing feeds remain separate after an upgrade until explicitly folded back. Shared summaries disclose task titles and source references to all server invitations. Project details keep their channel restrictions. Archiving ordinary channels requires an explicit group grant for Leads.
 
 The [server activity ring](docs/company-rooms.md#server-activity) cycles only active colors. Only explicit mentions have a left badge. Required decisions pulse on the right for the person who can answer. The reduced-motion setting keeps the ring and counts steady. Isolated tests cover unread cursors, delivery roles and questionnaire persistence. Live channel acceptance remains open.

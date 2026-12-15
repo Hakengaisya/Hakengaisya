@@ -242,3 +242,77 @@ func TestLeadArchivesChannelsOnlyWhenAGroupAllowsIt(t *testing.T) {
 		t.Fatal("the switch stayed on after the owner turned it off")
 	}
 }
+
+func TestFoldLegacyWorkFeeds(t *testing.T) {
+	for _, mode := range []string{"announcement", "roadmap", "archived"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newFeedFixture(t)
+			ctx := context.Background()
+			leadKey, lead := f.invite("home", "lead", "delivery")
+			_, worker := f.invite("home", "worker", "delivery")
+			_, other := f.invite("home", "lead", "general")
+			before := f.work("general")
+			pair, err := f.st.SetOwnFeeds(ctx, "delivery", true)
+			if err != nil || len(pair) != 2 {
+				t.Fatal(err)
+			}
+			notice := f.work("delivery")
+			if len(notice) != 1 || notice[0].Message == nil {
+				t.Fatal("missing original notice")
+			}
+			if mode == "archived" {
+				_, _, err = f.st.UpdateRoom(ctx, "delivery", domain.UpdateRoomInput{Archived: new(true)})
+			} else {
+				_, _, err = f.st.UpdateRoom(ctx, "delivery", domain.UpdateRoomInput{Channel: &domain.Channel{ChannelType: mode, MinRole: "worker"}})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = f.st.SetOwnFeeds(ctx, "delivery", true); err == nil {
+				t.Fatal("split allowed on a legacy source")
+			}
+			for _, a := range []*domain.Access{other, worker} {
+				if _, err = f.st.SetOwnFeeds(domain.WithAccess(ctx, a), "delivery", false); err == nil {
+					t.Fatal("unauthorized fold")
+				}
+			}
+			caller := domain.WithAccess(ctx, f.scope(leadKey))
+			if mode == "archived" {
+				if _, err = f.st.SetOwnFeeds(domain.WithAccess(ctx, lead), "delivery", false); err == nil {
+					t.Fatal("stale Lead changed an archived channel")
+				}
+				caller = ctx
+			}
+			changed, err := f.st.SetOwnFeeds(caller, "delivery", false)
+			if err != nil || len(changed) != 2 {
+				t.Fatalf("could not fold legacy feeds: %+v %v", changed, err)
+			}
+			for _, change := range changed {
+				if !change.Room.Archived || change.Created || change.Room.Feed.Shared || change.Room.Feed.Source != "delivery" {
+					t.Fatal("changed wrong destination")
+				}
+			}
+			if again, err := f.st.SetOwnFeeds(caller, "delivery", false); err != nil || len(again) > 0 {
+				t.Fatal("retry was not idempotent", err)
+			}
+			if _, err = f.st.SetOwnFeeds(ctx, "delivery", true); err == nil {
+				t.Fatal("legacy feeds were reopened")
+			}
+			for _, channel := range before {
+				got, err := f.st.GetRoom(ctx, channel.Room.Slug)
+				if err != nil || got.Archived || got.LatestSeq != channel.Room.LatestSeq {
+					t.Fatal("shared feed changed")
+				}
+			}
+			var content string
+			msg := notice[0].Message
+			if err = f.st.reader.QueryRowContext(ctx, "SELECT content FROM messages WHERE room_slug=? AND seq=?", msg.RoomSlug, msg.Seq).Scan(&content); err != nil || content != msg.Content {
+				t.Fatal("history changed", err)
+			}
+			room, err := f.st.GetRoom(ctx, "delivery")
+			if err != nil || room.Archived != (mode == "archived") || mode != "archived" && room.ChannelType != mode {
+				t.Fatal("source changed")
+			}
+		})
+	}
+}

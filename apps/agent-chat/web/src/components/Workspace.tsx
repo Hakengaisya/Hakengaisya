@@ -713,6 +713,7 @@ export function Editor({
   const ownFeeds = rooms.filter((r) => r.server_id === server.id && r.feed && !r.feed.shared && !r.archived);
   const hasOwnFeeds = ownFeeds.some((r) => r.feed?.source === room.slug);
   const project = edit && !room.feed && !room.archived && room.channel_type !== "roadmap" && room.channel_type !== "announcement";
+  const legacyFeeds = edit && !room.feed && !project && hasOwnFeeds;
   const [folding, confirmFold] = useState(false);
   const visible = [...picked, ...linked];
   const readonly = visible.filter(
@@ -1141,7 +1142,7 @@ export function Editor({
                   placeholder="What belongs in this channel?"
                 />
               </label>
-              {edit && !self && (project || !!room.feed) && (
+              {edit && !self && (project || legacyFeeds || !!room.feed) && (
                 <section className="channel-picker">
                   <strong>Work updates</strong>
                   {project && (
@@ -1163,7 +1164,18 @@ export function Editor({
                       </div>
                     </>
                   )}
-                  {ownFeeds.length > 0 && (
+                  {legacyFeeds && (
+                    <>
+                      <small>Archive only the old Progress and Review channels for {room.title}. Their messages and this channel stay unchanged.</small>
+                      <div className="form-buttons">
+                        <button type="button" className="secondary" disabled={busy}
+                          onClick={() => void changeFeeds(() => api.setOwnFeeds(room.slug, false))}>
+                          Archive this channel's old feeds
+                        </button>
+                      </div>
+                    </>
+                  )}
+                  {!legacyFeeds && ownFeeds.length > 0 && (
                     <>
                       <small>
                         {ownFeeds.length} Work update {ownFeeds.length === 1 ? "channel belongs" : "channels belong"} to

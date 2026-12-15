@@ -117,7 +117,7 @@ func AllTools() []ToolDefinition {
 		},
 		{
 			Name:        "set_work_feeds",
-			Description: "Choose where a project channel's automatic Work updates go. By default every channel on a server shares one Progress and one Review channel. own=true gives this channel a Progress and Review pair of its own (restoring the pair it had); own=false archives that pair so the updates return to the shared one. Leads seated in the channel and the owner. Use it when a busy project crowds the shared pair, and fold it back when it no longer does.",
+			Description: "Choose where a project channel's automatic Work updates go. By default every channel on a server shares one Progress and one Review channel. own=true gives this channel a Progress and Review pair of its own (restoring the pair it had); own=false archives that pair so the updates return to the shared one. Leads seated in the channel and the owner. Use own=false on an accessible announcement or roadmap source to archive old feeds. Only the owner can fold an archived source.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
