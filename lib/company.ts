@@ -1430,12 +1430,14 @@ export function changeCompany(input: CompanyRequest) {
       break;
     }
     case 'dispute_open': {
-      check(
-        human || (canOpen && actor === board.director),
-        'Only the owner or the project director can open a dispute',
-      );
+      // Checks run as commands under the owner's account, so only the owner defines them.
+      owner();
       const prior = requestID && board.disputes?.find((d) => d.request_id === requestID);
       if (prior) return reuse(prior.id, prior.opened_revision);
+      check(
+        (board.disputes ?? []).filter(undecided).length < 8,
+        'Decide or cancel an open dispute first; at most 8 can be undecided',
+      );
       const spec = normalizeDisputeSpec({ base: c.base, checks: c.checks, rules: c.rules });
       check(
         Array.isArray(c.proposals) && c.proposals.length >= 2 && c.proposals.length <= 6,
@@ -1450,11 +1452,6 @@ export function changeCompany(input: CompanyRequest) {
       });
       const teams = entries.map((e) => e.team);
       check(new Set(teams).size === teams.length, 'Give each proposal its own department');
-      if (!human)
-        check(
-          !teams.some((t) => t.lead === actor || t.staff.includes(actor)),
-          'The opener cannot lead or staff a competing team',
-        );
       const disputeID = `X${revision}`;
       const title = label(c.title, 'a dispute title', 120);
       const objective = label(c.acceptance, 'the shared objective and completion check');
@@ -1468,7 +1465,7 @@ export function changeCompany(input: CompanyRequest) {
         ...(requestID ? { request_id: requestID } : {}),
         title,
         objective,
-        opener: human ? ownerID : actor,
+        opener: ownerID,
         state: 'arguing',
         phase: 'submit',
         round: 1,
@@ -1560,11 +1557,8 @@ export function changeCompany(input: CompanyRequest) {
     }
     case 'dispute_escalate':
     case 'dispute_cancel': {
+      owner();
       const d = disputeOf();
-      check(
-        human || (actor === d.opener && actor === board.director),
-        'Only the owner or the dispute opener can do this',
-      );
       if (c.op === 'dispute_escalate') {
         escalate(d);
         message = disputeMessage(d, 'escalated to the owner', []);

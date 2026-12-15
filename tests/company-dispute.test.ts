@@ -50,7 +50,7 @@ function fixture(rules: Record<string, number> = {}) {
   apply('director', { op: 'department', member: 'betaLead', title: 'Beta', capacity: 2 });
   apply('alphaLead', { op: 'staff', department: 'D2', member: 'alphaDev' });
   apply('betaLead', { op: 'staff', department: 'D3', member: 'betaDev' });
-  const opened = apply('director', {
+  const opened = apply(owner, {
     op: 'dispute_open',
     title: 'Digest choice',
     acceptance: 'Payments digests verify and stay fast',
@@ -182,17 +182,23 @@ test('competing proposals share paths in their worktrees while live-workspace ta
 
 test('the opener, the teams, the owner and the runner keep separate authority', () => {
   const f = fixture();
+  // Checks become commands under the owner's account: no Lead key may define them.
+  for (const lead of ['director', 'alphaLead'])
+    assert.throws(
+      () =>
+        f.apply(lead, {
+          op: 'dispute_open',
+          title: 'Mine',
+          acceptance: 'x',
+          base,
+          checks,
+          proposals: twoProposals,
+        }),
+      /Only the project owner/,
+    );
   assert.throws(
-    () =>
-      f.apply('alphaLead', {
-        op: 'dispute_open',
-        title: 'Mine',
-        acceptance: 'x',
-        base,
-        checks,
-        proposals: twoProposals,
-      }),
-    /owner or the project director/,
+    () => f.apply('director', { op: 'dispute_escalate', dispute: f.disputeID }),
+    /Only the project owner/,
   );
   f.start('alphaDev', f.alpha);
   const submit = { op: 'dispute_submit', commit: alphaCommit, claims: [] };
@@ -492,7 +498,7 @@ test('a withdrawal ends the argument and a deferred dispute reopens in a new rou
   assert.equal(f.dispute().previous_verdicts?.[0].outcome, 'defer');
 });
 
-test('opening twice with one request ID returns the original dispute', () => {
+test('a request ID retry returns the original dispute and undecided disputes are capped', () => {
   const f = fixture();
   const open = {
     op: 'dispute_open',
@@ -503,17 +509,23 @@ test('opening twice with one request ID returns the original dispute', () => {
     checks,
     proposals: twoProposals,
   };
-  const first = f.apply('director', open);
-  const again = f.apply('director', open);
+  const first = f.apply(owner, open);
+  const again = f.apply(owner, open);
   assert.equal(again.reused, true);
   assert.equal(again.id, first.id);
   assert.equal(f.input.board?.disputes?.length, 2);
+  for (let i = 0; i < 6; i++)
+    f.apply(owner, { ...open, request_id: undefined, title: `Another ${i}` });
+  assert.throws(
+    () => f.apply(owner, { ...open, request_id: undefined, title: 'Ninth' }),
+    /at most 8 can be undecided/,
+  );
 });
 
 test('the catalog rejects host paths and expectations must be machine-checkable', () => {
   const f = fixture();
   const open = (change: Record<string, unknown>) =>
-    f.apply('director', {
+    f.apply(owner, {
       op: 'dispute_open',
       title: 'Bad',
       acceptance: 'x',

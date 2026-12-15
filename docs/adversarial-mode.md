@@ -16,6 +16,7 @@ The mode extends the existing Work board. It does not replace supervision, indep
 | 2026-12-15 | First scope is invited participants on one host. Remote teams stay deferred until sandboxing and the remote trust model exist. | Owner, same exchange |
 | 2026-12-15 | Design first; no implementation before the owner reviews this document. | Owner, same exchange |
 | 2026-12-15 | The four proposals below are adopted as written ("continue"): the Hub starts the runner on demand with an owner-scoped credential; only the owner or the project director who leads and staffs no competing team opens a dispute and defines its checks; the owner alone gives the verdict until D33 quorum verdicts exist; worktrees live in a `.hakengaisya-arena` folder next to the checkout. | Owner reply to the open decisions |
+| 2026-12-15 | Choice 2 narrowed to the owner alone, pending owner confirmation. A check is a command that the runner executes under the owner's account, so a director's invitation key would otherwise be enough to execute commands on the host, including from a client that has no local shell of its own. Widening it later is a one-line policy change. | Security finding in the design review (#arena 4); workstream lead |
 
 ## Scope
 
@@ -110,34 +111,35 @@ Unchanged: producer-versus-acceptor separation (`accept`/`return` in `lib/compan
 
 | Op | Allowed actor | Notes |
 | --- | --- | --- |
-| `dispute_open` | Owner, or the project director when it leads and staffs no competing team | Freezes base commit, checks and rules. Creates one proposal job per department (2 to 6). Accepts a `request_id` for retries. |
+| `dispute_open` | Owner only | Freezes base commit, checks and rules. Creates one proposal job per department (2 to 6). Accepts a `request_id` for retries. At most 8 undecided disputes per board. |
 | Ordinary `assign` / `claim` / `start` on a proposal job | As today | Workers start in their worktree before filing. |
 | `dispute_submit` | Worker (bound session) or lead of that proposal | Commit plus up to `max_claims` new claims, once per round. |
 | `dispute_rebut` | Worker or lead of a proposal | Up to `max_rebuttals` rebuttals against other proposals' claims, possibly none, once per round. |
 | `dispute_respond` | Worker or lead of a proposal with contested claims | defend / revise / withdraw per contested claim, once per round. |
 | `dispute_withdraw` | Worker or lead of that proposal | Concedes; the proposal job is stopped. |
 | `dispute_check_result` | Runner identity only (owner side with the Hub's runner flag) | Agent seats and the plain owner session can never write results. |
-| `dispute_escalate`, `dispute_cancel` | Owner, or the opener while still director | Escalation moves to `decision`; cancel stops every proposal. |
+| `dispute_escalate`, `dispute_cancel` | Owner only | Escalation moves to `decision`; cancel stops every proposal. |
 | `dispute_verdict`, `dispute_reopen` | Owner only, with the current dispute version | The verdict card (A04) will submit `dispute_verdict`. |
 
 ## Workspace isolation
 
-Each proposal works in its own git worktree, created from the dispute's frozen base commit on a branch `arena/<dispute>/<proposal>`. The worktree root lies outside the live workspace and outside every other proposal's worktree. This reuses the constraints already written for Harness2 probes: `IsolationProvider` (`packages/optimizer/src/host-driver.ts:42`) and `prepareIsolated` (`:730`) require a root that does not overlap the live workspace and a distinct workspace per execution. Nothing in the repository creates worktrees today; the runner gains a `prepare` that runs `git worktree add`.
+Each proposal works in its own git worktree, created from the dispute's frozen base commit on a branch `arena/<dispute>/<proposal>`. The worktree root lies outside the live workspace and outside every other proposal's worktree. The same placement rules are already written for Harness2 probes (`IsolationProvider` and `prepareIsolated` in `packages/optimizer/src/host-driver.ts`: a root that does not overlap the live workspace and a distinct workspace per execution). Nothing in the repository creates worktrees today; the runner gains a `prepare` that runs `git worktree add`.
 
-Before executing a check, the runner verifies that the worktree HEAD equals the submitted commit and that the tree is clean. A dirty or moved worktree produces a `stale` result, not a pass or a fail. The adopted proposal reaches the live workspace only through the ordinary delivery review and the owner's local merge permission; the mode performs no Git merge.
+Before executing a check, the runner verifies the worktree with Git rather than with a file-tree fingerprint: `git rev-parse HEAD` must equal the submitted commit and `git status --porcelain=v2 --untracked-files=all --ignored=no` must be empty, so ignored build output and dependency folders neither block nor bypass the check. The Harness2 snapshot fingerprint is not reused, because it rejects symbolic links and stops at 4096 entries and 64 MiB, which real checkouts exceed. A dirty or moved worktree produces a `stale` result, not a pass or a fail. The adopted proposal reaches the live workspace only through the ordinary delivery review and the owner's local merge permission; the mode performs no Git merge.
+
+Work feed summaries keep routing by source channel; a worktree does not create its own feed.
 
 ## Check runner and trust boundary
 
-The policy process cannot run checks: the Hub runs it with a 10 second timeout and a scrubbed environment (`apps/agent-chat/internal/hub/company.go:46`), and the controller states that it does not execute agents or prove artifact contents. The Hub "does not execute instructions found in task text or deliverable references" ([company rooms](company-rooms.md)). Checks therefore run in a separate runner process whose commands come only from the dispute opener:
+The policy process cannot run checks: the Hub runs it with a 10 second timeout and a scrubbed environment (`apps/agent-chat/internal/hub/company.go:46`), and the controller states that it does not execute agents or prove artifact contents. The Hub "does not execute instructions found in task text or deliverable references" ([company rooms](company-rooms.md)). Checks therefore run in a separate runner process whose commands come only from the owner:
 
 - `scripts/arena-runner.ts`, packaged with the plugin runtime;
-- spawns each check with `shell: false`, a timeout and capped output, reusing `invokeWakeCommand` (`lib/compliance-watchdog.ts:126`);
-- hashes outputs and the worktree snapshot, reusing `fingerprintHarness2Snapshot` (`packages/optimizer/src/host-driver.ts:980`);
+- its own executor, because `invokeWakeCommand` (`lib/compliance-watchdog.ts`) has no working-directory parameter, keeps only the first 4096 characters of each stream and kills only the direct child on timeout. The runner executor sets `cwd` to the worktree, uses `shell: false`, hashes the full stdout with a streaming SHA-256, scans every line for `METRIC name=value`, keeps only a capped excerpt, and on timeout kills the whole process tree (`taskkill /T /F` on Windows, the process group elsewhere);
 - keeps full stdout/stderr in a private local store and posts only the compact result through `dispute_check_result`.
 
 Trust rules:
 
-1. Only the dispute opener defines checks, at `dispute_open`. Proposal teams cannot add or edit checks; they choose among them.
+1. Only the owner defines checks, at `dispute_open`. Proposal teams cannot add or edit checks; they choose among them. An invitation key never carries the authority to define a command.
 2. Only the runner identity may post `dispute_check_result`. In the Hub this is an owner-scoped credential that is never exposed to an invited seat.
 3. On one host, the runner executes code written by proposal teams with the owner's user account. That is the same trust level the agents already have, because they run local shells under that account. It is not a sandbox. **The mode must not be opened to remote or untrusted participants before an OS sandbox exists (A07).**
 4. Every result is tied to proposal, commit, check, argv digest and runner build, so a replay can show which code produced which observation.
@@ -157,6 +159,9 @@ The verdict card mirrors the delivery decision card (`apps/agent-chat/internal/s
 - Defer: the dispute parks; the owner can reopen it later with the same ID.
 - The card carries a fingerprint of the dispute version. Any dispute change makes it stale, exactly like delivery cards.
 - `CancelQuestion` must refuse a generic cancel of a verdict card.
+- Every place that joins `delivery_cards` needs the verdict equivalent, so attention counts, card hydration and channel-deletion guards stay consistent: `store/attention.go` (urgent counts), `store/questions.go` (the card flag on question reads), `store/deletion.go` (open cards block deletion) and `store/rooms.go` (open cards block a channel type change).
+
+Proposal jobs carry the review policy given at `dispute_open` (D33 `review_policy`, normalized like any task). The adopted proposal's ordinary review therefore follows that policy, including cross-review votes. Dispute data has no private fields: checks, claims and runs are meant to be visible to every participant, so `publicCompany` needs no new stripping.
 
 ## Decision package and dissent
 
@@ -195,14 +200,14 @@ A02 to A05 complete the same-host mode. A real dispute run with live agent clien
 Settled by the owner on 2026-12-15 (see the decision table above):
 
 1. **How the runner starts.** The Hub starts the runner on demand with an owner-scoped credential, as it already starts the local Codex worker.
-2. **Who may open a dispute and define its checks.** The owner, or the project director when it leads and staffs no competing team.
+2. **Who may open a dispute and define its checks.** The owner alone (narrowed from "owner or a non-competing director" after the security review; pending owner confirmation).
 3. **Who gives the verdict.** The owner alone in the first release; quorum verdicts follow D33.
 4. **Worktree location.** A `.hakengaisya-arena` folder next to the repository checkout, outside the live workspace, never committed.
 
 ## Risks
 
 - **Running proposal code.** On one host it runs with the owner's account. This is acceptable only for invited participants on that host.
-- **Board size.** Claims, rebuttals and runs grow the board JSON, and an action is capped at 32 KiB. The board keeps compact run records (bounded counts); full outputs stay in the runner's store.
+- **Board size.** The Hub rewrites the whole board JSON on every change and passes it to the policy process, which has a 10 second budget; an action is capped at 32 KiB. Bounds: at most 8 undecided disputes per board, at most 500 evidence runs per dispute (each claim, rebuttal and defense costs one run), at most 32 metrics per run, and compact run records; full outputs stay in the runner's store. Decided disputes stay on the board; compacting their runs is A06 work.
 - **Stale cards.** Every dispute change invalidates an open verdict card by design. The UI must refetch on 409, as the delivery card does.
-- **Seat removal mid-dispute.** The existing seat guard reads board JSON. Proposal jobs are ordinary jobs, so the guard covers their workers; the dispute opener needs the same protection.
+- **Seat removal mid-dispute.** The `company_seat_guard` trigger (`store/company.go`) protects the director, department leads and department staff, not job workers. A proposal worker is always the lead or staff of its department (assignment enforces it), and the opener is the owner, so both are covered today. If proposal workers could ever come from outside the department, the guard must also read `$.jobs[].worker` of live proposal jobs.
 - **Relevance.** The engine proves that a rebuttal is true, not that it matters. The decision package must show the check descriptions so the owner can judge relevance.
