@@ -199,7 +199,7 @@ var errModelUnavailable = errors.New("configured model is unavailable for the Co
 
 func (w *codexWorker) turn(prompt string) error {
 	err := w.startTurn(prompt)
-	if !errors.Is(err, errModelUnavailable) || w.model != "" {
+	if !errors.Is(err, errModelUnavailable) || w.model != "" || w.effort != "" {
 		return err
 	}
 	// Desktop and CLI accounts can have different catalogs. Only retry a
@@ -322,13 +322,17 @@ func (s *Service) workerFor(m domain.Member) (*codexWorker, error) {
 	s.mu.RLock()
 	hubURL := s.hubURL
 	s.mu.RUnlock()
-	cmd := wrapBatchCommandIfNeeded(context.Background(), exe, []string{"app-server", "--listen", "stdio://"})
+	args := []string{"app-server", "--listen", "stdio://"}
+	if strings.HasPrefix(m.ConversationRef, "local-") {
+		args = append(args, "-c", "mcp_servers.hakengaisya-room.enabled=false", "-c", "mcp_servers.agent-chat.enabled=false")
+	}
+	cmd := wrapBatchCommandIfNeeded(context.Background(), exe, args)
 	cmd.Dir = m.Workspace
 	hideWindowAttr(cmd)
 	hubEnvKey := profile.Current.EnvKey("HUB")
 	tokenEnvKey := profile.Current.TokenEnvVar()
 	// Never reuse the launching desktop client's identity, hub selection or owner key in nested tools.
-	for _, v := range os.Environ() {
+	for _, v := range localAgentEnv() {
 		key, _, _ := strings.Cut(v, "=")
 		switch strings.ToUpper(key) {
 		case "CODEX_THREAD_ID", "CODEX_SESSION_ID", hubEnvKey, tokenEnvKey, "AGENTCHAT_HUB":
@@ -387,6 +391,13 @@ func (s *Service) runCodexWorker(ctx context.Context, m domain.Member, prompt st
 				return nil
 			}
 			prompt += "\n" + events
+		}
+		opts, managed, err := s.store.LocalAgentOptions(ctx, m)
+		if err != nil {
+			return err
+		}
+		if managed {
+			w.model, w.effort = opts.Model, opts.Effort
 		}
 		if err := w.turn(prompt); err != nil {
 			return err

@@ -826,25 +826,28 @@ func (s *Store) touchMemberLocked(ctx context.Context, slug, memberID, sessionID
 
 // MarkRead advances last_read_seq (and guarantees last_delivered_seq >= last_read_seq).
 func (s *Store) MarkRead(ctx context.Context, slug, memberID string, lastReadSeq int64) (domain.Member, error) {
-	return s.advanceMemberCursors(ctx, slug, memberID, lastReadSeq, true)
+	m, _, err := s.advanceMemberCursors(ctx, slug, memberID, lastReadSeq, true)
+	return m, err
 }
 
 // MarkDelivered advances last_delivered_seq for a waiter/listener without changing last_read_seq.
 func (s *Store) MarkDelivered(ctx context.Context, slug, memberID string, lastDeliveredSeq int64) (domain.Member, error) {
-	return s.advanceMemberCursors(ctx, slug, memberID, lastDeliveredSeq, false)
+	m, _, err := s.advanceMemberCursors(ctx, slug, memberID, lastDeliveredSeq, false)
+	return m, err
 }
 
-func (s *Store) advanceMemberCursors(ctx context.Context, slug, memberID string, seq int64, advanceRead bool) (domain.Member, error) {
+func (s *Store) advanceMemberCursors(ctx context.Context, slug, memberID string, seq int64, advanceRead bool) (domain.Member, bool, error) {
+	var changed bool
 	norm, err := domain.ValidateSlug(slug)
 	if err != nil {
-		return domain.Member{}, err
+		return domain.Member{}, false, err
 	}
 	if seq < 0 {
 		field := "last_delivered_seq"
 		if advanceRead {
 			field = "last_read_seq"
 		}
-		return domain.Member{}, domain.NewError(domain.ErrInvalidArgument, field+" must be >= 0", "")
+		return domain.Member{}, false, domain.NewError(domain.ErrInvalidArgument, field+" must be >= 0", "")
 	}
 
 	s.writeMu.Lock()
@@ -897,6 +900,7 @@ func (s *Store) advanceMemberCursors(ctx context.Context, slug, memberID string,
 			}
 		}
 
+		changed = targetRead > curRead || targetDelivered > curDelivered
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE members
 			SET last_read_seq = ?, last_delivered_seq = ?, last_seen_at = ?
@@ -907,9 +911,10 @@ func (s *Store) advanceMemberCursors(ctx context.Context, slug, memberID string,
 		return tx.Commit()
 	}()
 	if err != nil {
-		return domain.Member{}, err
+		return domain.Member{}, false, err
 	}
-	return s.GetMember(ctx, norm, memberID)
+	member, err := s.GetMember(ctx, norm, memberID)
+	return member, changed, err
 }
 
 // DisconnectMCPSession closes a dead/disconnected MCP session: members with an active

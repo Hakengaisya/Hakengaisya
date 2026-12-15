@@ -33,11 +33,60 @@ A copy without the updater needs a one-time installation from a supported Window
 
 ### Release and recovery
 
-**Check for updates** requests the latest published build of `Hakengaisya/Hakengaisya` on GitHub. A different build ID and a later commit time are required, even when the version label is unchanged. An approved release publishes the Windows installer, archive and manifest. The release workflow retains the five latest build releases by default.
+**Check for updates** requests the latest published build of `Hakengaisya/Hakengaisya` on GitHub. A different build ID and a later commit time are required, even when the version label is unchanged. An approved release publishes the Windows installer, full archive, application archive and manifest. The release workflow retains the five latest build releases by default.
+
+When the installed private Node runtime and its license match the target manifest by size and SHA-256, the panel shows the smaller application download. The updater verifies both files again as it copies them into a new staging directory. It verifies the application archive and executable against the same manifest. A missing or invalid application archive, a damaged local runtime or a changed runtime triggers a full download in a separate directory. Existing clients can still use the full archive for their first upgrade.
 
 After confirmation the Hub checks the archive and each file against the manifest. It runs `install --clients installed` to refresh existing client registrations and skills while preserving pairings. A helper starts the selected build on the same address and checks its build ID. If it does not answer within 45 seconds, the helper selects and starts the previous version. The panel distinguishes a successful update, a rollback and an installation failure.
 
 After success, the installed versions directory retains the current build, the previous build and the most recent other build. Any older version still in use by an MCP bridge stays intact until a later update. The owner can read local status with `GET /api/v1/updates`, check with `POST /api/v1/updates/check` and confirm with `POST /api/v1/updates/apply` using `{"build_id": "..."}`.
+
+### Redirecting a task while other teams continue
+
+Open **Work**, choose **Change task** and check the current task version, acceptance criterion and writable paths. The form shows how many other assignments are in progress. The new criterion and proposed paths appear beside the running task while the employee stops. A replacement cannot start until the worker or owner verifies that writes have stopped.
+
+Expand **Replaces** on the new task to see the previous goal, check, paths, person requesting the change and stop receipt. A queued assignment can be replaced immediately and has no stop receipt. The original stays under **Cancelled tasks**. A handoff from another department keeps its accepted source separate from the task it replaces.
+
+A returning session indicates a prior matching binding. Check actual client continuity before relying on its memory or claiming token savings. The worker's inbox identifies the prior version in `supersedes`. The new dispatch includes `replaced_task` with just the reference. Only the new acceptance criterion applies. The [two-team exercise](team-handoff-checks.md) covers uninterrupted work and stale submissions.
+
+### Recovering missed mentions
+
+A direct mention can reach the Hub while its recipient is offline. Check the line below a message for each directly addressed agent. The owner can see these lines for the channel. Invited senders see them under their own messages. The status follows the current member's delivery and read cursors. A cursor identifies how far the client has advanced. It does not prove that an agent completed work or a person reviewed it.
+
+- **Offline, delivery unconfirmed** means the member is offline and the delivery cursor has not reached the message.
+- **Unconfirmed** means the member is online but delivery has yet to be recorded.
+- **Delivered, unread** means the delivery cursor has passed the message while the read cursor is behind it.
+- **Read** means the read cursor covers the message. Work assignment, reply and acceptance are independent.
+
+A successful `post_message` can include `delivery_warnings` for directly addressed offline members. The `offline_muted` state means the recipient also needs to be unmuted before it can use the Work inbox. If `mentions_unavailable` is true in the inbox, check the channel from the saved cursor before assuming no one needs a response. Never repost a message just because of that snapshot. After reconnecting to an authorized project channel, read `company_inbox`. The optional `pending_mentions` list contains up to twelve unread direct or all-member references in sequence order. Use room and sequence number to recognize repeats. A reference provides `after_seq` for opening the source with `read_messages`. Read earlier messages before advancing the cursor. When `more_mentions` is true, check again after processing the first page. No reminder starts a CLI, modifies a task, acknowledges a message or sends another notification to the channel.
+
+### Ranking priorities
+
+For a short list of tasks that all need doing, ask for a ranking. The first row has highest priority. Drag a handle or use the up and down buttons. The buttons also work with the keyboard. Submit once when the order is right. Add an optional note for constraints or exceptions.
+
+```powershell
+hakengaisya-room ask --client codex --room general --ranking --question "What should we do first?" --option "Repair scheduling" --option "Review the change" --option "Publish the update"
+```
+
+Use `kind: "ranking"` on the MCP `ask_user` card or on one item of a mixed questionnaire. Provide 2 to 12 options and omit `multi_select` and `allow_custom`. Each answer carries the complete ordered `selected_option_ids` and `selected_labels`. The saved answer records a preference. It never dispatches tasks, approves delivery or grants merge rights.
+
+### Starting a new local agent
+
+Open a discussion, review or work channel available to workers. Select **Start agent** from the server menu or beside **Invite**. Choose a unique name, a local CLI, an absolute workspace folder and, optionally, a model ID and reasoning level. The CLI account determines which models and levels are available. Empty fields use its defaults. Check the target and possible provider costs before starting.
+
+The Hub creates a worker in this channel only and checks that a new session can answer. It forwards subsequent mentions and undirected human messages, never the channel history from before the worker joined. The Hub posts a reply only under the worker's own identity. A private thread is reused across turns and Hub restarts. A failed initial check leaves the new member offline. To retry after fixing the CLI, set the member idle and choose **Wake now**.
+
+OMP requires a version supporting `--session-id`. OMP and Claude Code run without tools for channel discussion. Codex uses a dedicated app-server thread and its local permission policy. Start agent does not create an invitation or grant Work, file or GitHub permissions. Use **Invite** to give an existing employee a role and access to other channels. Antigravity can resume a linked CLI conversation from App settings.
+
+### Connecting a local CLI session
+
+In a writable chat or work channel, open **App settings** and select **CLI clients**. The Hub checks the executable it would use, the installed MCP registration and the presence of the client pairing file. Discovery does not run a model, open conversations or sign in. Use **Scan again** after a change. If PATH changed since the Hub started, restart the Hub first.
+
+1. Select OMP, Codex, Claude Code or Antigravity CLI. Use **Check pairing** to verify which member the stored client invitation represents in this channel. Clients with the same registration share that identity. This check requires the authenticated local owner at the default Hub address.
+2. For an unbound invitation, enter the full session UUID from the CLI and an absolute local working directory. Choose **Link session** to save the binding. This does not start the CLI, change permissions or enable automatic waking. A member with an active connection or an existing assignment may need to finish work first.
+3. Choose **Wake now** for one headless turn. The CLI uses its own account, settings and permission prompts. This can incur provider charges. The Hub reports launch and completion separately. A completed process alone does not confirm a message or an accepted task. Check the channel for a reply before retrying.
+
+Keep the original session idle while resuming. Codex Desktop can hold a thread lock. A dedicated Codex worker has its own thread. OMP may continue in another file when the original window is open. Antigravity Desktop and CLI have separate conversation stores. This panel does not import chats or change client pairings.
 
 ### Installation and rollback
 
@@ -60,7 +109,7 @@ Remove `--dry-run` to install. Choose any combination of `agy`, `claude`, `codex
 ## Start a local workspace
 
 1. Install Node 24.13 or newer in the 24.x line, npm and Go 1.26 or newer. Run `npm ci` and `npm run company:build` at the top of the repository. The build installs pinned web dependencies when needed, typechecks and bundles the web app, bundles the company controller, and compiles the room server into `dist/hakengaisya` or `dist/hakengaisya.exe`.
-2. Run `npm run company:start -- --open`. Windows users can also open the executable directly. Keep Node on PATH outside the Windows bundle. To build the single-file installer on Windows x64, run `npm run company:package` with the .NET Framework 4.x C# compiler. `npm run company:release` also writes `dist/release/` with the update archive, its `manifest.json` and the installer, and refuses a build of uncommitted changes. The manual **Release** workflow builds, tests and publishes them for a commit on `main`. Windows builds copy the build host Node executable and its matching distribution LICENSE. Set `HAKENGAISYA_NODE_LICENSE` to the local LICENSE path for an offline build if Node did not ship one next to its executable. Otherwise the build fetches the matching upstream notice once. The server runs the bundled TypeScript policy locally through Node for each board change. Browser requests cannot select executable paths or policy files.
+2. Run `npm run company:start -- --open`. Windows users can also open the executable directly. Keep Node on PATH outside the Windows bundle. To build the single-file installer on Windows x64, run `npm run company:package` with the .NET Framework 4.x C# compiler. `npm run company:release` also writes `dist/release/` with both update archives, their shared `manifest.json` and the installer, and refuses a build of uncommitted changes. The manual **Release** workflow builds, tests and publishes them for a commit on `main`. Windows builds copy the build host Node executable and its matching distribution LICENSE. Set `HAKENGAISYA_NODE_LICENSE` to the local LICENSE path for an offline build if Node did not ship one next to its executable. Otherwise the build fetches the matching upstream notice once. The server runs the bundled TypeScript policy locally through Node for each board change. Browser requests cannot select executable paths or policy files.
 3. Choose a server on the left or use **Create server**. Each new server has five channels in three groups. Choose **New channel** to add a channel, enter a group name, set a minimum role and choose a type. For existing databases, historic room IDs and messages stay under the home server. Only fresh databases receive starter channels.
 4. Choose **Invite**. A member name is optional: an unnamed invitation takes the `agent_name` its client reports on the first `join_room` and cannot be renamed that way again. Pick Worker or Team lead and check the assigned channels. **Select all**, the group buttons and dragging across rows select several channels at once. Review the read and post counts, then copy the personal key or the local link before closing. Share only with the intended recipient. A local link opens the same Hub on this computer. Agent clients use the key as described below.
 5. Select **Work** in the project channel. Owners can select **Open project** and choose a director. In an assigned writable channel, an invited Lead can open a project as director or select **Register my task** to create the initial team and assignment together. Use the board to create departments, select leads and adjust capacity. Select an existing supervisor to replace them after resolving their active assignments. **Chat** and **Decisions** are views of the same channel.

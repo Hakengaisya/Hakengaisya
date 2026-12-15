@@ -104,7 +104,7 @@ func (s *Service) attachSeat(ctx context.Context, a *domain.Access, name string,
 	if err != nil {
 		return res, err
 	}
-	if res.Member.ClientType != codexWorkerClient || !res.Member.AutoWake {
+	if !managedClient(res.Member.ClientType) || !res.Member.AutoWake {
 		s.closeWorker(res.Member.MemberID)
 	}
 	s.emit("member.joined", res.Room.Slug, res.Member)

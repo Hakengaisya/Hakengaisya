@@ -520,7 +520,7 @@ func (s *Service) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain
 		joinWarning = "Your seat holds a position on the project board, so the reported client binding was not applied. Ask the owner to bind it."
 	}
 	res.JoinWarning = joinWarning
-	if res.Member.ClientType != codexWorkerClient || !res.Member.AutoWake {
+	if !managedClient(res.Member.ClientType) || !res.Member.AutoWake {
 		s.closeWorker(res.Member.MemberID)
 	}
 	res.OtherActiveRooms = otherActiveRooms
@@ -814,7 +814,12 @@ func (s *Service) ReadMessages(ctx context.Context, in domain.ReadMessagesInput)
 	}
 	if strings.TrimSpace(in.MemberID) != "" {
 		s.TouchMember(ctx, in.Room, in.MemberID, "")
-		if in.MarkRead && domain.Scope(ctx) != nil {
+		if res.ReadAdvanced {
+			if m, e := s.store.GetMember(ctx, in.Room, in.MemberID); e == nil && !m.Removed {
+				s.emit("member.updated", m.RoomSlug, m)
+			}
+		}
+		if res.ReadAdvanced && domain.Scope(ctx) != nil {
 			if room, err := s.store.GetRoom(domain.WithAccess(ctx, nil), in.Room); err == nil {
 				s.emit("room.updated", room.Slug, room)
 			}
@@ -1145,6 +1150,7 @@ func (s *Service) advanceDeliveredOnWait(ctx context.Context, slug string, membe
 	if target > member.LastDeliveredSeq {
 		if updated, err := s.store.MarkDelivered(ctx, slug, member.MemberID, target); err == nil {
 			*member = updated
+			s.emit("member.updated", slug, updated)
 		}
 	}
 }
@@ -1207,8 +1213,9 @@ func (s *Service) WaitForMessages(ctx context.Context, in domain.WaitForMessages
 		s.leaveWait(member.MemberID)
 		return domain.WaitForMessagesResult{}, err
 	}
+	cursorAdvanced := updated.LastDeliveredSeq > member.LastDeliveredSeq
 	member = updated
-	if statusChanged {
+	if statusChanged || cursorAdvanced {
 		s.emit("member.updated", slug, updated)
 	}
 	if activeChanged {

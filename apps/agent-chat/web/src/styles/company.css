@@ -1,3 +1,16 @@
+.task-change {
+  border-inline-start: 2px solid var(--signal-accent);
+  background: var(--soft);
+  padding: 8px 11px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.task-change p { margin: 4px 0 0; }
+.task-change summary { cursor: pointer; color: var(--signal-accent); }
+.task-change summary:focus-visible { outline: 2px solid var(--signal-accent); }
+
 .company-desk {
   flex: 0 1 auto;
   min-height: 45px;

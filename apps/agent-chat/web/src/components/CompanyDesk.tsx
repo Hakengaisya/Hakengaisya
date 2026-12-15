@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { request } from "../api/client";
-import type { Access, Member, Room } from "../types/domain";
+import { isChatWorker, type Access, type Member, type Room } from "../types/domain";
 import "../styles/company.css";
 import {
   ReviewMeter,
@@ -52,7 +52,11 @@ interface Task extends ReviewData {
   evidence?: string;
   feedback?: string;
   reuse?: boolean;
-  replacement?: { title: string; worker?: string };
+  replacement?: { title: string; worker?: string; acceptance: string; writes: string[] };
+  supersedes?: { id: string; version: number; revision: number };
+  superseded_by?: string;
+  change_request?: { actor: string; revision: number; version: number };
+  stop_receipt?: { actor: string; revision: number; evidence: string };
   writes: string[];
   /** Dispute this task competes in as a proposal. */
   dispute?: string;
@@ -62,6 +66,21 @@ interface Task extends ReviewData {
     output_tokens: number | null;
   };
 }
+function TaskChange({ previous, name }: { previous?: Task; name: (id: string) => string }) {
+  if (!previous) return <p>Earlier task unavailable</p>;
+  const change = previous.change_request;
+  const receipt = previous.stop_receipt;
+  return (
+    <>
+      {change && <p>Changed by {name(change.actor)} · Board revision {change.revision}</p>}
+      <p>Previous goal · {previous.title}</p>
+      <p>Previous check · {previous.acceptance}</p>
+      <p>Previous writes · {previous.writes.join(", ") || "Read only"}</p>
+      {receipt && <p>Stop confirmed by {name(receipt.actor)} · Board revision {receipt.revision} · {receipt.evidence}</p>}
+    </>
+  );
+}
+
 interface Board {
   director: string;
   objective: string;
@@ -182,7 +201,7 @@ export function CompanyDesk({
   const reserved = new Set([board?.director, ...teams.flatMap((d) => [d.lead, ...d.staff])]);
   const free = employees.filter(
     (m) =>
-      !reserved.has(m.member_id) && !m.muted && m.status !== "offline" && m.client_type !== "codex-worker",
+      !reserved.has(m.member_id) && !m.muted && m.status !== "offline" && !isChatWorker(m.client_type),
   );
   const actor = owner ? "human_" + room.slug : self?.seats[room.slug];
   const readonly = room.archived || (!owner && (!actor || !self?.writable[room.slug]));
@@ -197,9 +216,14 @@ export function CompanyDesk({
     jobs.some(
       (j) => isLive(j) && (j.worker === id || j.replacement?.worker === id) && j.id !== draft?.job?.id,
     );
+  const unavailableReason = (id: string) => {
+    const member = employees.find((m) => m.member_id === id);
+    if (member && isChatWorker(member.client_type)) return "Chat only";
+    return member?.muted ? "Muted" : "Offline";
+  };
   const up = (id: string) =>
     employees.some(
-      (m) => m.member_id === id && m.status !== "offline" && !m.muted && m.client_type !== "codex-worker",
+      (m) => m.member_id === id && m.status !== "offline" && !m.muted && !isChatWorker(m.client_type),
     );
   const begin = (f: Form) => {
     if (readonly || (locked && f.op !== "stopped")) return;
@@ -389,7 +413,7 @@ export function CompanyDesk({
                 >
                   <span className={"company-dot " + (up(id) ? (active ? "active" : "available") : "")} />
                   {name(id)}
-                  <small>{active?.id ?? (up(id) ? "Standby" : "Offline")}</small>
+                  <small>{active?.id ?? (up(id) ? "Standby" : unavailableReason(id))}</small>
                   {manage && !locked && <X size={12} />}
                 </button>
               );
@@ -446,7 +470,20 @@ export function CompanyDesk({
                 </p>
               )}
               {j.feedback && <p className="company-note">Review · {j.feedback}</p>}
-              {j.replacement && <p className="company-note">Next · {j.replacement.title}</p>}
+              {j.supersedes && (
+                <details className="task-change">
+                  <summary>Replaces {j.supersedes.id} v{j.supersedes.version} · Change #{j.supersedes.revision}</summary>
+                  <TaskChange previous={jobs.find(job => job.id === j.supersedes?.id)} name={name} />
+                </details>
+              )}
+              {j.replacement && (
+                <div className="task-change">
+                  <strong>Waiting for {name(j.worker)} to stop</strong>
+                  <p>Next · {j.replacement.title}</p>
+                  <p>New check · {j.replacement.acceptance}</p>
+                  <p>Proposed writes · {j.replacement.writes.join(", ") || "Read only"}</p>
+                </div>
+              )}
               {view?.approvals?.[j.id] && <DeliveryStatus card={view.approvals[j.id]!} />}
               {(j.state !== "queued" || !j.signed_by) && <ReviewMeter item={j} />}
               <div className="review-actions">
@@ -597,9 +634,10 @@ export function CompanyDesk({
             {work
               .filter((j) => j.state === "cancelled")
               .map((j) => (
-                <p key={j.id}>
-                  {j.id} · {j.title}
-                </p>
+                <details className="task-change" key={j.id}>
+                  <summary>{j.id} · {j.title}{j.superseded_by && " → " + j.superseded_by}</summary>
+                  <TaskChange previous={j} name={name} />
+                </details>
               ))}
           </details>
         )}
@@ -958,7 +996,7 @@ export function CompanyDesk({
                         {name(id)}
                         {id === selectedTeam.lead ? " · Lead" : ""}
                         {!up(id)
-                          ? " · Offline"
+                          ? " · " + unavailableReason(id)
                           : isBusy(id)
                             ? " · Busy"
                             : id === draft.job?.worker
@@ -1040,6 +1078,14 @@ export function CompanyDesk({
               </label>
             )}
             {op === "cancel" && <p>Cancel “{draft.job?.title}” without pausing the room?</p>}
+            {op === "revise" && draft.job && (
+              <div className="task-change">
+                <strong>Changing {draft.job.id} v{draft.job.version}</strong>
+                <p>Current check · {draft.job.acceptance}</p>
+                <p>Current writes · {draft.job.writes.join(", ") || "Read only"}</p>
+                <p>Other tasks currently working · {jobs.filter(j => j.id !== draft.job?.id && j.state === "working").length}</p>
+              </div>
+            )}
             {(op === "cancel" || op === "revise") && draft.job?.state === "working" && (
               <p className="company-note">
                 The current employee must stop writing before their replacement task can start. Other

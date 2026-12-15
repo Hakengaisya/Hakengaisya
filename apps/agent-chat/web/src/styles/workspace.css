@@ -810,15 +810,49 @@
   color: var(--signal-accent);
   font-weight: 550;
 }
+.mention-delivery {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin-top: 5px;
+  color: var(--ink-tertiary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.mention-delivery svg {
+  flex: none;
+  align-self: start;
+  margin-top: 2px;
+}
+.mention-delivery[data-pending="true"] {
+  color: var(--gold);
+}
 .roster-foot {
   display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  min-width: 0;
+  gap: 4px 6px;
   border-top: 1px solid var(--hairline);
-  padding: 17px 20px;
+  padding: 10px 14px;
   color: var(--ink-tertiary);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+.roster-foot > :last-child {
+  margin-inline-start: auto;
+  max-width: 100%;
+  text-align: end;
+}
+.roster-foot .plain {
+  width: auto;
+  min-height: 30px;
+  padding-inline: 4px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
 }
 .status-light {
   display: inline-block;

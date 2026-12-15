@@ -34,6 +34,51 @@ function fixture() {
 
 const scope = { title: 'Export', acceptance: 'Consistent totals', writes: ['src/export'] };
 
+test('dedicated chat sessions stay out of work, including assignment and review', () => {
+  for (const client of ['codex-worker', 'omp-worker', 'claude-worker']) {
+    const { input, apply } = fixture();
+    const producer = input.roster.find((seat) => seat.member_id === 'producer');
+    assert.ok(producer);
+    producer.client_type = client;
+    assert.throws(
+      () =>
+        apply('director', { op: 'department', member: 'producer', title: 'Review', capacity: 1 }),
+      /chat-only/,
+    );
+    apply('director', { op: 'department', member: 'manager', title: 'Export', capacity: 2 });
+    assert.throws(
+      () => apply('manager', { op: 'staff', department: 'D2', member: 'producer' }),
+      /chat-only/,
+    );
+    assert.throws(() => nextCompanyWork({ ...input, actor: 'producer' }), /connected work seat/);
+    assert.throws(
+      () =>
+        apply('manager', {
+          op: 'create',
+          department: 'D2',
+          ...scope,
+          review_policy: {
+            mode: 'cross_review',
+            required_count: 1,
+            pass_ratio: 100,
+            reviewers: ['producer'],
+          },
+        }),
+      /chat-only/,
+    );
+    producer.client_type =
+      client === 'omp-worker' ? 'omp' : client === 'claude-worker' ? 'claude-code' : 'codex';
+    apply('manager', { op: 'staff', department: 'D2', member: 'producer' });
+    const queued = apply('manager', { op: 'create', department: 'D2', ...scope });
+    assert.deepEqual(queued.targets, ['producer']);
+    producer.client_type = client;
+    assert.throws(
+      () => apply('manager', { op: 'assign', id: queued.id, version: 1, worker: 'producer' }),
+      /chat-only/,
+    );
+  }
+});
+
 test('old queued duplicates keep history and the first card remains assignable', () => {
   const { apply } = fixture();
   const { board } = apply('director', {
@@ -199,6 +244,34 @@ test('a stop request keeps the conflicting queue quiet until writes actually sto
   assert.deepEqual(stopping.targets, []);
   const stopped = apply('manager', { op: 'stopped', id, version: 3, evidence: 'Writes ceased' });
   assert.deepEqual(stopped.targets, ['producer']);
+});
+
+test('revising queued work records its original version without inventing a stop receipt', () => {
+  const { apply } = fixture();
+  apply('director', { op: 'department', member: 'manager', title: 'Export', capacity: 1 });
+  const { id } = apply('manager', { op: 'create', department: 'D2', ...scope });
+  const revised = apply('manager', {
+    op: 'revise',
+    id,
+    version: 1,
+    ...scope,
+    acceptance: 'Line items match',
+  });
+  const [old, next] = revised.board.jobs;
+  assert.equal(old.state, 'cancelled');
+  assert.equal(old.acceptance, scope.acceptance);
+  assert.equal(old.stop_receipt, undefined);
+  assert.equal(old.superseded_by, next.id);
+  assert.deepEqual(old.change_request, {
+    actor: 'manager',
+    revision: revised.revision,
+    version: 1,
+  });
+  assert.deepEqual(next.supersedes, { id, revision: revised.revision, version: 1 });
+  assert.equal(next.acceptance, 'Line items match');
+  assert.equal(next.from, undefined);
+  assert.equal(next.source, undefined);
+  assert.throws(() => apply('manager', { op: 'revise', id, version: 1, ...scope }), /task changed/);
 });
 
 test('a claim retry only reuses the original receipt for the same seat and version', () => {

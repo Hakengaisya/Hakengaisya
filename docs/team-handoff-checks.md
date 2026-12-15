@@ -1,0 +1,63 @@
+# Delivery and redirection checks
+
+## What the owner should see
+
+Two leads are preparing one release. Team A owns packaging and Team B owns a migration test. While both teams are working, the owner changes the packaging requirement to preserve the previous build for rollback. The packaging lead must acknowledge the change. The migration test can keep running if its inputs are unchanged. The owner sees which team is affected, who is responsible, what can be reused and what check proves the new result.
+
+Use a disposable project for the first run. Give each participant a separate, scoped identity. Leave real clients, credentials and working repositories unchanged. Run a live case only with authorization for the clients, workspace, checks and provider costs involved. Record simulation, observed client behavior and owner acceptance separately.
+
+## D42 · Recover a missed request
+
+Send one directed review request after its recipient has left the previous turn. Keep the sender connected. Run this once with a foreground wait in progress and again after the client has finished its turn. Treat CLI resume as a third case.
+
+| Observation | Required evidence |
+| --- | --- |
+| Posted | Channel and sequence number from the Hub |
+| Delivered | The intended seat received that sequence through a client transport |
+| Read | A read receipt from that seat covers the sequence |
+| Claimed | The task version is assigned to that seat |
+| Replied | A response from that member refers to the request |
+| Accepted | The authorized reviewer accepted the submitted version against its criteria |
+
+1. Show the sender and authorized supervisor a pending state when the employee goes offline with an undelivered request. Never infer the employee read the message from a successful send or a process exit.
+2. On reconnect show one actionable reference to the original review. Check the message cursor independently of the Work inbox. Opening the summary must leave unread messages unchanged.
+3. Replay the event twice. The reminder stays unique. Acknowledging the correct request clears it. A later request remains visible.
+4. Repeat with a recalled message, a paused channel, a removed grant and a different server containing a similarly named member. Hide inaccessible details and preserve every unrelated cursor.
+5. Check the outcome after restarting the local Hub. A retry that starts a new model turn must follow the owner's wake settings and provider limits. Avoid duplicate work when a thread is already active.
+
+## D43 · Change one team's goal
+
+1. Record the goal, hard constraints, acceptance criteria and decisions as revision 1. Capture both task versions, owners, clients and scope. Ask A and B to begin. Keep an evidence reference for each.
+2. Change one criterion for A. Save revision 2 with the author and reason. Preserve revision 1 for audit. Show which inputs and dependants changed before redirecting work.
+3. Require A's stop acknowledgement. It describes work already performed, artifacts that can be reused and outstanding writes. Release the overlapping scope only after the acknowledgement. Record whether the original session was available, resumed or replaced.
+4. Attempt to submit A's old version. Reject it with a reference to the new version. Show that B retains its task, assignee, work and review history. If an actual dependency changed, identify it and stop treating B as an independent control.
+5. Exchange the package between leads. The receiving lead can reject a failed criterion with evidence. The producing lead routes the correction within the department. Record the failing version, requirement, check, affected scope, responsible role and any dissent. Leave uncertain causes open. Escalate unresolved disagreements to the owner under the applicable review policy.
+6. Recheck the corrected result. Record reviewer acceptance, owner acceptance where required, and merge permission independently. No review outcome runs a merge.
+
+### Keep three decisions separate
+
+| Decision | Rule | Negative check |
+| --- | --- | --- |
+| May this person inspect the source? | Enforce the current channel, role and artifact permissions before retrieval. | Hiding an item in the interface alone cannot pass this check. A revoked grant must also fail on direct retrieval. |
+| What enters their context by default? | Keep authorized goals, constraints and acceptance criteria exact. Summarize routine activity and include permitted evidence references. | A long log cannot evict a binding constraint. The supervisor can request authorized detail without receiving every raw trace. |
+| Who answers for this result? | Route acceptance to the named supervisor and keep independent review separate from production. | Seeing an artifact grants no approval power. A producer cannot accept its own work. |
+
+A manager's authority to inspect evidence does not require that evidence to enter every prompt. Record the source and revision of each summary. A changed goal invalidates the affected summary, even when the newly generated text looks similar.
+
+## Compare the result
+
+Run the same small task with the same allowed clients, model settings, inputs, time budget and checks. Keep first-run and warm-session results separate. Record the number of comparable runs and any differences in access or provider conditions.
+
+- Measure time to the first useful response from the original request. Exclude launch and presence events.
+- Record failed checks, rework cycles, discarded outputs, duplicate launches and the work B retained.
+- Divide observed input and output tokens, including retries and review, by the number of accepted deliverables. Record cache usage separately using the provider's definition. Show unknown when no deliverable was accepted or usage is unavailable. Report coverage alongside every estimate.
+- Keep observed local evidence separate from external benchmarks and synthetic fixtures. One demonstration establishes behavior for the tested configuration. It cannot establish general savings.
+
+These checks use the existing work on interruption, team memory, review and the evaluator. They do not commission a new statistics dashboard or require a fixed number of model vendors.
+
+## Reuse decisions
+
+- Use each installed CLI's supported connection and resume interface. Do not copy another client's login store. [T3 Code's Codex integration](https://github.com/pingdotgg/t3code/blob/main/docs/user/providers-codex.md) illustrates using the CLI's own sign-in.
+- Evaluate permission filtering before priority selection, with a record of sources, as described by [CEMAF](https://github.com/drchinca/cemaf). Test critical constraints at different positions in long inputs. [Lost in the Middle](https://aclanthology.org/2024.tacl-1.9/) motivates those checks without defining a universal context limit.
+- Prefer reproducible checks and independently recorded objections. [Research on correlated model errors](https://arxiv.org/abs/2506.07962) motivates measuring missed defects even when different models agree.
+- Evaluate new components against Windows setup, offline operation, licensing, failure recovery and measurable benefit before adopting a dependency. [Git worktrees](https://git-scm.com/docs/git-worktree) share repository data. Keep remote participation and untrusted execution behind D22 and A07 in the [adversarial development plan](../ROADMAP.md#adversarial-development-workstream---required-in-08). No new remote service or sandbox is enabled by this plan.

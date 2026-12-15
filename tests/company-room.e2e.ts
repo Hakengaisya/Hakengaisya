@@ -40,6 +40,10 @@ type Board = {
       reviewer?: string;
       state: string;
       reuse?: boolean;
+      change_request?: { actor: string; version: number; revision: number };
+      supersedes?: { id: string; version: number; revision: number };
+      superseded_by?: string;
+      stop_receipt?: { actor: string; evidence: string; revision: number };
       title: string;
       source?: string;
       from?: string;
@@ -217,6 +221,68 @@ function connectFixture(startup: string, stop: () => Promise<void>) {
   };
 }
 
+test('a missed review remains actionable across two restarts without reissuing it', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-recovery-')), 'room.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const reviewer = await hub.invite('Lead');
+  const agent = await hub.invite('Author', 'worker');
+  await agent.tool('set_status', { member_id: agent.member, status: 'offline' });
+  const result = await reviewer.tool('post_message', {
+    member_id: reviewer.member,
+    content: 'Check the migration again',
+    mentions: [agent.member],
+    review_status: 'changes_requested',
+  });
+  const seq = result.message.seq;
+  assert.deepEqual(result.delivery_warnings, [
+    { member_id: agent.member, seq, state: 'offline_undelivered' },
+  ]);
+  await hub.stop();
+  hub = await launch(db);
+  const resumed = await hub.join('Author', agent.token);
+  assert.equal(resumed.member, agent.member);
+  const reference = {
+    room: 'general',
+    seq,
+    after_seq: seq - 1,
+    review_status: 'changes_requested',
+    delivered: false,
+  };
+  for (let i = 0; i < 2; i++)
+    assert.deepEqual((await resumed.inbox()).pending_mentions, [reference]);
+  const received = await resumed.tool('wait_for_messages', {
+    member_id: resumed.member,
+    after_seq: seq - 1,
+    timeout_sec: 1,
+  });
+  assert.deepEqual(
+    received.messages.map((m: { seq: number }) => m.seq),
+    [seq],
+  );
+  assert.deepEqual((await resumed.inbox()).pending_mentions, [{ ...reference, delivered: true }]);
+  await hub.stop();
+  hub = await launch(db);
+  const back = await hub.join('Author', agent.token);
+  assert.deepEqual((await back.inbox()).pending_mentions, [{ ...reference, delivered: true }]);
+  const source = await back.tool('read_messages', {
+    member_id: back.member,
+    after_seq: seq - 1,
+    mark_read: false,
+  });
+  assert.equal(source.messages.length, 1);
+  assert.equal(source.messages[0].content, 'Check the migration again');
+  assert.equal((await back.inbox()).pending_mentions.length, 1);
+  await back.tool('mark_read', { member_id: back.member, last_read_seq: seq });
+  assert.equal((await back.inbox()).pending_mentions, undefined);
+  await assert.rejects(
+    back.tool('company_inbox', { member_id: reviewer.member }),
+    /outside this invitation/,
+  );
+});
+
 test('two departments use the real embedded policy, room messages and separate MCP sessions', {
   timeout: 40000,
 }, async (t) => {
@@ -297,6 +363,8 @@ test('two departments use the real embedded policy, room messages and separate M
   const start = (job: typeof a) => ({ op: 'start', id: job.id, version: job.version });
   await Promise.all([worker.act(start(a)), other.act(start(b))]);
   const revision = (await owner()).revision;
+  const untouched = (await other.inbox()).items.find((item: { id: string }) => item.id === b.id);
+  assert.equal(untouched.action, 'submit');
   await assert.rejects(worker.act(start(a)), /task changed/);
   assert.equal((await owner()).revision, revision);
   const requested = await owner({
@@ -305,10 +373,22 @@ test('two departments use the real embedded policy, room messages and separate M
     id: a.id,
     version: 2,
     title: 'Import instead',
+    acceptance: 'Import a recorded order with its original price',
     writes: ['src/import'],
   });
   assert.equal(requested.board.jobs[0].state, 'stopping');
   assert.equal(requested.board.jobs[1].state, 'working');
+  assert.deepEqual(requested.board.jobs[0].change_request, {
+    actor: 'human_general',
+    version: 2,
+    revision: requested.revision,
+  });
+  assert.equal(requested.board.jobs.length, 2);
+  assert.deepEqual(
+    (await other.inbox()).items.find((item: { id: string }) => item.id === b.id),
+    untouched,
+  );
+  assert.equal((await worker.inbox()).items[0].action, 'stopped');
   const stale = { op: 'submit', id: a.id, version: 2, result: 'old.json', evidence: 'old check' };
   await assert.rejects(worker.act(stale), /task changed/);
   const replaced = await worker.act({
@@ -322,7 +402,29 @@ test('two departments use the real embedded policy, room messages and separate M
   assert.equal(next.reuse, true);
   assert.equal(replaced.board.jobs[0].state, 'cancelled');
   assert.equal(replaced.board.jobs[1].version, 2);
-  await worker.act(start(next));
+  assert.equal(replaced.board.jobs[0].superseded_by, next.id);
+  assert.deepEqual(replaced.board.jobs[0].stop_receipt, {
+    actor: worker.member,
+    evidence: 'Pending writes stopped',
+    revision: replaced.revision,
+  });
+  const prior = { id: a.id, version: 2, revision: requested.revision };
+  assert.deepEqual(next.supersedes, prior);
+  assert.deepEqual((await worker.inbox()).items[0].supersedes, prior);
+  const startedNext = await worker.act(start(next));
+  assert.ok(startedNext.dispatch);
+  assert.deepEqual(startedNext.dispatch.acceptance, [
+    'Import a recorded order with its original price',
+  ]);
+  assert.deepEqual(
+    startedNext.dispatch.inputs.find((x) => x.id === 'replaced_task')?.external,
+    prior,
+  );
+  assert.deepEqual(
+    (await other.inbox()).items.find((item: { id: string }) => item.id === b.id),
+    untouched,
+  );
+  await assert.rejects(worker.act(stale), /task changed/);
   const report = await worker.act({
     op: 'submit',
     id: next.id,

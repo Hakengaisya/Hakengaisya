@@ -315,13 +315,14 @@ func (s QuestionStatus) Valid() bool {
 	}
 }
 
-// QuestionKind distinguishes choices, free-text questions and approvals.
+// QuestionKind distinguishes choices, rankings, free text and approvals.
 type QuestionKind string
 
 const (
 	QuestionKindChoice   QuestionKind = "choice"
 	QuestionKindApproval QuestionKind = "approval"
 	QuestionKindOpen     QuestionKind = "open"
+	QuestionKindRanking  QuestionKind = "ranking"
 )
 
 // QuestionOptionTone supplies semantic check/cross/pending styling and Markdown badges for approval options.
@@ -602,6 +603,7 @@ type WakeMemberInput struct {
 }
 
 type WakeMemberResult struct {
+	WakeID          string `json:"wake_id,omitempty"`
 	Woken           bool   `json:"woken"` // Legacy CLI launch acknowledgement.
 	Pending         bool   `json:"pending,omitempty"`
 	MemberID        string `json:"member_id"`
@@ -650,12 +652,13 @@ type ReadMessagesInput struct {
 }
 
 type ReadMessagesResult struct {
-	RoomState   RoomState `json:"room_state"`
-	Messages    []Message `json:"messages"`
-	AfterSeq    int64     `json:"after_seq"`
-	LastReadSeq int64     `json:"last_read_seq,omitempty"`
-	HasMore     bool      `json:"has_more"`
-	LatestSeq   int64     `json:"latest_seq"`
+	ReadAdvanced bool      `json:"-"`
+	RoomState    RoomState `json:"room_state"`
+	Messages     []Message `json:"messages"`
+	AfterSeq     int64     `json:"after_seq"`
+	LastReadSeq  int64     `json:"last_read_seq,omitempty"`
+	HasMore      bool      `json:"has_more"`
+	LatestSeq    int64     `json:"latest_seq"`
 }
 
 type SearchMessagesInput struct {
@@ -710,16 +713,23 @@ type PostMessageInput struct {
 	Control         *PostControlOptions `json:"-"` // Server-only control-plane overrides.
 }
 
+type DeliveryWarning struct {
+	MemberID string `json:"member_id"`
+	Seq      int64  `json:"seq"`
+	State    string `json:"state"`
+}
+
 type PostMessageResult struct {
-	FeedUpdates          []FeedUpdate `json:"-"`
-	Posted               bool         `json:"posted"`
-	Stale                bool         `json:"stale"`
-	CurrentSeq           int64        `json:"current_seq"`
-	Message              *Message     `json:"message,omitempty"`
-	MissedMessages       []Message    `json:"missed_messages"`
-	HasHumanInterjection bool         `json:"has_human_interjection"`
-	RoomState            RoomState    `json:"room_state"`
-	Reason               string       `json:"reason,omitempty"`
+	DeliveryWarnings     []DeliveryWarning `json:"delivery_warnings,omitempty"`
+	FeedUpdates          []FeedUpdate      `json:"-"`
+	Posted               bool              `json:"posted"`
+	Stale                bool              `json:"stale"`
+	CurrentSeq           int64             `json:"current_seq"`
+	Message              *Message          `json:"message,omitempty"`
+	MissedMessages       []Message         `json:"missed_messages"`
+	HasHumanInterjection bool              `json:"has_human_interjection"`
+	RoomState            RoomState         `json:"room_state"`
+	Reason               string            `json:"reason,omitempty"`
 }
 
 type WaitForMessagesInput struct {

@@ -218,6 +218,7 @@ func (s *Store) ReadMessages(ctx context.Context, in domain.ReadMessagesInput) (
 	s.hydrateMessageQuestions(ctx, msgs)
 
 	var lastReadSeq int64
+	var readAdvanced bool
 	if in.MarkRead && in.MemberID != "" {
 		targetSeq := afterSeq
 		if len(msgs) > 0 {
@@ -225,7 +226,8 @@ func (s *Store) ReadMessages(ctx context.Context, in domain.ReadMessagesInput) (
 		} else if !hasMore && room.LatestSeq > targetSeq {
 			targetSeq = room.LatestSeq
 		}
-		if updated, err := s.MarkRead(ctx, room.Slug, in.MemberID, targetSeq); err == nil {
+		if updated, advanced, err := s.advanceMemberCursors(ctx, room.Slug, in.MemberID, targetSeq, true); err == nil {
+			readAdvanced = advanced
 			lastReadSeq = updated.LastReadSeq
 		}
 	} else if in.MemberID != "" {
@@ -235,12 +237,13 @@ func (s *Store) ReadMessages(ctx context.Context, in domain.ReadMessagesInput) (
 	}
 
 	return domain.ReadMessagesResult{
-		RoomState:   room.State(),
-		Messages:    msgs,
-		AfterSeq:    afterSeq,
-		LastReadSeq: lastReadSeq,
-		HasMore:     hasMore,
-		LatestSeq:   room.LatestSeq,
+		RoomState:    room.State(),
+		ReadAdvanced: readAdvanced,
+		Messages:     msgs,
+		AfterSeq:     afterSeq,
+		LastReadSeq:  lastReadSeq,
+		HasMore:      hasMore,
+		LatestSeq:    room.LatestSeq,
 	}, nil
 }
 
@@ -840,6 +843,7 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 
 		result = domain.PostMessageResult{
 			Posted:               true,
+			DeliveryWarnings:     offlineTargets(postedMsg, roster),
 			FeedUpdates:          feeds,
 			Stale:                stale,
 			CurrentSeq:           newSeq,
