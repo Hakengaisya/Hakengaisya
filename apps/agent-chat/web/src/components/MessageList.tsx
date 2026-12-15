@@ -18,10 +18,8 @@ import {
   File as FileIcon,
   FileArchive,
   FileText,
-  Film,
   GitCommitHorizontal,
   MessageSquarePlus,
-  Music,
   Pencil,
   Undo2,
   X,
@@ -41,7 +39,7 @@ import type { Author } from "../timeline";
 import { mentionIndex, type MentionIndex } from "../mentions";
 import { QuestionCard } from "./QuestionCard";
 import { DeliveryApproval } from "./DeliveryApproval";
-import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
+import { MediaAttachment } from "./MediaAttachment";
 
 import { Welcome } from "./Welcome";
 import { initials } from "./Workspace";
@@ -234,7 +232,6 @@ interface MessageRowProps {
   onCancelQuestion: (questionId: string) => Promise<void>;
   onFilterCommit: (sha: string) => void;
   onJumpToSeq: (seq: number) => void;
-  onOpenLightbox: (att: Attachment) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -258,7 +255,6 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
     onCancelQuestion,
     onFilterCommit,
     onJumpToSeq,
-    onOpenLightbox,
     onNotify,
   }) => {
     const [copied, setCopied] = useState(false);
@@ -510,100 +506,10 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
             <div className="msg-attachments">
               {msg.attachments.map((file) => (
                 <FileSource key={file.id} file={file}>
-                  {(att) => {
-                    if (att.kind === "image") {
-                      return (
-                        <div key={att.id} className="att-image-card">
-                          <button
-                            type="button"
-                            className="att-image-btn"
-                            title={`View ${att.name} (${formatBytes(att.size)})`}
-                            onClick={() => onOpenLightbox(att)}
-                          >
-                            <img src={att.url} alt={att.name} loading="lazy" />
-                          </button>
-                          <div className="att-media-bar">
-                            <span className="att-media-name" title={att.name}>
-                              {att.name}
-                            </span>
-                            <span className="att-media-size mono">{formatBytes(att.size)}</span>
-                            {att.local_path && (
-                              <button
-                                type="button"
-                                className="icon-btn"
-                                style={{ width: 22, height: 22 }}
-                                title={`Copy local path for ${att.local_path}`}
-                                onClick={() => {
-                                  void navigator.clipboard.writeText(att.local_path!).then(
-                                    () => onNotify(`Copied path for ${att.name}`),
-                                    () => onNotify("Clipboard write unavailable"),
-                                  );
-                                }}
-                              >
-                                <Copy size={11} />
-                              </button>
-                            )}
-                            <a
-                              className="icon-btn"
-                              style={{ width: 22, height: 22 }}
-                              title={`Download ${att.name}`}
-                              href={att.url}
-                              download={att.name}
-                            >
-                              <Download size={12} />
-                            </a>
-                          </div>
-                        </div>
-                      );
-                    }
-                    if (att.kind === "video") {
-                      return (
-                        <div key={att.id} className="att-media-card">
-                          <video className="att-video" controls preload="metadata" src={att.url} />
-                          <div className="att-media-bar">
-                            <Film size={12} style={{ flexShrink: 0 }} />
-                            <span className="att-media-name" title={att.name}>
-                              {att.name}
-                            </span>
-                            <span className="att-media-size mono">{formatBytes(att.size)}</span>
-                            <a
-                              className="icon-btn"
-                              style={{ width: 22, height: 22 }}
-                              title={`Download ${att.name}`}
-                              href={att.url}
-                              download={att.name}
-                            >
-                              <Download size={12} />
-                            </a>
-                          </div>
-                        </div>
-                      );
-                    }
-                    if (att.kind === "audio") {
-                      return (
-                        <div key={att.id} className="att-media-card att-audio-card">
-                          <div className="att-media-bar" style={{ marginBottom: 6 }}>
-                            <Music size={12} style={{ flexShrink: 0 }} />
-                            <span className="att-media-name" title={att.name}>
-                              {att.name}
-                            </span>
-                            <span className="att-media-size mono">{formatBytes(att.size)}</span>
-                            <a
-                              className="icon-btn"
-                              style={{ width: 22, height: 22 }}
-                              title={`Download ${att.name}`}
-                              href={att.url}
-                              download={att.name}
-                            >
-                              <Download size={12} />
-                            </a>
-                          </div>
-                          <audio className="att-audio" controls preload="metadata" src={att.url} />
-                        </div>
-                      );
-                    }
-                    return <AttachmentFileCard key={att.id} att={att} onNotify={onNotify} />;
-                  }}
+                  {(att) => (
+                    <MediaAttachment file={att} notify={onNotify}
+                      fallback={<AttachmentFileCard att={att} onNotify={onNotify} />} />
+                  )}
                 </FileSource>
               ))}
             </div>
@@ -712,20 +618,9 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
     const jumpRequest = useRef(0);
     const [pinnedBottom, setPinnedBottom] = useState(true);
     const [flashSeq, setFlashSeq] = useState<number | null>(null);
-    const [lightboxAtt, setLightboxAtt] = useState<Attachment | null>(null);
-    const lightboxBackdropDismiss = useBackdropDismiss(() => setLightboxAtt(null));
     const [playbackQueue, setPlaybackQueue] = useState<number[]>([]);
     const [playbackIdx, setPlaybackIdx] = useState(0);
     const lastReplayNonceRef = useRef(mentionReplayNonce);
-
-    useEffect(() => {
-      if (!lightboxAtt) return;
-      const onKey = (e: KeyboardEvent) => {
-        if (e.key === "Escape") setLightboxAtt(null);
-      };
-      window.addEventListener("keydown", onKey);
-      return () => window.removeEventListener("keydown", onKey);
-    }, [lightboxAtt]);
 
     const names = useMemo(() => mentionIndex(members), [members]);
     const memberMetaById = useMemo(() => {
@@ -1171,7 +1066,6 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
                   onCancelQuestion={onCancelQuestion}
                   onFilterCommit={onFilterCommit}
                   onJumpToSeq={jumpToSeq}
-                  onOpenLightbox={setLightboxAtt}
                   onNotify={onNotify}
                 />
               );
@@ -1274,66 +1168,6 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
               )}
             </div>
           )}
-
-        {lightboxAtt && (
-          <div
-            className="lightbox-backdrop"
-            role="dialog"
-            aria-modal="true"
-            aria-label={lightboxAtt.name}
-            {...lightboxBackdropDismiss}
-          >
-            <div className="lightbox-dialog" onClick={(e) => e.stopPropagation()}>
-              <div className="lightbox-bar">
-                <div style={{ minWidth: 0 }}>
-                  <div className="lightbox-title">{lightboxAtt.name}</div>
-                  <div className="lightbox-sub mono">
-                    {formatBytes(lightboxAtt.size)}
-                    {lightboxAtt.local_path ? ` · ${lightboxAtt.local_path}` : ""}
-                  </div>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-                  {lightboxAtt.local_path && (
-                    <button
-                      type="button"
-                      className="btn"
-                      style={{ height: 28, fontSize: 12 }}
-                      onClick={() => {
-                        void navigator.clipboard.writeText(lightboxAtt.local_path!).then(
-                          () => onNotify(`Copied path for ${lightboxAtt.name}`),
-                          () => onNotify("Clipboard write unavailable"),
-                        );
-                      }}
-                    >
-                      <Copy size={12} />
-                      <span>Copy path</span>
-                    </button>
-                  )}
-                  <a
-                    className="btn btn-primary"
-                    style={{ height: 28, fontSize: 12, textDecoration: "none" }}
-                    href={lightboxAtt.url}
-                    download={lightboxAtt.name}
-                  >
-                    <Download size={12} />
-                    <span>Download original</span>
-                  </a>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label="Close preview"
-                    onClick={() => setLightboxAtt(null)}
-                  >
-                    <X size={16} />
-                  </button>
-                </div>
-              </div>
-              <div className="lightbox-stage">
-                <img src={lightboxAtt.url} alt={lightboxAtt.name} />
-              </div>
-            </div>
-          </div>
-        )}
       </div>
     );
   },

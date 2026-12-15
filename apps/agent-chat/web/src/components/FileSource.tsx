@@ -23,7 +23,7 @@ export function FileSource({
       if (!r.ok) throw Error();
       const data = await r.blob();
       const blob =
-        /^(image\/(png|jpeg|gif|webp|avif)|audio\/[\w.+-]+|video\/[\w.+-]+|application\/pdf)$/i.test(
+        /^(image\/(png|jpeg|gif|webp|avif|bmp|x-icon)|audio\/[\w.+-]+|video\/[\w.+-]+|application\/pdf)$/i.test(
           data.type,
         )
           ? data

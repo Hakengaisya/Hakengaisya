@@ -1922,6 +1922,56 @@ button:disabled {
   backdrop-filter: blur(4px);
 }
 
+.media-open {
+  border: 0;
+  padding: 3px 0;
+  background: none;
+  text-align: left;
+  color: var(--ink-secondary);
+  font: inherit;
+  cursor: zoom-in;
+}
+.media-open:hover { color: var(--signal-accent); text-decoration: underline; }
+.media-preview .lightbox-stage.actual {
+  display: block;
+  max-width: 100%;
+  max-height: calc(90vh - 70px);
+}
+.media-preview .lightbox-stage.actual img {
+  display: block;
+  margin: auto;
+  max-width: none;
+  max-height: none;
+}
+.media-preview:not([open]) { display: none; }
+.media-preview[open] {
+  width: fit-content;
+  max-width: calc(100vw - 28px);
+  margin: auto;
+  padding: 0;
+  color: var(--ink-primary);
+}
+.media-preview::backdrop {
+  background: rgba(5, 8, 12, 0.82);
+  backdrop-filter: blur(4px);
+}
+.media-preview .media-name { min-width: 0; flex: 1; }
+.media-preview .media-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.media-preview .media-controls .btn {
+  min-height: 30px;
+  font-size: 12px;
+  text-decoration: none;
+}
+.att-media-bar .icon-btn { width: 26px; height: 26px; flex-shrink: 0; }
+@media (max-width: 570px) {
+  .media-preview .media-controls span { display: none; }
+  .media-preview .media-controls .btn { padding: 0 7px; }
+}
 .lightbox-dialog {
   display: flex;
   flex-direction: column;

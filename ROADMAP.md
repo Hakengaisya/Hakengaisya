@@ -55,6 +55,8 @@ The 7f60f66 gateway supports bounded WebSocket replay for owners, fresh authoriz
 
 Windows setup uses a PNG header and verifies the active process, local workspace and new build after installation. Isolated Windows tests exercised a fresh setup, both installed and unpackaged earlier Hubs, reinstallation without restarting, rejected workspace and listener mismatches, and a simulated failed startup with recovery. The public build ran after a local Windows restart. Files on a second workstation matched the manifest, but its live service and owner acceptance remain unverified.
 
+The client includes inline image previews in announcements and chat in a local candidate. The media viewer uses authenticated attachment downloads and supports fit, full size and download. Verify access revocation and mobile rendering before deployment.
+
 The announcement history candidate lets an authenticated owner clear and restore pre-publication chat without deleting announcements or comments. Isolated tests cover paged history, stale confirmations, simultaneous requests, storage rollback, questions, scoped clients and real-time refresh. The change has not been applied to any live channel.
 
 The channel settings candidate adds owner-only deletion with a server preview, explicit name confirmation and a changed-content check. The default General channel, active work and linked decisions are protected. Isolated tests cover cancellation, changed data, a reused channel slug, scoped access and attachment boundaries. No live channel was removed.

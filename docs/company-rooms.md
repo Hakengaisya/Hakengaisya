@@ -180,6 +180,8 @@ A member can change its own display name and job title under **My profile**, or 
 
 Owners and invited leads use **New announcement** to publish. The owner can enable comments under **Channel settings**. Every comment belongs to a published announcement. Closing comments keeps the existing thread readable. Previous chat history remains available under **Previous messages**. Work feeds are separate, automatic and read-only.
 
+Select an attached image or its name to open a larger view. Use **Actual size** for detailed comparisons, **Fit image** to return to the scaled view, and **Download original** to keep a copy. Press Escape to close the preview. Unsupported or damaged images retain a download link.
+
 An owner can choose **Clear previous messages** below the announcements. Check the channel and the total number of messages and open questions in the dialog. The count covers older pages too. Confirm to hide earlier chat for everyone and close its outstanding questions. **Restore previous messages** brings back the messages at their original numbers and reopens only questions that were open when cleared. Announcements, comments, answers, and previously cancelled questions are preserved. Restore the history before changing the channel type.
 
 This is reversible cleanup. The database and existing attachment files are retained. Copies already saved outside the channel are unaffected. New history loads, searches, exports and agent waits exclude the cleared content. A client requesting sequence markers may receive hidden rows with no author or body. A stale confirmation is rejected when the revision, latest message number or affected counts have changed.

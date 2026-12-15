@@ -16,6 +16,7 @@ import type { Message, Room, ThemeMode } from "../types/domain";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { Dialog, initials } from "./Workspace";
 import { FileSource } from "./FileSource";
+import { MediaAttachment } from "./MediaAttachment";
 import "../styles/announcements.css";
 
 type Props = {
@@ -35,6 +36,7 @@ type Props = {
   onEdit: (msg: Message, content: string) => Promise<void>;
   drafts: Map<string, string>;
   onRead: (slug: string, seq: number) => void;
+  onNotify: (msg: string) => void;
 };
 
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -58,6 +60,7 @@ export function AnnouncementBoard({
   onEdit,
   drafts,
   onRead,
+  onNotify,
 }: Props) {
   const [open, setOpen] = useState<number>();
   const [compose, setCompose] = useState<Compose>();
@@ -198,15 +201,18 @@ export function AnnouncementBoard({
     ) : (
       <>
         <MarkdownRenderer content={m.content} recipients={m.mentions} names={names} theme={theme} />
-        {m.attachments?.map((a) => (
-          <FileSource key={a.id} file={a}>
-            {(file) => (
-              <a className="notice-attachment" href={file.url} download={file.name}>
-                {file.name}
-              </a>
-            )}
-          </FileSource>
-        ))}
+        {!!m.attachments?.length && (
+          <div className="msg-attachments notice-gallery">
+            {m.attachments.map((a) => (
+              <FileSource key={a.id} file={a}>
+                {(file) => (
+                  <MediaAttachment file={file} notify={onNotify}
+                    fallback={<a className="notice-attachment" href={file.url} download={file.name}>{file.name}</a>} />
+                )}
+              </FileSource>
+            ))}
+          </div>
+        )}
       </>
     );
   const controls = (m: Message) =>

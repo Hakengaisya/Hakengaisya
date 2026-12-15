@@ -1598,6 +1598,7 @@ export const App: React.FC = () => {
             onEdit={handleEditMessage}
             drafts={drafts.current}
             onRead={scheduleMarkHumanRead}
+            onNotify={notify}
           />
         ) : activeRoom.channel_type === "roadmap" ? (
           <RoadmapView
