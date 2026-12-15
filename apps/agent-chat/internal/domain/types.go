@@ -712,16 +712,23 @@ type PostMessageInput struct {
 	Control         *PostControlOptions `json:"-"` // Server-only control-plane overrides.
 }
 
+type DeliveryWarning struct {
+	MemberID string `json:"member_id"`
+	Seq      int64  `json:"seq"`
+	State    string `json:"state"`
+}
+
 type PostMessageResult struct {
-	FeedUpdates          []FeedUpdate `json:"-"`
-	Posted               bool         `json:"posted"`
-	Stale                bool         `json:"stale"`
-	CurrentSeq           int64        `json:"current_seq"`
-	Message              *Message     `json:"message,omitempty"`
-	MissedMessages       []Message    `json:"missed_messages"`
-	HasHumanInterjection bool         `json:"has_human_interjection"`
-	RoomState            RoomState    `json:"room_state"`
-	Reason               string       `json:"reason,omitempty"`
+	DeliveryWarnings     []DeliveryWarning `json:"delivery_warnings,omitempty"`
+	FeedUpdates          []FeedUpdate      `json:"-"`
+	Posted               bool              `json:"posted"`
+	Stale                bool              `json:"stale"`
+	CurrentSeq           int64             `json:"current_seq"`
+	Message              *Message          `json:"message,omitempty"`
+	MissedMessages       []Message         `json:"missed_messages"`
+	HasHumanInterjection bool              `json:"has_human_interjection"`
+	RoomState            RoomState         `json:"room_state"`
+	Reason               string            `json:"reason,omitempty"`
 }
 
 type WaitForMessagesInput struct {

@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import {
   type Attachment,
+  type Member,
   type Message,
   type Question,
   type QuestionItemAnswer,
@@ -46,6 +47,7 @@ import { Welcome } from "./Welcome";
 import { initials } from "./Workspace";
 import { FileSource } from "./FileSource";
 import { getStoredToken } from "../api/client";
+import { deliveryLine } from "../mentionDelivery";
 interface MessageListProps {
   decisionSeq?:number;
   clearDecision:(value:undefined)=>void;
@@ -54,6 +56,8 @@ interface MessageListProps {
   room: Pick<Room, "slug" | "title" | "topic" | "archived" | "min_role" | "feed">;
   messages: Message[];
   members: readonly Author[];
+  roster: readonly Member[];
+  viewerSeat?: string;
   openQuestions: Question[];
   onlyDecisions: boolean;
   searchQuery: string;
@@ -215,6 +219,7 @@ const AttachmentFileCard: React.FC<{
 };
 
 interface MessageRowProps {
+  delivery?: string;
   names: MentionIndex;
   msg: Message;
   displayName: string;
@@ -239,6 +244,7 @@ interface MessageRowProps {
 const MessageRow: React.FC<MessageRowProps> = React.memo(
   ({
     msg,
+    delivery,
     names,
     displayName,
     clientType,
@@ -481,6 +487,13 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
             msg.content.trim().length > 0 && <MarkdownRenderer content={msg.content} theme={theme} names={names} recipients={msg.mentions} />
           )}
 
+          {!isRecalled && !editing && delivery && (
+            <div className="mention-delivery" data-pending={delivery.startsWith("Offline,") || delivery.startsWith("Unconfirmed")}>
+              <AtSign size={12} aria-hidden="true" />
+              <span>{delivery}</span>
+            </div>
+          )}
+
           {!isRecalled && confirmingRecall && (
             <div className="msg-recall-confirm">
               <span>Recall this message? Its text, attachments and mentions are removed; its number stays.</span>
@@ -585,6 +598,8 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
     room,
     messages,
     members,
+    roster,
+    viewerSeat,
     openQuestions: openQuestionsProp,
     onlyDecisions,
     searchQuery,
@@ -626,6 +641,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
     const lastReplayNonceRef = useRef(mentionReplayNonce);
 
     const names = useMemo(() => mentionIndex(members), [members]);
+    const seats = useMemo(() => new Map(roster.filter(m => m.room_slug === room.slug && !m.removed && !m.is_human).map(m => [m.member_id, m])), [room.slug, roster]);
     const memberMetaById = useMemo(() => {
       const map = new Map<string, { displayName: string; clientType: string; role: string }>();
       for (const m of members) {
@@ -1050,6 +1066,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
                 <MessageRow
                   key={m.seq}
                   msg={m}
+                  delivery={owner || viewerSeat === m.member_id ? deliveryLine(m, seats) : undefined}
                   names={names}
                   displayName={displayName}
                   clientType={meta?.clientType ?? ""}

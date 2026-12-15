@@ -1664,6 +1664,8 @@ export const App: React.FC = () => {
               clearDecision={setDecisionTarget}
               messages={displayedMessages}
               members={authors}
+              roster={members}
+              viewerSeat={activeSeat}
               openQuestions={openQuestions}
               onlyDecisions={onlyDecisions}
               searchQuery={searchQuery}

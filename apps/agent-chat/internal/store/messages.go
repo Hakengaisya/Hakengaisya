@@ -840,6 +840,7 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 
 		result = domain.PostMessageResult{
 			Posted:               true,
+			DeliveryWarnings:     offlineTargets(postedMsg, roster),
 			FeedUpdates:          feeds,
 			Stale:                stale,
 			CurrentSeq:           newSeq,

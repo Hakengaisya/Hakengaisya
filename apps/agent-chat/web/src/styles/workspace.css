@@ -810,6 +810,23 @@
   color: var(--signal-accent);
   font-weight: 550;
 }
+.mention-delivery {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin-top: 5px;
+  color: var(--ink-tertiary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.mention-delivery svg {
+  flex: none;
+  align-self: start;
+  margin-top: 2px;
+}
+.mention-delivery[data-pending="true"] {
+  color: var(--gold);
+}
 .roster-foot {
   display: flex;
   flex: none;

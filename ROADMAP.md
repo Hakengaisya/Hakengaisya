@@ -44,11 +44,13 @@ A project owner should be able to change one assignment while the rest of the te
 | Priority | Item | Observable result |
 | --- | --- | --- |
 | P0 | D39 and D40, local candidates | The owner can identify a paired conversation or start a separate channel worker. Show the chosen client and distinguish a launched process from a completed turn and an observed reply. Validate each supported client separately. |
-| P0 | D42, planned | A sender sees an undelivered request. The intended member recovers its source after reconnect without a duplicate notification, silent paid retry or unauthorized preview. |
+| P0 | D42, local candidate | The sender and owner see unconfirmed direct mentions. The recipient can recover references from the Work inbox after reconnect. Test real clients, transport gaps and notification behavior before acceptance. |
 | P1 | D43, planned | Team A acknowledges its stop and resumes against the new goal. Team B keeps its assignment and progress. The lead submits evidence tied to the current criteria. The owner retains the final decision. |
 | Supporting | D41, local candidate | Rank all proposed tasks in one answer and preserve the chosen order on readback. Applying that order to the board remains a separate action. |
 
 #### Implementation evidence
+
+An isolated Hub test sent a review to an offline worker. A reconnect returned one reference on each read, a foreground wait advanced delivery, and an explicit read cleared the reminder. Fixtures also covered recall, repeated requests, paging, pause and revocation. The receiver still needs to inspect the original messages. A cursor alone cannot prove a person understood or accepted the request.
 
 Windows build 4b3b4bf includes the server activity ring (D37), announcement images (D32) and scoped GitHub operations (D10). Windows build 07710ac includes atomic invitation joins (D34), peer reviews (D33) and expanded roadmap checklists. Shared review feeds (D36) and existing task links (D38) are on main. The [turn limit and message confirmation candidate](docs/company-rooms.md#channel-administration-and-client-connections) (D35) adds owner reset controls, local warnings and draft recovery. Isolated browser checks cover multiple sessions, limited turns and cancelled or confirmed messages. Live acceptance remains open. Keep each change separate from live membership changes and release approval.
 

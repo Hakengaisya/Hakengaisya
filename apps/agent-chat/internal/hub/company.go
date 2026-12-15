@@ -208,6 +208,26 @@ func (s *Service) CompanyInbox(ctx context.Context, slug, id, session string) (j
 		return nil, domain.NewError(domain.ErrRoomMismatch, "Channel changed. Read company_inbox again.", "")
 	}
 	inbox, err := s.withDeliveryReceipts(ctx, room.Slug, id, view.Board, result.Inbox)
+	if err != nil {
+		return nil, err
+	}
+	if current.LastReadSeq < latest.LatestSeq {
+		if refs, e := s.store.PendingMentions(ctx, room.Slug, id, session); e == nil && len(refs) > 0 {
+			var body map[string]json.RawMessage
+			if err = json.Unmarshal(inbox, &body); err != nil {
+				return nil, err
+			}
+			if len(refs) > 12 {
+				refs = refs[:12]
+				body["more_mentions"] = json.RawMessage("true")
+			}
+			body["pending_mentions"], err = json.Marshal(refs)
+			if err != nil {
+				return nil, err
+			}
+			inbox, err = json.Marshal(body)
+		}
+	}
 	if err != nil || held || access == nil || access.Role != "lead" {
 		return inbox, err
 	}
