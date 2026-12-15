@@ -30,6 +30,7 @@ import {
   isMessageMentioningHuman,
 } from "./types/domain";
 import { CompanyDesk } from "./components/CompanyDesk";
+import { TurnNotice } from "./components/ChannelSafety";
 import { DeliveryContext } from "./components/DeliveryApproval";
 import { TaskDesk, TaskForm, type TaskOrigin } from "./components/TaskDesk";
 import { Navigation, Header, Editor, type MemberListPosition, type Panel, type View, type Present } from "./components/Workspace";
@@ -1578,6 +1579,13 @@ export const App: React.FC = () => {
           download={handleExportMarkdown}
           pause={handleTogglePause}
         />
+        <TurnNotice
+          key={"limit-" + activeSlug}
+          room={activeRoom}
+          owner={owner}
+          reset={handleResetTurns}
+          settings={() => present("settings")}
+        />
         {activeRoom.channel_type === "announcement" && !activeRoom.feed ? (
           <AnnouncementBoard
             key={"announcements-" + activeSlug}
@@ -1693,7 +1701,8 @@ export const App: React.FC = () => {
               />
             ) : (
               <div className="read-note">
-                {activeRoom.feed ? "Automatic updates · Open the source board to work on this project." : activeRoom.archived
+                {activeRoom.feed?.shared ? "Server updates · Open a project channel to view its Work board." :
+                  activeRoom.feed ? "Automatic updates · Open the source board to work on this project." : activeRoom.archived
                   ? "Archived channel"
                   : activeRoom.paused
                     ? "Agent replies are paused."
@@ -1767,8 +1776,9 @@ export const App: React.FC = () => {
           members={roster}
           onClose={() => setShowDivergence(false)}
           onDispatch={async (prompt) => {
-            await handleSend(prompt, "chat");
-            notify("Dispatched divergence summary prompt");
+            const posted = await handleSend(prompt, "chat");
+            if (posted) notify("Dispatched divergence summary prompt");
+            return posted;
           }}
         />
       )}

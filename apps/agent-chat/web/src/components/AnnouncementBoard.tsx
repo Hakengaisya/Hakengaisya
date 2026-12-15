@@ -15,6 +15,7 @@ import type { Author } from "../timeline";
 import type { Message, Room, ThemeMode } from "../types/domain";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { Dialog, initials } from "./Workspace";
+import { useMessageCheck } from "./ChannelSafety";
 import { FileSource } from "./FileSource";
 import { MediaAttachment } from "./MediaAttachment";
 import "../styles/announcements.css";
@@ -62,6 +63,7 @@ export function AnnouncementBoard({
   onRead,
   onNotify,
 }: Props) {
+  const { check, warning } = useMessageCheck();
   const [open, setOpen] = useState<number>();
   const [compose, setCompose] = useState<Compose>();
   const [busy, setBusy] = useState(false);
@@ -157,6 +159,7 @@ export function AnnouncementBoard({
     const content = (parent ? comment : body).trim();
     if (!content && !(compose?.action === "publish" && files.length) && compose?.action !== "recall")
       return;
+    if (compose?.action !== "recall" && !(await check(content))) return;
     setBusy(true);
     setError("");
     try {
@@ -242,6 +245,7 @@ export function AnnouncementBoard({
     );
   return (
     <section className="bulletins" aria-label="Announcements">
+      {warning}
       <header>
         <span>
           {room.comments_enabled ? <MessageSquare size={16} /> : <LockKeyhole size={16} />}

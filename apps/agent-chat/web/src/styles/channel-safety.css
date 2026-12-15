@@ -1,0 +1,60 @@
+.turn-notice {
+  flex: none;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  border-bottom: 1px solid color-mix(in srgb, var(--gold) 20%, transparent);
+  background: color-mix(in srgb, var(--gold) 7%, var(--room-canvas));
+  font-size: 13px;
+  line-height: 1.45;
+}
+.turn-notice > svg,
+.message-check > div svg {
+  color: var(--gold);
+  flex: none;
+}
+.turn-notice p {
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+.turn-controls,
+.message-check > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.turn-controls {
+  flex-wrap: wrap;
+}
+.turn-controls button {
+  font-size: 12px;
+  min-height: 32px;
+  padding: 0 10px;
+}
+.message-check footer {
+  flex-wrap: wrap;
+}
+.message-check .danger {
+  color: var(--signal-paused);
+  padding: 8px 12px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 8px;
+  background: transparent;
+}
+@media (max-width: 1150px) {
+  .turn-notice {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px 10px;
+    padding: 10px 14px;
+  }
+  .turn-controls {
+    grid-column: 2;
+  }
+}
+@media (max-width: 430px) {
+  .turn-controls {
+    grid-column: 1 / -1;
+  }
+}

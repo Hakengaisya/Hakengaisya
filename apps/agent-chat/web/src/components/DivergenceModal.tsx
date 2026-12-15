@@ -2,13 +2,14 @@ import React, { useMemo, useState } from "react";
 import { GitCompareArrows, Send, X } from "lucide-react";
 import type { Member, Message } from "../types/domain";
 import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
+import { useMessageCheck } from "./ChannelSafety";
 
 interface DivergenceModalProps {
   roomSlug: string;
   messages: Message[];
   members: Member[];
   onClose: () => void;
-  onDispatch: (prompt: string) => Promise<void>;
+  onDispatch: (prompt: string) => Promise<boolean>;
 }
 
 export const DivergenceModal: React.FC<DivergenceModalProps> = ({
@@ -60,15 +61,15 @@ ${proposalLines}`;
     return { windowCount: windowMsgs.length, speakers, proposalCount: proposals.length, defaultPrompt };
   }, [messages, members, roomSlug]);
 
+  const { check, warning } = useMessageCheck();
   const [prompt, setPrompt] = useState(analysis.defaultPrompt);
   const [sending, setSending] = useState(false);
 
   const send = async () => {
-    if (!prompt.trim()) return;
+    if (!prompt.trim() || sending || !(await check(prompt))) return;
     setSending(true);
     try {
-      await onDispatch(prompt.trim());
-      onClose();
+      if (await onDispatch(prompt.trim())) onClose();
     } finally {
       setSending(false);
     }
@@ -76,6 +77,7 @@ ${proposalLines}`;
 
   return (
     <div className="modal-backdrop" {...backdropDismiss}>
+      {warning}
       <div className="modal-card" role="dialog" aria-modal="true" aria-label="Summarize Divergence" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>

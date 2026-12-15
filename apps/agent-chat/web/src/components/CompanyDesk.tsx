@@ -639,9 +639,9 @@ export function CompanyDesk({
           {notice}
         </div>
       )}
-      {locked && !readonly && (
+      {room.paused && locked && !readonly && (
         <div className="company-notice" role="status">
-          {room.paused ? "Channel paused" : "Chat turn limit reached"} · You can still confirm stopped work.
+          You can still confirm stopped work.
         </div>
       )}
       {error && !draft && (

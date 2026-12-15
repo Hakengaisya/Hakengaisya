@@ -21,6 +21,8 @@ import {
   type QuestionResponse,
 } from "../types/domain";
 
+import { useMessageCheck } from "./ChannelSafety";
+
 interface QuestionCardProps {
   question: Question;
   onSubmitAnswer: (
@@ -39,6 +41,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
   const [selectedByQ, setSelectedByQ] = useState<Record<string, string[]>>({});
   const [customByQ, setCustomByQ] = useState<Record<string, string>>({});
   const [note, setNote] = useState("");
+  const { check, warning } = useMessageCheck();
   const [submitting, setSubmitting] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
 
@@ -104,6 +107,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
       selected_option_ids: selectedByQ[item.id] ?? [],
       custom_text: (customByQ[item.id] ?? "").trim() || undefined,
     }));
+    if (!(await check([note, ...answers.map((answer) => answer.custom_text)].join("\n")))) return;
     setSubmitting(true);
     try {
       await onSubmitAnswer(question.id, answers, note.trim());
@@ -197,6 +201,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
       data-question-id={question.id}
       data-question-status={question.status}
     >
+      {warning}
       <div className="q-card-head">
         <div className="q-card-title-row">
           <span

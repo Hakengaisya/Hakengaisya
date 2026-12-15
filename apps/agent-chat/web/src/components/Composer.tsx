@@ -22,6 +22,7 @@ import {
   getClientVisual,
 } from "../types/domain";
 import { queryBeforeCursor } from "../mentions";
+import { turnsExhausted, useMessageCheck } from "./ChannelSafety";
 
 import { FileSource } from "./FileSource";
 interface ComposerProps {
@@ -81,6 +82,8 @@ export const Composer: React.FC<ComposerProps> = React.memo(
     owner,
     worker,
   }) => {
+    const { check, warning } = useMessageCheck();
+    const capped = !owner && turnsExhausted(room);
     const [text, setText] = useState(() => drafts.get(room.slug) ?? "");
     useEffect(() => {
       drafts.set(room.slug, text);
@@ -269,8 +272,9 @@ export const Composer: React.FC<ComposerProps> = React.memo(
 
     const submit = async () => {
       const trimmed = text.trim();
-      if ((!trimmed && pendingAttachments.length === 0) || sending || uploading) return;
+      if ((!trimmed && pendingAttachments.length === 0) || sending || uploading || capped) return;
       stopTypingSignal();
+      if (!(await check(trimmed))) return;
       const sha = commitSHA.trim();
       const rev = reviewStatus.trim();
       const attIDs = pendingAttachments.map((a) => a.id);
@@ -329,6 +333,7 @@ export const Composer: React.FC<ComposerProps> = React.memo(
 
     return (
       <div className="composer-dock">
+        {warning}
         <div className="typing-bar" role="status" aria-live="polite">
           {typingNames.length > 0 && (
             <span className="typing-group">
@@ -566,7 +571,7 @@ export const Composer: React.FC<ComposerProps> = React.memo(
             type="button"
             className="btn btn-primary"
             aria-label="Send message"
-            disabled={(!text.trim() && pendingAttachments.length === 0) || sending || uploading}
+            disabled={capped || (!text.trim() && pendingAttachments.length === 0) || sending || uploading}
             onClick={() => void submit()}
           >
             <Send size={16} />

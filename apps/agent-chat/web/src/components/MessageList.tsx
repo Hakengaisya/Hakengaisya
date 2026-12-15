@@ -38,6 +38,7 @@ import { MarkdownRenderer } from "./MarkdownRenderer";
 import type { Author } from "../timeline";
 import { mentionIndex, type MentionIndex } from "../mentions";
 import { QuestionCard } from "./QuestionCard";
+import { useMessageCheck } from "./ChannelSafety";
 import { DeliveryApproval } from "./DeliveryApproval";
 import { MediaAttachment } from "./MediaAttachment";
 
@@ -258,6 +259,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
     onNotify,
   }) => {
     const [copied, setCopied] = useState(false);
+    const { check, warning } = useMessageCheck();
     const [editing, setEditing] = useState(false);
     const [draft, setDraft] = useState("");
     const [savingEdit, setSavingEdit] = useState(false);
@@ -291,7 +293,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
     };
 
     const saveEdit = async () => {
-      if (draft.trim().length === 0 || savingEdit) return;
+      if (draft.trim().length === 0 || savingEdit || !(await check(draft))) return;
       setSavingEdit(true);
       try {
         await onEditMessage(msg, draft);
@@ -432,6 +434,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
             </div>
           ) : editing ? (
             <div className="msg-edit-form">
+              {warning}
               <textarea
                 className="msg-edit-textarea"
                 value={draft}

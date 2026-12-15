@@ -1190,7 +1190,7 @@ export function Editor({
                   )}
                 </section>
               )}
-              <details>
+              <details open={edit && room.max_auto_turns > 0 && room.auto_turns_used >= room.max_auto_turns ? true : undefined}>
                 <summary>Agent and routing settings</summary>
                 <label>
                   Channel ID
