@@ -1,5 +1,5 @@
 Hakengaisya
-Copyright (c) 2026 brkDOTstl
+Copyright (c) 2026 brkDOTstl and Haku0002
 SPDX-License-Identifier: GPL-3.0-only
 
 This version of Hakengaisya, including its workflow and evaluator plugins,
@@ -9,10 +9,11 @@ warranty to the extent permitted by law. See LICENSE for the full terms.
 
 Project: https://github.com/Hakengaisya/Hakengaisya
 
-Earlier Hakengaisya and evaluator code
----------------------------------------
-Code previously released under MIT retains the following notice.
-The MIT grant below applies to that material only.
+Historical attribution for earlier releases
+-------------------------------------------
+The current Hakengaisya suite, client, evaluator and plugins use
+GPL-3.0-only. The grant below is reproduced for earlier code that
+was distributed under MIT. It does not license the current release.
 
 MIT License
 
