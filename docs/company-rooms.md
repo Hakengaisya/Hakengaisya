@@ -249,6 +249,10 @@ Use `read_roadmap` to read the checklist. Use `update_roadmap` or `POST /api/v1/
 
 ### Tasks and linked checklists
 
+Expand a Roadmap item to read notes, follow links or inspect tasks. Start a line with `[ ]` or `[x]` to add a check. Markdown list markers and indentation are supported. Owners and Leads can toggle individual checks in active items. Workers and archive readers have a read-only view. Recent changes highlight briefly. If another person has edited an item, reopen it before saving. API clients can pass the latest `updated_at` as `expected_updated_at` on update.
+
+The partially drawn check shows progress. For linked items, the main count tracks accepted tasks in the current round. The expanded check count tracks the written checklist independently. Checking the last line does not accept a task or archive its parent.
+
 Choose **Tasks** in the server sidebar to see work across your assigned channels. Filter by state or project, search titles and names, and open a task to check its acceptance criteria. Choose **Claim** from a free employee seat to take an available task. Open the project board to start work, submit evidence or review a delivery. A successful claim reserves the assignment. The worker must still obtain a working dispatch before making changes. A scheduled client can check `company_inbox` and claim eligible work through the same transition without waiting for a person to click the button. The Hub does not start a new model for this.
 
 Choose **New task** or open a Todo or Roadmap item and select **Create task**. Pick the project channel, department and acceptance criteria. An empty project can start with a Delivery team in the same operation. The owner selects a connected lead, or an invited Lead starts the project as its director. The first task is queued for claims. Membership in the source list does not add anyone to the project.

@@ -172,6 +172,7 @@ func AllTools() []ToolDefinition {
 							"properties": map[string]any{
 								"op":                    map[string]any{"type": "string", "enum": []string{"add", "update", "remove", "reopen", "undo"}},
 								"id":                    map[string]any{"type": "string"},
+								"expected_updated_at":   map[string]any{"type": "string", "description": "On update, copy updated_at to avoid overwriting newer edits."},
 								"expected_completed_at": map[string]any{"type": "string", "description": "For undo, copy the exact completed_at timestamp."},
 								"phase":                 map[string]any{"type": "string", "description": "Group heading, e.g. Phase 1 (up to 80 characters)."},
 								"title":                 map[string]any{"type": "string", "description": "Up to 200 characters."},

@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { api } from "../api/client";
 import type { RoadmapChange, RoadmapItem, RoadmapStatus, Room } from "../types/domain";
+import { currentTasks, itemProgress } from "../roadmapChecks";
+import { ProgressIcon, RoadmapDetails, RoadmapStats } from "./RoadmapDetails";
 import "../styles/roadmap.css";
 
 function completedDate(at?: string) {
@@ -25,8 +27,6 @@ function completedDate(at?: string) {
     String(d.getDate()).padStart(2, "0"),
   ].join("-");
 }
-const currentTasks = (item: RoadmapItem) =>
-  (item.tasks ?? []).filter((t) => (t.round ?? 0) === (item.rework_count ?? 0) && t.state !== "cancelled");
 function CompletionHistory({ item }: { item: RoadmapItem }) {
   if (!item.completions?.length) return null;
   return (
@@ -52,7 +52,10 @@ const label: Record<RoadmapStatus, string> = {
   done: "Done",
 };
 
-function StatusIcon({ status }: { status: RoadmapStatus }) {
+function StatusIcon({ item }: { item: RoadmapItem }) {
+  const { status } = item;
+  const { partial, done, total } = itemProgress(item);
+  if (partial) return <ProgressIcon value={done / total} />;
   if (status === "done") return <CircleCheck size={17} />;
   if (status === "in_progress") return <CircleDotDashed size={17} />;
   return <Circle size={17} />;
@@ -79,7 +82,24 @@ export function RoadmapView({
   const [items, setItems] = useState<RoadmapItem[] | null>(null);
   const version = useRef(0);
   const [open, setOpen] = useState<Set<string>>(new Set());
-  const [editing, setEditing] = useState<string | null>(null);
+  const [editing, setEditing] = useState<RoadmapItem | null>(null);
+  const [changed, setChanged] = useState<Set<string>>(new Set());
+  const previous = useRef<Map<string, string> | null>(null);
+  useEffect(() => {
+    if (!items) return;
+    const before = previous.current;
+    const stamps = new Map(items.map((item) => [item.id, JSON.stringify([item.updated_at, item.tasks])]));
+    previous.current = stamps;
+    if (!before) return;
+    const ids = [...stamps.keys()].filter((id) => before.get(id) !== stamps.get(id));
+    if (!ids.length) return;
+    setChanged((active) => new Set([...active, ...ids]));
+  }, [items]);
+  useEffect(() => {
+    if (!changed.size) return;
+    const timer = window.setTimeout(() => setChanged(new Set()), 6000);
+    return () => window.clearTimeout(timer);
+  }, [changed]);
   // The phase whose add form is open, and whether the top add form is open.
   const [adding, setAdding] = useState<string | null>(null);
   const [addingNew, setAddingNew] = useState(false);
@@ -204,7 +224,7 @@ export function RoadmapView({
         maxLength={4000}
         rows={3}
         defaultValue={it?.details}
-        placeholder="Details (shown when opened)"
+        placeholder="Details and checks, one per line. Use [ ] for open and [x] for complete."
       />
       <div>
         <button type="submit" className="primary" disabled={busy}>
@@ -245,9 +265,7 @@ export function RoadmapView({
           <p className="roadmap-empty">All items complete. Open the archive to review or reopen them.</p>
         )}
         {items?.length === 0 && !addingNew && (
-          <p className="roadmap-empty">
-            {editable ? "No items yet. Add the first goal." : "No items yet."}
-          </p>
+          <p className="roadmap-empty">{editable ? "No items yet. Add the first goal." : "No items yet."}</p>
         )}
         {addingNew &&
           editor(async (e) => {
@@ -262,15 +280,26 @@ export function RoadmapView({
             </h3>
             <ul>
               {list.map((it) =>
-                editable && editing === it.id ? (
+                editable && editing?.id === it.id ? (
                   <li key={it.id}>
                     {editor(async (e) => {
                       const f = fields(e);
-                      if (await apply([{ op: "update", id: it.id, ...f }])) setEditing(null);
-                    }, it)}
+                      if (
+                        await apply([
+                          { op: "update", id: it.id, expected_updated_at: editing.updated_at, ...f },
+                        ])
+                      )
+                        setEditing(null);
+                    }, editing)}
                   </li>
                 ) : (
-                  <li key={it.id} data-item-id={it.id} className={"roadmap-item " + it.status}>
+                  <li
+                    key={it.id}
+                    data-item-id={it.id}
+                    className={"roadmap-item " + it.status}
+                    data-expanded={open.has(it.id)}
+                    data-changed={changed.has(it.id) || undefined}
+                  >
                     <div className="roadmap-row">
                       <button
                         type="button"
@@ -282,9 +311,18 @@ export function RoadmapView({
                             : label[it.status] + (editable ? " · click to change" : "")
                         }
                         aria-label={`${it.title}: ${label[it.status]}`}
-                        onClick={() => void apply([{ op: "update", id: it.id, status: next[it.status] }])}
+                        onClick={() =>
+                          void apply([
+                            {
+                              op: "update",
+                              id: it.id,
+                              expected_updated_at: it.updated_at,
+                              status: next[it.status],
+                            },
+                          ])
+                        }
                       >
-                        <StatusIcon status={it.status} />
+                        <StatusIcon item={it} />
                       </button>
                       <button
                         type="button"
@@ -292,18 +330,11 @@ export function RoadmapView({
                         aria-expanded={open.has(it.id)}
                         onClick={() => toggle(it.id)}
                       >
-                        {it.details || it.completions?.length || editable ? (
-                          open.has(it.id) ? (
-                            <ChevronDown size={14} />
-                          ) : (
-                            <ChevronRight size={14} />
-                          )
-                        ) : (
-                          <span className="roadmap-spacer" />
-                        )}
+                        {open.has(it.id) ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                         <span>{it.title}</span>
                         {!!it.rework_count && <b className="rework-badge">Rework ×{it.rework_count}</b>}
                       </button>
+                      <RoadmapStats item={it} />
                       {editable && (
                         <span className="roadmap-actions">
                           <button
@@ -311,7 +342,7 @@ export function RoadmapView({
                             className="plain"
                             disabled={busy}
                             aria-label={`Edit ${it.title}`}
-                            onClick={() => setEditing(it.id)}
+                            onClick={() => setEditing(it)}
                           >
                             <Pencil size={14} />
                           </button>
@@ -330,52 +361,23 @@ export function RoadmapView({
                         </span>
                       )}
                     </div>
-                    {!!it.tasks?.length && (
-                      <div className="linked-tasks">
-                        {!!currentTasks(it).length && (
-                          <small>
-                            {currentTasks(it).filter((t) => t.state === "accepted").length}/
-                            {currentTasks(it).length} accepted
-                          </small>
-                        )}
-                        {it.tasks.map((t) => (
-                          <button
-                            key={t.room + "/" + t.id}
-                            type="button"
-                            title={t.title + " · " + t.state}
-                            onClick={() => openWork(t.room, t.id)}
-                          >
-                            #{t.room} / {t.id}
-                            {(t.round ?? 0) < (it.rework_count ?? 0)
-                              ? " · Previous round"
-                              : t.state === "cancelled"
-                                ? " · Cancelled"
-                                : ""}
-                          </button>
-                        ))}
-                      </div>
-                    )}
                     {open.has(it.id) && (
-                      <div className="roadmap-details">
-                        {it.details && <p>{it.details}</p>}
+                      <RoadmapDetails
+                        item={it}
+                        busy={busy}
+                        openWork={openWork}
+                        convert={editable ? () => convert(it) : undefined}
+                        save={
+                          editable
+                            ? (details) =>
+                                void apply([
+                                  { op: "update", id: it.id, expected_updated_at: it.updated_at, details },
+                                ])
+                            : undefined
+                        }
+                      >
                         <CompletionHistory item={it} />
-                        {editable && it.status !== "done" && (
-                          <button
-                            className="secondary"
-                            type="button"
-                            disabled={busy}
-                            onClick={() => convert(it)}
-                          >
-                            <Plus size={15} />
-                            Create task
-                          </button>
-                        )}
-                        <small>
-                          {label[it.status]}
-                          {it.updated_by ? " · " + it.updated_by : ""} ·{" "}
-                          {new Date(it.updated_at).toLocaleString()}
-                        </small>
-                      </div>
+                      </RoadmapDetails>
                     )}
                   </li>
                 ),
@@ -454,22 +456,12 @@ export function RoadmapView({
                       )}
                     </div>
                     {open.has(it.id) && (
-                      <div className="roadmap-details">
+                      <RoadmapDetails busy={busy} item={it} openWork={openWork}>
                         <small>
                           {it.phase || "General"} · {it.id}
                         </small>
-                        {it.details && <p>{it.details}</p>}
                         <CompletionHistory item={it} />
-                        {it.tasks?.map((t) => (
-                          <button
-                            className="secondary"
-                            key={t.room + "/" + t.id}
-                            onClick={() => openWork(t.room, t.id)}
-                          >
-                            {t.id} · {t.title}
-                          </button>
-                        ))}
-                      </div>
+                      </RoadmapDetails>
                     )}
                   </li>
                 ))}

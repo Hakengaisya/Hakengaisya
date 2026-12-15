@@ -519,6 +519,7 @@ type RoadmapChange struct {
 	Details             *string `json:"details,omitempty"`
 	Status              *string `json:"status,omitempty"`
 	ExpectedCompletedAt *string `json:"expected_completed_at,omitempty"`
+	ExpectedUpdatedAt   *string `json:"expected_updated_at,omitempty"`
 }
 
 type UpdateRoomInput struct {

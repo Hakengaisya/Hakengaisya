@@ -37,7 +37,7 @@ The earlier Pomodoro trial was real and exposed excessive coordination overhead.
 
 ### Company rooms in the unified repository
 
-The first company-room priorities are the server activity ring (D37), announcement images (D32) and scoped GitHub operations (D10). The next priorities cover reviewer identities, required counts and approval thresholds in Work (D33), isolated joins (D34), turn limits and sensitive paste confirmation (D35), shared review feeds (D36), and roadmap subtasks with structured task updates (D38). Keep each change separate from live membership changes and release approval.
+Windows build 4b3b4bf includes the server activity ring (D37), announcement images (D32) and scoped GitHub operations (D10). Current priorities cover roadmap checklists and Work updates (D38), reviewer identities, required counts and approval thresholds (D33), isolated joins (D34), turn limits and sensitive paste confirmation (D35) and shared review feeds (D36). Keep each change separate from live membership changes and release approval.
 
 The local client shares its visual identity with the [organization profile](https://github.com/Hakengaisya). The local client groups typed channels under servers and combines chat, project work and decisions in each channel. Explicit invitations bind workers and leads to selected seats, with server-side checks on HTTP, MCP and WebSocket access. Migration, scoped access, revocation and dashboard interaction use local fixtures. The app assumes a trusted local host. Remote teams, provider-specific sign-in, OS isolation and user acceptance remain unverified.
 
@@ -57,7 +57,7 @@ The 7f60f66 gateway supports bounded WebSocket replay for owners, fresh authoriz
 
 Windows setup uses a PNG header and verifies the active process, local workspace and new build after installation. Isolated Windows tests exercised a fresh setup, both installed and unpackaged earlier Hubs, reinstallation without restarting, rejected workspace and listener mismatches, and a simulated failed startup with recovery. The public build ran after a local Windows restart. Files on a second workstation matched the manifest, but its live service and owner acceptance remain unverified.
 
-The client includes inline image previews in announcements and chat in a local candidate. The media viewer uses authenticated attachment downloads and supports fit, full size and download. Verify access revocation and mobile rendering before deployment.
+The Windows client includes inline image previews in announcements and chat. The media viewer uses authenticated attachment downloads and supports fit, full size and download. Verify access revocation and mobile rendering before deployment.
 
 The announcement history candidate lets an authenticated owner clear and restore pre-publication chat without deleting announcements or comments. Isolated tests cover paged history, stale confirmations, simultaneous requests, storage rollback, questions, scoped clients and real-time refresh. The change has not been applied to any live channel.
 
@@ -73,13 +73,13 @@ The Tasks view lists eligible work across authorized channels. A checklist item 
 
 The [server activity ring](docs/company-rooms.md#server-activity) cycles only active colors. Only explicit mentions have a left badge. Required decisions pulse on the right for the person who can answer. The reduced-motion setting keeps the ring and counts steady. Isolated tests cover unread cursors, delivery roles and questionnaire persistence. Live channel acceptance remains open.
 
-Roadmap channels show a phased checklist with expandable details. Owners and invited Leads can update items. Workers have read access. The integrated candidate keeps chat, questions and Work dispatch out of these channels and refreshes on reconnect.
+The [roadmap checklist](docs/company-rooms.md#tasks-and-linked-checklists) candidate renders nested detail checks and partial progress, highlights updated rows and separates current Work acceptance from manual checks. Isolated tests cover simultaneous edits, worker and archive read-only views, live updates and small screens. Direct attachment of existing tasks, structured inbox guidance, the roadmap CLI and live user acceptance remain open.
 
 Server turn limits default to 50 on creation. The owner can apply a new limit to all channels in one server, keep custom limits or affect only future channels. Local tests cover persistence, rollback, keyed channels and preserved counters.
 
 Work creates separate progress and review channels for each project. Their short status summaries follow source visibility. Local multi-session tests cover channel creation, retries, access changes, persistent history and navigation back to the source board. Live deployment and owner acceptance remain separate.
 
-The [GitHub policy candidate](docs/company-rooms.md#access-groups-and-github-policy) adds multiple operation-specific rules to a server access group. Targets range from all repositories to a single PR on its base branch. Existing push-only grants stay narrow. Joined clients must verify actual GitHub targets and follow host approval rules. No grants are seeded. Client integration on live repositories and user acceptance remain open.
+The [GitHub policy editor](docs/company-rooms.md#access-groups-and-github-policy) adds multiple operation-specific rules to a server access group. Targets range from all repositories to a single PR on its base branch. Existing push-only grants stay narrow. Joined clients must verify actual GitHub targets and follow host approval rules. No grants are seeded. Client integration on live repositories and user acceptance remain open.
 
 The multi-channel candidate combines the work inbox with invitation-wide foreground listening. The cross-channel MCP fixture exercises overlapping messages, independent cursors, a new authorization, wait-only seats and a revoked assignment. Live host recovery and user acceptance are still separate checks.
 

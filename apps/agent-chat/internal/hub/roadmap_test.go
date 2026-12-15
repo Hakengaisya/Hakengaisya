@@ -3,6 +3,7 @@ package hub_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
@@ -36,6 +37,21 @@ func TestRoadmapChannelIsAChecklistLeadsEdit(t *testing.T) {
 	})
 	if err != nil || len(items) != 2 || items[0].Status != domain.RoadmapDone || items[1].Status != domain.RoadmapPending || items[1].UpdatedBy != "Lead" {
 		t.Fatalf("lead could not fill the roadmap: %+v %v", items, err)
+	}
+
+	stamp := items[1].UpdatedAt.Format(time.RFC3339Nano)
+	change := domain.RoadmapChange{Op: "update", ID: items[1].ID, Details: new("[x] First check"), ExpectedUpdatedAt: &stamp}
+	updated, err := h.svc.UpdateRoadmap(leadCtx, slug, []domain.RoadmapChange{change})
+	if err != nil || updated[1].Details != "[x] First check" {
+		t.Fatalf("expected a check update: %+v %v", updated, err)
+	}
+	change.Details = new("[ ] Outdated check")
+	if _, err = h.svc.UpdateRoadmap(leadCtx, slug, []domain.RoadmapChange{{Op: "add", Title: new("Roll back")}, change}); err == nil {
+		t.Fatal("an older editor overwrote a check")
+	}
+	got, err := h.svc.Roadmap(workerCtx, slug)
+	if err != nil || len(got) != 2 || got[1].Details != "[x] First check" {
+		t.Fatalf("a rejected check update changed state: %+v %v", got, err)
 	}
 
 	// One invalid change rejects the whole batch.
@@ -74,7 +90,7 @@ func TestRoadmapChannelIsAChecklistLeadsEdit(t *testing.T) {
 		{Op: "reopen", ID: items[0].ID},
 		{Op: "remove", ID: items[0].ID},
 	})
-	if err != nil || len(items) != 1 || items[0].Status != domain.RoadmapInProgress || items[0].Details != "ensure_channel for Leads" {
+	if err != nil || len(items) != 1 || items[0].Status != domain.RoadmapInProgress || items[0].Details != "[x] First check" {
 		t.Fatalf("update and remove went wrong: %+v %v", items, err)
 	}
 	if _, err := h.svc.UpdateRoadmap(leadCtx, "general", []domain.RoadmapChange{{Op: "add", Title: new("x")}}); err == nil {

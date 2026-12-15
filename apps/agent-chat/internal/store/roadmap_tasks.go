@@ -175,11 +175,10 @@ func updateTaskLinks(ctx context.Context, tx *sql.Tx, slug string, c *domain.Com
 		} else if accepted > 0 || started > 0 {
 			want = domain.RoadmapInProgress
 		}
-		if it.status != want {
-			now := time.Now().UTC()
-			if err = applyRoadmapChange(ctx, tx, it.room, "Work", "system:work", now, formatTime(now), domain.RoadmapChange{Op: "update", ID: it.id, Status: &want}); err != nil {
-				return err
-			}
+		// A task can move from working to review without changing the parent status.
+		now := time.Now().UTC()
+		if err = applyRoadmapChange(ctx, tx, it.room, "Work", "system:work", now, formatTime(now), domain.RoadmapChange{Op: "update", ID: it.id, Status: &want}); err != nil {
+			return err
 		}
 		c.ChangedRoadmaps = append(c.ChangedRoadmaps, it.room)
 	}

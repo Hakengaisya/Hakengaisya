@@ -176,7 +176,12 @@ if (action === 'build' || action === 'test' || action === 'package' || action ==
   if (action === 'test') {
     invoke(
       process.execPath,
-      ['--test', 'scripts/verify-mentions.ts', 'scripts/verify-server-activity.ts'],
+      [
+        '--test',
+        'scripts/verify-mentions.ts',
+        'scripts/verify-server-activity.ts',
+        'scripts/verify-roadmap-checks.ts',
+      ],
       web,
     );
     invoke(process.execPath, ['scripts/verify-backdrop-dismiss.ts'], web);

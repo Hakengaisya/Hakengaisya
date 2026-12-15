@@ -101,7 +101,11 @@ func TestRoadmapItemsBecomeClaimableTasksAndFollowThem(t *testing.T) {
 	if it := status(); it.Status != domain.RoadmapInProgress || it.Tasks[0].State != "assigned" {
 		t.Fatalf("claiming did not move the item: %+v", it)
 	}
+	beforeStart := status().UpdatedAt
 	view = act(workerCtx, coderSeat, "s-coder", false, map[string]any{"op": "start", "id": made.ID, "version": taskVersion(t, view, made.ID)})
+	if it := status(); !it.UpdatedAt.After(beforeStart) || it.Status != domain.RoadmapInProgress || it.Tasks[0].State != "working" {
+		t.Fatalf("task activity did not refresh the in-progress item: %+v", it)
+	}
 	view = act(workerCtx, coderSeat, "s-coder", false, map[string]any{"op": "submit", "id": made.ID, "version": taskVersion(t, view, made.ID), "result": "commit abc", "evidence": "screenshot"})
 	act(leadCtx, leadSeat, "s-lead", false, map[string]any{"op": "accept", "id": made.ID, "version": taskVersion(t, view, made.ID), "evidence": "checked", "note": "good"})
 	if it := status(); it.Status != domain.RoadmapDone {

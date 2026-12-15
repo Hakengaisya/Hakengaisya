@@ -250,6 +250,30 @@ func applyRoadmapChange(ctx context.Context, tx *sql.Tx, slug, actor, actorKey s
 		return &v, nil
 	}
 	op := c.Op
+	if c.ExpectedUpdatedAt != nil && op != "update" {
+		return badInput("Use expected_updated_at only for an item update.")
+	}
+	if op == "update" || op == "reopen" || op == "undo" {
+		var stamp string
+		if err := tx.QueryRowContext(ctx, "SELECT updated_at FROM roadmap_items WHERE id=? AND room_slug=?", strings.TrimSpace(c.ID), slug).Scan(&stamp); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return badInput("This item no longer exists. Reload the roadmap.")
+			}
+			return err
+		}
+		last := parseTime(stamp)
+		if c.ExpectedUpdatedAt != nil && (last.IsZero() || !parseTime(*c.ExpectedUpdatedAt).Equal(last)) {
+			return domain.NewError(domain.ErrRoomMismatch, "This item has changed. Reopen it before saving.", "")
+		}
+		// Consecutive edits can share a Windows clock tick.
+		if !nowTime.After(last) {
+			stamp := last.Add(time.Nanosecond)
+			nowStr = formatTime(stamp)
+			if op == "update" {
+				nowTime = stamp
+			}
+		}
+	}
 	if op != "undo" && c.ExpectedCompletedAt != nil {
 		return domain.NewError(domain.ErrInvalidArgument, "expected_completed_at is only valid with op=undo.", "")
 	}
