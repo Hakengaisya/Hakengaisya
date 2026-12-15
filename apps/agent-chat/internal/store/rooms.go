@@ -400,6 +400,13 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 			if pending {
 				return domain.Room{}, "", badInput("Resolve or cancel the delivery decisions before changing this channel type.")
 			}
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM verdict_cards v JOIN questions q ON q.id=v.question_id
+ WHERE q.status='open' AND (q.room_slug=? OR v.project=?))`, norm, norm).Scan(&pending); err != nil {
+				return domain.Room{}, "", err
+			}
+			if pending {
+				return domain.Room{}, "", badInput("Decide or cancel the disputes awaiting a verdict before changing this channel type.")
+			}
 		}
 		if c.ChannelType == "announcement" && channelType != "announcement" {
 			var hasBoard bool
@@ -557,6 +564,7 @@ func leadArchive(ctx context.Context, tx *sql.Tx, a *domain.Access, slug string,
 		lead, seated, group bool
 		feed                bool
 		active, cards       int
+		verdicts            int
 	)
 	err := tx.QueryRowContext(ctx, `SELECT r.server_id,
  EXISTS(SELECT 1 FROM workspace_access w WHERE w.id=? AND w.server_id=r.server_id AND w.role='lead'),
@@ -564,8 +572,9 @@ func leadArchive(ctx context.Context, tx *sql.Tx, a *domain.Access, slug string,
  EXISTS(SELECT 1 FROM workspace_group_access x JOIN workspace_groups g ON g.id=x.group_id WHERE x.access_id=? AND g.server_id=r.server_id AND g.archive_channels=1),
  EXISTS(SELECT 1 FROM company_feeds f WHERE f.destination=r.slug),
  (SELECT count(*) FROM json_each(b.board,'$.jobs') j WHERE json_extract(j.value,'$.state') NOT IN ('accepted','cancelled')),
- (SELECT count(*) FROM delivery_cards d JOIN questions q ON q.id=d.question_id WHERE q.status='open' AND (d.project=r.slug OR q.room_slug=r.slug))
- FROM rooms r LEFT JOIN company_rooms b ON b.room_slug=r.slug WHERE r.slug=?`, a.ID, a.ID, a.ID, slug).Scan(&server, &lead, &seated, &group, &feed, &active, &cards)
+ (SELECT count(*) FROM delivery_cards d JOIN questions q ON q.id=d.question_id WHERE q.status='open' AND (d.project=r.slug OR q.room_slug=r.slug)),
+ (SELECT count(*) FROM verdict_cards v JOIN questions q ON q.id=v.question_id WHERE q.status='open' AND (v.project=r.slug OR q.room_slug=r.slug))
+ FROM rooms r LEFT JOIN company_rooms b ON b.room_slug=r.slug WHERE r.slug=?`, a.ID, a.ID, a.ID, slug).Scan(&server, &lead, &seated, &group, &feed, &active, &cards, &verdicts)
 	if err != nil {
 		return err
 	}
@@ -580,6 +589,8 @@ func leadArchive(ctx context.Context, tx *sql.Tx, a *domain.Access, slug string,
 		return badInput("Work feeds follow their project. Use set_work_feeds on the project channel.")
 	case *in.Archived && active+cards > 0:
 		return badInput("Finish or cancel the active Work tasks and delivery decisions before archiving this channel.")
+	case *in.Archived && verdicts > 0:
+		return badInput("Decide or cancel the disputes awaiting a verdict before archiving this channel.")
 	}
 	return nil
 }

@@ -58,7 +58,7 @@ func questionAttention(ctx context.Context, db historyReader, r *domain.Room) er
 	err := db.QueryRowContext(ctx, `SELECT count(*),
   count(*) FILTER (WHERE d.question_id IS NULL AND (q.blocking=1 OR EXISTS (
     SELECT 1 FROM json_each(CASE WHEN json_valid(q.items_json) THEN q.items_json ELSE '[]' END) item
-    WHERE json_extract(item.value,'$.kind')='approval'))),
+    WHERE json_extract(item.value,'$.kind')='approval') OR EXISTS (SELECT 1 FROM verdict_cards v WHERE v.question_id=q.id))),
   json_group_array(q.id) FILTER (WHERE d.question_id IS NOT NULL)
  FROM questions q LEFT JOIN delivery_cards d ON d.question_id=q.id
  WHERE q.room_slug=? AND q.status='open'`, r.Slug).Scan(&r.OpenQuestionCount, &required, &deliveries)

@@ -5,6 +5,7 @@ import "encoding/json"
 // CompanyCommit is built by the Hub after the policy engine validates a room action.
 type CompanyCommit struct {
 	ChangedDeliveries []string
+	ChangedVerdicts   []string
 	Delivery          *DeliveryWrite
 	Source            *ChecklistSource
 	ChangedRoadmaps   []string

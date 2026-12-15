@@ -163,6 +163,9 @@ func commitCompany(ctx context.Context, tx *sql.Tx, slug string, actor domain.Me
 	if err := syncDeliveryCommit(ctx, tx, slug, actor.MemberID, c, seq); err != nil {
 		return err
 	}
+	if err := syncVerdictCommit(ctx, tx, slug, actor, c, seq); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO company_rooms(room_slug,revision,board) VALUES (?,?,?)
       ON CONFLICT(room_slug) DO UPDATE SET revision=excluded.revision,board=excluded.board`, slug, c.Revision, string(c.Board)); err != nil {
 		return err

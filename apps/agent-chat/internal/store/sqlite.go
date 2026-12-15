@@ -576,7 +576,7 @@ func openStore(ctx context.Context, dbPath string, starter bool, opts ...OpenOpt
 		_ = writer.Close()
 		return nil, err
 	}
-	if _, err := writer.ExecContext(ctx, wakeSchema+companySchema+workspaceSchema+groupSchema+roadmapSchema+roadmapTaskSchema+deliverySchema); err != nil {
+	if _, err := writer.ExecContext(ctx, wakeSchema+companySchema+workspaceSchema+groupSchema+roadmapSchema+roadmapTaskSchema+deliverySchema+verdictSchema); err != nil {
 		_ = writer.Close()
 		return nil, fmt.Errorf("migrate wake state: %w", err)
 	}

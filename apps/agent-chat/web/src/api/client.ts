@@ -492,6 +492,8 @@ export const api = {
   ): Promise<{ question: Question; reply_message: Message }> {
     return request(`/api/v1/questions/${encodeURIComponent(questionId)}/answer`, {
       method: "POST",
+      // Verdict cards are board actions and require the local board header; others ignore it.
+      headers: { "X-Hakengaisya-Owner": "board" },
       body: JSON.stringify(input),
     });
   },

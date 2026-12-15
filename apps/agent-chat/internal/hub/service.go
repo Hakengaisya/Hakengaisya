@@ -1023,6 +1023,9 @@ func (s *Service) ListQuestions(ctx context.Context, in domain.ListQuestionsInpu
 }
 
 func (s *Service) AnswerQuestion(ctx context.Context, in domain.AnswerQuestionInput) (domain.AnswerQuestionResult, error) {
+	if card, err := s.store.GetQuestion(ctx, in.QuestionID); err == nil && card.Verdict {
+		return s.answerVerdict(ctx, card, in)
+	}
 	q, origMsg, replyMsg, room, humanMember, err := s.store.AnswerQuestion(ctx, in)
 	if err != nil {
 		return domain.AnswerQuestionResult{}, err

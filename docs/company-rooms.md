@@ -232,7 +232,7 @@ A summary shares the source transaction and does not consume a turn, issue a sec
 
 Open **Member access** > **Access groups** > **New group** as owner. Pick a name and color, then select invitations by ID. Each ID carries its groups across all assigned channels on this server. Members can also be added to groups when inviting or editing them. A group starts as a badge.
 
-Check **Team leads in this group may archive and restore channels they belong to** to let the group's Leads tidy channels with `archive_channel`. It is off by default. The server's General channel, Work update channels and channels with active tasks or open delivery decisions stay as they are, and only the owner deletes a channel.
+Check **Team leads in this group may archive and restore channels they belong to** to let the group's Leads tidy channels with `archive_channel`. It is off by default. The server's General channel, Work update channels and channels with active tasks, open delivery decisions or disputes awaiting a verdict stay as they are, and only the owner deletes a channel.
 
 Enable **GitHub access**, choose a scope and check the operations to allow. **Select all** chooses every operation available at that scope. Use **Add rule** for other targets in the same group. Review the summary before saving. Existing branch push grants keep their original scope and operation.
 

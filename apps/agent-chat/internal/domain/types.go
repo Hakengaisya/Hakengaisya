@@ -384,6 +384,7 @@ type QuestionResponse struct {
 type Question struct {
 	Blocking    bool                 `json:"blocking,omitempty"`
 	Delivery    bool                 `json:"delivery,omitempty"`
+	Verdict     bool                 `json:"verdict,omitempty"`
 	ID          string               `json:"id"`
 	RoomSlug    string               `json:"room_slug"`
 	MessageSeq  int64                `json:"message_seq"`
@@ -760,6 +761,9 @@ type AskUserInput struct {
 	Questions   []QuestionItemInput `json:"questions"`
 	Wait        bool                `json:"wait,omitempty"`
 	TimeoutSec  int                 `json:"timeout_sec,omitempty"`
+	// Verdict is set only by the Hub when it opens a dispute's verdict card on the owner's
+	// behalf; it is never decoded from a request.
+	Verdict *VerdictRef `json:"-"`
 }
 
 type AskUserResult struct {

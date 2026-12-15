@@ -1015,6 +1015,11 @@ func (h *Handlers) AnswerQuestion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.QuestionID = id
+	// A verdict card is a board action (it retires proposals), so it takes the board's gate.
+	if q, err := h.svc.GetQuestion(r.Context(), id); err == nil && q.Verdict && !localBoardRequest(r, false) {
+		writeAPIError(w, http.StatusForbidden, "FORBIDDEN", "Use the local project board.", "")
+		return
+	}
 	res, err := h.svc.AnswerQuestion(r.Context(), in)
 	if err != nil {
 		writeDomainError(w, err)

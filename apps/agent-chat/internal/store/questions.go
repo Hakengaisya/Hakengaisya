@@ -15,7 +15,8 @@ import (
 const questionSelectCols = `
 	id, room_slug, message_seq, member_id, author_name, title, description,
 	items_json, status, answers_json, answer_note, answered_by, responses_json, answer_seq,
-	created_at, answered_at, blocking, EXISTS(SELECT 1 FROM delivery_cards dc WHERE dc.question_id=questions.id)
+	created_at, answered_at, blocking, EXISTS(SELECT 1 FROM delivery_cards dc WHERE dc.question_id=questions.id),
+	EXISTS(SELECT 1 FROM verdict_cards vc WHERE vc.question_id=questions.id)
 `
 
 func scanQuestion(sc scanner) (domain.Question, error) {
@@ -48,6 +49,7 @@ func scanQuestion(sc scanner) (domain.Question, error) {
 		&answeredAt,
 		&q.Blocking,
 		&q.Delivery,
+		&q.Verdict,
 	)
 	if err != nil {
 		return domain.Question{}, err
@@ -361,13 +363,24 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 				return err
 			}
 		}
+		if in.Verdict != nil {
+			if err := createVerdictCard(ctx, tx, qid, *in.Verdict); err != nil {
+				return err
+			}
+		}
 		nextAutoTurns := autoTurnsUsed
 		if member.IsHuman {
 			nextAutoTurns = 0
 		} else {
 			nextAutoTurns = autoTurnsUsed + 1
 		}
-		if member.IsHuman {
+		if in.Verdict != nil {
+			// The Hub opens a verdict card on the owner's behalf. The owner has not acted, so the AI
+			// turn budget, the owner's read cursor and presence stay as they are.
+			if _, err := tx.ExecContext(ctx, `UPDATE rooms SET latest_seq = ?, updated_at = ? WHERE slug = ?`, newSeq, nowStr, slug); err != nil {
+				return fmt.Errorf("update room after verdict card: %w", err)
+			}
+		} else if member.IsHuman {
 			if _, err := tx.ExecContext(ctx, `
 				UPDATE rooms SET latest_seq = ?, auto_turns_used = ?, human_last_read_seq = ?, updated_at = ?
 				WHERE slug = ?
@@ -387,12 +400,14 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 		if member.Status == domain.StatusWorking {
 			nextStatus = domain.StatusWorking
 		}
-		if _, err := tx.ExecContext(ctx, `
+		if in.Verdict == nil {
+			if _, err := tx.ExecContext(ctx, `
 			UPDATE members
 			SET status = ?, last_read_seq = MAX(last_read_seq, ?), last_delivered_seq = MAX(last_delivered_seq, ?), last_seen_at = ?
 			WHERE member_id = ?
 		`, string(nextStatus), newSeq, newSeq, nowStr, member.MemberID); err != nil {
-			return fmt.Errorf("update member after question: %w", err)
+				return fmt.Errorf("update member after question: %w", err)
+			}
 		}
 
 		if err := tx.Commit(); err != nil {
@@ -402,6 +417,7 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 		createdQ = domain.Question{
 			Blocking:    in.Blocking,
 			Delivery:    in.Delivery != nil,
+			Verdict:     in.Verdict != nil,
 			ID:          qid,
 			RoomSlug:    slug,
 			MessageSeq:  newSeq,
@@ -489,6 +505,10 @@ func (s *Store) AnswerQuestion(ctx context.Context, in domain.AnswerQuestionInpu
 
 		if q.Delivery {
 			return badInput("Use the linked delivery card for this decision.")
+		}
+		if q.Verdict {
+			// A verdict card is answered only by the owner's dispute_verdict, never by a plain answer.
+			return badInput("Answer this verdict card as the owner so the verdict reaches the board.")
 		}
 		answers, note, err := domain.ValidateQuestionAnswers(q.Items, in.Answers, in.Note)
 		if err != nil {
@@ -689,6 +709,9 @@ func (s *Store) CancelQuestion(ctx context.Context, id string) (domain.Question,
 		}
 		if q.Status != domain.QuestionOpen {
 			return domain.NewError(domain.ErrQuestionClosed, fmt.Sprintf("question %s is already %s", q.ID, q.Status), "")
+		}
+		if q.Verdict {
+			return badInput("Decide or cancel the dispute on the project board; its verdict card then closes.")
 		}
 		roomSlug = q.RoomSlug
 

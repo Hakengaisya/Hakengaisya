@@ -158,7 +158,7 @@ The user added adversarial development (design item D11) to the 0.8 scope on 202
 | A01 | Done 2026-12-15; owner accepted the operating choices | [Adversarial mode design](docs/adversarial-mode.md): protocol, board model, trust boundary, verdict card, increments and settled choices |
 | A02 | Policy implemented 2026-12-15; synthetic tests | Board model and policy ops in `lib/company-dispute.ts` and `lib/company.ts`: disputes, proposal jobs with worktree workspaces, workspace-aware scope checks, claims, rebuttals, rounds, the decision package and the policy side of the verdict; `tests/company-dispute.test.ts` |
 | A03 | Implemented 2026-12-15; local-process and Hub tests only, no live client dispute yet | `scripts/arena-runner.ts` prepares worktrees and runs one owner-defined check per process; the Hub worker (`internal/hub/arena.go`) records results as the owner-side runner; team ops exposed through `company_action`; owner ops through the local board API |
-| A04 | Planned | Verdict card (adopt / split / defer, rationale required) submitting the policy verdict, escalation posted on the owner side despite exhausted turn budgets |
+| A04 | Done 2026-12-15 (Go store, hub and API tests; no live dispute yet) | Verdict card (adopt / split / defer, rationale required) submitting the policy verdict, escalation posted on the owner side despite exhausted turn budgets; creating spike tasks from a split is not built yet |
 | A05 | Planned | Dispute view in review channels |
 | A06 | Planned | Dissent in the decision ledger, blind pairwise comparison with B03/O06 and separately stored arena scores |
 | A07 | Deferred | Remote participants; requires an OS sandbox for check execution and the D22 remote trust model |

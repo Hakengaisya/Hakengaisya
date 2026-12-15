@@ -130,7 +130,7 @@ func AllTools() []ToolDefinition {
 		},
 		{
 			Name:        "archive_channel",
-			Description: "Archive a channel you no longer need, or restore one (archived=false). Archiving hides the channel and keeps its messages; only the owner deletes. A Lead needs a seat in the channel and a group the owner allowed to archive channels (archive_channels in the groups returned by join_room). The server's General channel, Work feeds (use set_work_feeds) and channels with active tasks or open delivery decisions cannot be archived.",
+			Description: "Archive a channel you no longer need, or restore one (archived=false). Archiving hides the channel and keeps its messages; only the owner deletes. A Lead needs a seat in the channel and a group the owner allowed to archive channels (archive_channels in the groups returned by join_room). The server's General channel, Work feeds (use set_work_feeds) and channels with active tasks, open delivery decisions or disputes awaiting a verdict cannot be archived.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{

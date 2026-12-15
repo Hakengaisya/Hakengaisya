@@ -132,8 +132,10 @@ func (s *Service) CompanyBoard(ctx context.Context, slug string) (domain.Company
 	}
 	if !room.Archived {
 		view.Approvals, err = s.store.DeliveryBoard(ctx, room.Slug, view.Board)
-		// Resume dispute checks left pending, for example across a Hub restart.
+		// Resume dispute checks left pending, for example across a Hub restart, and open a verdict
+		// card missed between a commit and its creation. A failed card is retried on the next read.
 		if bytes.Contains(view.Board, []byte(`"disputes"`)) {
+			_ = s.ensureVerdictCards(room.Slug, view.Board)
 			s.kickArena(room.Slug)
 		}
 	}
@@ -367,11 +369,16 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 		for _, id := range commit.ChangedDeliveries {
 			s.emitDelivery(ctx, id)
 		}
+		for _, id := range commit.ChangedVerdicts {
+			s.emitVerdict(ctx, id)
+		}
 		for _, roadmap := range commit.ChangedRoadmaps {
 			s.emit("roadmap.updated", roadmap, []domain.RoadmapItem{})
 		}
 		receipt.Seq = posted.Message.Seq
 		if bytes.Contains(result.Board, []byte(`"disputes"`)) {
+			// The action is committed; a card that fails to open here opens on the next board read.
+			_ = s.ensureVerdictCards(room.Slug, result.Board)
 			s.kickArena(room.Slug)
 		}
 		return s.actionView(ctx, room.Slug, domain.CompanyView{Revision: result.Revision, Board: result.Board, Receipt: receipt, Dispatch: result.Dispatch, LeadSeats: view.LeadSeats, InvitedSeats: view.InvitedSeats})
