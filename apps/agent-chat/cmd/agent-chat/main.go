@@ -645,14 +645,14 @@ func runJoin(args []string) error {
 	if ws == "" {
 		ws, _ = os.Getwd()
 	}
+	c := client.New(*hubURL, *token)
 	ref := strings.TrimSpace(*convRef)
 	if ref == "" {
-		ref = "cli:" + domain.NormalizeAgentID(*asName)
+		ref = c.CLIConversationRef(*asName)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	c := client.New(*hubURL, *token)
 	res, err := c.JoinRoom(ctx, domain.JoinRoomInput{
 		Room:            strings.TrimSpace(*room),
 		JoinCode:        code,
@@ -1277,7 +1277,7 @@ func resolveOrJoinCLIMember(ctx context.Context, c *client.Client, roomSlug, asN
 		AgentName:       asName,
 		Role:            role,
 		ClientType:      "cli",
-		ConversationRef: "cli:" + domain.NormalizeAgentID(asName),
+		ConversationRef: c.CLIConversationRef(asName),
 		Workspace:       cwd,
 	})
 	if err != nil {

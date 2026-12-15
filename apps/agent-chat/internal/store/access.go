@@ -352,11 +352,9 @@ func pendingName(id, role string) string {
 	return "New " + role + " " + id[max(0, len(id)-4):]
 }
 
-// RenameAccess renames an invitation and every seat it holds. With onlyUnclaimed it is a
-// first-join claim that applies only while the invitation has no name, and returns the name
-// already stored when another session claimed it first. A non-nil position replaces the
+// RenameAccess renames an invitation and every seat it holds. A non-nil position replaces the
 // display position on every seat; it never changes the invitation's permission level.
-func (s *Store) RenameAccess(ctx context.Context, accessID, name string, position *string, onlyUnclaimed bool) (string, map[string]string, error) {
+func (s *Store) RenameAccess(ctx context.Context, accessID, name string, position *string) (string, map[string]string, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	tx, err := s.writer.BeginTx(ctx, nil)
@@ -364,6 +362,17 @@ func (s *Store) RenameAccess(ctx context.Context, accessID, name string, positio
 		return "", nil, err
 	}
 	defer tx.Rollback()
+	stored, seats, err := renameAccess(ctx, tx, accessID, name, position, false)
+	if err != nil {
+		return "", nil, err
+	}
+	return stored, seats, tx.Commit()
+}
+
+// renameAccess renames an invitation and its seats inside tx. With onlyUnclaimed it is a
+// first-join claim that applies only while the invitation has no name, and returns the name
+// already stored, with no seats, when another session claimed it first.
+func renameAccess(ctx context.Context, tx *sql.Tx, accessID, name string, position *string, onlyUnclaimed bool) (string, map[string]string, error) {
 	query := "UPDATE workspace_access SET name=? WHERE id=?"
 	if onlyUnclaimed {
 		query += " AND name=''"
@@ -406,5 +415,5 @@ func (s *Store) RenameAccess(ctx context.Context, accessID, name string, positio
 			return "", nil, err
 		}
 	}
-	return name, seats, tx.Commit()
+	return name, seats, nil
 }

@@ -82,20 +82,6 @@ func (s *Service) CheckPush(ctx context.Context, slug, member, session string, t
 	return s.store.CheckPush(ctx, slug, member, session, target)
 }
 
-// claimName names an unclaimed invitation after the name its client reports on first join.
-func (s *Service) claimName(ctx context.Context, a *domain.Access, reported string) (string, error) {
-	name, err := domain.ValidateDisplayName(reported)
-	if err != nil {
-		return "", domain.NewError(domain.ErrInvalidArgument, "This invitation has no name yet.", "Join with agent_name set to the name you want to use.")
-	}
-	stored, seats, err := s.store.RenameAccess(ctx, a.ID, name, nil, true)
-	if err != nil {
-		return "", err
-	}
-	s.emitRenamed(ctx, seats)
-	return stored, nil
-}
-
 // scopedJoin builds the join for an invited key. A seat that was never bound takes the client
 // type, conversation, workspace and auto-wake setting its client reports on the first join
 // (owner decision, 2026-12-14); the store applies it inside the join transaction only while the
@@ -146,7 +132,7 @@ func (s *Service) renameSelf(ctx context.Context, a *domain.Access, slug, member
 		}
 		position = &p
 	}
-	_, seats, err := s.store.RenameAccess(ctx, a.ID, name, position, false)
+	_, seats, err := s.store.RenameAccess(ctx, a.ID, name, position)
 	if err != nil {
 		return domain.Member{}, err
 	}

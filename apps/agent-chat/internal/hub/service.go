@@ -326,14 +326,23 @@ func (s *Service) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain
 			return domain.JoinRoomResult{}, domain.NewError(domain.ErrInvalidArgument, "Use your assigned channel and identity.", "")
 		}
 		name = a.Name
-		if name == "" {
-			claimed, err := s.claimName(ctx, a, in.AgentName)
+		// An unnamed invitation takes the name its client reports. The store claims it inside
+		// the join, so a refused join neither names the invitation nor announces a rename.
+		claim := name == ""
+		if claim {
+			reportedName, err := domain.ValidateDisplayName(in.AgentName)
 			if err != nil {
-				return domain.JoinRoomResult{}, err
+				return domain.JoinRoomResult{}, domain.NewError(domain.ErrInvalidArgument, "This invitation has no name yet.", "Join with agent_name set to the name you want to use.")
 			}
-			name = claimed
+			name = reportedName
 		}
 		in, unbound = scopedJoin(a, id, name, in)
+		if claim {
+			in.ClaimAccess = a.ID
+			if unbound != nil {
+				unbound.ClaimAccess = a.ID
+			}
+		}
 	}
 	verifiedByCode := false
 	if strings.TrimSpace(in.JoinCode) != "" {
@@ -500,6 +509,11 @@ func (s *Service) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain
 	res, fellBack, err := s.seatJoin(ctx, in, unbound)
 	if err != nil {
 		return domain.JoinRoomResult{}, err
+	}
+	if in.ClaimAccess != "" {
+		// Another session may have named the invitation first; its name stands.
+		name = res.Member.DisplayName
+		s.emitRenamed(ctx, res.Renamed)
 	}
 	if fellBack {
 		joinWarning = "Your seat holds a position on the project board, so the reported client binding was not applied. Ask the owner to bind it."

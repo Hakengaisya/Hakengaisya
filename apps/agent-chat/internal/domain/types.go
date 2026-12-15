@@ -553,6 +553,9 @@ type JoinRoomInput struct {
 	ContextLimit    int    `json:"context_limit,omitempty"`
 	// BindAccess makes the client fields a first binding for that invitation's unbound seat.
 	BindAccess string `json:"-"`
+	// ClaimAccess names that invitation after AgentName while it has no name. The claim commits
+	// with the join, so a refused join leaves the invitation unnamed.
+	ClaimAccess string `json:"-"`
 }
 
 type JoinRoomResult struct {
@@ -570,6 +573,8 @@ type JoinRoomResult struct {
 	EtiquetteHint       string        `json:"etiquette_hint"`
 	// Channels lists every seat of the caller's invitation that is online after the join.
 	Channels []ChannelSeat `json:"channels,omitempty"`
+	// Renamed maps channel to seat for every seat a first-join name claim renamed.
+	Renamed map[string]string `json:"-"`
 }
 
 // ChannelSeat is one channel seat of an invitation.

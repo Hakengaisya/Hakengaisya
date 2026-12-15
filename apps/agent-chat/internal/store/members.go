@@ -222,6 +222,7 @@ func (s *Store) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain.J
 		memberID            string
 		prevLastReadSeq     int64
 		reboundExistingUser bool
+		renamed             map[string]string
 	)
 	now := formatTime(time.Now().UTC())
 
@@ -266,6 +267,11 @@ func (s *Store) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain.J
 		}
 		if in.BindAccess != "" {
 			if err := bindOnce(ctx, tx, existingID, in.BindAccess, &clientType, &convRef, &workspace, &in.AutoWake); err != nil {
+				return err
+			}
+		}
+		if in.ClaimAccess != "" {
+			if _, renamed, err = renameAccess(ctx, tx, in.ClaimAccess, displayName, nil, true); err != nil {
 				return err
 			}
 		}
@@ -383,6 +389,7 @@ func (s *Store) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain.J
 		UnreadMessages:      unreadMsgs,
 		HasMoreUnread:       hasMoreUnread,
 		EtiquetteHint:       domain.EtiquetteHint,
+		Renamed:             renamed,
 	}, nil
 }
 

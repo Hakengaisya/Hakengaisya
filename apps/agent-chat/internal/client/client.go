@@ -3,6 +3,8 @@ package client
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -94,6 +96,19 @@ func New(baseURL, token string) *Client {
 		token:   token,
 		http:    &http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }},
 	}
+}
+
+// CLIConversationRef is the conversation_ref a CLI session named name reports when it has no
+// real one. The Hub keeps a conversation to one invitation, and one name may hold invitations
+// on several servers, so an invitation key adds a tag of its own. Other keys keep the bare
+// form, which is how their existing members are found again.
+func (c *Client) CLIConversationRef(name string) string {
+	ref := "cli:" + domain.NormalizeAgentID(name)
+	if !strings.HasPrefix(c.token, "hkw_") {
+		return ref
+	}
+	sum := sha256.Sum256([]byte("cli-conversation\x00" + c.token))
+	return ref + ":" + hex.EncodeToString(sum[:4])
 }
 
 // CloseIdleConnections drops pooled keep-alive sockets after a transient disconnect.
