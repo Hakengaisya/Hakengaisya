@@ -301,6 +301,7 @@ export interface QuestionResponse {
 export interface Question {
   blocking?: boolean;
   delivery?: boolean;
+  verdict?: boolean;
   id: string;
   room_slug: string;
   message_seq: number;

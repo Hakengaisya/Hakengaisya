@@ -398,9 +398,11 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
               value={note}
               disabled={submitting}
               placeholder={
-                isApprovalCard
-                  ? "评论 / 补充意见（可选，不填可直接提交）..."
-                  : "补充说明 / 评论（可选，不填可直接提交）..."
+                question.verdict
+                  ? "Rationale (required): why this verdict..."
+                  : isApprovalCard
+                    ? "评论 / 补充意见（可选，不填可直接提交）..."
+                    : "补充说明 / 评论（可选，不填可直接提交）..."
               }
               onChange={(e) => setNote(e.target.value)}
               onKeyDown={(e) => {
@@ -411,18 +413,20 @@ export const QuestionCard: React.FC<QuestionCardProps> = React.memo(({
               }}
             />
             <div className="q-footer-actions">
-              <button
-                type="button"
-                className="btn q-cancel-btn"
-                disabled={submitting}
-                onClick={() => void handleCancel()}
-              >
-                忽略
-              </button>
+              {!question.verdict && (
+                <button
+                  type="button"
+                  className="btn q-cancel-btn"
+                  disabled={submitting}
+                  onClick={() => void handleCancel()}
+                >
+                  忽略
+                </button>
+              )}
               <button
                 type="submit"
                 className="btn btn-primary q-submit-btn"
-                disabled={submitting || unansweredCount > 0}
+                disabled={submitting || unansweredCount > 0 || (!!question.verdict && !note.trim())}
               >
                 <Send size={12} />
                 <span>

@@ -1,0 +1,91 @@
+.dispute-desk { border-top: 1px solid var(--hairline); padding: 10px 0 8px; overflow-wrap: anywhere; }
+.dispute-head { padding-bottom: 6px; }
+.dispute-head > svg { color: var(--signal-accent); flex-shrink: 0; }
+.dispute-head strong { font-size: 13px; }
+.dispute-head small { flex: 1; }
+.dispute-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.dispute-pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--room-surface);
+  color: var(--ink-primary);
+  font-size: 12px;
+  text-align: left;
+}
+.dispute-pick[aria-pressed="true"] { border-color: var(--signal-accent); }
+.dispute-detail {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--room-surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+}
+.dispute-detail > .company-row strong { flex: 1; min-width: 100px; font-size: 14px; }
+.dispute-detail small, .dispute-detail p { margin: 0; }
+.dispute-state, .dispute-badge {
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 6px;
+  padding: 2px 7px;
+  background: var(--room-canvas);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+.dispute-state.arguing { color: var(--signal-accent); }
+.dispute-state.decision, .dispute-state.deferred { color: var(--signal-decision); }
+.dispute-state.adopted, .dispute-state.split { color: var(--signal-listening); }
+.dispute-state.cancelled { color: var(--ink-tertiary); }
+.dispute-badge.supported, .dispute-badge.holds, .dispute-badge.valid { color: var(--signal-listening); }
+.dispute-badge.refuted, .dispute-badge.fails { color: var(--signal-paused); }
+.dispute-badge.contested { color: var(--signal-decision); }
+.dispute-badge.pending { color: var(--signal-accent); }
+.dispute-badge:is(.superseded, .withdrawn, .unverified, .invalid, .moot) { color: var(--ink-tertiary); }
+.dispute-block { display: grid; gap: 4px; padding: 8px 10px; border-left: 2px solid var(--signal-decision); background: var(--room-canvas); border-radius: var(--radius-sm); }
+.dispute-verdict { border-left-color: var(--signal-listening); }
+.dispute-block h4, .dispute-block h5 { margin: 0; font-size: 13px; }
+.dispute-block h5 { margin-top: 4px; font-size: 12px; color: var(--ink-secondary); }
+.dispute-block ul, .dispute-checks { margin: 0; padding-left: 18px; font-size: 12px; display: grid; gap: 4px; }
+.dispute-block p { font-size: 13px; }
+.dispute-proposals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 8px;
+  margin-top: 4px;
+}
+.dispute-proposal {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--room-canvas);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+}
+.dispute-proposal[data-withdrawn="true"] { opacity: 0.7; }
+.dispute-proposal strong { flex: 1; min-width: 80px; font-size: 13px; }
+.dispute-claims, .dispute-filings { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.dispute-claim { display: grid; gap: 2px; padding-top: 6px; border-top: 1px solid var(--hairline); font-size: 12px; }
+.dispute-claim p { font-size: 13px; color: var(--ink-primary); }
+.dispute-filings { margin-top: 4px; padding-left: 10px; border-left: 2px solid var(--hairline); }
+.dispute-filing { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; font-size: 12px; }
+.dispute-filing small { flex-basis: 100%; }
+.dispute-checks code { font-size: 11px; }
+.dispute-form { width: min(640px, calc(100vw - 24px)); }
+.dispute-form fieldset { border: 1px solid var(--hairline); border-radius: var(--radius-sm); margin: 0; padding: 8px 10px 10px; display: grid; gap: 10px; position: relative; }
+.dispute-form legend { font-size: 12px; color: var(--ink-secondary); padding: 0 4px; }
+.dispute-form fieldset > .icon-btn { position: absolute; top: -4px; right: 6px; }
+.dispute-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.dispute-choices label { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+.dispute-field-error { color: var(--signal-paused); font-size: 12px; }
+.dispute-form .company-notice { padding: 8px 10px; border: 1px solid var(--signal-decision); border-radius: var(--radius-sm); }
+@media (max-width: 660px) {
+  .dispute-detail { padding: 8px; }
+  .dispute-proposals { grid-template-columns: minmax(0, 1fr); }
+}

@@ -116,6 +116,16 @@ MCP clients obtain a reference from `company_board.approvals[task]`. Supply its 
 
 The local client reads the card from `GET /api/v1/rooms/{chat}/delivery/{question_id}`. Its POST carries the same reference and a stable `request_id`, optional `review` (accept, return or defer), optional `merge` (allow, deny or defer), and review `evidence` and `note` when required. An identical retry cannot consume a second task version. A different payload under the same ID is rejected. A new submission requires a new reference.
 
+### Open and decide a dispute
+
+When two or more departments disagree on how to reach one objective, the owner can let them compete ([adversarial mode](adversarial-mode.md)). The channel must be bound to the repository checkout, and the project needs one department per competing proposal.
+
+- In **Work**, open **Disputes** below the departments and select **Open dispute**. Enter a title, the objective and its acceptance check, the base repository (remote URL or name) and commit, and at least one check: a short name, the command with one argument per line, a description, and optionally a metric and a timeout in seconds. Checks run under your account in each proposal's worktree. Add one proposal per department with its approach and optionally an employee; blank rules use the defaults shown.
+- The desk shows each proposal side by side with its claims, their status and the latest run, valid rebuttals and defenses, the open points per round and, at the end of the argument, the decision package with the recommendation.
+- **Escalate** ends the argument early. **Cancel dispute** stops every proposal while the dispute is undecided. **Give verdict** adopts one proposal that submitted a commit, splits the open points into spikes or defers; a written rationale is required. **Reopen** starts a new round for a deferred dispute.
+- Verdict and reopen apply to the version you reviewed. If the dispute changed meanwhile, the dialog asks you to review it again. A verdict given in Work also closes the verdict card in chat; the card itself cannot be dismissed.
+- Invited members see the desk read-only.
+
 ## Recover work after a client reconnect
 
 Call `company_inbox` with the exact `room` and joined `member_id` at startup, after a wake and before resuming a task. The result is scoped to the current MCP session. Reading it creates no assignment, message or chat turn.

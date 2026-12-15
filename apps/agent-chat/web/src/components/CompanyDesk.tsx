@@ -26,6 +26,8 @@ import {
   type ReviewData,
 } from "./PeerReview";
 import { DeliveryRequest, DeliveryStatus, type Delivery } from "./DeliveryApproval";
+import { DisputeDesk } from "./DisputeDesk";
+import { proposalTaskActions, type Dispute } from "../disputes";
 
 interface Team {
   id: string;
@@ -52,6 +54,8 @@ interface Task extends ReviewData {
   reuse?: boolean;
   replacement?: { title: string; worker?: string };
   writes: string[];
+  /** Dispute this task competes in as a proposal. */
+  dispute?: string;
   usage?: {
     input_tokens: number | null;
     cached_input_tokens?: number | null;
@@ -63,6 +67,7 @@ interface Board {
   objective: string;
   departments: Team[];
   jobs: Task[];
+  disputes?: Dispute[];
 }
 interface View {
   approvals?: Record<string, Delivery>;
@@ -262,6 +267,20 @@ export function CompanyDesk({
       setRetry((n) => n + 1);
     } finally {
       setBusy(false);
+    }
+  };
+  // Dispute actions are owner-only; the desk keeps its own dialog and errors.
+  const sendDispute = async (action: Record<string, unknown>) => {
+    try {
+      const v = await request<View>(path, {
+        method: "POST",
+        headers: { "X-Hakengaisya-Owner": "board" },
+        body: JSON.stringify(action),
+      });
+      update(v);
+      return v.receipt;
+    } finally {
+      setRetry((n) => n + 1);
     }
   };
   const op = draft?.op;
@@ -488,14 +507,18 @@ export function CompanyDesk({
                       Start work
                     </button>
                   )}
-                  {!readonly && !locked && actor === j.worker && j.state === "working" && (
-                    <button
-                      className="btn btn-primary"
-                      onClick={() => begin({ op: "submit", team: d, job: j })}
-                    >
-                      Submit for review
-                    </button>
-                  )}
+                  {!readonly &&
+                    !locked &&
+                    actor === j.worker &&
+                    j.state === "working" &&
+                    proposalTaskActions(board?.disputes, j).submit && (
+                      <button
+                        className="btn btn-primary"
+                        onClick={() => begin({ op: "submit", team: d, job: j })}
+                      >
+                        Submit for review
+                      </button>
+                    )}
                   {!readonly &&
                     !locked &&
                     (owner || lead) &&
@@ -538,15 +561,19 @@ export function CompanyDesk({
                   )}
                   {manage && !locked && isLive(j) && j.state !== "stopping" && (
                     <>
-                      <button className="btn" onClick={() => begin({ op: "revise", team: d, job: j })}>
-                        Change task
-                      </button>
-                      <button
-                        className="btn btn-ghost"
-                        onClick={() => begin({ op: "cancel", team: d, job: j })}
-                      >
-                        Cancel task
-                      </button>
+                      {proposalTaskActions(board?.disputes, j).revise && (
+                        <button className="btn" onClick={() => begin({ op: "revise", team: d, job: j })}>
+                          Change task
+                        </button>
+                      )}
+                      {proposalTaskActions(board?.disputes, j).cancel && (
+                        <button
+                          className="btn btn-ghost"
+                          onClick={() => begin({ op: "cancel", team: d, job: j })}
+                        >
+                          Cancel task
+                        </button>
+                      )}
                     </>
                   )}
                   {!readonly && (owner || actor === j.worker) && j.state === "stopping" && (
@@ -717,6 +744,18 @@ export function CompanyDesk({
             </p>
           )}
           {teams.filter((t) => !t.parent).map((t) => teamSection(t))}
+          {(!!board.disputes?.length || (owner && !readonly)) && (
+            <DisputeDesk
+              disputes={board.disputes ?? []}
+              jobs={jobs}
+              teams={teams}
+              name={name}
+              up={up}
+              owner={owner && !readonly}
+              room={room.slug}
+              send={sendDispute}
+            />
+          )}
         </div>
       )}
       {delivery && (
