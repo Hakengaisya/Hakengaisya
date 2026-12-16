@@ -288,6 +288,7 @@ func serveWithBrowser(args []string, openBrowserURL func(string)) error {
 	svc := hub.NewService(st, hub.WithSessionLogs(home))
 	defer svc.CloseWakeWorkers()
 	svc.StartPresenceReaper(ctx, 15*time.Second)
+	svc.StartUsageCollector(ctx, 5*time.Minute)
 
 	mcp := mcpserver.NewServer(svc)
 	mcp.StartNotificationForwarder(ctx)

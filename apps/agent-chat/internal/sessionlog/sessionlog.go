@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -148,6 +149,8 @@ var formats = map[string]format{
 			if len(v.Payload.Info.Last) > 0 && json.Unmarshal(v.Payload.Info.Last, &last) == nil && last.Input != nil && last.Output != nil {
 				r.last = counts{*last.Input, value(last.Cached), *last.Output, last.Cached != nil}
 			}
+			// Codex records carry no id; the time and running total name one for a later re-read.
+			r.id = fmt.Sprintf("%s/%d/%d", v.Timestamp, r.n.input, r.n.output)
 			var err error
 			r.at, err = stamp(v.Timestamp)
 			return r, err == nil, err
@@ -232,30 +235,38 @@ var formats = map[string]format{
 	},
 }
 
-// Read sums the usage a session logged with start < time <= end. found is false, and nothing
-// should be recorded, when the client or session is not readable here, when the session does
-// not have exactly one log file inside the client's own directory, or when the window holds no
-// tokens. An untrustworthy record in the window is an error.
-func Read(home, client, session string, start, end time.Time) (usage Usage, found bool, err error) {
+// Call is one model call a session logged. Input includes the cached part. Cached and Cost are
+// nil when the record does not state them. ID is the same whenever the log is read again.
+type Call struct {
+	At     time.Time
+	ID     string
+	Cached *int64
+	Cost   *float64
+	Input  int64
+	Output int64
+}
+
+// Calls returns the model calls a session logged with start < time <= end, newest first. found
+// is false when the client or session is not readable here or the session does not have exactly
+// one log file inside the client's own directory. An untrustworthy record at or after start is
+// an error.
+func Calls(home, client, session string, start, end time.Time) (calls []Call, found bool, err error) {
 	f, ok := formats[client]
 	if !ok || !sessionID.MatchString(session) {
-		return Usage{}, false, nil
+		return nil, false, nil
 	}
 	root := filepath.Join(append([]string{home}, f.root...)...)
 	paths, err := filepath.Glob(filepath.Join(root, f.name(session)))
 	if err != nil || len(paths) != 1 {
-		return Usage{}, false, err
+		return nil, false, err
 	}
 	if !plain(root, paths[0]) {
-		return Usage{}, false, nil
+		return nil, false, nil
 	}
 	records, err := window(paths[0], f, start, end)
 	if err != nil {
-		return Usage{}, false, err
+		return nil, false, err
 	}
-	total := counts{cacheKnown: true}
-	var cost float64
-	priced := true
 	// records run from the newest back to the baseline at or before start, if the log has one.
 	for i, r := range records {
 		if !r.at.After(start) {
@@ -273,22 +284,53 @@ func Read(home, client, session string, start, end time.Time) (usage Usage, foun
 			}
 		}
 		if !n.valid() {
-			return Usage{}, false, errInvalid
+			return nil, false, errInvalid
 		}
-		total = counts{total.input + n.input, total.cached + n.cached, total.output + n.output, total.cacheKnown && n.cacheKnown}
-		if priced = priced && r.cost != nil; priced {
-			cost += *r.cost
+		c := Call{At: r.at, ID: r.id, Input: n.input, Output: n.output, Cost: r.cost}
+		if n.cacheKnown {
+			c.Cached = &n.cached
 		}
+		calls = append(calls, c)
 	}
-	if total.input == 0 && total.output == 0 {
+	return calls, true, nil
+}
+
+// add sums a call into u. Cached and Cost stay known only while every call so far, counted by
+// calls, stated them.
+func (u *Usage) add(c Call, calls int) {
+	u.Input, u.Output = u.Input+c.Input, u.Output+c.Output
+	if calls == 0 || u.Cached != nil {
+		u.Cached = sum(u.Cached, c.Cached)
+	}
+	if calls == 0 || u.Cost != nil {
+		u.Cost = sum(u.Cost, c.Cost)
+	}
+}
+
+// sum returns a new total of two stated values, or nil when the second is unknown.
+func sum[T int64 | float64](total, next *T) *T {
+	if next == nil {
+		return nil
+	}
+	v := *next
+	if total != nil {
+		v += *total
+	}
+	return &v
+}
+
+// Read sums the usage a session logged with start < time <= end. found is false, and nothing
+// should be recorded, when Calls finds no readable log or the window holds no tokens.
+func Read(home, client, session string, start, end time.Time) (usage Usage, found bool, err error) {
+	calls, found, err := Calls(home, client, session, start, end)
+	if err != nil || !found {
+		return Usage{}, false, err
+	}
+	for i, c := range calls {
+		usage.add(c, i)
+	}
+	if usage.Input == 0 && usage.Output == 0 {
 		return Usage{}, false, nil
-	}
-	usage = Usage{Input: total.input, Output: total.output}
-	if total.cacheKnown {
-		usage.Cached = &total.cached
-	}
-	if priced {
-		usage.Cost = &cost
 	}
 	return usage, true, nil
 }

@@ -97,6 +97,95 @@ type UsageGroup struct {
 	UsageTotals
 }
 
+// UsageSessionSeat is a seat whose consent covers its connected CLI session. First is when the
+// owner first allowed counting through it; Since is when the current reading began, zero once
+// the owner stopped it.
+type UsageSessionSeat struct {
+	First    time.Time
+	Since    time.Time
+	Room     string
+	MemberID string
+	Name     string
+	Client   string
+	Session  string
+}
+
+// UsageCall is one model call read from a counted session's log. Only these numbers are kept.
+type UsageCall struct {
+	At                time.Time
+	CachedInputTokens *int64
+	CostUSD           *float64
+	ID                string
+	InputTokens       int64
+	OutputTokens      int64
+}
+
+// UsageSessionSource is a seat the owner connected to a CLI session, and whether everything
+// that session logs is counted.
+type UsageSessionSource struct {
+	// Since is when the owner allowed counting; nothing logged earlier is read.
+	Since *time.Time `json:"since,omitempty"`
+	// CollectedUntil is how far the stored calls reach. Absent before the first collection.
+	CollectedUntil  *time.Time `json:"collected_until,omitempty"`
+	MemberID        string     `json:"member_id"`
+	Name            string     `json:"name"`
+	ClientType      string     `json:"client_type"`
+	ConversationRef string     `json:"conversation_ref"`
+	Enabled         bool       `json:"enabled"`
+	// Readable is false when the log could not be read at the last collection.
+	Readable bool `json:"readable"`
+	// Collected is true while figures of this session are stored, also after counting stopped.
+	Collected bool `json:"collected"`
+}
+
+// UsageSessionSetting turns counting on or off for a seat's session. Forget, with Enabled
+// false, also deletes the figures collected so far.
+type UsageSessionSetting struct {
+	Enabled  *bool  `json:"enabled"`
+	MemberID string `json:"member_id"`
+	Client   string `json:"client_type"`
+	Session  string `json:"conversation_ref"`
+	Forget   bool   `json:"forget"`
+}
+
+// UsageWindow is a span in which a session worked on a task. A zero End is still open.
+type UsageWindow struct {
+	Start time.Time
+	End   time.Time
+}
+
+// UsageFigures sums logged model calls. Cached input and cost are null unless every call
+// stated them. InputTokens includes the cached part.
+type UsageFigures struct {
+	CachedInputTokens *int64   `json:"cached_input_tokens"`
+	CostUSD           *float64 `json:"cost_usd"`
+	Calls             int      `json:"calls"`
+	InputTokens       int64    `json:"input_tokens"`
+	OutputTokens      int64    `json:"output_tokens"`
+}
+
+// UsageSession is everything one connected CLI session logged in the period, as collected from
+// its own log. It overlaps the task submissions of its seats and must not be added to them.
+type UsageSession struct {
+	// Since is when the owner last allowed counting. Absent while counting is off; the figures
+	// are then what earlier consents collected.
+	Since *time.Time `json:"since,omitempty"`
+	// CollectedUntil is how far the figures reach while counting is on.
+	CollectedUntil *time.Time `json:"collected_until,omitempty"`
+	// Counting is true while the session's log is being read.
+	Counting bool   `json:"counting"`
+	Name     string `json:"name"`
+	// Client is the CLI whose log is read.
+	Client string `json:"client"`
+	// Rooms are the channels where a seat of this session is counted.
+	Rooms []string `json:"rooms"`
+	// Readable is false when the log could not be read at the last collection; the figures then
+	// stop at CollectedUntil.
+	Readable     bool         `json:"readable"`
+	InTasks      UsageFigures `json:"in_tasks"`
+	OutsideTasks UsageFigures `json:"outside_tasks"`
+}
+
 type UsageSummary struct {
 	From     *time.Time `json:"from,omitempty"`
 	To       *time.Time `json:"to,omitempty"`
@@ -105,5 +194,8 @@ type UsageSummary struct {
 	Scope   string       `json:"scope"`
 	GroupBy string       `json:"group_by,omitempty"`
 	Groups  []UsageGroup `json:"groups,omitempty"`
-	Total   UsageTotals  `json:"total"`
+	// Sessions lists connected CLI sessions the owner chose to count in full. The owner reads all
+	// of them; an invitation reads only a session of its own seat. Absent when a channel is named.
+	Sessions []UsageSession `json:"sessions,omitempty"`
+	Total    UsageTotals    `json:"total"`
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -241,6 +242,36 @@ func (h *Handlers) Usage(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, summary)
+}
+
+// SessionUsageSources lists, for the owner on this machine only, a channel's seats connected to a
+// CLI session and whether everything that session logs is counted. PATCH {member_id,
+// client_type, conversation_ref, enabled, forget?} changes one seat and returns the list.
+func (h *Handlers) SessionUsageSources(w http.ResponseWriter, r *http.Request) {
+	if h.meta.AllowNonLoopback || !localBoardRequest(r, false) {
+		denied(w)
+		return
+	}
+	slug := r.PathValue("slug")
+	if r.Method == http.MethodPatch {
+		var in domain.UsageSessionSetting
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF {
+			writeAPIError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Send member_id, client_type, conversation_ref and enabled.", "")
+			return
+		}
+		if err := h.svc.SetUsageSession(r.Context(), slug, in); err != nil {
+			writeDomainError(w, err)
+			return
+		}
+	}
+	sources, err := h.svc.UsageSessionSources(r.Context(), slug)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sources": sources})
 }
 
 // Tasks lists the Work tasks of a server's channels the caller may see.

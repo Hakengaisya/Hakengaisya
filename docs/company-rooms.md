@@ -216,6 +216,12 @@ When both token counts are missing, a local Hub can use a Codex, Claude Code or 
 
 The reader skips missing, ambiguous or invalid measurements, overlapping attempts in one session and files reached through links below the session directory. Without a prior cumulative reading, the first in-window call contributes its own count. The time window cannot distinguish unrelated calls made during the same assignment. Use a dedicated session when attribution matters.
 
+The optional **Whole session** setting covers all activity in the linked conversation. `GET /api/v1/rooms/{slug}/session-usage-sources` lists eligible seats. A local owner can send `PATCH` with the exact `member_id`, `client_type`, `conversation_ref` and `enabled` value shown in settings. The default is off. The Hub checks the log on startup and every five minutes. It retains call identifiers for deduplication, timestamps, token counts and any stated cost. It looks back one minute on each pass for delayed records. For cumulative readings the reader may inspect a preceding counter to calculate a difference. The stored measurements exclude periods when no seat enabled collection.
+
+Open the server's **Sessions** tab for an overview. Session totals include calls during and outside task windows. They can overlap the per-submission report. An owner sees the server's sessions. An invited member, including a lead, sees only their own sessions. A channel-filtered summary omits whole sessions. `counting` indicates whether collection is active. `collected_until` is the last saved collection position and `readable` reports whether the log was accessible. The split uses call timestamps. It cannot prove the purpose of a particular call.
+
+Turning off the setting keeps the recorded figures. A separate confirmed request with `"enabled": false` and `"forget": true` removes the seat's record. Removing a seat, deleting its channel or changing its binding also ends its association. The Hub removes the session's stored calls when no other seat retains them.
+
 These are figures clients state or log about themselves. They do not prove what a provider billed.
 
 ## Recover work after a client reconnect

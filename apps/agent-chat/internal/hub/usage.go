@@ -2,9 +2,11 @@ package hub
 
 import (
 	"context"
+	"errors"
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 	"github.com/agent-chat/agent-chat/internal/sessionlog"
@@ -75,6 +77,11 @@ func (s *Service) Usage(ctx context.Context, q domain.UsageQuery) (domain.UsageS
 		addUsage(&groups[g.Key].UsageTotals, e)
 	}
 	finishUsage(&out.Total)
+	if s.sessionHome != "" && q.Room == "" {
+		if out.Sessions, err = s.sessionUsage(ctx, a, out.ServerID, q.From, q.To); err != nil {
+			return domain.UsageSummary{}, err
+		}
+	}
 	if len(groups) == 0 {
 		return out, nil
 	}
@@ -119,6 +126,198 @@ func addUsage(t *domain.UsageTotals, e domain.UsageEvent) {
 		t.WallReported++
 		t.WallSeconds += *e.WallSeconds
 	}
+}
+
+// SetUsageSession lets the owner choose whether everything a seat's connected CLI session logs
+// from now on is counted.
+func (s *Service) SetUsageSession(ctx context.Context, room string, in domain.UsageSessionSetting) error {
+	if in.MemberID == "" || in.Enabled == nil {
+		return domain.NewError(domain.ErrInvalidArgument, "Send member_id, client_type, conversation_ref and enabled.", "")
+	}
+	if *in.Enabled && s.sessionHome == "" {
+		return cliError("No local session folder is available.")
+	}
+	return s.store.SetUsageSession(ctx, room, in.MemberID, in.Client, in.Session, *in.Enabled, in.Forget)
+}
+
+// UsageSessionSources lists, for the owner, a channel's seats that can be counted in full.
+func (s *Service) UsageSessionSources(ctx context.Context, room string) ([]domain.UsageSessionSource, error) {
+	if domain.Scope(ctx) != nil {
+		return nil, domain.NewError(domain.ErrPermissionDenied, "Only the owner can see which sessions are counted.", "")
+	}
+	return s.store.UsageSessionSources(ctx, room)
+}
+
+// usageOverlap is re-read on every collection so a record flushed late is not missed. A call
+// read twice replaces itself.
+const usageOverlap = time.Minute
+
+// consentedSession is one session and the seats whose consent covers it.
+type consentedSession struct {
+	seats []domain.UsageSessionSeat
+	// since is the earliest date among the seats still counting, zero when none is.
+	since time.Time
+	// first is the earliest consent among the seats; nothing older belongs to them.
+	first time.Time
+}
+
+// consentedSessions groups seats, which arrive ordered by session.
+func consentedSessions(seats []domain.UsageSessionSeat) []consentedSession {
+	var out []consentedSession
+	for i := 0; i < len(seats); {
+		g := consentedSession{first: seats[i].First}
+		j := i
+		for ; j < len(seats) && seats[j].Session == seats[i].Session; j++ {
+			if t := seats[j].Since; !t.IsZero() && (g.since.IsZero() || t.Before(g.since)) {
+				g.since = t
+			}
+			if seats[j].First.Before(g.first) {
+				g.first = seats[j].First
+			}
+		}
+		g.seats = seats[i:j]
+		out = append(out, g)
+		i = j
+	}
+	return out
+}
+
+// CollectUsage reads what each counted session's log gained since the last round and stores the
+// calls' numbers. A log that cannot be read keeps its position and is tried again next round;
+// a failure with one session does not hold up the others.
+func (s *Service) CollectUsage(ctx context.Context) error {
+	if s.sessionHome == "" {
+		return nil
+	}
+	if err := s.store.PruneUsage(ctx); err != nil {
+		return err
+	}
+	seats, err := s.store.UsageSessions(ctx, "")
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, g := range consentedSessions(seats) {
+		if g.since.IsZero() {
+			continue
+		}
+		session := g.seats[0].Session
+		from, _, _, err := s.store.UsageCollected(ctx, session)
+		if err != nil {
+			failed = errors.Join(failed, err)
+			continue
+		}
+		// Never before the owner's consent, whatever position an earlier consent left.
+		if from.Before(g.since) {
+			from = g.since
+		}
+		now := time.Now()
+		client, _, _ := SupportsAutoResume(g.seats[0].Client)
+		logged, found, readErr := sessionlog.Calls(s.sessionHome, client, session, from, now)
+		calls := make([]domain.UsageCall, len(logged))
+		for i, c := range logged {
+			calls[i] = domain.UsageCall{ID: c.ID, At: c.At, InputTokens: c.Input, OutputTokens: c.Output, CachedInputTokens: c.Cached, CostUSD: c.Cost}
+		}
+		readable := found && readErr == nil
+		if until := now.Add(-usageOverlap); readable && until.After(from) {
+			from = until
+		}
+		failed = errors.Join(failed, s.store.SaveUsageCalls(ctx, session, g.since, calls, from, readable))
+	}
+	return failed
+}
+
+// StartUsageCollector runs CollectUsage now and then every interval until ctx ends.
+func (s *Service) StartUsageCollector(ctx context.Context, interval time.Duration) {
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			_ = s.CollectUsage(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+}
+
+// sessionUsage sums, for each counted session the caller may see, the collected calls of the
+// period, split by whether a seat of the session was working on a task at the time.
+func (s *Service) sessionUsage(ctx context.Context, a *domain.Access, serverID string, from, to time.Time) ([]domain.UsageSession, error) {
+	seats, err := s.store.UsageSessions(ctx, serverID)
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.UsageSession
+	for _, g := range consentedSessions(seats) {
+		session := g.seats[0].Session
+		u, own := domain.UsageSession{Name: g.seats[0].Name, Counting: !g.since.IsZero()}, a == nil
+		if u.Counting {
+			u.Since = &g.since
+		}
+		u.Client, _, _ = SupportsAutoResume(g.seats[0].Client)
+		for _, seat := range g.seats {
+			u.Rooms = append(u.Rooms, seat.Room)
+			own = own || a.Seats[seat.Room] == seat.MemberID
+		}
+		if !own {
+			continue
+		}
+		until, readable, collected, err := s.store.UsageCollected(ctx, session)
+		if err != nil {
+			return nil, err
+		}
+		if u.Readable = readable; collected {
+			u.CollectedUntil = &until
+		}
+		windows, err := s.store.UsageTaskWindows(ctx, session)
+		if err != nil {
+			return nil, err
+		}
+		// Calls from before these seats' first consent were collected for seats not listed here.
+		since := from
+		if g.first.After(since) {
+			since = g.first
+		}
+		calls, err := s.store.UsageCalls(ctx, session, since, to)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range calls {
+			f := &u.OutsideTasks
+			for _, w := range windows {
+				// Calls are kept to the millisecond, so the window's start is compared at that grain.
+				if !c.At.Before(w.Start.Truncate(time.Millisecond)) && (w.End.IsZero() || !c.At.After(w.End)) {
+					f = &u.InTasks
+					break
+				}
+			}
+			// Cached input and cost stay known only while every call so far stated them.
+			if f.Calls == 0 || f.CachedInputTokens != nil {
+				f.CachedInputTokens = plus(f.CachedInputTokens, c.CachedInputTokens)
+			}
+			if f.Calls == 0 || f.CostUSD != nil {
+				f.CostUSD = plus(f.CostUSD, c.CostUSD)
+			}
+			f.Calls, f.InputTokens, f.OutputTokens = f.Calls+1, f.InputTokens+c.InputTokens, f.OutputTokens+c.OutputTokens
+		}
+		out = append(out, u)
+	}
+	return out, nil
+}
+
+// plus returns a new total of two stated values, or nil when the second is unknown.
+func plus[T int64 | float64](total, next *T) *T {
+	if next == nil {
+		return nil
+	}
+	v := *next
+	if total != nil {
+		v += *total
+	}
+	return &v
 }
 
 // WithSessionLogs lets the Hub read local CLI session logs below home for submissions that
