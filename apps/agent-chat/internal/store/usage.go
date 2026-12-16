@@ -101,8 +101,7 @@ func recordUsage(ctx context.Context, tx *sql.Tx, slug string, c *domain.Company
 // submission reported no tokens and the owner connected the worker's seat to its current CLI
 // session. A conversation reference a client reported about itself never qualifies. ok is also
 // false when another seat of the same session worked during the window, because the session's
-// tokens could then not be told apart. A task of such a seat that began before the window and
-// was cancelled in it without that seat acting leaves no trace here.
+// tokens could then not be told apart.
 func (s *Store) UsageGap(ctx context.Context, room string, revision int64) (gap UsageGap, ok bool, err error) {
 	const posted = " JOIN messages msg ON msg.room_slug=e.room_slug AND msg.seq=e.seq"
 	var task, member, start, end string
@@ -124,12 +123,17 @@ func (s *Store) UsageGap(ctx context.Context, room string, revision int64) (gap 
 		return gap, false, err
 	}
 	gap.Start, gap.End = parseTime(start), parseTime(end)
-	// Another seat of this session that is working now, or that started, stopped or submitted
-	// inside the window, even if the seat has since been removed.
+	// Another seat of this session that is working now, or a task such a seat ever started that
+	// was started, stopped or submitted inside the window. The stop may be confirmed by the owner
+	// and the seat may since be removed, so the task is followed, not the actor. A later worker of
+	// that task can also match; that only leaves this submission unknown.
 	rows, err := s.reader.QueryContext(ctx, `SELECT '' FROM members o JOIN company_rooms c ON c.room_slug=o.room_slug, json_each(c.board,'$.jobs') j
  WHERE o.removed=0 AND lower(o.conversation_ref)=? AND o.member_id<>? AND json_extract(j.value,'$.worker')=o.member_id AND json_extract(j.value,'$.state') IN ('working','stopping')
- UNION ALL SELECT msg.created_at FROM members o JOIN company_events e ON e.room_slug=o.room_slug AND e.actor=o.member_id`+posted+`
- WHERE lower(o.conversation_ref)=? AND o.member_id<>? AND json_extract(e.action,'$.op') IN ('start','stopped','submit')`,
+ UNION ALL SELECT msg.created_at FROM members o
+ JOIN company_events began ON began.room_slug=o.room_slug AND began.actor=o.member_id AND json_extract(began.action,'$.op')='start'
+ JOIN company_events e ON e.room_slug=began.room_slug AND e.revision>=began.revision AND json_extract(e.action,'$.id')=json_extract(began.action,'$.id')
+  AND json_extract(e.action,'$.op') IN ('start','stopped','submit')`+posted+`
+ WHERE lower(o.conversation_ref)=? AND o.member_id<>?`,
 		gap.Session, member, gap.Session, member)
 	if err != nil {
 		return gap, false, err

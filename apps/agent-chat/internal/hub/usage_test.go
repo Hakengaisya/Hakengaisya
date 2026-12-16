@@ -152,14 +152,15 @@ func TestUnreportedUsageIsReadOnlyFromOwnerConfirmedSessionLogs(t *testing.T) {
 	accept("delivery", shared, submit(coderCtx, "delivery", coderSeat, "s-coder", shared, view, nil))
 	accept("ops", elsewhere, submit(coderCtx, "ops", coder.Seats["ops"], "s-coder", elsewhere, opsView, nil))
 
-	// The other channel's task is stopped inside the window, so that seat is idle at the submission.
+	// The owner confirms the other channel's stop inside the window, so that seat is idle at the
+	// submission and took no action of its own.
 	halted, opsView := create("ops", "halted")
 	opsView = begin(coderCtx, "ops", coder.Seats["ops"], "s-coder", halted, opsView)
 	interrupted, view := create("delivery", "interrupted")
 	view = begin(coderCtx, "delivery", coderSeat, "s-coder", interrupted, view)
 	logged(confirmed, time.Now())
 	opsView = act(leadCtx, "ops", lead.Seats["ops"], "s-lead", false, map[string]any{"op": "cancel", "id": halted, "version": taskVersion(t, opsView, halted)})
-	act(coderCtx, "ops", coder.Seats["ops"], "s-coder", false, map[string]any{"op": "stopped", "id": halted, "version": taskVersion(t, opsView, halted), "evidence": "no writes left"})
+	act(owner, "ops", "", "", true, map[string]any{"op": "stopped", "id": halted, "version": taskVersion(t, opsView, halted), "evidence": "the worker has stopped"})
 	submit(coderCtx, "delivery", coderSeat, "s-coder", interrupted, view, nil)
 
 	got, err := h.svc.Usage(owner, domain.UsageQuery{GroupBy: "task"})
