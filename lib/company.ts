@@ -1714,7 +1714,7 @@ export function changeCompany(input: CompanyRequest) {
         notifyFilers(d);
         message = disputeMessage(d, `reopened in round ${d.round}`, []);
       } else {
-        const stops = applyVerdict(d, {
+        const { stops, record } = applyVerdict(d, {
           outcome: c.outcome,
           proposal: c.proposal,
           rationale: c.rationale,
@@ -1727,9 +1727,10 @@ export function changeCompany(input: CompanyRequest) {
           const j = board.jobs.find((job) => job.id === winner);
           if (j) tell(j.worker || department(board, j.department).lead);
         }
-        message = disputeMessage(d, `verdict ${d.verdict?.outcome}${winner ? ` ${winner}` : ''}`, [
-          d.verdict?.rationale ?? '',
-        ]);
+        message = [
+          disputeMessage(d, `verdict ${d.verdict?.outcome}${winner ? ` ${winner}` : ''}`, []),
+          ...record,
+        ].join('\n');
       }
       d.version++;
       break;
@@ -1778,6 +1779,8 @@ export function changeCompany(input: CompanyRequest) {
     id,
     reused: false,
     stopReceipt: c.op === 'stopped',
+    // The verdict event is the channel's decision record: the Hub posts it as a decision.
+    decision: c.op === 'dispute_verdict',
     dispatch: c.op === 'start' ? board.jobs.find((j) => j.id === id)?.dispatch : undefined,
   };
 }
