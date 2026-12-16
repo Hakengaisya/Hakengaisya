@@ -166,7 +166,7 @@ func (s *Service) RoadmapToTask(ctx context.Context, slug, itemID string, in dom
 		return empty, err
 	}
 	if in.Existing != nil {
-		if in.Acceptance != "" || in.Title != "" || in.Department != "" || in.AfterCancel != "" || in.ReviewPolicy != nil || in.Member != "" || in.Writes != nil {
+		if in.Acceptance != "" || in.Title != "" || in.Department != "" || in.AfterCancel != "" || in.ReviewPolicy != nil || in.Member != "" || in.Writes != nil || in.Constraints != nil {
 			return empty, domain.NewError(domain.ErrInvalidArgument, "Existing tasks accept only the task reference and roadmap timestamp.", "")
 		}
 		source := domain.ChecklistSource{Room: room.Slug, Item: item.ID, Round: item.ReworkCount}
@@ -229,6 +229,9 @@ func (s *Service) RoadmapToTask(ctx context.Context, slug, itemID string, in dom
 	payload := map[string]any{
 		"op": "create", "title": title, "acceptance": in.Acceptance, "writes": writes,
 		"request_id": requestID,
+	}
+	if in.Constraints != nil {
+		payload["constraints"] = in.Constraints
 	}
 	if in.ReviewPolicy != nil {
 		if in.ReviewPolicy.Reviewers != nil && len(in.ReviewPolicy.Reviewers) == 0 {

@@ -133,7 +133,7 @@ Remove `--dry-run` to install. Choose any combination of `agy`, `claude`, `codex
 
 ## Register and review work
 
-A channel has one project. Opening an existing project returns its current board and original receipt without changing the director or objective. A discussion or a board read creates no work. A client carrying out an authorized request should check `company_board` and register missing work before edits or tests. A Worker without a task sends the prepared brief to the responsible Lead or owner.
+A channel has one project. Opening an existing project returns its current board and original receipt without changing the director or objective. A discussion or a board read creates no work. Start with `company_inbox`. A responsible lead checks `company_board` and registers missing work before edits or tests. A Worker without a task sends the prepared brief to the responsible Lead or owner.
 
 For a Lead's own work, call `company_action` from the joined MCP seat with a change like the following.
 
@@ -142,6 +142,7 @@ For a Lead's own work, call `company_action` from the joined MCP seat with a cha
   "op": "intake",
   "title": "Export invoices",
   "acceptance": "Exported totals match the ledger",
+  "constraints": ["Preserve invoice IDs", "Keep all amounts in cents"],
   "writes": ["src/export", "tests/export"],
   "request_id": "general/42/export-invoices"
 }
@@ -149,7 +150,13 @@ For a Lead's own work, call `company_action` from the joined MCP seat with a cha
 
 Intake creates the missing project, a Delivery department and the first assignment in one transaction. On an existing board, select a department you lead if the choice is ambiguous. Use `create` for queued or delegated work. The director can lead a top-level team. A lead can take a task directly without occupying a second staff seat. The assigned employee must confirm **Start work** and see the working state before executing. Submit a result reference and evidence. A lead's own work goes to their parent supervisor, with owner review for a working director. The producer cannot accept or return their own delivery.
 
-Use the same optional `request_id` per source and deliverable for retries of `intake`, `create` or `handoff`. Conflicting reuse is rejected. Matching live tasks in the same department with the same source, objective, completion check and write paths reuse the original card even without an ID. Changing the requested worker cannot transfer a duplicate. Check the current worker and version on the returned board. The action receipt provides the original event revision, actual room sequence, task ID where applicable and a reused flag. Existing records are preserved. Inspect older duplicates before revising or cancelling any surplus cards.
+### What an employee receives
+
+In **Task constraints**, enter one rule per line, up to 12 rules of 500 characters each. Put every rule the employee needs on the task itself. A manager's inbox retains the project objective. A contributor's inbox names the task and its rules, and a new dispatch uses this task as its brief. This changes the default context. It does not restrict the existing room board or prevent explicit requests for more background. Clients can still see the board in a normal action response. Previously started tasks keep their saved dispatch.
+
+A task revision keeps its rules if `constraints` is omitted. Supply an empty list to clear them. The team receives the new rules only with the replacement. On a cross-team handoff, write the rules that apply to the receiving team. The accepted result and evidence cross with it. The originating team's instructions stay on the earlier card.
+
+Use the same optional `request_id` per source and deliverable for retries of `intake`, `create` or `handoff`. Conflicting reuse is rejected. Matching live tasks in the same department with the same source, objective, completion check, constraints and write paths reuse the original card even without an ID. If only the constraints changed, revise the existing card. Changing the requested worker cannot transfer a duplicate. Check the current worker and version on the returned board. The action receipt provides the original event revision, actual room sequence, task ID where applicable and a reused flag. Existing records are preserved. Inspect older duplicates before revising or cancelling any surplus cards.
 
 A lead can rename their own department. Its parent supervisor or owner can rename or remove it. Removal requires no staff, child departments or task history.
 

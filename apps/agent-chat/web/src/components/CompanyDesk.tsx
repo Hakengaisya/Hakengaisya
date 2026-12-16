@@ -44,6 +44,7 @@ interface Task extends ReviewData {
   state: string;
   version: number;
   worker: string;
+  constraints?: string[];
   reviewer?: string;
   department: string;
   from?: string;
@@ -53,7 +54,7 @@ interface Task extends ReviewData {
   evidence?: string;
   feedback?: string;
   reuse?: boolean;
-  replacement?: { title: string; worker?: string; acceptance: string; writes: string[] };
+  replacement?: { title: string; worker?: string; acceptance: string; writes: string[]; constraints?: string[] };
   supersedes?: { id: string; version: number; revision: number };
   superseded_by?: string;
   message_source?: { seq: number };
@@ -78,6 +79,7 @@ function TaskChange({ previous, name }: { previous?: Task; name: (id: string) =>
       {change && <p>Changed by {name(change.actor)} · Board revision {change.revision}</p>}
       <p>Previous goal · {previous.title}</p>
       <p>Previous check · {previous.acceptance}</p>
+      {previous.constraints?.map(rule => <p key={rule}>Previous constraint · {rule}</p>)}
       <p>Previous writes · {previous.writes.join(", ") || "Read only"}</p>
       {receipt && <p>Stop confirmed by {name(receipt.actor)} · Board revision {receipt.revision} · {receipt.evidence}</p>}
     </>
@@ -279,6 +281,8 @@ export function CompanyDesk({
       action.version = draft.job.version;
     }
     if (data.capacity) action.capacity = Number(data.capacity);
+    if (typeof data.constraints === "string")
+      action.constraints = data.constraints.split("\n").map((line) => line.trim()).filter(Boolean);
     if (typeof data.writes === "string")
       action.writes = data.writes
         .split("\n")
@@ -457,6 +461,12 @@ export function CompanyDesk({
                   <dt>Acceptance</dt>
                   <dd>{j.acceptance}</dd>
                 </div>
+                {!!j.constraints?.length && (
+                  <div>
+                    <dt>Constraints</dt>
+                    <dd>{j.constraints.map((rule) => <div key={rule}>{rule}</div>)}</dd>
+                  </div>
+                )}
                 {j.result && (
                   <div>
                     <dt>Deliverable</dt>
@@ -504,6 +514,7 @@ export function CompanyDesk({
                   <strong>Waiting for {name(j.worker)} to stop</strong>
                   <p>Next · {j.replacement.title}</p>
                   <p>New check · {j.replacement.acceptance}</p>
+                  {j.replacement.constraints?.map(rule => <p key={rule}>New constraint · {rule}</p>)}
                   <p>Proposed writes · {j.replacement.writes.join(", ") || "Read only"}</p>
                 </div>
               )}
@@ -1018,6 +1029,17 @@ export function CompanyDesk({
                     required
                     maxLength={500}
                     defaultValue={op === "revise" ? draft.job?.acceptance : (draft.spike?.acceptance ?? "")}
+                  />
+                </label>
+                <label>
+                  Task constraints (optional)
+                  <textarea
+                    className="input"
+                    name="constraints"
+                    rows={2}
+                    maxLength={6011}
+                    placeholder="One rule per line. Include only rules this task needs."
+                    defaultValue={op === "revise" ? draft.job?.constraints?.join("\n") : ""}
                   />
                 </label>
                 <label>

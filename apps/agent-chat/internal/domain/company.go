@@ -115,6 +115,7 @@ type RoadmapTaskInput struct {
 	Department   string            `json:"department"`
 	Title        string            `json:"title,omitempty"`
 	Acceptance   string            `json:"acceptance"`
+	Constraints  []string          `json:"constraints,omitempty"`
 	Writes       []string          `json:"writes,omitempty"`
 }
 

@@ -51,6 +51,7 @@ interface Department {
   staff: string[];
 }
 interface Scope {
+  constraints?: string[];
   review_policy?: ReviewPolicy;
   department: string;
   title: string;
@@ -113,6 +114,7 @@ interface Action {
   previous?: string;
   worker?: string;
   capacity?: number;
+  constraints?: string[];
   writes?: string[];
   acceptance?: string;
   result?: string;
@@ -158,6 +160,13 @@ const label = (s: unknown, field: string, limit = 500) => {
   check(isText(s) && s.trim().length <= limit, `Supply ${field} (up to ${limit} characters)`);
   return s.trim();
 };
+function taskConstraints(value: unknown) {
+  check(Array.isArray(value) && value.length <= 12, 'Supply up to 12 task constraints');
+  const rules = value.map((line) => label(line, 'a task constraint'));
+  check(new Set(rules).size === rules.length, 'Remove duplicate task constraints');
+  return rules;
+}
+
 function reviewField(value: unknown, field: string, required: boolean) {
   if (!required && (value === undefined || (typeof value === 'string' && !value.trim()))) return '';
   return label(value, field);
@@ -290,7 +299,12 @@ export function nextCompanyWork(input: CompanyRequest) {
     member_id: actor,
     revision: board?.revision ?? 0,
     held: !!held,
-    objective: board?.objective ?? null,
+    objective:
+      board &&
+      !workerOnly &&
+      (actor === board.director || board.departments.some((d) => d.lead === actor))
+        ? board.objective
+        : null,
   };
   if (!board) return { ...view, items: [] };
   const items = [];
@@ -304,6 +318,7 @@ export function nextCompanyWork(input: CompanyRequest) {
       state: j.state,
       title: j.title,
       acceptance: j.acceptance,
+      ...(j.constraints?.length ? { constraints: j.constraints } : {}),
       ...(j.supersedes ? { supersedes: j.supersedes } : {}),
       ...(j.message_source ? { message_source: j.message_source } : {}),
     };
@@ -558,11 +573,14 @@ export function changeCompany(input: CompanyRequest) {
         'Each reviewer must use a distinct conversation',
       );
     }
+    const constraints =
+      c.constraints === undefined ? original?.constraints : taskConstraints(c.constraints);
     const writes = normalizeWrites(c.writes ?? []);
     check(writes.length <= 32 && writes.every((s) => s.length < 256), 'Write scope is too large');
     return {
       department: d.id,
       review_policy: policy,
+      ...(constraints?.length ? { constraints } : {}),
       title: label(c.title, 'work objective'),
       acceptance: label(c.acceptance, 'a completion check'),
       worker,
@@ -696,6 +714,7 @@ export function changeCompany(input: CompanyRequest) {
           !!prior.message_source === !!src &&
           (!c.department || prior.department === scope.department) &&
           taskKey(prior) === key &&
+          sha256Digest(prior.constraints ?? []) === sha256Digest(scope.constraints ?? []) &&
           (!c.review_policy ||
             sha256Digest(normalizePolicy(prior.review_policy)) ===
               sha256Digest(scope.review_policy)),
@@ -718,6 +737,11 @@ export function changeCompany(input: CompanyRequest) {
       (j) =>
         live(j) && j.from === source?.id && j.department === scope.department && taskKey(j) === key,
     );
+    if (duplicate)
+      check(
+        sha256Digest(duplicate.constraints ?? []) === sha256Digest(scope.constraints ?? []),
+        'Existing task has different constraints. Revise that task instead.',
+      );
     if (duplicate && c.review_policy)
       check(
         sha256Digest(normalizePolicy(duplicate.review_policy)) ===
@@ -775,6 +799,11 @@ export function changeCompany(input: CompanyRequest) {
   }
   check(c.op === 'open' || c.op === 'intake' || board.director, 'Open a project first');
   check(typeof c.op === 'string', 'Supply a company action');
+  if (c.constraints !== undefined)
+    check(
+      ['intake', 'create', 'handoff', 'revise'].includes(c.op),
+      'Set task constraints on the brief or a revision',
+    );
   if (c.worker !== undefined) check(typeof c.worker === 'string', 'Employee ID must be text');
   if (c.parent !== undefined) check(typeof c.parent === 'string', 'Parent department must be text');
   switch (c.op) {
@@ -1271,8 +1300,8 @@ export function changeCompany(input: CompanyRequest) {
         run_id: `${room}-${j.id}-${j.version}`,
         domain: 'software-engineering',
         lead_context: hierarchy.root_context,
-        objective: board.objective,
-        constraints: [],
+        objective: j.title,
+        constraints: j.constraints ?? [],
         acceptance: [j.acceptance],
         reporting_lines: hierarchy.reporting_lines,
         external_inputs: contextInputs,

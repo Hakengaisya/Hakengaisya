@@ -10,9 +10,14 @@ import (
 func companyInboxTool() ToolDefinition {
 	return ToolDefinition{
 		Name:        "company_inbox",
-		Description: "Read your actionable work after joining or reconnecting. Optional pending_mentions are unread chat references, distinct from assignments. Deduplicate by room and seq. Read from your saved cursor and acknowledge only after processing. No side effects. Process stopped first. For assign with can_offer, only the receiving Lead or owner can open team claims with offer_handoff. To take eligible work, call company_action claim with the ID and version. Refresh after a conflict. Claiming does not authorize writes. Start an assignment through company_action and wait for the working state and dispatch. Resume only an active dispatch for your own seat. A review packet requires independent verification. Optional roadmap_sync_hint entries are suggestions only. Link relevant tasks with roadmap_to_task after verifying the intended checklist and task. When held, wait except for stop acknowledgements. Recheck before writing or submitting.",
+		Description: "Read your actionable work after joining or reconnecting. Optional pending_mentions are unread chat references, distinct from assignments. Deduplicate by room and seq. Read from your saved cursor and acknowledge only after processing. No side effects. Process stopped first. For assign with can_offer, only the receiving Lead or owner can open team claims with offer_handoff. To take eligible work, call company_action claim with the ID and version. Refresh after a conflict. Claiming does not authorize writes. Start an assignment through company_action and wait for the working state and dispatch. Follow its objective, constraints and acceptance. Only managers receive the project objective in this inbox. Resume only an active dispatch for your own seat. A review packet requires independent verification. Optional roadmap_sync_hint entries are suggestions only. Link relevant tasks with roadmap_to_task after verifying the intended checklist and task. When held, wait except for stop acknowledgements. Recheck before writing or submitting.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"room", "member_id"}, "properties": map[string]any{"room": map[string]string{"type": "string"}, "member_id": map[string]string{"type": "string"}}, "additionalProperties": false},
 	}
+}
+
+func taskConstraintsSchema() map[string]any {
+	return map[string]any{"type": "array", "maxItems": 12, "uniqueItems": true, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 500},
+		"description": "Task-specific requirements for create, intake, handoff or revise. A revision keeps them if omitted. An empty list clears them."}
 }
 
 func reviewPolicySchema() map[string]any {
@@ -33,7 +38,7 @@ func companyTool(write bool) ToolDefinition {
 	description := "Read goals, department leads, employees, task IDs, current versions and handoffs. Chat presence alone does not mean a task started."
 	if write {
 		name = "company_action"
-		description = "Use the joined seat. Before edits or tests inspect company_board. An invited Lead uses intake(title,acceptance,writes,request_id?,department?) for their own work, or open(title) to coordinate a team. " +
+		description = "Use the joined seat and inspect company_inbox. Leads check company_board before organizing work. Include applicable constraints in the brief. An invited Lead uses intake(title,acceptance,writes,request_id?,department?) for their own work, or open(title) to coordinate a team. " +
 			"Supply a stable request_id per source and deliverable on intake/create/handoff. Check receipt.id, seq and reused. " +
 			"A director or parent uses department(title,member,capacity,parent?), capacity(department,capacity) or remove_department(department). " +
 			"A Lead can rename_department(department,title), staff/release(department,member), create(department,title,acceptance,writes,worker?), assign(id,version,worker), revise(id,version,title,acceptance,writes,worker?), cancel(id,version) or handoff(id,version,department,title,acceptance,writes). " +
@@ -60,6 +65,7 @@ func companyTool(write bool) ToolDefinition {
 			"created_at": map[string]string{"type": "string"}, "edited_at": map[string]string{"type": "string"},
 		}, "required": []string{"room", "seq", "id", "created_at"}, "additionalProperties": false}
 		fields["review_policy"] = reviewPolicySchema()
+		fields["constraints"] = taskConstraintsSchema()
 		fields["writes"] = map[string]any{"type": "array", "items": map[string]string{"type": "string"}}
 		fields["usage"] = map[string]string{"type": "object", "description": "Observed input_tokens, output_tokens and optional cached_input_tokens, cost_usd, wall_seconds, evidence_reference. Unknown values stay null. Report this attempt only, never a session's running total: usage_summary adds every submission."}
 		props["change"] = map[string]any{"type": "object", "required": []string{"op"}, "properties": fields, "additionalProperties": false}

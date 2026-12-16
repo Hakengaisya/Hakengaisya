@@ -18,6 +18,8 @@ import test from 'node:test';
 import type { Summary } from '../apps/agent-chat/web/src/usage.ts';
 
 type WorkDispatch = {
+  task_objective: string;
+  constraints: string[];
   run_id: string;
   packet_id: string;
   actor_context: string;
@@ -37,6 +39,7 @@ type Board = {
     jobs: {
       id: string;
       version: number;
+      constraints?: string[];
       worker: string;
       reviewer?: string;
       state: string;
@@ -1675,6 +1678,7 @@ test('a revised chat request survives a restart and passes a checked artifact be
     request_id: 'manifest-request',
     message_source: { room: 'general', ...source },
     title: 'Manifest',
+    constraints: ['Keep the existing schema'],
     acceptance: 'Includes current version',
     writes: ['package.json'],
   };
@@ -1693,6 +1697,12 @@ test('a revised chat request survives a restart and passes a checked artifact be
   const a = (await builder.act({ op: 'start', id: original.id, version: 2 })).dispatch;
   const b = (await analyst.act({ op: 'start', id: separate.id, version: 1 })).dispatch;
   assert.ok(a && b);
+  assert.equal((await builder.inbox()).objective, null);
+  assert.equal((await pack.inbox()).objective, 'Ship a recoverable update');
+  assert.equal(a.task_objective, 'Manifest');
+  assert.deepEqual(a.constraints, ['Keep the existing schema']);
+  assert.equal(JSON.stringify(a).includes('Ship a recoverable update'), false);
+  assert.equal(JSON.stringify(b).includes('Keep the existing schema'), false);
   assert.deepEqual(a.writes, ['package.json']);
   assert.deepEqual(b.writes, ['migration.json']);
   const output = path.join(dir, 'package.json');
@@ -1706,6 +1716,7 @@ test('a revised chat request survives a restart and passes a checked artifact be
     department: packaging,
     worker: builder.member,
     title: 'Manifest with rollback',
+    constraints: ['Keep the existing schema', 'Retain the previous release'],
     acceptance: 'Keeps versions 1 and 2',
     writes: ['package.json'],
   });
@@ -1753,6 +1764,12 @@ test('a revised chat request survives a restart and passes a checked artifact be
   const work = (await worker.act({ op: 'start', id: next.id, version: next.version })).dispatch;
   assert.ok(work);
   assert.deepEqual(work.acceptance, ['Keeps versions 1 and 2']);
+  assert.deepEqual(work.constraints, ['Keep the existing schema', 'Retain the previous release']);
+  assert.deepEqual((await worker.inbox()).items[0].dispatch, work);
+  assert.equal(
+    JSON.stringify(await checker.inbox()).includes('Retain the previous release'),
+    false,
+  );
   assert.notEqual(work.run_id, a.run_id);
   assert.equal(work.actor_context, a.actor_context);
   assert.deepEqual(work.writes, ['package.json']);
@@ -1823,6 +1840,8 @@ test('a revised chat request survives a restart and passes a checked artifact be
   };
   assert.equal(received.task, next.id);
   assert.equal(received.reference, 'package.json');
+  assert.deepEqual(final.constraints, []);
+  assert.equal(JSON.stringify(final).includes('Retain the previous release'), false);
   const payload = JSON.parse(await readFile(path.join(dir, received.reference), 'utf8'));
   assert.equal(Number(payload.previous), JSON.parse(await readFile(baseline, 'utf8'))[0]);
   assert.deepEqual(final.writes, []);
@@ -2234,6 +2253,7 @@ test('two workers race for one list task, one starts it, and rework keeps its so
       room: 'general',
       member: lead.member,
       acceptance: 'Three states persist',
+      constraints: ['Keep prior states'],
       writes: ['src/checklist'],
     });
   const created = await convert();
@@ -2292,6 +2312,7 @@ test('two workers race for one list task, one starts it, and rework keeps its so
     /overlaps/,
   );
   const started = await employee.act({ op: 'start', id: task.id, version: assignment.version });
+  assert.deepEqual(started.dispatch?.constraints, ['Keep prior states']);
   const submitted = await employee.act({
     op: 'submit',
     id: task.id,
@@ -2338,12 +2359,14 @@ test('two workers race for one list task, one starts it, and rework keeps its so
     item: source.id,
     target_room: 'general',
     acceptance: 'Three states persist',
+    constraints: ['Keep prior states'],
     writes: ['src/checklist'],
   };
   await assert.rejects(lead.tool('roadmap_to_task', retryRequest), /TASK_CANCELLED/);
   const replace = () => lead.tool('roadmap_to_task', { ...retryRequest, after_cancel: next.id });
   const fresh = await replace();
   assert.notEqual(fresh.id, next.id);
+  assert.deepEqual(fresh.company.board.jobs.at(-1).constraints, ['Keep prior states']);
   assert.equal((await replace()).id, fresh.id);
   assert.equal((await read()).tasks?.length, 3);
 });

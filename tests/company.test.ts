@@ -143,6 +143,98 @@ test('a worker invitation that bound its own client still cannot lead a departme
   apply('director', { ...create, member: 'producer' });
 });
 
+test('dispatch keeps the task brief separate from the project goal across roles and revisions', () => {
+  const { input, apply } = fixture();
+  apply('director', { op: 'department', member: 'manager', title: 'Reports', capacity: 1 });
+  apply('manager', { op: 'staff', department: 'D2', member: 'producer' });
+  const constraints = ['Keep formulas intact', 'Use schema 2'];
+  const request = {
+    op: 'create',
+    department: 'D2',
+    worker: 'producer',
+    ...scope,
+    request_id: 'export-2',
+    constraints,
+  };
+  const { id } = apply('manager', request);
+  assert.equal(apply('manager', request).reused, true);
+  assert.throws(
+    () => apply('manager', { ...request, constraints: ['A conflicting rule'] }),
+    /different work/,
+  );
+  assert.throws(
+    () => apply('manager', { ...request, request_id: undefined, constraints: [] }),
+    /different constraints/,
+  );
+  const inbox = () => nextCompanyWork({ ...input, actor: 'producer', workerOnly: true });
+  assert.equal(inbox().objective, null);
+  assert.equal(nextCompanyWork({ ...input, actor: 'manager' }).objective, 'Finance');
+  assert.equal(nextCompanyWork({ ...input, actor: 'director' }).objective, 'Finance');
+  assert.equal(nextCompanyWork({ ...input, actor: 'producer' }).objective, null);
+  assert.deepEqual(inbox().items[0].constraints, constraints);
+  const started = apply('producer', { op: 'start', id, version: 1 });
+  assert.ok('dispatch' in started);
+  const first = started.dispatch;
+  assert.ok(first);
+  assert.equal(first.task_objective, scope.title);
+  assert.equal(first.inputs.find((i) => i.id === 'task_brief')?.external, scope.title);
+  assert.deepEqual(first.constraints, constraints);
+  assert.deepEqual(first.prefix_cache_contract.layers?.l1_task_header.constraints, constraints);
+  assert.equal(JSON.stringify(inbox()).includes('Finance'), false);
+  const revise = {
+    op: 'revise',
+    id,
+    version: 2,
+    ...scope,
+    worker: 'producer',
+    acceptance: 'Rows sorted',
+  };
+  apply('manager', revise);
+  assert.equal(inbox().items[0].action, 'stopped');
+  const next = apply('producer', { op: 'stopped', id, version: 3, evidence: 'Stopped' }).board
+    .jobs[1];
+  assert.deepEqual(next.constraints, constraints);
+  const revised = apply('manager', {
+    ...revise,
+    id: next.id,
+    version: next.version,
+    constraints: ['Use schema 3'],
+  }).board.jobs[2];
+  const changed = apply('producer', {
+    op: 'start',
+    id: revised.id,
+    version: revised.version,
+  });
+  assert.ok('dispatch' in changed);
+  const updated = changed.dispatch;
+  assert.ok(updated);
+  assert.deepEqual(updated.constraints, ['Use schema 3']);
+  assert.equal(JSON.stringify(inbox()).includes('Use schema 2'), false);
+  assert.deepEqual(first.constraints, constraints);
+  assert.notEqual(
+    first.prefix_cache_contract.frozen_prefix_sha256,
+    updated.prefix_cache_contract.frozen_prefix_sha256,
+  );
+});
+
+test('invalid task constraints are rejected and explicitly clearing them requires a revision', () => {
+  const { apply } = fixture();
+  apply('director', { op: 'department', member: 'manager', title: 'Review', capacity: 1 });
+  const request = { op: 'create', department: 'D2', ...scope };
+  for (const constraints of [
+    [''],
+    ['a', ' a '],
+    ['x'.repeat(501)],
+    Array.from({ length: 13 }, (_, i) => String(i)),
+  ]) {
+    assert.throws(() => apply('manager', { ...request, constraints }), /constraint/i);
+  }
+  const { id } = apply('manager', { ...request, constraints: ['Keep columns'] });
+  const cleared = apply('manager', { ...request, op: 'revise', id, version: 1, constraints: [] });
+  assert.deepEqual(cleared.board.jobs[0].constraints, ['Keep columns']);
+  assert.equal(cleared.board.jobs[1].constraints, undefined);
+});
+
 function handedOff() {
   const { input, apply } = fixture();
   apply('director', { op: 'department', member: 'director', title: 'Build', capacity: 1 });

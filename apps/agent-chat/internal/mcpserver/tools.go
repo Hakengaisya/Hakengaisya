@@ -189,6 +189,7 @@ func AllTools() []ToolDefinition {
 					"department":    map[string]any{"type": "string", "description": "Department ID. Omit for the first task or the only department."},
 					"title":         map[string]any{"type": "string", "description": "Task objective; defaults to the item title."},
 					"acceptance":    map[string]any{"type": "string", "description": "Completion check the reviewer verifies."},
+					"constraints":   taskConstraintsSchema(),
 					"writes":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Workspace-relative paths the task may change."},
 				},
 				"required":             []string{"room", "item", "target_room"},
@@ -802,13 +803,14 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			Department   string                   `json:"department"`
 			Title        string                   `json:"title"`
 			Acceptance   string                   `json:"acceptance"`
+			Constraints  []string                 `json:"constraints"`
 			Writes       []string                 `json:"writes"`
 		}
 		if err := decodeStrict(args, &p); err != nil {
 			return wrapDomainErr(err), nil
 		}
 		res, err := s.svc.RoadmapToTask(ctx, p.Room, p.Item, domain.RoadmapTaskInput{
-			Existing: p.Existing, ReviewPolicy: p.ReviewPolicy, Room: p.TargetRoom, AfterCancel: p.AfterCancel, Member: p.Member, Department: p.Department, Title: p.Title, Acceptance: p.Acceptance, Writes: p.Writes,
+			Existing: p.Existing, ReviewPolicy: p.ReviewPolicy, Room: p.TargetRoom, AfterCancel: p.AfterCancel, Member: p.Member, Department: p.Department, Title: p.Title, Acceptance: p.Acceptance, Constraints: p.Constraints, Writes: p.Writes,
 		})
 		if err != nil {
 			return wrapDomainErr(err), nil

@@ -657,6 +657,7 @@ export function TaskForm({
       .filter(Boolean);
     const base = {
       title: title.trim(),
+      constraints: String(data.get("constraints") ?? "").split("\n").map(line => line.trim()).filter(Boolean),
       acceptance,
       writes,
       department: team || undefined,
@@ -803,6 +804,16 @@ export function TaskForm({
             maxLength={500}
             rows={3}
             placeholder="How should the reviewer verify it?"
+          />
+        </label>
+        <label>
+          Task constraints (optional)
+          <textarea
+            name="constraints"
+            rows={2}
+            disabled={busy}
+            maxLength={6011}
+            placeholder="One rule per line. Include only rules this task needs."
           />
         </label>
         <label>
