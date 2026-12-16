@@ -63,7 +63,7 @@ The owner can record the initial constraints, acceptance criteria and approved d
 - To change a current assignment as well, open **Change task** on that task. Select **Update the project goal with this task** and revise the local brief. The two changes commit together. A stale goal or task version rejects the whole edit. Other tasks continue. A later change for future work cannot redirect a replacement waiting for its stop acknowledgement.
 - Open **View history** to see who changed which version, the reason and the affected task. Every handoff carries both the receiving task's goal version and its source version. The history records approved decisions entered by the owner. It grants no additional approval or merge rights.
 
-For a new MCP brief, pass the current `company_board.board.goal_version` in `goal_version` with `intake`, `create`, `revise`, `handoff` or a new `roadmap_to_task`. Omitting it selects v1. The Hub refuses stale briefs. A retry with the original request ID and unchanged brief can recover the committed receipt. Linking an existing task uses its original reference without creation fields.
+For a new MCP brief, pass the current `company_board.board.goal_version` in `goal_version` with `intake`, `create`, `revise`, `handoff` or a new `roadmap_to_task`. Omitting it selects v1. The Hub refuses stale briefs. Retry with the original request ID, goal version and unchanged brief to recover its receipt. Reusing the ID with a different goal version is rejected. Linking an existing task uses its original reference without creation fields.
 
 ### Redirecting a task while other teams continue
 

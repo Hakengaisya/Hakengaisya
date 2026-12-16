@@ -2046,6 +2046,13 @@ test('a revised chat request survives a restart and passes a checked artifact be
   assert.equal((await analyst.inbox()).goal, undefined);
   assert.equal((await analyst.inbox()).items[0].goal_version, 1);
   await assert.rejects(hub.owner({ op: 'revise_goal', goal }), /goal changed/);
+  await assert.rejects(pack.act({ ...change, goal_version: 2 }), /different work/);
+  const retried = await pack.act({ ...change, goal_version: 1 });
+  assert.equal(retried.receipt?.id, original.id);
+  assert.equal(retried.receipt?.reused, true);
+  assert.equal(retried.receipt?.version, 4);
+  assert.equal(retried.receipt?.state, 'stopping');
+  assert.equal(retried.receipt?.goal_version, 1);
   await assert.rejects(
     qa.act({
       op: 'create',

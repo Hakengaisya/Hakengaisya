@@ -855,6 +855,7 @@ export function changeCompany(input: CompanyRequest) {
     if (prior) {
       check(
         prior.from === source?.id &&
+          (prior.goal_version ?? 1) === (c.goal_version ?? 1) &&
           !!prior.message_source === !!src &&
           (!c.department || prior.department === scope.department) &&
           taskKey(prior) === key &&

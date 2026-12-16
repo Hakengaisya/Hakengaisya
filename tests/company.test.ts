@@ -87,6 +87,7 @@ test('only the owner can revise a goal and existing assignments stay pinned to t
   assert.throws(() => owner(revise), /goal changed/);
   assert.throws(() => owner({ ...revise, goal: { ...updatedGoal, version: 2 } }), /before saving/);
   assert.equal(apply('manager', create).reused, true);
+  assert.throws(() => apply('manager', { ...create, goal_version: 2 }), /different work/);
   const { request_id: _, ...missing } = create;
   assert.throws(() => apply('manager', missing), /goal changed/);
   assert.throws(() => apply('manager', { ...missing, goal_version: 2 }), /earlier goal/);
