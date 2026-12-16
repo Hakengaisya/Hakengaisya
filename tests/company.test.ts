@@ -160,6 +160,128 @@ test('a combined goal and task change commits together and freezes the replaceme
   );
 });
 
+test('a failed check survives reassignment without handing out prior peer votes', () => {
+  const { input, apply } = fixture();
+  const department = apply('director', {
+    op: 'department',
+    member: 'manager',
+    title: 'Delivery',
+    capacity: 1,
+  }).id;
+  apply('manager', { op: 'staff', department, member: 'producer' });
+  const constraints = ['Keep both columns', 'Preserve tax codes'];
+  const { id } = apply('manager', {
+    op: 'create',
+    ...scope,
+    department,
+    worker: 'producer',
+    constraints,
+  });
+  apply('producer', { op: 'start', id, version: 1 });
+  const submitted = apply('producer', {
+    op: 'submit',
+    id,
+    version: 2,
+    result: 'before.csv',
+    evidence: 'Two rows',
+  });
+  const change = {
+    op: 'return',
+    id,
+    version: 3,
+    note: 'Use the original code',
+    evidence: 'Compare row 2 with the fixture',
+    failed_constraint: 1,
+  };
+  assert.throws(() => apply('producer', change), /direct lead/);
+  for (const failed_constraint of [-1, 2, 0.5])
+    assert.throws(() => apply('manager', { ...change, failed_constraint }), /failed constraint/);
+  assert.throws(() => apply('manager', { ...change, op: 'accept' }), /Only a return/);
+  for (const drift of [
+    { title: 'Different' },
+    { acceptance: 'Rewritten' },
+    { constraints: [] },
+    { writes: [] },
+    { goal_version: 3 },
+    { result: 'wrong file' },
+    { evidence: 'new text' },
+  ]) {
+    const board = structuredClone(submitted.board);
+    Object.assign(board.jobs[0], drift);
+    assert.throws(() => changeCompany({ ...input, board, actor: 'manager', change }), /differs/);
+  }
+  const peerVote = apply('director', {
+    op: 'vote',
+    id,
+    version: 3,
+    decision: 'changes',
+    evidence: 'Private peer check',
+    note: 'Previous version',
+  });
+  const returned = apply('manager', { ...change, review_revision: peerVote.revision });
+  const first = returned.board.jobs[0].review_history?.[0];
+  assert.ok(first);
+  assert.equal(first.criterion, constraints[1]);
+  assert.equal(first.result, 'before.csv');
+  assert.equal(first.submitted_evidence, 'Two rows');
+  assert.equal(first.evidence, change.evidence);
+  assert.equal(first.version, 3);
+  assert.equal(first.worker, 'producer');
+  assert.equal(first.reviewer, 'manager');
+  assert.equal(first.votes?.[0].decision, 'changes');
+  assert.equal(first.decision, 'returned');
+  assert.equal(
+    nextCompanyWork({ ...input, actor: 'manager' }).items[0].correction?.criterion,
+    constraints[1],
+  );
+  const inbox = () => nextCompanyWork({ ...input, actor: 'producer', workerOnly: true });
+  assert.equal(inbox().items[0].correction, undefined);
+  apply('producer', { op: 'claim', id, version: 4 });
+  assert.equal(inbox().items[0].correction?.evidence, change.evidence);
+  assert.equal(
+    nextCompanyWork({ ...input, actor: 'producer', held: true }).items[0].correction,
+    undefined,
+  );
+  const started = apply('producer', { op: 'start', id, version: 5 });
+  assert.ok('dispatch' in started);
+  const correction = started.dispatch?.inputs.find((i) => i.id === 'correction')?.external;
+  assert.deepEqual(correction, {
+    version: 3,
+    revision: returned.revision,
+    goal_version: 1,
+    criterion: constraints[1],
+    result: first.result,
+    note: first.note,
+    evidence: first.evidence,
+  });
+  assert.doesNotMatch(JSON.stringify(started.dispatch), /Private peer check/);
+  assert.equal(
+    started.dispatch?.inputs.find((i) => i.id === 'review_feedback')?.external,
+    change.note,
+  );
+  apply('producer', {
+    op: 'submit',
+    id,
+    version: 6,
+    result: 'fixed.csv',
+    evidence: 'Codes restored',
+  });
+  const accepted = apply('manager', {
+    op: 'accept',
+    id,
+    version: 7,
+    note: 'Confirmed',
+    evidence: 'Compared all rows',
+  });
+  const history = accepted.board.jobs[0].review_history;
+  assert.equal(history?.length, 2);
+  assert.deepEqual(history?.[0], first);
+  assert.equal(history?.[1].decision, 'accepted');
+  assert.equal(history?.[1].criterion, scope.acceptance);
+  assert.equal(history?.[1].evidence, 'Compared all rows');
+  assert.equal(history?.[1].votes, undefined);
+});
+
 test('a legacy board preserves the original goal without inventing an author', () => {
   const { input, board } = fixture();
   delete board.goals;
@@ -1078,6 +1200,8 @@ test('legacy owner acceptance without extra fields preserves the actual decision
   const accepted = result.board.jobs[0];
   assert.equal(accepted.state, 'accepted');
   assert.equal(accepted.feedback, undefined);
+  assert.equal(accepted.review_history?.[0].evidence, undefined);
+  assert.equal(accepted.review_history?.[0].note, undefined);
   assert.equal(accepted.evidence, 'worker check');
   assert.equal(result.message.includes('undefined'), false);
   const checkpoint = accepted.run?.packets.work_delivery.review?.checks[0];

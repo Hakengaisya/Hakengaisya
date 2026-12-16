@@ -17,6 +17,7 @@ import { request } from "../api/client";
 import { isChatWorker, type Access, type Member, type Room } from "../types/domain";
 import "../styles/company.css";
 import {
+  ReviewHistory,
   ReviewMeter,
   Reviewers,
   PolicyForm,
@@ -28,7 +29,7 @@ import {
 import { DeliveryRequest, DeliveryStatus, type Delivery } from "./DeliveryApproval";
 import { DisputeDesk } from "./DisputeDesk";
 import { GoalFields, GoalHistory, takeGoal, type Goal } from "./ProjectGoal";
-import { proposalTaskActions, type Dispute, type SpikeTask } from "../disputes";
+import { competingReviewer, proposalTaskActions, type Dispute, type SpikeTask } from "../disputes";
 
 interface SeatRequest {
   revision: number;
@@ -318,6 +319,10 @@ export function CompanyDesk({
       action.version = draft.job.version;
     }
     if (data.capacity) action.capacity = Number(data.capacity);
+    if (form.has("failed_constraint")) {
+      if (data.failed_constraint === "") delete action.failed_constraint;
+      else action.failed_constraint = Number(data.failed_constraint);
+    }
     if (op === "request_capacity" || op === "capacity")
       action.version = draft.team?.capacity_revision ?? 0;
     if (op === "approve_capacity" || op === "decline_capacity" || op === "withdraw_capacity")
@@ -378,6 +383,7 @@ export function CompanyDesk({
       j.state === "review" &&
       p?.mode === "cross_review" &&
       j.worker !== actor &&
+      !competingReviewer(j, actor, jobs, teams) &&
       (p.reviewers ? p.reviewers.includes(actor) : reserved.has(actor)) &&
       (myVote(j) || (j.review_votes?.length ?? 0) < p.required_count)
     );
@@ -597,6 +603,7 @@ export function CompanyDesk({
                 </p>
               )}
               {j.feedback && <p className="company-note">Review · {j.feedback}</p>}
+              <ReviewHistory item={j} name={name} />
               {j.supersedes && (
                 <details className="task-change">
                   <summary>Replaces {j.supersedes.id} v{j.supersedes.version} · Change #{j.supersedes.revision}</summary>
@@ -1268,6 +1275,17 @@ export function CompanyDesk({
                 <p className="company-note">
                   Check {draft.job?.acceptance} against {draft.job?.result} · {draft.job?.evidence}
                 </p>
+                {op === "return" && !!draft.job?.constraints?.length && (
+                  <label>
+                    Failed check
+                    <select name="failed_constraint" className="input" defaultValue="">
+                      <option value="">Acceptance · {draft.job.acceptance}</option>
+                      {draft.job.constraints.map((rule, index) => (
+                        <option value={index} key={index}>Constraint {index + 1} · {rule}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label>
                   Review note{requiredReview.note ? "" : " (optional)"}
                   <input
@@ -1282,7 +1300,8 @@ export function CompanyDesk({
             )}
             {(op === "vote" || op === "submit" || op === "accept" || op === "return") && (
               <label>
-                Verification evidence{requiredReview.evidence ? "" : " (optional)"}
+                {op === "return" ? "Evidence and steps to reproduce" : "Verification evidence"}
+                {requiredReview.evidence ? "" : " (optional)"}
                 <input
                   className="input"
                   required={requiredReview.evidence}

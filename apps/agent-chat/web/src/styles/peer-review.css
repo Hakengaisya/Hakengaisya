@@ -102,6 +102,24 @@
 .peer-avatar[data-vote="changes"] {
   box-shadow: inset 0 0 0 1px var(--gold);
 }
+.decision-history {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.decision-history summary { cursor: pointer; color: var(--signal-accent); }
+.decision-history article, .returned-check {
+  display: grid;
+  gap: 4px;
+  border-inline-start: 2px solid var(--hairline-strong);
+  padding: 8px 10px;
+  line-height: 1.5;
+}
+.decision-history article { margin-top: 8px; }
+.company-job .decision-history p { margin: 0; }
+.returned-check { border-color: var(--gold); background: var(--room-canvas); }
 .peer-notes {
   max-width: 100%;
   min-width: 0;

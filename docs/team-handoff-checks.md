@@ -34,6 +34,12 @@ Send one directed review request after its recipient has left the previous turn.
 5. Exchange the package between leads. The receiving lead can reject a failed criterion with evidence. The producing lead routes the correction within the department. Record the failing version, requirement, check, affected scope, responsible role and any dissent. Leave uncertain causes open. Escalate unresolved disagreements to the owner under the applicable review policy.
 6. Recheck the corrected result. Record reviewer acceptance, owner acceptance where required, and merge permission independently. No review outcome runs a merge.
 
+### Verify a returned delivery
+
+Use a disposable project with two workers. Assign a task with a constraint to the first worker. Have the direct supervisor return its submission against that constraint with reproducible evidence. Confirm the worker cannot sign off. The next worker should see the selected criterion and evidence after claiming. Check the correction in the start dispatch, submit the corrected result and review again. The owner should see both decisions, the respective versions and the original votes. Confirm the second worker did not receive the review archive. A delivery card return should also invalidate any earlier merge permission.
+
+The underlying compliance monitor requires an isolated context outside the production and acceptance hierarchy. A Work review records a specific supervisor's decision. A separate monitor would need an explicitly assigned seat, scoped read access, an audit trigger and a path to alert that supervisor without taking over review. These checks do not enable that role.
+
 ### Keep three decisions separate
 
 | Decision | Rule | Negative check |

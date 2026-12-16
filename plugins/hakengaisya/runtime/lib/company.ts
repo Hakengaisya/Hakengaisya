@@ -90,7 +90,22 @@ interface Scope {
   writes: string[];
   worker: string;
 }
+interface ReviewRecord {
+  revision: number;
+  version: number;
+  goal_version: number;
+  reviewer: string;
+  worker: string;
+  decision: 'accepted' | 'returned';
+  criterion: string;
+  result: string;
+  submitted_evidence: string;
+  note?: string;
+  evidence?: string;
+  votes?: ReviewState['review_votes'];
+}
 interface Job extends Scope, ReviewState {
+  review_history?: ReviewRecord[];
   review_bindings?: Record<string, string>;
   id: string;
   version: number;
@@ -137,6 +152,7 @@ interface Action {
   decision?: 'approve' | 'changes' | 'withdraw';
   vote_revision?: number;
   review_revision?: number;
+  failed_constraint?: number;
   op: string;
   request_id?: string;
   id?: string;
@@ -333,6 +349,20 @@ function availableForClaim(board: Board, job: Job) {
   );
 }
 
+function lastCorrection(job: Job) {
+  const prior = job.review_history?.at(-1);
+  if (prior?.decision !== 'returned') return undefined;
+  return {
+    revision: prior.revision,
+    version: prior.version,
+    goal_version: prior.goal_version,
+    criterion: prior.criterion,
+    result: prior.result,
+    evidence: prior.evidence,
+    note: prior.note,
+  };
+}
+
 function goalAtHead(board: Board): Goal {
   return (
     board.goals?.at(-1) ?? {
@@ -405,7 +435,15 @@ export function nextCompanyWork(input: CompanyRequest) {
   for (const j of board.jobs) {
     if (!live(j)) continue;
     const d = department(board, j.department);
+    const correction =
+      !held &&
+      j.state !== 'stopping' &&
+      j.state !== 'working' &&
+      (j.worker === actor || d.lead === actor || j.reviewer === actor)
+        ? lastCorrection(j)
+        : undefined;
     const identity = {
+      ...(correction ? { correction } : {}),
       id: j.id,
       version: j.version,
       goal_version: j.goal_version ?? 1,
@@ -979,6 +1017,8 @@ export function changeCompany(input: CompanyRequest) {
       'Project goal changed. Check the current goal_version and refresh the task brief.',
     );
   }
+  if (c.failed_constraint !== undefined)
+    check(c.op === 'return', 'Only a return may identify a failed constraint');
   if (c.worker !== undefined) check(typeof c.worker === 'string', 'Employee ID must be text');
   if (c.parent !== undefined) check(typeof c.parent === 'string', 'Parent department must be text');
   switch (c.op) {
@@ -1545,6 +1585,8 @@ export function changeCompany(input: CompanyRequest) {
           ...(source.feedback ? { review: source.feedback } : {}),
         };
       }
+      const correction = lastCorrection(j);
+      if (correction) contextInputs.correction = correction;
       if (j.feedback) contextInputs.review_feedback = j.feedback;
       const task = {
         id: 'delivery',
@@ -1759,6 +1801,47 @@ export function changeCompany(input: CompanyRequest) {
         'review note',
         !ownerAccept || !!j.review_policy?.require_owner_note,
       );
+      const packet = j.run.packets.work_delivery;
+      check(
+        packet &&
+          packet.checks.length === 1 &&
+          packet.checks[0] === j.acceptance &&
+          packet.objective === j.title &&
+          sha256Digest(j.run.constraints) === sha256Digest(j.constraints ?? []) &&
+          sha256Digest(packet.declared_writes ?? []) === sha256Digest(j.writes) &&
+          (j.run.external_inputs.goal_version ?? 1) === (j.goal_version ?? 1),
+        'The submitted brief differs from the dispatch. Check the task revision before review.',
+      );
+      check(
+        packet.result &&
+          packet.result.outputs[0]?.reference === j.result &&
+          packet.result.evidence[0]?.reference === j.evidence &&
+          j.result &&
+          j.evidence,
+        'The submitted result differs from the recorded evidence. Recheck the submission.',
+      );
+      const failed = c.failed_constraint;
+      check(
+        failed === undefined ||
+          (Number.isSafeInteger(failed) && failed >= 0 && failed < j.run.constraints.length),
+        'Select a failed constraint from the current task.',
+      );
+      const criterion = failed === undefined ? j.acceptance : j.run.constraints[failed];
+      const record: ReviewRecord = {
+        revision,
+        version: j.version,
+        goal_version: j.goal_version ?? 1,
+        reviewer: actor,
+        worker: j.worker,
+        decision: accepted ? 'accepted' : 'returned',
+        criterion,
+        result: j.result,
+        submitted_evidence: j.evidence,
+        ...(feedback ? { note: feedback } : {}),
+        ...(evidence ? { evidence } : {}),
+        ...(j.review_votes?.length ? { votes: structuredClone(j.review_votes) } : {}),
+      };
+      j.review_history = [...(j.review_history ?? []), record];
       if (feedback) j.feedback = feedback;
       else delete j.feedback;
       j.run = applyEvents(j.run, [
@@ -1798,7 +1881,9 @@ export function changeCompany(input: CompanyRequest) {
       }
       message =
         (accepted ? 'Department accepted · ' : 'Returned for correction · ') +
-        [describe(j), feedback, evidence].filter(Boolean).join(' · ');
+        [describe(j), accepted ? '' : `Failed check · ${criterion}`, feedback, evidence]
+          .filter(Boolean)
+          .join(' · ');
       break;
     }
     case 'dispute_open': {

@@ -18,13 +18,69 @@ type Vote = {
   evidence: string;
   note: string;
 };
+type CheckResult = {
+  version: number;
+  result: string;
+  criterion: string;
+  evidence?: string;
+  decision: "accepted" | "returned";
+};
+type ReviewRecord = CheckResult & {
+  goal_version: number;
+  revision: number;
+  reviewer: string;
+  worker: string;
+  submitted_evidence: string;
+  note?: string;
+  votes?: Vote[];
+};
 export type ReviewData = {
+  review_history?: ReviewRecord[];
+  correction?: CheckResult;
   review_policy?: ReviewPolicy;
   review_votes?: Vote[];
   review_revision?: number;
   review_outcome?: "pending" | "passed" | "failed";
   signed_by?: string;
 };
+export function ReviewHistory({ item, name }: {
+  item: ReviewData;
+  name: (id: string) => string;
+}) {
+  const previous = item.review_history ?? [];
+  const last = previous.at(-1) ?? item.correction;
+  if (!last) return null;
+  return (
+    <div className="decision-history">
+      {last.decision === "returned" && (
+        <div className="returned-check">
+          <strong>Recheck from v{last.version} · {last.criterion}</strong>
+          <p>{last.evidence}</p>
+          <small>Previous delivery · {last.result}</small>
+        </div>
+      )}
+      {!!previous.length && (
+        <details>
+          <summary>Review history · {previous.length}</summary>
+          {[...previous].reverse().map(record => (
+            <article key={record.revision}>
+              <strong>v{record.version} · {record.decision === "accepted" ? "Accepted" : "Returned"} by {name(record.reviewer)}</strong>
+              <small>Goal v{record.goal_version} · Board revision {record.revision}</small>
+              <p>Check · {record.criterion}</p>
+              <p>Submitted by {name(record.worker)} · {record.result}</p>
+              <p>Submission evidence · {record.submitted_evidence}</p>
+              {record.note && <p>Decision · {record.note}</p>}
+              {record.evidence && <p>Reviewer evidence · {record.evidence}</p>}
+              {record.votes?.map(v => (
+                <small key={v.revision}>{name(v.member)} · {v.decision === "approve" ? "Approved" : "Requested changes"} · {v.note} · {v.evidence}</small>
+              ))}
+            </article>
+          ))}
+        </details>
+      )}
+    </div>
+  );
+}
 export function reviewRequirements(owner: boolean, decision: string | undefined, policy?: ReviewPolicy) {
   const accept = owner && decision === "accept";
   return {

@@ -163,6 +163,19 @@ export function proposalTaskActions(disputes: Dispute[] | undefined, job: { id: 
   return { revise: false, cancel: !d || !undecided(d), submit: adopted };
 }
 
+export function competingReviewer(
+  job: { id: string; dispute?: string },
+  member: string,
+  jobs: { id: string; dispute?: string; worker: string; department: string }[],
+  teams: { id: string; lead: string; staff: string[] }[],
+) {
+  return !!job.dispute && jobs.some(other => {
+    if (job.dispute !== other.dispute || job.id === other.id) return false;
+    const team = teams.find(d => d.id === other.department);
+    return member === other.worker || member === team?.lead || !!team?.staff.includes(member);
+  });
+}
+
 export interface SpikeTask {
   claim: string;
   question: string;

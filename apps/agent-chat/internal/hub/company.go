@@ -124,9 +124,20 @@ func publicCompany(ctx context.Context, slug string, view domain.CompanyView) (d
 		delete(job, "binding")
 		delete(job, "review_bindings")
 		if own {
-			var worker string
-			_ = json.Unmarshal(job["worker"], &worker)
-			if worker != a.Seats[slug] {
+			if current.Worker == a.Seats[slug] && current.State != "stopping" {
+				var history []struct {
+					Decision  string `json:"decision"`
+					Criterion string `json:"criterion"`
+					Evidence  string `json:"evidence"`
+					Version   int    `json:"version"`
+					Result    string `json:"result"`
+				}
+				if json.Unmarshal(job["review_history"], &history) == nil && len(history) > 0 && history[len(history)-1].Decision == "returned" {
+					job["correction"], _ = json.Marshal(history[len(history)-1])
+				}
+			}
+			delete(job, "review_history")
+			if current.Worker != a.Seats[slug] {
 				delete(job, "usage")
 			}
 		}

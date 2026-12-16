@@ -3,6 +3,7 @@ import test from "node:test";
 import { normalizeDisputeSpec } from "../../../../lib/company-dispute.ts";
 import {
   buildDisputeOpen,
+  competingReviewer,
   defaultDispute,
   describeRun,
   disputeView,
@@ -66,6 +67,19 @@ const jobs: ProposalJob[] = [
   { id: "T10b", title: "Digest choice · HMAC-SHA256", department: "D3", worker: "betaDev", state: "working" },
   { id: "T10c", title: "Digest choice · CRC", department: "D4", worker: "", state: "cancelled" },
 ];
+
+test("a competing department cannot review an adopted proposal", () => {
+  const tasks = [
+    { id: "A", department: "one", worker: "author", dispute: "X" },
+    { id: "B", department: "two", worker: "rival", dispute: "X" },
+    { id: "C", department: "three", worker: "peer", dispute: "Y" },
+  ];
+  const teams = [{ id: "two", lead: "supervisor", staff: ["assistant"] }];
+  for (const member of ["rival", "supervisor", "assistant"])
+    assert.equal(competingReviewer(tasks[0]!, member, tasks, teams), true);
+  assert.equal(competingReviewer(tasks[0]!, "peer", tasks, teams), false);
+  assert.equal(competingReviewer({ id: "ordinary" }, "rival", tasks, teams), false);
+});
 
 function arguing(): Dispute {
   return {

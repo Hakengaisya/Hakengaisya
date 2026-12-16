@@ -67,6 +67,17 @@ type Board = {
       id: string;
       version: number;
       goal_version?: number;
+      review_history?: {
+        version: number;
+        criterion: string;
+        reviewer: string;
+        worker: string;
+        result: string;
+        decision: string;
+        note?: string;
+        evidence?: string;
+      }[];
+      correction?: { version: number; criterion: string; evidence: string };
       constraints?: string[];
       worker: string;
       reviewer?: string;
@@ -1556,6 +1567,12 @@ test('a delivery card expires earlier permission after return through either pat
     const result = await read();
     assert.equal(result.state, 'queued');
     assert.equal(result.review?.decision, 'return');
+    const record = (await h.owner()).board.jobs[0].review_history?.[0];
+    assert.equal(record?.criterion, intake.acceptance);
+    assert.equal(record?.evidence, review.evidence);
+    assert.equal(record?.note, review.note);
+    assert.equal(record?.reviewer, director.member);
+    assert.equal(record?.result, 'invoice.csv');
     assert.equal(result.merge?.decision, 'expired');
     assert.equal(result.merge?.actor, allowed.merge?.actor);
     assert.equal(result.merge?.at, allowed.merge?.at);
@@ -1879,7 +1896,13 @@ test('queued work shared by parent and Lead has one receipt and supports self-as
   const worker = await hub.invite('Employee', 'worker');
   await director.act({ op: 'open', title: 'Finance' });
   await director.act({ op: 'department', title: 'Exports', member: lead.member, capacity: 1 });
-  const change = { ...intake, op: 'create', department: 'D2', request_id: undefined };
+  const change = {
+    ...intake,
+    op: 'create',
+    department: 'D2',
+    request_id: undefined,
+    constraints: ['Include tax'],
+  };
   const [first, second] = await Promise.all([
     director.act(change),
     lead.web({ ...change, writes: ['test/invoice', 'App/Export/'] }),
@@ -1898,6 +1921,7 @@ test('queued work shared by parent and Lead has one receipt and supports self-as
     version: 4,
     evidence: 'Tax missing',
     note: 'Add tax',
+    failed_constraint: 0,
   });
   assert.equal(returned.board.jobs[0].state, 'queued');
   assert.equal(returned.board.jobs[0].reviewer, undefined);
@@ -1905,7 +1929,16 @@ test('queued work shared by parent and Lead has one receipt and supports self-as
   const reassigned = await lead.web({ op: 'assign', id, version: 5, worker: worker.member });
   assert.equal(reassigned.board.jobs[0].reviewer, lead.member);
   assert.equal(reassigned.board.jobs[0].worker, worker.member);
-  await worker.act({ op: 'start', id, version: 6 });
+  assert.equal((await worker.inbox()).items[0].correction.criterion, 'Include tax');
+  const running = await worker.act({ op: 'start', id, version: 6 });
+  assert.equal(running.board.jobs[0].review_history, undefined);
+  assert.equal(running.board.jobs[0].correction?.evidence, 'Tax missing');
+  const correction = running.dispatch?.inputs.find((i) => i.id === 'correction')?.external as {
+    criterion: string;
+    version: number;
+  };
+  assert.equal(correction.criterion, 'Include tax');
+  assert.equal(correction.version, 4);
   await worker.act({
     op: 'submit',
     id,
@@ -1925,6 +1958,16 @@ test('queued work shared by parent and Lead has one receipt and supports self-as
     ).board.jobs[0].state,
     'accepted',
   );
+  const history = (await hub.owner()).board.jobs[0].review_history;
+  assert.deepEqual(
+    history?.map((entry) => [entry.version, entry.decision, entry.criterion]),
+    [
+      [4, 'returned', 'Include tax'],
+      [8, 'accepted', 'Totals match'],
+    ],
+  );
+  assert.equal(history?.[1].worker, worker.member);
+  assert.equal(history?.[1].reviewer, lead.member);
 });
 
 test('a revised chat request survives a restart and passes a checked artifact between teams', {

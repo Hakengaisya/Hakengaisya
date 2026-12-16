@@ -196,6 +196,14 @@ Clients may pass `review_policy` to `intake`, `create`, `handoff` or `roadmap_to
 
 Read `company_inbox` for review requests. Call `company_action` with `op: "vote"`, the current task ID and version, `decision` of `approve` or `changes`, evidence and a note. Include the previous vote's `revision` as `vote_revision` to change it or to send `decision: "withdraw"`. The designated reviewer checks the latest evidence and includes the current `review_revision` on accept or return when present. The board and linked decision card use the same votes. Room membership and reported conversation bindings identify seats. Independent human identities or model processes are outside the local Hub's verification scope.
 
+### Returning work with a failed check
+
+Choose **Return** in Work. When a task has constraints, select the failed check from the original brief. Record the observed failure and how to reproduce it. The Work policy checks the submitted task, goal version, paths, requirements, output reference and submission evidence against the recorded dispatch and result. It cannot decide whether the referenced artifact actually satisfies the requirement. The independent reviewer still checks that artifact.
+
+A return requeues the same task. Its next assignee receives the last correction, including the exact failed criterion, previous result reference and reviewer evidence. Under **Review history**, the owner and Leads can compare the old submission, peer votes and evidence with the later review. Worker board responses omit the full history. Channel messages still follow normal channel visibility. A prior rejection never grants merge permission.
+
+For an MCP `return`, set `failed_constraint` to a zero-based index into the original task constraints. Omitting this field selects the task acceptance criterion. A decision card return uses that default. A new dispatch includes a `correction` input for the most recent return. Earlier tasks without a recorded review keep their original feedback.
+
 ### Decide on a delivery and local merge
 
 In **Work**, select **Request decisions** on a submitted task. Check the ID, version, worker, reviewer, output and evidence. Select a discussion channel on the same server and choose **Post decision card**. People who can see only the discussion receive a generic card without project details. The board links back to the original message.
