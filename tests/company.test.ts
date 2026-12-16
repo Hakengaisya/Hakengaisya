@@ -143,6 +143,122 @@ test('a worker invitation that bound its own client still cannot lead a departme
   apply('director', { ...create, member: 'producer' });
 });
 
+function handedOff() {
+  const { input, apply } = fixture();
+  apply('director', { op: 'department', member: 'director', title: 'Build', capacity: 1 });
+  apply('director', { op: 'department', member: 'manager', title: 'Checks', capacity: 1 });
+  apply('manager', { op: 'staff', department: 'D3', member: 'producer' });
+  const original = apply('director', {
+    op: 'create',
+    department: 'D2',
+    worker: 'director',
+    ...scope,
+  });
+  const id = original.id;
+  apply('director', { op: 'start', id, version: 1 });
+  apply('director', {
+    op: 'submit',
+    id,
+    version: 2,
+    result: 'totals.csv',
+    evidence: 'Checked sums',
+  });
+  input.board = changeCompany({
+    ...input,
+    human: true,
+    actor: 'human_work',
+    change: { op: 'accept', id, version: 3 },
+  }).board;
+  const handoff = apply('director', {
+    op: 'handoff',
+    id,
+    version: 4,
+    department: 'D3',
+    title: 'Audit results',
+    acceptance: 'No duplicate invoices',
+    writes: [],
+  });
+  const available = () => nextCompanyWork({ ...input, actor: 'producer', workerOnly: true }).items;
+  return { input, apply, handoff, available };
+}
+
+test('the receiving lead controls when a cross-team handoff enters the claim queue', () => {
+  const { input, apply, handoff, available } = handedOff();
+  assert.deepEqual(handoff.targets, ['manager']);
+  assert.deepEqual(available(), []);
+  const [item] = nextCompanyWork({ ...input, actor: 'manager' }).items;
+  assert.equal(item.action, 'assign');
+  assert.equal('source' in item && item.source, 'totals.csv');
+  assert.equal('can_offer' in item && item.can_offer, true);
+  const claim = { op: 'claim', id: handoff.id, version: 1 };
+  const offer = { ...claim, op: 'offer_handoff' };
+  assert.throws(() => apply('producer', claim), /receiving lead/);
+  assert.throws(() => apply('director', offer), /department lead/);
+  assert.throws(() => apply('producer', offer), /department lead/);
+  const opened = apply('manager', offer);
+  assert.deepEqual(opened.targets, ['producer']);
+  assert.deepEqual(opened.board.jobs[1].handoff_offer, {
+    actor: 'manager',
+    revision: opened.revision,
+    version: 1,
+  });
+  assert.deepEqual(
+    available().map((t) => [t.id, t.action, t.version]),
+    [[handoff.id, 'claim', 2]],
+  );
+  assert.throws(() => apply('manager', offer), /task changed/);
+  assert.throws(() => apply('manager', { ...offer, version: 2 }), /pending handoff/);
+  assert.throws(() => apply('producer', claim), /task changed/);
+  const result = apply('producer', { ...claim, version: 2 });
+  assert.equal(result.board.jobs[1].worker, 'producer');
+  assert.equal(result.board.jobs[1].reviewer, 'manager');
+  assert.equal(result.board.jobs[1].state, 'assigned');
+  assert.equal(result.board.jobs[1].source, 'totals.csv');
+  apply('producer', { op: 'start', id: handoff.id, version: 3 });
+  apply('producer', {
+    op: 'submit',
+    id: handoff.id,
+    version: 4,
+    result: 'review',
+    evidence: 'Manual check',
+  });
+  const returned = apply('manager', {
+    op: 'return',
+    id: handoff.id,
+    version: 5,
+    evidence: 'Second pass',
+    note: 'Repeat the audit',
+  });
+  assert.equal(returned.board.jobs[1].handoff_offer, undefined);
+  assert.deepEqual(available(), []);
+  assert.throws(() => apply('producer', { ...claim, version: 6 }), /receiving lead/);
+});
+
+test('a replacement needs a fresh handoff decision and a receiving lead may take it directly', () => {
+  const { apply, handoff, available } = handedOff();
+  apply('manager', { op: 'offer_handoff', id: handoff.id, version: 1 });
+  const next = apply('manager', {
+    op: 'revise',
+    id: handoff.id,
+    version: 2,
+    title: 'Inspect all items',
+    acceptance: 'Amounts reconcile',
+    writes: [],
+  });
+  assert.equal(next.board.jobs[2].from, handoff.board.jobs[1].from);
+  assert.equal(next.board.jobs[2].handoff_offer, undefined);
+  assert.deepEqual(available(), []);
+  const own = apply('manager', { op: 'claim', id: next.id, version: 1 });
+  assert.equal(own.board.jobs[2].worker, 'manager');
+  assert.equal(own.board.jobs[2].reviewer, 'director');
+  const ordinary = apply('manager', { op: 'create', department: 'D3', ...scope });
+  assert.equal(available()[0].action, 'claim');
+  assert.throws(
+    () => apply('manager', { op: 'offer_handoff', id: ordinary.id, version: 1 }),
+    /pending handoff/,
+  );
+});
+
 test('a free employee claims a queued task once and its own supervisor reviews it', () => {
   const { input, apply } = fixture();
   apply('director', { op: 'department', member: 'manager', title: 'Export', capacity: 2 });

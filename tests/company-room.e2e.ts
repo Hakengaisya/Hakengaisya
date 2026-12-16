@@ -1796,6 +1796,19 @@ test('a revised chat request survives a restart and passes a checked artifact be
   assert.equal(task.from, next.id);
   assert.equal(task.source, 'package.json');
   assert.equal(task.message_source, undefined);
+  const pending = (await checker.tool('list_tasks', {})).tasks.find(
+    (j: { id: string }) => j.id === task.id,
+  );
+  assert.equal(pending.awaiting_lead, true);
+  assert.equal(pending.can_claim, false);
+  assert.deepEqual((await checker.inbox()).items, []);
+  const incoming = (await reviewLead.inbox()).items.find((j: { id: string }) => j.id === task.id);
+  assert.equal(incoming.can_offer, true);
+  assert.equal(incoming.from, next.id);
+  await assert.rejects(
+    checker.act({ op: 'claim', id: task.id, version: task.version }),
+    /receiving lead/,
+  );
   await reviewLead.act({
     op: 'assign',
     id: task.id,
@@ -1819,6 +1832,84 @@ test('a revised chat request survives a restart and passes a checked artifact be
     (await hub.owner()).board.jobs.map((j) => j.state),
     ['cancelled', 'accepted', 'accepted', 'accepted'],
   );
+});
+
+test('the receiving team can open a handoff for claims after a restart', async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'team-offer-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const [sender, receiver, worker] = await Promise.all([
+    hub.invite('Shipping'),
+    hub.invite('Checking'),
+    hub.invite('Verifier', 'worker'),
+  ]);
+  const task = await sender.act({
+    op: 'intake',
+    title: 'Shipping list',
+    acceptance: 'List ready',
+    writes: [],
+  });
+  const id = task.board.jobs[0].id;
+  const team = (
+    await sender.act({ op: 'department', member: receiver.member, title: 'Audit', capacity: 1 })
+  ).board.departments[1].id;
+  await receiver.act({ op: 'staff', department: team, member: worker.member });
+  await sender.act({ op: 'start', id, version: 1 });
+  await sender.act({
+    op: 'submit',
+    id,
+    version: 2,
+    result: 'report.json',
+    evidence: 'Read the report',
+  });
+  await hub.owner({ op: 'accept', id, version: 3 });
+  const sent = await sender.act({
+    op: 'handoff',
+    id,
+    version: 4,
+    department: team,
+    title: 'Reconcile totals',
+    acceptance: 'No omissions',
+    writes: [],
+  });
+  const received = sent.board.jobs[1];
+  assert.ok(sent.receipt);
+  const mention = (
+    await receiver.tool('read_messages', { after_seq: sent.receipt.seq - 1, limit: 1 })
+  ).messages[0];
+  assert.deepEqual(mention.mentions, [receiver.member]);
+  const offer = { op: 'offer_handoff', id: received.id, version: received.version };
+  await assert.rejects(sender.act(offer), /department lead/);
+  await assert.rejects(worker.act(offer), /Lead/);
+  await assert.rejects(worker.web({ ...offer, op: 'claim' }), /receiving lead/);
+  await hub.stop();
+  hub = await launch(db);
+  const lead = await hub.join('Checking', receiver.token);
+  const staff = await hub.join('Verifier', worker.token);
+  const listed = async (caller: typeof lead) =>
+    (await caller.tool('list_tasks', {})).tasks.find((j: { id: string }) => j.id === received.id);
+  assert.equal((await listed(lead)).can_claim, true);
+  assert.equal((await listed(staff)).can_claim, false);
+  assert.deepEqual((await staff.inbox()).items, []);
+  const opened = await lead.act(offer);
+  assert.ok(opened.receipt);
+  assert.equal(opened.board.jobs[1].version, received.version + 1);
+  const next = (await staff.inbox()).items[0];
+  assert.equal(next.action, 'claim');
+  assert.equal(next.source, 'report.json');
+  const ready = await listed(staff);
+  assert.equal(ready.can_claim, true);
+  assert.equal(ready.awaiting_lead, undefined);
+  const notice = (
+    await staff.tool('read_messages', { after_seq: opened.receipt.seq - 1, limit: 1 })
+  ).messages[0];
+  assert.deepEqual(notice.mentions, [staff.member]);
+  await assert.rejects(staff.act({ ...offer, op: 'claim' }), /task changed/);
+  const assigned = await staff.act({ op: 'claim', id: next.id, version: next.version });
+  assert.equal(assigned.board.jobs[1].reviewer, lead.member);
+  const started = await staff.act({ op: 'start', id: next.id, version: next.version + 1 });
+  assert.equal(started.dispatch?.supervision.acceptance_authority, lead.member);
+  assert.deepEqual(started.dispatch?.writes, []);
 });
 
 test('a real file crosses joined seats through dispatch, independent review, restart and handoff', {

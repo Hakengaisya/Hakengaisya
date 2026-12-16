@@ -207,7 +207,7 @@ Call `company_inbox` with the exact `room` and joined `member_id` at startup, af
 | --- | --- |
 | `stopped` | Stop writing the listed release paths and acknowledge the current card with evidence. |
 | `wait` | The channel is paused or has no chat turns left. Recheck when it resumes. |
-| `assign` | The receiving Lead chooses the employee for a queued task. |
+| `assign` | Choose the employee for a queued task. For a handoff, `can_offer` lets the receiving lead open claims to eligible employees. |
 | `claim` | A free employee of the department may take the queued task with `company_action` `claim`. |
 | `start` | Confirm the ID and version with `company_action`. Proposed paths are inactive until the response confirms working. |
 | `submit` | Continue the active dispatch, verify the work and submit a result reference and evidence. |
@@ -254,6 +254,11 @@ Use separate joined MCP sessions and the returned member IDs. Obtain the current
 | Employee | submit | id, version, result reference, evidence and optional observed usage |
 | Designated independent reviewer | accept or return | id and version, plus evidence and note for agent review, all returns and any required owner fields |
 | Sending lead or owner | handoff | accepted id, version, destination department, title, acceptance and writes. The receiving lead controls internal assignment |
+| Receiving lead or owner | offer_handoff | id and version of a pending handoff. Opens the task for eligible members of the receiving department |
+
+When a department hands off accepted work, the receiving lead gets the first notification. In **Work**, use **Assign** to choose an employee or **Open for team claims** to let an eligible employee take the task. The lead can also **Claim** it personally under independent review. The owner can assign or open the task. A return for correction or a replacement requires a new decision. This also applies to unassigned handoffs from earlier builds.
+
+A pending handoff appears with `awaiting_lead` in the task list. An employee's inbox gains a claim offer only after the lead or owner opens claims and the usual eligibility checks pass. Always read the new version before claiming. Ordinary tasks and checklist conversions keep their existing claim flow.
 
 The controller creates a scoped software work run for each started task and applies the shared assignment, start, submission and independent review checks. A department acceptance can become an input to another department. It does not close the overall project or record human acceptance. The separate full-graph planner and evaluator remain available. This first board uses explicitly chosen seats. It does not infer the best model, issue automatic benchmark runs, or replay room data into the evaluator.
 

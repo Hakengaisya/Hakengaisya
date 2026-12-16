@@ -51,6 +51,8 @@ func (c *CompanyCommit) Notice() WorkNotice {
 		return WorkNotice{"progress", "Started"}
 	case "handoff":
 		return WorkNotice{"progress", "Handed off"}
+	case "offer_handoff":
+		return WorkNotice{"progress", "Open for team claims"}
 	case "revise":
 		return WorkNotice{"progress", "Change requested"}
 	case "cancel":

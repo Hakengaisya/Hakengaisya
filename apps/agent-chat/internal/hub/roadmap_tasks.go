@@ -23,6 +23,8 @@ type taskBoard struct {
 		Staff []string `json:"staff"`
 	} `json:"departments"`
 	Jobs []struct {
+		From          string                `json:"from"`
+		HandoffOffer  *struct{}             `json:"handoff_offer"`
 		MessageSource *domain.MessageSource `json:"message_source"`
 		ID            string                `json:"id"`
 		RequestID     string                `json:"request_id"`
@@ -377,11 +379,16 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 			}
 			if j.State == "queued" {
 				e.BlockedBy = tb.blockedBy(idx)
+				e.AwaitingLead = j.From != "" && j.HandoffOffer == nil
 			}
 			for _, d := range tb.Departments {
 				if d.ID == j.Department {
 					e.DepartmentName = d.Name
-					e.CanClaim = j.State == "queued" && e.BlockedBy == "" && seat != "" && !busy && !r.Paused && (r.MaxAutoTurns == 0 || r.AutoTurnsUsed < r.MaxAutoTurns) && a.Writable[r.Slug] && (j.ReviewPolicy == nil || !slices.Contains(j.ReviewPolicy.Reviewers, seat)) && (d.Lead == seat || slices.Contains(d.Staff, seat))
+					eligible := d.Lead == seat || !e.AwaitingLead && slices.Contains(d.Staff, seat)
+					e.CanClaim = j.State == "queued" && e.BlockedBy == "" && seat != "" && eligible && !busy && !r.Paused &&
+						(r.MaxAutoTurns == 0 || r.AutoTurnsUsed < r.MaxAutoTurns) && a.Writable[r.Slug] &&
+						(!e.AwaitingLead || a.Role == "lead") &&
+						(j.ReviewPolicy == nil || !slices.Contains(j.ReviewPolicy.Reviewers, seat))
 				}
 			}
 			if i := slices.IndexFunc(links, func(l store.RoadmapTaskLink) bool { return l.TaskID == j.ID }); i >= 0 {

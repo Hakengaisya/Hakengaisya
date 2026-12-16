@@ -37,6 +37,7 @@ type Task = {
   reviewer?: string;
   reviewer_name?: string;
   can_claim?: boolean;
+  awaiting_lead?: boolean;
   blocked_by?: string;
   message_seq?: number;
   link_candidate?: { id: string; version: number; project_opening: number };
@@ -311,7 +312,7 @@ export function TaskDesk({
                     <span className="task-id">{t.id}</span> <strong>{t.title}</strong>
                     <small>
                       {names.get(t.room)} · {t.department_name || t.department} ·{" "}
-                      {t.worker_name || t.worker || "Unassigned"}
+                      {t.worker_name || t.worker || (t.awaiting_lead ? "Awaiting receiving lead" : "Unassigned")}
                     </small>
                   </span>
                 </button>

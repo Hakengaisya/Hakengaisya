@@ -67,6 +67,7 @@ interface Job extends Scope, ReviewState {
   request_id?: string;
   claim_revision?: number;
   from?: string;
+  handoff_offer?: { actor: string; revision: number; version: number };
   source?: string;
   replacement?: Scope;
   message_source?: { seq: number; id: number; created_at: string; edited_at?: string };
@@ -264,8 +265,17 @@ function claimBlocker(board: Board, job: Job) {
   );
 }
 
+function pendingHandoff(job: Job) {
+  return job.state === 'queued' && !!job.from && !job.handoff_offer;
+}
+
 function availableForClaim(board: Board, job: Job) {
-  return job.state === 'queued' && !claimBlocker(board, job) && originalTask(board, job) === job;
+  return (
+    job.state === 'queued' &&
+    !pendingHandoff(job) &&
+    !claimBlocker(board, job) &&
+    originalTask(board, job) === job
+  );
 }
 
 export function nextCompanyWork(input: CompanyRequest) {
@@ -397,6 +407,7 @@ export function nextCompanyWork(input: CompanyRequest) {
       items.push({
         ...identity,
         action: held ? 'wait' : 'assign',
+        ...(pendingHandoff(j) && !held ? { can_offer: true, from: j.from } : {}),
         writes: [],
         proposed_writes: j.writes,
         source: j.source,
@@ -1019,6 +1030,18 @@ export function changeCompany(input: CompanyRequest) {
       message += ` · Check ${j.acceptance}`;
       break;
     }
+    case 'offer_handoff': {
+      const j = current();
+      const team = department(board, j.department);
+      manages(team);
+      check(pendingHandoff(j), 'Choose a pending handoff for this department');
+      check(originalTask(board, j) === j, 'Offer the original task first');
+      j.handoff_offer = { actor: human ? ownerID : actor, revision, version: j.version };
+      j.version++;
+      tell(team.lead);
+      message = `Open for team claims · ${describe(j)} · Check ${j.acceptance}`;
+      break;
+    }
     case 'assign': {
       const j = current();
       manages(department(board, j.department));
@@ -1064,6 +1087,10 @@ export function changeCompany(input: CompanyRequest) {
       check(
         d.lead === actor || d.staff.includes(actor),
         'Claim tasks in your own department. Ask its lead to add you.',
+      );
+      check(
+        !pendingHandoff(j) || (actor === d.lead && !input.workerOnly),
+        'Wait for the receiving lead to assign this handoff or open it for team claims',
       );
       const original = originalTask(board, j);
       check(original === j, `Duplicate task. Claim the existing card ${original.id}.`);
@@ -1469,6 +1496,7 @@ export function changeCompany(input: CompanyRequest) {
       else {
         j.worker = '';
         delete j.reviewer;
+        delete j.handoff_offer;
         delete j.usage;
         delete j.reuse;
         delete j.binding;

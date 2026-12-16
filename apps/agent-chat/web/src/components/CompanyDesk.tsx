@@ -47,6 +47,7 @@ interface Task extends ReviewData {
   reviewer?: string;
   department: string;
   from?: string;
+  handoff_offer?: { actor: string; version: number; revision: number };
   source?: string;
   result?: string;
   evidence?: string;
@@ -128,6 +129,7 @@ const labels: Record<string, string> = {
   revise: "Change task",
   assign: "Assign employee",
   handoff: "Hand off to department",
+  offer_handoff: "Open for team claims",
   stopped: "Confirm work stopped",
   cancel: "Cancel task",
 };
@@ -437,7 +439,11 @@ export function CompanyDesk({
               <div className="company-row">
                 <span className="mono company-id">{j.id}</span>
                 <strong>{j.title}</strong>
-                <span className={"company-status " + j.state}>{states[j.state]}</span>
+                <span className={"company-status " + j.state}>
+                  {j.state === "queued" && j.from
+                    ? (j.handoff_offer ? "Open for claims" : "Awaiting lead")
+                    : states[j.state]}
+                </span>
               </div>
               <dl className="delivery-facts">
                 <div>
@@ -474,6 +480,9 @@ export function CompanyDesk({
               {j.from && (
                 <p className="company-note">
                   From {j.from} · {j.source}
+                  {j.state === "queued" && (j.handoff_offer
+                    ? " · Opened for team claims by " + name(j.handoff_offer.actor)
+                    : " · Waiting for " + name(d.lead) + " to assign or open for claims")}
                 </p>
               )}
               {j.writes.length > 0 && <p className="company-note mono">{j.writes.join(" · ")}</p>}
@@ -597,7 +606,8 @@ export function CompanyDesk({
                     j.state === "queued" &&
                     !isBusy(actor) &&
                     !j.review_policy?.reviewers?.includes(actor) &&
-                    (actor === d.lead || d.staff.includes(actor)) && (
+                    (actor === d.lead || d.staff.includes(actor)) &&
+                    (!j.from || j.handoff_offer || (lead && actor === d.lead)) && (
                       <button
                         className="btn btn-primary"
                         onClick={() => begin({ op: "claim", team: d, job: j })}
@@ -605,6 +615,11 @@ export function CompanyDesk({
                         Claim
                       </button>
                     )}
+                  {manage && !locked && j.state === "queued" && j.from && !j.handoff_offer && (
+                    <button className="btn" onClick={() => begin({ op: "offer_handoff", team: d, job: j })}>
+                      Open for team claims
+                    </button>
+                  )}
                   {manage && !locked && j.state === "queued" && (
                     <button className="btn" onClick={() => begin({ op: "assign", team: d, job: j })}>
                       Assign
@@ -845,6 +860,13 @@ export function CompanyDesk({
             </small>
             {op === "open" && !owner && (
               <p className="company-note">You will direct this project from your current seat.</p>
+            )}
+            {op === "offer_handoff" && draft.job && (
+              <>
+                <strong>{draft.job.title}</strong>
+                <p className="company-note">From {draft.job.from} · {draft.job.source}</p>
+                <p>Eligible employees in {draft.team?.name} can claim this task. The first claim reserves it.</p>
+              </>
             )}
             {op === "claim" && (
               <p>Claim {draft.job?.title}? Start work separately after the assignment is confirmed.</p>
