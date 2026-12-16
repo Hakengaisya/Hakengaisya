@@ -374,6 +374,15 @@ test('replacing an input requires a deliberate new dependency and cannot create 
   const waiting = lead.items.find((i) => i.id === b.id);
   assert.ok(waiting && 'waiting_for' in waiting);
   assert.deepEqual(waiting.waiting_for, [a.id]);
+  assert.ok('retired_inputs' in waiting);
+  assert.deepEqual(waiting.retired_inputs, [{ id: a.id, replacement: updated.id }]);
+  assert.ok(updated.message.includes(`Review inputs in Work for ${b.id}`));
+  assert.equal(
+    nextCompanyWork({ ...input, actor: 'manager', held: true }).items.some(
+      (row) => 'retired_inputs' in row,
+    ),
+    false,
+  );
   assert.throws(
     () => apply('producer', { op: 'claim', id: b.id, version: 1 }),
     /Waiting for accepted/,

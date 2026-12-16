@@ -138,6 +138,10 @@
   overflow-wrap: anywhere;
 }
 .company-inputs { margin: 8px 0; background: var(--room-canvas); }
+.company-inputs .task-source-link { display: block; }
+.task-impact ul { padding: 0; margin: 8px 0 0; list-style: none; max-height: 180px; overflow: auto; }
+.task-impact li { display: grid; gap: 1px; padding-block: 6px; border-top: 1px solid var(--hairline); }
+.company-form p.task-input-diff { margin-top: 8px; line-height: 1.5; color: var(--signal-accent); }
 .task-inputs summary { cursor: pointer; font-weight: 600; }
 .task-inputs[open] summary { margin-bottom: 6px; }
 .task-input-list {

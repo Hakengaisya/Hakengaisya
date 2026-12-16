@@ -1,7 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { changeImpact, latestReplacement } from "../src/changeImpact.ts";
 import { itemProgress, parseChecks, toggleCheck } from "../src/roadmapChecks.ts";
 import type { RoadmapItem } from "../src/types/domain.ts";
+
+test("dependency impact covers queued work once at the nearest depth", () => {
+  const task = (id: string, depends_on: string[], state = "queued") => ({ id, state, version: 1, title: id, depends_on });
+  const tasks = [
+    task("A", [], "working"), task("B", ["A"]), task("C", ["B", "D"]), task("D", ["A"]),
+    task("unused", ["A"], "cancelled"), task("finished", ["A"], "accepted"),
+    { ...task("switch", [], "stopping"), replacement: { depends_on: ["C"] } },
+    task("independent", [], "working"),
+  ];
+  assert.deepEqual(changeImpact(tasks, "A").map(r => [r.job.id, r.depth, r.via]),
+    [["B", 1, "A"], ["D", 1, "A"], ["C", 2, "B"], ["switch", 3, "C"]]);
+  const old = { ...task("retired", [], "cancelled"), superseded_by: "later" };
+  const later = { ...task("later", [], "cancelled"), superseded_by: "A" };
+  assert.equal(latestReplacement([...tasks, old, later], "retired")?.id, "A");
+  assert.equal(latestReplacement([old, { ...later, superseded_by: "retired" }], "retired"), undefined);
+  assert.equal(latestReplacement([old], "retired"), undefined);
+});
 
 test("checkboxes preserve prose, duplicate lines, indentation, links and verbatim samples", () => {
   const source =

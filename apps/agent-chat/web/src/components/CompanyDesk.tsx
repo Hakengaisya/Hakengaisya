@@ -17,6 +17,7 @@ import { request } from "../api/client";
 import { isChatWorker, type Access, type Member, type Room } from "../types/domain";
 import "../styles/company.css";
 import { AssignmentEvidence } from "./AssignmentEvidence";
+import { changeImpact, latestReplacement } from "../changeImpact";
 import { RequirementsForm, requirementsLabel, readRequirements, type TaskRequirements } from "./TaskRequirements";
 import {
   ReviewHistory,
@@ -80,7 +81,7 @@ interface Task extends ReviewData {
   evidence?: string;
   feedback?: string;
   reuse?: boolean;
-  replacement?: { title: string; goal_version?: number; requirements?: TaskRequirements; worker?: string; acceptance: string; writes: string[]; constraints?: string[] };
+  replacement?: { title: string; depends_on?: string[]; goal_version?: number; requirements?: TaskRequirements; worker?: string; acceptance: string; writes: string[]; constraints?: string[] };
   supersedes?: { id: string; version: number; revision: number };
   superseded_by?: string;
   message_source?: { seq: number };
@@ -387,6 +388,8 @@ export function CompanyDesk({
     }
   };
   const op = draft?.op;
+  const affected = draft?.job && (op === "revise" || op === "cancel")
+    ? changeImpact(jobs, draft.job.id) : [];
   const requiredReview = reviewRequirements(owner, op, draft?.job?.review_policy);
   const myVote = (job?: Task) => job?.review_votes?.find((v) => v.member === actor);
   const mayVote = (j: Task) => {
@@ -407,9 +410,10 @@ export function CompanyDesk({
   const needsWorker = op === "assign" || op === "create" || op === "revise";
   const needsScope = op === "intake" || op === "create" || op === "revise" || op === "handoff";
   const canManageSelected = owner || (lead && selectedTeam?.lead === actor);
+  const downstream = new Set(affected.map(({ job }) => job.id));
   const inputChoices = selectedTeam && (op === "revise" || op === "create")
     ? jobs.filter(j => j.department === selectedTeam.id && j.id !== draft?.job?.id && !j.dispute &&
-      ((j.state !== "cancelled" && j.state !== "stopping") || inputs.includes(j.id))) : [];
+      !downstream.has(j.id) && ((j.state !== "cancelled" && j.state !== "stopping") || inputs.includes(j.id))) : [];
   const pendingInputs = inputs.some(id => !inputChoices.some(j => j.id === id && j.state === "accepted" && j.result));
   const canChooseDirector =
     board &&
@@ -614,11 +618,21 @@ export function CompanyDesk({
                   {j.depends_on.map(id => {
                     const input = jobs.find(item => item.id === id);
                     const retired = !input || input.state === "cancelled" || input.state === "stopping";
+                    const replacement = retired ? latestReplacement(jobs, id) : undefined;
                     return (
                       <p key={id}>
                         <span className="mono">{id}</span> · {input?.title ?? "Unavailable"} · {" "}
                         {retired ? "Revise this task to replace the input" : input.state === "accepted" ? "Accepted" : "Waiting for acceptance"}
-                        {input?.superseded_by && " · Replacement " + input.superseded_by}
+                        {replacement && " · Replacement " + replacement.id}
+                        {retired && manage && !locked && j.state === "queued" && (
+                          <button type="button" className="task-source-link" onClick={() => {
+                            begin({ op: "revise", team: d, job: j });
+                            if (replacement)
+                              setInputs([...new Set((j.depends_on ?? []).map(prev => prev === id ? replacement.id : prev))]);
+                          }}>
+                            {replacement ? "Review switch to " + replacement.id : "Review inputs"}
+                          </button>
+                        )}
                       </p>
                     );
                   })}
@@ -1237,10 +1251,17 @@ export function CompanyDesk({
                 </label>
               </>
             )}
-            {!!inputChoices.length && (
+            {(inputChoices.length > 0 || (op === "revise" && !!draft.job?.depends_on?.length)) && (
               <details className="task-inputs" open={!!draft.job?.depends_on?.length || undefined}>
                 <summary>Prerequisite tasks · {inputs.length} selected</summary>
                 <small>Choose up to 12 deliveries from {selectedTeam?.name}. Other teams use handoffs.</small>
+                {op === "revise" && draft.job?.depends_on &&
+                  (inputs.length !== draft.job.depends_on.length || draft.job.depends_on.some(id => !inputs.includes(id))) && (
+                  <p className="task-input-diff">
+                    Previous · {draft.job.depends_on.join(", ")}<br />
+                    Proposed · {inputs.join(", ") || "No prerequisites"}
+                  </p>
+                )}
                 <div className="task-input-list">
                   {inputChoices.map(job => (
                     <label key={job.id}>
@@ -1394,6 +1415,20 @@ export function CompanyDesk({
                 <p>Current check · {draft.job.acceptance}</p>
                 <p>Current writes · {draft.job.writes.join(", ") || "Read only"}</p>
                 <p>Other tasks currently working · {jobs.filter(j => j.id !== draft.job?.id && j.state === "working").length}</p>
+              </div>
+            )}
+            {affected.length > 0 && (
+              <div className="task-change task-impact">
+                <strong>Dependent tasks · {affected.length}</strong>
+                <p>Review each direct input before resuming. Later steps keep waiting for their own prerequisites.</p>
+                <ul>
+                  {affected.map(({ job, via, depth }) => (
+                    <li key={job.id}>
+                      <b>{job.id} · {job.title}</b>
+                      <small>{depth === 1 ? "Direct input" : "Through " + via}{job.state === "stopping" ? " · Pending replacement" : ""}</small>
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
             {(op === "cancel" || op === "revise") && draft.job?.state === "working" && (

@@ -417,6 +417,27 @@ function prerequisites(board: Board, team: Department, ids: unknown, prior?: Job
   return [...unique].sort();
 }
 
+function retiredInputs(board: Board, job: Job, waiting: string[]) {
+  const retired = [];
+  for (const id of waiting) {
+    let source = board.jobs.find((v) => v.id === id && v.department === job.department);
+    if (source && source.state !== 'cancelled' && source.state !== 'stopping') continue;
+    const seen = new Set([id]);
+    while (source?.superseded_by && !seen.has(source.superseded_by)) {
+      const next = source.superseded_by;
+      seen.add(next);
+      source = board.jobs.find((v) => v.id === next && v.department === job.department);
+    }
+    retired.push({
+      id,
+      ...(source && source.state !== 'cancelled' && source.state !== 'stopping'
+        ? { replacement: source.id }
+        : {}),
+    });
+  }
+  return retired;
+}
+
 function waitingFor(board: Board, job: Scope) {
   return (
     job.depends_on?.filter(
@@ -657,10 +678,12 @@ export function nextCompanyWork(input: CompanyRequest) {
       });
     } else if (!workerOnly && j.state === 'queued' && actor === d.lead) {
       const pending = waitingFor(board, j);
+      const retired = held ? [] : retiredInputs(board, j, pending);
       items.push({
         ...identity,
         action: held || pending.length ? 'wait' : 'assign',
         ...(pending.length ? { waiting_for: pending } : {}),
+        ...(retired.length ? { retired_inputs: retired } : {}),
         ...(pendingHandoff(j) && !held && !pending.length ? { can_offer: true, from: j.from } : {}),
         writes: [],
         proposed_writes: j.writes,
@@ -2264,15 +2287,21 @@ export function changeCompany(input: CompanyRequest) {
     : undefined;
   const freed = released?.worker && !busy(board, released.worker) ? released.worker : undefined;
   let unlocked = false;
+  const affected: string[] = [];
   let nextClaim: { id: string; version: number } | undefined;
   for (const job of board.jobs) {
-    if (job.state !== 'queued') continue;
-    const depends = !!c.id && job.depends_on?.includes(c.id);
+    const inputs =
+      job.state === 'stopping'
+        ? job.replacement?.depends_on
+        : job.state === 'queued'
+          ? job.depends_on
+          : undefined;
+    const depends = !!c.id && inputs?.includes(c.id);
     if (depends && ['cancel', 'revise', 'stopped'].includes(c.op)) {
       tell(department(board, job.department).lead);
-      if (!message.includes('Check dependent tasks in Work'))
-        message += ' · Check dependent tasks in Work';
+      affected.push(job.id);
     }
+    if (job.state !== 'queued') continue;
     const opened =
       job.id === id ||
       (depends && c.op === 'accept') ||
@@ -2303,6 +2332,11 @@ export function changeCompany(input: CompanyRequest) {
         tell(member);
       }
     }
+  }
+  if (affected.length) {
+    const labels = affected.slice(0, 8).join(', ');
+    const rest = affected.length > 8 ? ` and ${affected.length - 8} more` : '';
+    message += ` · Review inputs in Work for ${labels}${rest}`;
   }
   if (unlocked) message += ' · More work available in company_inbox';
   reporting(board);
