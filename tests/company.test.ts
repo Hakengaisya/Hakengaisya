@@ -160,6 +160,141 @@ test('a combined goal and task change commits together and freezes the replaceme
   );
 });
 
+test('dependencies hold claims and carry only accepted same-team inputs into dispatch', () => {
+  const { apply, input } = fixture();
+  const department = apply('director', {
+    op: 'department',
+    title: 'Build',
+    member: 'manager',
+    capacity: 1,
+  }).id;
+  apply('manager', { op: 'staff', department, member: 'producer' });
+  const other = apply('director', {
+    op: 'department',
+    title: 'Other',
+    member: 'director',
+    capacity: 1,
+  }).id;
+  const make = (title: string, depends_on?: string[]) => ({
+    op: 'create',
+    department,
+    title,
+    acceptance: 'Correct',
+    writes: [],
+    depends_on,
+  });
+  const first = apply('manager', make('First'));
+  const second = apply('manager', make('Second'));
+  const spec = { ...make('Final', [second.id, first.id]), request_id: 'final' };
+  const final = apply('manager', spec);
+  const sorted = [first.id, second.id].sort();
+  assert.deepEqual(final.board.jobs[2].depends_on, sorted);
+  assert.equal(apply('manager', { ...spec, depends_on: sorted }).reused, true);
+  assert.throws(() => apply('manager', { ...spec, depends_on: [first.id] }), /different work/);
+  assert.throws(() => apply('manager', make('Final', [first.id])), /different inputs/);
+  assert.throws(() => apply('manager', make('Another', [first.id, first.id])), /once/);
+  assert.throws(() => apply('manager', make('Unknown', ['T400'])), /different task/);
+  assert.throws(
+    () => apply('director', { ...make('Outside', [first.id]), department: other }),
+    /handoff/,
+  );
+  assert.throws(
+    () => apply('manager', { ...make('Reserve', [first.id]), worker: 'producer' }),
+    /Waiting for accepted/,
+  );
+  const claim = { op: 'claim', id: final.id, version: 1 };
+  const work = () => nextCompanyWork({ ...input, actor: 'producer', workerOnly: true });
+  assert.throws(() => apply('producer', claim), /Waiting for accepted/);
+  assert.throws(
+    () => apply('manager', { ...claim, op: 'assign', worker: 'producer' }),
+    /Waiting for accepted/,
+  );
+  const lead = nextCompanyWork({ ...input, actor: 'manager' }).items.find((j) => j.id === final.id);
+  assert.equal(lead?.action, 'wait');
+  assert.ok(lead && 'waiting_for' in lead);
+  assert.deepEqual(lead.waiting_for, sorted);
+  assert.deepEqual(
+    work().items.map((j) => j.id),
+    [first.id, second.id],
+  );
+  for (const id of [first.id, second.id]) {
+    apply('producer', { op: 'claim', id, version: 1 });
+    apply('producer', { op: 'start', id, version: 2 });
+    apply('producer', {
+      op: 'submit',
+      id,
+      version: 3,
+      result: `${id}.csv`,
+      evidence: 'Worker checked',
+    });
+    assert.throws(() => apply('manager', claim), /Waiting for accepted/);
+    const accepted = apply('manager', {
+      op: 'accept',
+      id,
+      version: 4,
+      note: 'Pass',
+      evidence: 'Reviewer checked',
+    });
+    assert.equal(
+      work().items.some((j) => j.id === final.id),
+      id === second.id,
+    );
+    if (id === second.id) assert.match(accepted.message, /More work available/);
+  }
+  apply('producer', claim);
+  const active = apply('producer', { op: 'start', id: final.id, version: 2 });
+  assert.ok('dispatch' in active);
+  assert.deepEqual(
+    active.dispatch?.inputs.find((i) => i.id === 'accepted_inputs')?.external,
+    sorted.map((task) => ({
+      task,
+      version: 5,
+      goal_version: 1,
+      reference: `${task}.csv`,
+      evidence: 'Worker checked',
+    })),
+  );
+});
+
+test('replacing an input requires a deliberate new dependency and cannot create a cycle', () => {
+  const { apply, input } = fixture();
+  const department = apply('director', {
+    op: 'department',
+    title: 'Delivery',
+    member: 'manager',
+    capacity: 1,
+  }).id;
+  apply('manager', { op: 'staff', department, member: 'producer' });
+  const create = { op: 'create', title: 'A', acceptance: 'Valid', writes: [], department };
+  const a = apply('manager', create);
+  const b = apply('manager', { ...create, title: 'B', depends_on: [a.id] });
+  const c = apply('manager', { ...create, title: 'C', depends_on: [b.id] });
+  const revise = { ...create, op: 'revise', id: a.id, version: 1, title: 'Updated A' };
+  assert.throws(() => apply('manager', { ...revise, depends_on: [a.id] }), /different task/);
+  assert.throws(() => apply('manager', { ...revise, depends_on: [c.id] }), /predecessor/);
+  const updated = apply('manager', revise);
+  const lead = nextCompanyWork({ ...input, actor: 'manager' });
+  const waiting = lead.items.find((i) => i.id === b.id);
+  assert.ok(waiting && 'waiting_for' in waiting);
+  assert.deepEqual(waiting.waiting_for, [a.id]);
+  assert.throws(
+    () => apply('producer', { op: 'claim', id: b.id, version: 1 }),
+    /Waiting for accepted/,
+  );
+  assert.throws(
+    () => apply('manager', { ...revise, id: b.id, title: 'B' }),
+    /retired prerequisite/,
+  );
+  const retarget = apply('manager', { ...revise, id: b.id, title: 'B', depends_on: [updated.id] });
+  assert.deepEqual(retarget.board.jobs.at(-1)?.depends_on, [updated.id]);
+  const cleared = apply('manager', { ...revise, id: c.id, title: 'C', depends_on: [] });
+  assert.equal(cleared.board.jobs.at(-1)?.depends_on, undefined);
+  assert.equal(
+    apply('producer', { op: 'claim', id: cleared.id, version: 1 }).board.jobs.at(-1)?.state,
+    'assigned',
+  );
+});
+
 test('a failed check survives reassignment without handing out prior peer votes', () => {
   const { input, apply } = fixture();
   const department = apply('director', {

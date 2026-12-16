@@ -8,6 +8,32 @@ import (
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
+func TestPrerequisiteHoldsTrackIndependentInputAcceptance(t *testing.T) {
+	const data = `{"jobs":[
+	{"id":"T1","department":"D1","state":"accepted","result":"left.csv"},
+	{"id":"T2","department":"D1","state":"review"},
+	{"id":"T3","department":"D1","state":"queued","title":"Combine","depends_on":["T1","T2"]},
+	{"id":"T4","department":"D1","state":"queued","title":"Broken","depends_on":["T6","T9"]},
+	{"id":"T6","department":"D2","state":"accepted","result":"outside.csv"}
+	]}`
+	var board taskBoard
+	if err := json.Unmarshal([]byte(data), &board); err != nil {
+		t.Fatal(err)
+	}
+	ready := board.queueStatus()
+	if len(ready["T3"].WaitingFor) != 1 || ready["T3"].WaitingFor[0] != "T2" || len(ready["T4"].WaitingFor) != 2 {
+		t.Fatalf("unexpected holds: %+v", ready)
+	}
+	board.Jobs[1].State = "accepted"
+	if len(board.queueStatus()["T3"].WaitingFor) != 1 {
+		t.Fatal("missing artifact released a dependency")
+	}
+	board.Jobs[1].Result = "right.csv"
+	if len(board.queueStatus()["T3"].WaitingFor) != 0 {
+		t.Fatal("accepted inputs did not release the task")
+	}
+}
+
 func TestQueueMatchesTheControllerAcrossDuplicatesAndWorktrees(t *testing.T) {
 	const data = `{"jobs":[
       {"id":"T1","state":"cancelled","department":"D1","title":"Build","acceptance":"Pass","writes":["a","b"]},

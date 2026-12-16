@@ -63,6 +63,8 @@ interface Task extends ReviewData {
   version: number;
   goal_version?: number;
   worker: string;
+  depends_on?: string[];
+  waiting_for?: string[];
   blocked_by?: string;
   duplicate_of?: string;
   constraints?: string[];
@@ -204,6 +206,7 @@ export function CompanyDesk({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [parent, setParent] = useState("");
+  const [inputs, setInputs] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -231,7 +234,12 @@ export function CompanyDesk({
   const board = view?.board;
   useEffect(() => {
     if (!focus || !board || !show) return;
-    const node = document.querySelector<HTMLElement>(".company-job[data-focused=true]");
+    const node = document.querySelector<HTMLElement>(".company-desk [data-focused=true]");
+    if (node instanceof HTMLDetailsElement) {
+      node.open = true;
+      const group = node.parentElement?.closest("details");
+      if (group) group.open = true;
+    }
     node?.scrollIntoView({ block: "nearest" });
   }, [focus, !!board, show]);
   const employees = members.filter((m) => !m.is_human && !m.removed);
@@ -276,6 +284,7 @@ export function CompanyDesk({
   const begin = (f: Form) => {
     if (readonly || (locked && f.op !== "stopped")) return;
     setParent(director ? "" : (myTeams[0]?.id ?? ""));
+    setInputs(f.op === "revise" ? f.job?.depends_on ?? [] : []);
     setNotice("");
     setDraft({ ...f, goal: goals.at(-1), goalVersion: board?.goal_version ?? 1 });
     setError("");
@@ -291,6 +300,8 @@ export function CompanyDesk({
     const goal = form.has("goal-criteria") ? takeGoal(form, draft.op === "open" ? 0 : draft.goalVersion ?? 1) : undefined;
     const data = Object.fromEntries(form);
     const action: Record<string, unknown> = { op: draft.op, ...data };
+    if (op === "create" || op === "revise") action.depends_on = inputs;
+    if (pendingInputs && inputs.length) action.worker = "";
     if (goal) action.goal = goal;
     else if (needsScope) action.goal_version = draft.goalVersion;
     if (form.has("reviewMode")) {
@@ -391,6 +402,10 @@ export function CompanyDesk({
   const needsWorker = op === "assign" || op === "create" || op === "revise";
   const needsScope = op === "intake" || op === "create" || op === "revise" || op === "handoff";
   const canManageSelected = owner || (lead && selectedTeam?.lead === actor);
+  const inputChoices = selectedTeam && (op === "revise" || op === "create")
+    ? jobs.filter(j => j.department === selectedTeam.id && j.id !== draft?.job?.id && !j.dispute &&
+      ((j.state !== "cancelled" && j.state !== "stopping") || inputs.includes(j.id))) : [];
+  const pendingInputs = inputs.some(id => !inputChoices.some(j => j.id === id && j.state === "accepted" && j.result));
   const canChooseDirector =
     board &&
     up(board.director) &&
@@ -408,7 +423,7 @@ export function CompanyDesk({
         (lead && actor === (d.parent ? teams.find((t) => t.id === d.parent)?.lead : board?.director)));
     const work = jobs.filter((j) => j.department === d.id);
     const waiting = work.filter((j) => j.state === "queued");
-    const blocked = waiting.filter((j) => j.blocked_by || j.duplicate_of || (j.from && !j.handoff_offer));
+    const blocked = waiting.filter((j) => j.blocked_by || j.duplicate_of || j.waiting_for?.length || (j.from && !j.handoff_offer));
     const openCount = waiting.length - blocked.length;
     const activeCount = work.filter((j) => isLive(j) && j.state !== "queued").length;
     const freeSeats = d.capacity - d.staff.length;
@@ -582,6 +597,22 @@ export function CompanyDesk({
               </dl>
               {j.duplicate_of && <p className="company-note">Duplicate of {j.duplicate_of}. Use the original task or revise this one.</p>}
               {j.blocked_by && <p className="company-note">Waiting on {j.blocked_by} to release its write scope.</p>}
+              {!!j.depends_on?.length && (
+                <div className="company-inputs">
+                  <small>Required deliveries</small>
+                  {j.depends_on.map(id => {
+                    const input = jobs.find(item => item.id === id);
+                    const retired = !input || input.state === "cancelled" || input.state === "stopping";
+                    return (
+                      <p key={id}>
+                        <span className="mono">{id}</span> · {input?.title ?? "Unavailable"} · {" "}
+                        {retired ? "Revise this task to replace the input" : input.state === "accepted" ? "Accepted" : "Waiting for acceptance"}
+                        {input?.superseded_by && " · Replacement " + input.superseded_by}
+                      </p>
+                    );
+                  })}
+                </div>
+              )}
               {j.message_source && (
                 <button type="button" className="task-source-link" onClick={() => openChat(room.slug, j.message_source!.seq)}>
                   Source message #{j.message_source.seq}
@@ -717,6 +748,7 @@ export function CompanyDesk({
                     !locked &&
                     j.state === "queued" &&
                     !j.blocked_by &&
+                    !j.waiting_for?.length &&
                     !j.duplicate_of &&
                     up(actor) &&
                     !isBusy(actor) &&
@@ -730,12 +762,12 @@ export function CompanyDesk({
                         Claim
                       </button>
                     )}
-                  {manage && !locked && j.state === "queued" && !j.duplicate_of && j.from && !j.handoff_offer && (
+                  {manage && !locked && j.state === "queued" && !j.waiting_for?.length && !j.duplicate_of && j.from && !j.handoff_offer && (
                     <button className="btn" onClick={() => begin({ op: "offer_handoff", team: d, job: j })}>
                       Open for team claims
                     </button>
                   )}
-                  {manage && !locked && j.state === "queued" && !j.duplicate_of && (
+                  {manage && !locked && j.state === "queued" && !j.waiting_for?.length && !j.duplicate_of && (
                     <button className="btn" onClick={() => begin({ op: "assign", team: d, job: j })}>
                       Assign
                     </button>
@@ -778,7 +810,7 @@ export function CompanyDesk({
             {work
               .filter((j) => j.state === "cancelled")
               .map((j) => (
-                <details className="task-change" key={j.id}>
+                <details className="task-change" data-focused={j.id === focus} key={j.id}>
                   <summary>{j.id} · {j.title}{j.superseded_by && " → " + j.superseded_by}</summary>
                   <TaskChange previous={j} name={name} />
                 </details>
@@ -1192,7 +1224,24 @@ export function CompanyDesk({
                 </label>
               </>
             )}
-            {needsWorker && canManageSelected && selectedTeam && (
+            {!!inputChoices.length && (
+              <details className="task-inputs" open={!!draft.job?.depends_on?.length || undefined}>
+                <summary>Prerequisite tasks · {inputs.length} selected</summary>
+                <small>Choose up to 12 deliveries from {selectedTeam?.name}. Other teams use handoffs.</small>
+                <div className="task-input-list">
+                  {inputChoices.map(job => (
+                    <label key={job.id}>
+                      <input type="checkbox" checked={inputs.includes(job.id)}
+                        disabled={!inputs.includes(job.id) && (inputs.length >= 12 || job.state === "cancelled" || job.state === "stopping")}
+                        onChange={e => setInputs(e.target.checked ? [...inputs, job.id] : inputs.filter(id => id !== job.id))} />
+                      <span>{job.id} · {job.title} <small>{states[job.state]}</small></span>
+                    </label>
+                  ))}
+                </div>
+              </details>
+            )}
+            {pendingInputs && <p className="company-note">This task will wait in the queue. No employee is reserved until all inputs are accepted.</p>}
+            {needsWorker && canManageSelected && selectedTeam && !pendingInputs && (
               <label>
                 Employee
                 <select

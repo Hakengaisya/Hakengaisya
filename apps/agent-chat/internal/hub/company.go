@@ -104,6 +104,7 @@ func publicCompany(ctx context.Context, slug string, view domain.CompanyView) (d
 	}
 	holds := tasks.queueStatus()
 	for i, job := range jobs {
+		delete(job, "waiting_for")
 		delete(job, "blocked_by")
 		delete(job, "duplicate_of")
 		current := tasks.Jobs[i]
@@ -113,6 +114,9 @@ func publicCompany(ctx context.Context, slug string, view domain.CompanyView) (d
 			receipt.State = current.State
 		}
 		hold := holds[current.ID]
+		if len(hold.WaitingFor) > 0 {
+			job["waiting_for"], _ = json.Marshal(hold.WaitingFor)
+		}
 		if hold.BlockedBy != "" {
 			job["blocked_by"], _ = json.Marshal(hold.BlockedBy)
 		}

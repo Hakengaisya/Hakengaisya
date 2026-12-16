@@ -82,6 +82,7 @@ type Board = {
       worker: string;
       reviewer?: string;
       state: string;
+      waiting_for?: string[];
       blocked_by?: string;
       duplicate_of?: string;
       reuse?: boolean;
@@ -694,6 +695,90 @@ test('two departments use the real embedded policy, room messages and separate M
   await hub.stop();
   hub = await launch(db);
   assert.deepEqual(await hub.owner(), latest);
+});
+
+test('a prerequisite keeps the queue on hold across restart until an independent acceptance', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-dependencies-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const [lead, first, next] = await Promise.all([
+    hub.invite('Planner'),
+    hub.invite('First', 'worker'),
+    hub.invite('Second', 'worker'),
+  ]);
+  await lead.act({ op: 'open', title: 'Prepare a release' });
+  const department = (
+    await lead.act({ op: 'department', title: 'Build', member: lead.member, capacity: 2 })
+  ).board.departments[0].id;
+  for (const member of [first.member, next.member])
+    await lead.act({ op: 'staff', department, member });
+  const make = { op: 'create', department, acceptance: 'Checks pass', writes: [] };
+  const upstream = (await lead.act({ ...make, title: 'Build manifest', worker: first.member }))
+    .board.jobs[0];
+  const queued = await lead.web({ ...make, title: 'Verify manifest', depends_on: [upstream.id] });
+  const blocked = queued.board.jobs[1];
+  assert.deepEqual(blocked.waiting_for, [upstream.id]);
+  const claim = { op: 'claim', id: blocked.id, version: 1 };
+  await assert.rejects(next.act(claim), /Waiting for accepted/);
+  await assert.rejects(
+    lead.web({ ...claim, op: 'assign', worker: next.member }),
+    /Waiting for accepted/,
+  );
+  assert.deepEqual((await next.inbox()).items, []);
+  const pending = (await next.tool('list_tasks', {})).tasks.find(
+    (j: { id: string }) => j.id === blocked.id,
+  );
+  assert.deepEqual(pending.waiting_for, [upstream.id]);
+  assert.equal(pending.can_claim, false);
+  const started = await first.act({ op: 'start', id: upstream.id, version: upstream.version });
+  const submitted = await first.act({
+    op: 'submit',
+    id: upstream.id,
+    version: started.receipt?.version,
+    result: 'build.json',
+    evidence: 'Parsed JSON',
+  });
+  await hub.stop();
+  hub = await launch(db);
+  const manager = await hub.join('Planner', lead.token);
+  const worker = await hub.join('Second', next.token);
+  const duringReview = (await worker.inbox()).items;
+  assert.deepEqual(
+    duringReview.map((item: { id: string; action: string }) => [item.id, item.action]),
+    [[upstream.id, 'vote']],
+  );
+  const afterRestart = (await worker.tool('list_tasks', {})).tasks.find(
+    (j: { id: string }) => j.id === blocked.id,
+  );
+  assert.deepEqual(afterRestart.waiting_for, [upstream.id]);
+  assert.equal(afterRestart.can_claim, false);
+  await assert.rejects(worker.act(claim), /Waiting for accepted/);
+  await manager.act({
+    op: 'accept',
+    id: upstream.id,
+    version: submitted.receipt?.version,
+    note: 'Pass',
+    evidence: 'Read and parsed',
+  });
+  const ready = (await worker.tool('list_tasks', {})).tasks.find(
+    (j: { id: string }) => j.id === blocked.id,
+  );
+  assert.equal(ready.can_claim, true);
+  assert.equal(ready.waiting_for, undefined);
+  assert.equal((await worker.inbox()).items[0].action, 'claim');
+  const won = await worker.act(claim);
+  const live = await worker.act({ op: 'start', id: blocked.id, version: won.receipt?.version });
+  assert.deepEqual(live.dispatch?.inputs.find((i) => i.id === 'accepted_inputs')?.external, [
+    {
+      task: upstream.id,
+      version: 4,
+      goal_version: 1,
+      reference: 'build.json',
+      evidence: 'Parsed JSON',
+    },
+  ]);
 });
 
 test('a stopped employee receives a claim hint without taking unrelated queued work', async (t) => {

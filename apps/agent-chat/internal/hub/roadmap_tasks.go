@@ -27,6 +27,8 @@ type taskBoard struct {
 		Workspace struct {
 			PathKey string `json:"path_key"`
 		} `json:"workspace"`
+		DependsOn     []string              `json:"depends_on"`
+		Result        string                `json:"result"`
 		From          string                `json:"from"`
 		HandoffOffer  *struct{}             `json:"handoff_offer"`
 		MessageSource *domain.MessageSource `json:"message_source"`
@@ -299,6 +301,7 @@ func (s *Service) RoadmapToTask(ctx context.Context, slug, itemID string, in dom
 }
 
 type taskHold struct {
+	WaitingFor  []string
 	BlockedBy   string
 	DuplicateOf string
 }
@@ -308,7 +311,11 @@ func (tb *taskBoard) queueStatus() map[string]taskHold {
 	first := make(map[string]string)
 	held := make(map[string]taskHold)
 	var reserved []int
+	accepted := make(map[string]string)
 	for idx, j := range tb.Jobs {
+		if j.State == "accepted" && j.Result != "" && j.Dispute == "" {
+			accepted[j.ID] = j.Department
+		}
 		switch j.State {
 		case "assigned", "working", "stopping", "review":
 			reserved = append(reserved, idx)
@@ -333,6 +340,16 @@ func (tb *taskBoard) queueStatus() map[string]taskHold {
 		}
 		if previous != "" {
 			held[j.ID] = taskHold{DuplicateOf: previous}
+			continue
+		}
+		var waiting []string
+		for _, id := range j.DependsOn {
+			if accepted[id] != j.Department || accepted[id] == "" {
+				waiting = append(waiting, id)
+			}
+		}
+		if len(waiting) > 0 {
+			held[j.ID] = taskHold{WaitingFor: waiting}
 			continue
 		}
 		for _, idx := range reserved {
@@ -439,14 +456,14 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 			}
 			if j.State == "queued" {
 				hold := holds[j.ID]
-				e.BlockedBy, e.DuplicateOf = hold.BlockedBy, hold.DuplicateOf
+				e.BlockedBy, e.DuplicateOf, e.WaitingFor = hold.BlockedBy, hold.DuplicateOf, hold.WaitingFor
 				e.AwaitingLead = j.From != "" && j.HandoffOffer == nil
 			}
 			for _, d := range tb.Departments {
 				if d.ID == j.Department {
 					e.DepartmentName = d.Name
 					eligible := d.Lead == seat || !e.AwaitingLead && slices.Contains(d.Staff, seat)
-					e.CanClaim = j.State == "queued" && e.BlockedBy == "" && e.DuplicateOf == "" && seat != "" && eligible && !busy && !r.Paused &&
+					e.CanClaim = j.State == "queued" && len(e.WaitingFor) == 0 && e.BlockedBy == "" && e.DuplicateOf == "" && seat != "" && eligible && !busy && !r.Paused &&
 						(r.MaxAutoTurns == 0 || r.AutoTurnsUsed < r.MaxAutoTurns) && a.Writable[r.Slug] &&
 						(!e.AwaitingLead || a.Role == "lead") &&
 						(j.ReviewPolicy == nil || !slices.Contains(j.ReviewPolicy.Reviewers, seat))

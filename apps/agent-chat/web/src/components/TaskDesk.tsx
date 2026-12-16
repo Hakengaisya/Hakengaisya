@@ -39,6 +39,7 @@ type Task = {
   reviewer_name?: string;
   can_claim?: boolean;
   awaiting_lead?: boolean;
+  waiting_for?: string[];
   blocked_by?: string;
   duplicate_of?: string;
   message_seq?: number;
@@ -321,6 +322,7 @@ export function TaskDesk({
                 <div className="task-end">
                   <span className={"task-state " + t.state}>
                     {t.duplicate_of ? "Duplicate of " + t.duplicate_of
+                      : t.waiting_for?.length ? "Needs " + t.waiting_for.join(", ")
                       : t.blocked_by ? "Waiting on " + t.blocked_by
                       : t.awaiting_lead ? "Awaiting lead" : (status[t.state] ?? t.state)}
                   </span>
@@ -347,6 +349,11 @@ export function TaskDesk({
                     <span>{t.acceptance}</span>
                   </p>
                   {t.reviewer && <small>Reviewer · {t.reviewer_name || t.reviewer}</small>}
+                  {t.waiting_for?.map(id => (
+                    <button key={id} className="secondary" onClick={() => openWork(t.room, id)}>
+                      Open prerequisite {id}
+                    </button>
+                  ))}
                   {(t.duplicate_of || t.blocked_by) && (
                     <button className="secondary" onClick={()=>openWork(t.room,t.duplicate_of || t.blocked_by)}>
                       {t.duplicate_of ? "Open original " + t.duplicate_of : "Open blocking task " + t.blocked_by}

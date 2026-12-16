@@ -130,6 +130,26 @@
 .goal-opening[open] summary { margin-bottom: 12px; }
 .company-form .goal-include { display: flex; align-items: center; gap: 8px; }
 .goal-include input { accent-color: var(--signal-accent); }
+.company-inputs, .task-inputs {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  padding: 9px 11px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.company-inputs { margin: 8px 0; background: var(--room-canvas); }
+.task-inputs summary { cursor: pointer; font-weight: 600; }
+.task-inputs[open] summary { margin-bottom: 6px; }
+.task-input-list {
+  display: grid;
+  gap: 6px;
+  max-height: 190px;
+  margin-top: 8px;
+  overflow: auto;
+}
+.company-form .task-input-list label { display: flex; gap: 8px; align-items: flex-start; }
+.task-input-list input { flex-shrink: 0; margin-top: 2px; accent-color: var(--signal-accent); }
+.task-input-list small { display: block; }
 .company-people { margin: 0 0 8px; }
 .company-desk .company-load {
   display: flex;

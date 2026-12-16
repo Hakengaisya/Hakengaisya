@@ -196,6 +196,14 @@ Clients may pass `review_policy` to `intake`, `create`, `handoff` or `roadmap_to
 
 Read `company_inbox` for review requests. Call `company_action` with `op: "vote"`, the current task ID and version, `decision` of `approve` or `changes`, evidence and a note. Include the previous vote's `revision` as `vote_revision` to change it or to send `decision: "withdraw"`. The designated reviewer checks the latest evidence and includes the current `review_revision` on accept or return when present. The board and linked decision card use the same votes. Room membership and reported conversation bindings identify seats. Independent human identities or model processes are outside the local Hub's verification scope.
 
+### Planning a task with prerequisites
+
+In a department's **Add task** or **Change task** form, expand **Prerequisite tasks** to choose up to 12 tasks from the same department. A queued task waits for every selected input to pass independent review. Pending inputs reserve no employee. **Tasks** links to the outstanding items, and **Work** shows each input's state. Once the last one is accepted the normal claim, handoff and write-scope rules still apply. A new dispatch receives the accepted result references, evidence and version numbers in `accepted_inputs`.
+
+If a prerequisite is cancelled or replaced, the dependent task stays on hold. Its lead can change the brief to use the replacement or remove the dependency. The Hub never substitutes a different deliverable silently. Only the directly affected queued work waits. Other assignments keep their current dispatch. Cross-department inputs still go through an accepted handoff to the receiving lead.
+
+For MCP, use `depends_on` with an array of local task IDs on `create` or `revise`. Omit `worker` while an input is pending. A revision inherits its inputs unless you supply a new list or clear it with `[]`. A lead's inbox uses `action: "wait"` and `waiting_for` for unresolved dependencies. A contributor gets a claim offer only when eligible.
+
 ### Returning work with a failed check
 
 Choose **Return** in Work. When a task has constraints, select the failed check from the original brief. Record the observed failure and how to reproduce it. The Work policy checks the submitted task, goal version, paths, requirements, output reference and submission evidence against the recorded dispatch and result. It cannot decide whether the referenced artifact actually satisfies the requirement. The independent reviewer still checks that artifact.

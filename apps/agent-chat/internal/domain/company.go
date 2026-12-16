@@ -76,10 +76,11 @@ type TaskEntry struct {
 	Reviewer       string                `json:"reviewer,omitempty"`
 	ReviewerName   string                `json:"reviewer_name,omitempty"`
 	// CanClaim tells the caller it may claim the task now; the claim itself decides.
-	CanClaim     bool   `json:"can_claim"`
-	BlockedBy    string `json:"blocked_by,omitempty"`
-	DuplicateOf  string `json:"duplicate_of,omitempty"`
-	AwaitingLead bool   `json:"awaiting_lead,omitempty"`
+	CanClaim     bool     `json:"can_claim"`
+	WaitingFor   []string `json:"waiting_for,omitempty"`
+	BlockedBy    string   `json:"blocked_by,omitempty"`
+	DuplicateOf  string   `json:"duplicate_of,omitempty"`
+	AwaitingLead bool     `json:"awaiting_lead,omitempty"`
 	// Roadmap is the checklist item the task came from, when the caller may see that channel.
 	Roadmap *TaskSource `json:"roadmap,omitempty"`
 }

@@ -81,6 +81,7 @@ interface Goal extends GoalUpdate {
   affected?: { id: string; version: number; department: string };
 }
 interface Scope {
+  depends_on?: string[];
   goal_version?: number;
   constraints?: string[];
   review_policy?: ReviewPolicy;
@@ -146,6 +147,7 @@ interface Board {
   disputes?: Dispute[];
 }
 interface Action {
+  depends_on?: string[];
   goal?: GoalUpdate;
   goal_version?: number;
   review_policy?: ReviewPolicy;
@@ -340,10 +342,68 @@ function pendingHandoff(job: Job) {
   return job.state === 'queued' && !!job.from && !job.handoff_offer;
 }
 
+function prerequisites(board: Board, team: Department, ids: unknown, prior?: Job) {
+  check(Array.isArray(ids) && ids.length <= 12, 'Select up to 12 prerequisite tasks');
+  if (!ids.length) return [];
+  const unique = new Set<string>();
+  const tasks = new Map(board.jobs.map((job) => [job.id, job]));
+  for (const id of ids) {
+    check(typeof id === 'string' && !unique.has(id), 'Select each prerequisite once');
+    const input = tasks.get(id);
+    check(
+      input && input !== prior && !input.dispute && input.department === team.id,
+      'Select a different task from this department. Use handoff for other departments.',
+    );
+    check(
+      input.state !== 'cancelled' && input.state !== 'stopping',
+      'Replace or remove the retired prerequisite',
+    );
+    unique.add(id);
+  }
+  if (prior) {
+    const pending = [...unique],
+      seen = new Set<string>();
+    while (pending.length) {
+      const id = pending.pop();
+      if (id === undefined) break;
+      check(id !== prior.id, 'A replacement cannot depend on a task waiting for its predecessor');
+      if (seen.has(id)) continue;
+      seen.add(id);
+      pending.push(...(tasks.get(id)?.depends_on ?? []));
+    }
+  }
+  return [...unique].sort();
+}
+
+function waitingFor(board: Board, job: Scope) {
+  return (
+    job.depends_on?.filter(
+      (id) =>
+        !board.jobs.some(
+          (source) =>
+            source.id === id &&
+            source.department === job.department &&
+            !source.dispute &&
+            source.state === 'accepted' &&
+            source.result,
+        ),
+    ) ?? []
+  );
+}
+
+function requireInputs(board: Board, job: Scope) {
+  const waiting = waitingFor(board, job);
+  check(
+    !waiting.length,
+    `Waiting for accepted inputs from ${waiting.join(', ')}. Keep this task queued.`,
+  );
+}
+
 function availableForClaim(board: Board, job: Job) {
   return (
     job.state === 'queued' &&
     !pendingHandoff(job) &&
+    !waitingFor(board, job).length &&
     !claimBlocker(board, job) &&
     originalTask(board, job) === job
   );
@@ -452,6 +512,7 @@ export function nextCompanyWork(input: CompanyRequest) {
       title: j.title,
       acceptance: j.acceptance,
       ...(j.constraints?.length ? { constraints: j.constraints } : {}),
+      ...(j.depends_on?.length ? { depends_on: j.depends_on } : {}),
       ...(j.supersedes ? { supersedes: j.supersedes } : {}),
       ...(j.message_source ? { message_source: j.message_source } : {}),
     };
@@ -552,10 +613,12 @@ export function nextCompanyWork(input: CompanyRequest) {
         review_revision: j.review_revision,
       });
     } else if (!workerOnly && j.state === 'queued' && actor === d.lead) {
+      const pending = waitingFor(board, j);
       items.push({
         ...identity,
-        action: held ? 'wait' : 'assign',
-        ...(pendingHandoff(j) && !held ? { can_offer: true, from: j.from } : {}),
+        action: held || pending.length ? 'wait' : 'assign',
+        ...(pending.length ? { waiting_for: pending } : {}),
+        ...(pendingHandoff(j) && !held && !pending.length ? { can_offer: true, from: j.from } : {}),
         writes: [],
         proposed_writes: j.writes,
         source: j.source,
@@ -768,11 +831,18 @@ export function changeCompany(input: CompanyRequest) {
     }
     const constraints =
       c.constraints === undefined ? original?.constraints : taskConstraints(c.constraints);
+    const depends = prerequisites(
+      board,
+      d,
+      c.depends_on === undefined ? (original?.depends_on ?? []) : c.depends_on,
+      original,
+    );
     const writes = normalizeWrites(c.writes ?? []);
     check(writes.length <= 32 && writes.every((s) => s.length < 256), 'Write scope is too large');
     return {
       department: d.id,
       goal_version: goalVersion,
+      ...(depends.length ? { depends_on: depends } : {}),
       review_policy: policy,
       ...(constraints?.length ? { constraints } : {}),
       title: label(c.title, 'work objective'),
@@ -788,6 +858,7 @@ export function changeCompany(input: CompanyRequest) {
       tell(d.lead);
       return;
     }
+    requireInputs(board, job);
     const s = seat(job.worker);
     const binding = context(s);
     check(
@@ -909,6 +980,7 @@ export function changeCompany(input: CompanyRequest) {
           !!prior.message_source === !!src &&
           (!c.department || prior.department === scope.department) &&
           taskKey(prior) === key &&
+          sha256Digest(prior.depends_on ?? []) === sha256Digest(scope.depends_on ?? []) &&
           sha256Digest(prior.constraints ?? []) === sha256Digest(scope.constraints ?? []) &&
           (!c.review_policy ||
             sha256Digest(normalizePolicy(prior.review_policy)) ===
@@ -932,6 +1004,11 @@ export function changeCompany(input: CompanyRequest) {
       (j) =>
         live(j) && j.from === source?.id && j.department === scope.department && taskKey(j) === key,
     );
+    if (duplicate)
+      check(
+        sha256Digest(duplicate.depends_on ?? []) === sha256Digest(scope.depends_on ?? []),
+        'Existing task has different inputs. Revise that task instead.',
+      );
     if (duplicate)
       check(
         (duplicate.goal_version ?? 1) === scope.goal_version,
@@ -1004,6 +1081,11 @@ export function changeCompany(input: CompanyRequest) {
   }
   check(c.op === 'open' || c.op === 'intake' || board.director, 'Open a project first');
   check(typeof c.op === 'string', 'Supply a company action');
+  if (c.depends_on !== undefined)
+    check(
+      c.op === 'create' || c.op === 'revise',
+      'Set prerequisites when creating or revising a task',
+    );
   if (c.constraints !== undefined)
     check(
       ['intake', 'create', 'handoff', 'revise'].includes(c.op),
@@ -1357,6 +1439,8 @@ export function changeCompany(input: CompanyRequest) {
       message = (source ? `Handoff from ${source.id} · ` : 'New work · ') + describe(j);
       if (j.source) message += ` · Input ${j.source}`;
       message += ` · Check ${j.acceptance}`;
+      const waiting = waitingFor(board, j);
+      if (waiting.length) message += ` · Waiting for ${waiting.join(', ')}`;
       break;
     }
     case 'offer_handoff': {
@@ -1364,6 +1448,7 @@ export function changeCompany(input: CompanyRequest) {
       const team = department(board, j.department);
       manages(team);
       check(pendingHandoff(j), 'Choose a pending handoff for this department');
+      requireInputs(board, j);
       check(originalTask(board, j) === j, 'Offer the original task first');
       j.handoff_offer = { actor: human ? ownerID : actor, revision, version: j.version };
       j.version++;
@@ -1423,6 +1508,7 @@ export function changeCompany(input: CompanyRequest) {
       );
       const original = originalTask(board, j);
       check(original === j, `Duplicate task. Claim the existing card ${original.id}.`);
+      requireInputs(board, j);
       const blocker = claimBlocker(board, j);
       check(!blocker, `Write scope overlaps ${blocker?.id}`);
       j.worker = actor;
@@ -1463,6 +1549,7 @@ export function changeCompany(input: CompanyRequest) {
         );
       }
       if (replacement?.worker) {
+        requireInputs(board, replacement);
         const nextWorker = seat(replacement.worker);
         check(
           !replacement.review_policy?.reviewers?.some(
@@ -1543,6 +1630,7 @@ export function changeCompany(input: CompanyRequest) {
       const j = current();
       asWorker(j);
       check(j.state === 'assigned', 'Only an assigned task can start');
+      requireInputs(board, j);
       if (j.dispute)
         check(
           board.disputes?.find((d) => d.id === j.dispute)?.state === 'arguing' ||
@@ -1585,6 +1673,21 @@ export function changeCompany(input: CompanyRequest) {
           ...(source.feedback ? { review: source.feedback } : {}),
         };
       }
+      if (j.depends_on?.length)
+        contextInputs.accepted_inputs = j.depends_on.map((id) => {
+          const source = board.jobs.find((v) => v.id === id);
+          check(
+            source?.state === 'accepted' && source.result && source.department === j.department,
+            'Recheck the prerequisite delivery',
+          );
+          return {
+            task: source.id,
+            version: source.version,
+            goal_version: source.goal_version ?? 1,
+            reference: source.result,
+            evidence: source.evidence,
+          };
+        });
       const correction = lastCorrection(j);
       if (correction) contextInputs.correction = correction;
       if (j.feedback) contextInputs.review_feedback = j.feedback;
@@ -2097,7 +2200,16 @@ export function changeCompany(input: CompanyRequest) {
   let nextClaim: { id: string; version: number } | undefined;
   for (const job of board.jobs) {
     if (job.state !== 'queued') continue;
-    const opened = job.id === id || (released && writesConflict(released, job));
+    const depends = !!c.id && job.depends_on?.includes(c.id);
+    if (depends && ['cancel', 'revise', 'stopped'].includes(c.op)) {
+      tell(department(board, job.department).lead);
+      if (!message.includes('Check dependent tasks in Work'))
+        message += ' · Check dependent tasks in Work';
+    }
+    const opened =
+      job.id === id ||
+      (depends && c.op === 'accept') ||
+      (released && writesConflict(released, job));
     const returning = freed && job.department === released?.department;
     if (!opened && !returning) continue;
     if (!availableForClaim(board, job)) continue;
