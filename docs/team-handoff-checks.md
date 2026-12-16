@@ -44,6 +44,18 @@ Send one directed review request after its recipient has left the previous turn.
 
 A manager's authority to inspect evidence does not require that evidence to enter every prompt. Record the source and revision of each summary. A changed goal invalidates the affected summary, even when the newly generated text looks similar.
 
+### Repeat the local exercise
+
+Build the integrated Hub with `npm run company:build`, then run the following check from the repository root.
+
+```sh
+node --test --test-name-pattern="a revised chat request" tests/company-room.e2e.ts
+```
+
+The test opens a private temporary database and five invited MCP sessions. The test driver writes two small JSON artifacts under the temporary folder. A packaging request starts in chat, is claimed, changes while the second team works, and remains stopped across a Hub restart. The test rejects an unrelated employee's stop acknowledgement, a repeated acknowledgement and the obsolete submission. It verifies that the same worker receives a new dispatch, the second worker keeps the original dispatch and the receiving lead assigns the accepted package for independent verification.
+
+This exercises actual Hub requests, policy decisions, SQLite persistence and file checks. The driver stands in for model clients. A passing run supplies no model timing, token savings or human approval.
+
 ## Compare the result
 
 Run the same small task with the same allowed clients, model settings, inputs, time budget and checks. Keep first-run and warm-session results separate. Record the number of comparable runs and any differences in access or provider conditions.

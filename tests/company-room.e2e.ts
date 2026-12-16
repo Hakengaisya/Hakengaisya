@@ -1506,6 +1506,194 @@ test('queued work shared by parent and Lead has one receipt and supports self-as
   );
 });
 
+test('a revised chat request survives a restart and passes a checked artifact between teams', {
+  timeout: 45000,
+}, async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'company-redirection-'));
+  const db = path.join(dir, 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const [director, pack, qa, builder, analyst] = await Promise.all([
+    hub.invite('Director'),
+    hub.invite('Package lead'),
+    hub.invite('Check lead'),
+    hub.invite('Packager', 'worker'),
+    hub.invite('Verifier', 'worker'),
+  ]);
+  await director.act({ op: 'open', title: 'Ship a recoverable update' });
+  const team = async (title: string, lead: typeof pack, member: string) => {
+    const result = await director.act({
+      op: 'department',
+      title,
+      member: lead.member,
+      capacity: 1,
+    });
+    const department = result.board.departments.at(-1)?.id;
+    assert.ok(department);
+    await lead.act({ op: 'staff', department, member });
+    return department;
+  };
+  const packaging = await team('Build', pack, builder.member);
+  const verification = await team('Verification', qa, analyst.member);
+  const request = (
+    await director.tool('post_message', {
+      member_id: director.member,
+      content: 'Prepare the current build manifest.',
+    })
+  ).message;
+  const source = { seq: request.seq, id: request.id, created_at: request.created_at };
+  const change = {
+    department: packaging,
+    op: 'create',
+    request_id: 'manifest-request',
+    message_source: { room: 'general', ...source },
+    title: 'Manifest',
+    acceptance: 'Includes current version',
+    writes: ['package.json'],
+  };
+  const original = (await pack.act(change)).board.jobs[0];
+  const separate = (
+    await qa.act({
+      op: 'create',
+      department: verification,
+      worker: analyst.member,
+      title: 'Migration baseline',
+      acceptance: 'Baseline contains three rows',
+      writes: ['migration.json'],
+    })
+  ).board.jobs[1];
+  await builder.act({ op: 'claim', id: original.id, version: 1 });
+  const a = (await builder.act({ op: 'start', id: original.id, version: 2 })).dispatch;
+  const b = (await analyst.act({ op: 'start', id: separate.id, version: 1 })).dispatch;
+  assert.ok(a && b);
+  assert.deepEqual(a.writes, ['package.json']);
+  assert.deepEqual(b.writes, ['migration.json']);
+  const output = path.join(dir, 'package.json');
+  const baseline = path.join(dir, 'migration.json');
+  const draft = JSON.stringify({ current: '2' });
+  await writeFile(output, draft);
+  const updated = await hub.owner({
+    op: 'revise',
+    id: original.id,
+    version: 3,
+    department: packaging,
+    worker: builder.member,
+    title: 'Manifest with rollback',
+    acceptance: 'Keeps versions 1 and 2',
+    writes: ['package.json'],
+  });
+  assert.equal(updated.board.jobs.length, 2);
+  assert.equal(updated.board.jobs[0].state, 'stopping');
+  assert.deepEqual((await builder.inbox()).items[0].writes, []);
+  await writeFile(baseline, JSON.stringify([1, 2, 3]));
+  const old = {
+    op: 'submit',
+    id: original.id,
+    version: 3,
+    result: 'package.json',
+    evidence: 'Current version only',
+  };
+  await assert.rejects(builder.act(old), /task changed/);
+  await hub.stop();
+  hub = await launch(db);
+  const [worker, checker, producerLead, reviewLead] = await Promise.all([
+    hub.join('Packager', builder.token),
+    hub.join('Verifier', analyst.token),
+    hub.join('Package lead', pack.token),
+    hub.join('Check lead', qa.token),
+  ]);
+  const stop = (await worker.inbox()).items[0];
+  assert.equal(stop.action, 'stopped');
+  assert.equal(stop.dispatch, undefined);
+  assert.deepEqual(stop.release, ['package.json']);
+  assert.deepEqual((await checker.inbox()).items[0].dispatch, b);
+  assert.equal(await readFile(output, 'utf8'), draft);
+  const release = {
+    op: 'stopped',
+    id: stop.id,
+    version: stop.version,
+    evidence: 'Closed the draft manifest after the initial write',
+  };
+  await assert.rejects(checker.act(release), /assigned employee/);
+  const replaced = await worker.act(release);
+  await assert.rejects(worker.act(release), /task changed|closed/);
+  const next = replaced.board.jobs[2];
+  assert.equal(next.worker, builder.member);
+  assert.equal(next.reuse, true);
+  assert.deepEqual(next.message_source, source);
+  assert.deepEqual(next.supersedes, { id: original.id, version: 3, revision: updated.revision });
+  await assert.rejects(worker.act(old), /task changed/);
+  const work = (await worker.act({ op: 'start', id: next.id, version: next.version })).dispatch;
+  assert.ok(work);
+  assert.deepEqual(work.acceptance, ['Keeps versions 1 and 2']);
+  assert.notEqual(work.run_id, a.run_id);
+  assert.equal(work.actor_context, a.actor_context);
+  assert.deepEqual(work.writes, ['package.json']);
+  assert.deepEqual((await checker.inbox()).items[0].dispatch, b);
+  await writeFile(output, JSON.stringify({ current: '2', previous: '1' }));
+  const submit = async (employee: typeof worker, id: string, result: string, evidence: string) => {
+    const action = (await employee.inbox()).items.find((i: { id: string }) => i.id === id);
+    assert.equal(action.action, 'submit');
+    await employee.act({ op: 'submit', id, version: action.version, result, evidence });
+  };
+  const accept = async (lead: typeof worker, id: string, expected: string) => {
+    const review = (await lead.inbox()).items.find((i: { id: string }) => i.id === id);
+    assert.equal(review.action, 'review');
+    assert.equal(review.review.result.outputs[0].reference, expected);
+    return lead.act({
+      op: 'accept',
+      id,
+      version: review.version,
+      note: 'Checked',
+      evidence: `Read and verified ${expected}`,
+    });
+  };
+  await submit(checker, separate.id, 'migration.json', 'Three rows');
+  assert.deepEqual(JSON.parse(await readFile(baseline, 'utf8')), [1, 2, 3]);
+  await accept(reviewLead, separate.id, 'migration.json');
+  await submit(worker, next.id, 'package.json', 'Current and previous build IDs');
+  assert.deepEqual(JSON.parse(await readFile(output, 'utf8')), { current: '2', previous: '1' });
+  const accepted = await accept(producerLead, next.id, 'package.json');
+  const version = accepted.board.jobs[2].version;
+  const handoff = {
+    op: 'handoff',
+    id: next.id,
+    version,
+    department: verification,
+    title: 'Verify rollback',
+    acceptance: 'The previous build matches the baseline',
+    writes: [],
+  };
+  await assert.rejects(producerLead.act({ ...handoff, worker: checker.member }), /receiving lead/);
+  const task = (await producerLead.act(handoff)).board.jobs[3];
+  assert.equal(task.from, next.id);
+  assert.equal(task.source, 'package.json');
+  assert.equal(task.message_source, undefined);
+  await reviewLead.act({
+    op: 'assign',
+    id: task.id,
+    version: task.version,
+    worker: checker.member,
+  });
+  const final = (await checker.act({ op: 'start', id: task.id, version: 2 })).dispatch;
+  assert.ok(final);
+  const received = final.inputs.find((i) => i.id === 'accepted_handoff')?.external as {
+    reference: string;
+    task: string;
+  };
+  assert.equal(received.task, next.id);
+  assert.equal(received.reference, 'package.json');
+  const payload = JSON.parse(await readFile(path.join(dir, received.reference), 'utf8'));
+  assert.equal(Number(payload.previous), JSON.parse(await readFile(baseline, 'utf8'))[0]);
+  assert.deepEqual(final.writes, []);
+  await submit(checker, task.id, received.reference, 'Previous build matches the baseline');
+  await accept(reviewLead, task.id, received.reference);
+  assert.deepEqual(
+    (await hub.owner()).board.jobs.map((j) => j.state),
+    ['cancelled', 'accepted', 'accepted', 'accepted'],
+  );
+});
+
 test('a real file crosses joined seats through dispatch, independent review, restart and handoff', {
   timeout: 30000,
 }, async (t) => {
