@@ -535,6 +535,10 @@ export function recordRun(d: Dispute, runID: unknown, observedValue: unknown) {
   run.holds = evaluate(rebuttal.expect, observed);
   if (!run.holds) rebuttal.status = 'invalid';
   else if (target.status !== 'supported' && target.status !== 'contested') rebuttal.status = 'moot';
+  // A same-check rebuttal is a re-measurement: it refutes only when that measurement breaks the
+  // claim's own expectation. Two bounds that both hold ("ops >= 2M" and "ops < 10M") contradict nothing.
+  else if (rebuttal.check === target.check && evaluate(target.expect, observed))
+    rebuttal.status = 'invalid';
   else {
     rebuttal.status = 'valid';
     target.status = rebuttal.check === target.check ? 'refuted' : 'contested';
