@@ -597,6 +597,21 @@ test('the owner adopts one proposal; losers stop, dissent is kept and the winner
     evidence: 'Runner evidence in the dispute package',
   });
   assert.equal(f.job(f.beta)?.state, 'review');
+  // Found in the second live run: the losing lead was offered, and cast, the winner's peer vote.
+  // One "changes" vote would have made peer votes mandatory and blocked the winner's acceptance.
+  const review = { id: f.beta, version: f.job(f.beta)?.version, evidence: 'Runs', note: 'Read' };
+  for (const loser of ['alphaLead', 'alphaDev']) {
+    assert.ok(
+      !nextCompanyWork({ ...f.input, actor: loser }).items.some((i) => i.action === 'vote'),
+    );
+    assert.throws(
+      () => f.apply(loser, { op: 'vote', ...review, decision: 'changes' }),
+      /eligible independent/,
+    );
+  }
+  assert.deepEqual(f.job(f.beta)?.review_votes, []);
+  f.apply('betaLead', { op: 'accept', ...review });
+  assert.equal(f.job(f.beta)?.state, 'accepted');
 });
 
 test('split turns open points into spike questions and stops every proposal', () => {
