@@ -2,8 +2,7 @@ import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } f
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
-import rehypeHighlight from "rehype-highlight";
+import { markdownFeatures } from "../markdownFeatures";
 import type { Components } from "react-markdown";
 import type { ThemeMode } from "../types/domain";
 import { mentionsIn, type MentionIndex } from "../mentions";
@@ -406,6 +405,42 @@ function highlightMentionsInNode(
   return node;
 }
 
+type MathPlugin = typeof import("../mathRenderer").default;
+type HighlightPlugin = typeof import("rehype-highlight").default;
+let mathPlugin: MathPlugin | undefined;
+let highlightPlugin: HighlightPlugin | undefined;
+
+function useMarkdownPlugins(content: string) {
+  const { equations, code } = markdownFeatures(content);
+  const [math, setMath] = useState(() => mathPlugin);
+  const [highlight, setHighlight] = useState(() => highlightPlugin);
+  // Keep ordinary Markdown readable if an optional renderer fails to load.
+  useEffect(() => {
+    let active = true;
+    if (equations && !math) {
+      void import("../mathRenderer").then(mod => {
+        mathPlugin = mod.default;
+        if (active) setMath(() => mod.default);
+      }).catch(() => {});
+    }
+    return () => { active = false; };
+  }, [equations, math]);
+  useEffect(() => {
+    let active = true;
+    if (code && !highlight) {
+      void import("rehype-highlight").then(mod => {
+        highlightPlugin = mod.default;
+        if (active) setHighlight(() => mod.default);
+      }).catch(() => {});
+    }
+    return () => { active = false; };
+  }, [code, highlight]);
+  const plugins: NonNullable<React.ComponentProps<typeof ReactMarkdown>["rehypePlugins"]> = [];
+  if (equations && math) plugins.push(math);
+  if (code && highlight) plugins.push([highlight, { detect: false, ignoreMissing: true }]);
+  return plugins;
+}
+
 interface MarkdownRendererProps {
   content: string;
   theme: ThemeMode;
@@ -415,6 +450,7 @@ interface MarkdownRendererProps {
 
 export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo((props) => {
   const { content, theme, names, recipients } = props;
+  const plugins = useMarkdownPlugins(content);
   const components: Components = useMemo(
     () => ({
       p({ children }) {
@@ -474,7 +510,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo((pro
     <div className="md-content">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkTrimCjkAutolinks, remarkMath]}
-        rehypePlugins={[rehypeKatex, [rehypeHighlight, { detect: false, ignoreMissing: true }]]}
+        rehypePlugins={plugins}
         components={components}
       >
         {content}

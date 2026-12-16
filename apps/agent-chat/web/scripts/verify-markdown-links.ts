@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
+import { mentionIndex, type MentionIndex } from "../src/mentions.ts";
 
 interface TestCase {
   name: string;
@@ -20,10 +21,28 @@ try {
   const MarkdownRenderer = mod.MarkdownRenderer as React.ComponentType<{
     content: string;
     theme: "light" | "dark";
+    names: MentionIndex;
+    recipients: string[];
   }>;
 
-  const renderHtml = (markdown: string): string =>
-    renderToStaticMarkup(React.createElement(MarkdownRenderer, { content: markdown, theme: "dark" }));
+  const roster = ["verifier", "Haku-\u4e3b\u7ba1\u4e0d\u662f\u4e3b\u4eba", "Hydrogen-ChatDev", "Codex-Reviewer", "mention"].map(
+    (display_name, i) => ({ display_name, member_id: "m" + i, removed: false, agent_id: "agent" + i }),
+  );
+  const names = mentionIndex(roster);
+  const recipients = [...roster.map(m => m.member_id), "all"];
+  const renderHtml = (markdown: string, targets = recipients): string =>
+    renderToStaticMarkup(React.createElement(MarkdownRenderer, { content: markdown, theme: "dark", names, recipients: targets }));
+  assert.doesNotMatch(renderHtml("@verifier", []), /mention-pill/);
+
+  const { markdownFeatures } = await server.ssrLoadModule("/src/markdownFeatures.ts");
+  for (const plain of ["Status update", "Charge $9", "Use `inline code`", "```\ntext\n```", "```mermaid\ngraph LR\n```"])
+    assert.deepEqual(markdownFeatures(plain), { equations: false, code: false });
+  for (const math of ["$x$","$$\ny\n$$", "~~~math\n2^3\n~~~"])
+    assert.deepEqual(markdownFeatures(math), { equations: true, code: false });
+  for (const code of ["```python\nprint(1)\n```", "> ~~~ js\n> const x = 1\n> ~~~"])
+    assert.deepEqual(markdownFeatures(code), { equations: false, code: true });
+  assert.deepEqual(markdownFeatures("$y$\n\n```js\n1\n```"), { equations: true, code: true });
+  assert.match(renderHtml("```js\nconst n = 1;\n```"), /const n = 1/);
 
   const cases: TestCase[] = [
     {
