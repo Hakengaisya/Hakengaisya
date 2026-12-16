@@ -13,6 +13,50 @@ import (
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
+func TestTaskUsageSourcesRequireLocalOwner(t *testing.T) {
+	const owner = "local-owner"
+	ts, svc := newGatewayTestServer(t, owner, false, nil)
+	remote, _ := newGatewayTestServer(t, owner, true, nil)
+	token, err := svc.SaveAccess(t.Context(), "", domain.Access{ServerID: "home", Role: "lead", Name: "Manager", Channels: []string{"general"}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(base, method, key, origin, body string, header bool, want int) {
+		t.Helper()
+		r, err := http.NewRequest(method, base+"/api/v1/rooms/general/task-usage-sources", bytes.NewBufferString(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Authorization", "Bearer "+key)
+		r.Header.Set("Origin", origin)
+		if header {
+			r.Header.Set("X-Hakengaisya-Owner", "board")
+		}
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		data, err := io.ReadAll(res.Body)
+		if err != nil || res.StatusCode != want {
+			t.Fatalf("%s status %d, expected %d", method, res.StatusCode, want)
+		}
+		if want == 200 && (string(bytes.TrimSpace(data)) != `{"sources":[]}` || res.Header.Get("Cache-Control") != "no-store") {
+			t.Fatal("unexpected local source list")
+		}
+	}
+	for _, method := range []string{http.MethodGet, http.MethodPatch} {
+		check(ts.URL, method, token, ts.URL, "{}", true, 403)
+		check(ts.URL, method, owner, ts.URL, "{}", false, 403)
+		check(ts.URL, method, owner, "http://localhost:9", "{}", true, 403)
+		check(remote.URL, method, owner, remote.URL, "{}", true, 403)
+	}
+	check(ts.URL, http.MethodGet, owner, ts.URL, "", true, 200)
+	for _, body := range []string{`{}`, `{}{}`, `{"enabled":true,"unexpected":1}`, `{"enabled":true,"member_id":"unlinked","client_type":"codex","conversation_ref":"fixture"}`} {
+		check(ts.URL, http.MethodPatch, owner, ts.URL, body, true, 400)
+	}
+}
+
 func TestCLIControlsRequireLocalOwner(t *testing.T) {
 	home := t.TempDir()
 	for _, key := range []string{"HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "XDG_CONFIG_HOME", "CODEX_HOME", "PATH"} {

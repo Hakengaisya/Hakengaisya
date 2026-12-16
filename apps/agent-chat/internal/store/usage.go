@@ -35,14 +35,22 @@ CREATE TABLE IF NOT EXISTS cli_bindings (
  member_id TEXT PRIMARY KEY REFERENCES members(member_id) ON DELETE CASCADE,
  client_type TEXT NOT NULL,
  conversation_ref TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cli_usage_opt_ins (
+ member_id TEXT PRIMARY KEY REFERENCES cli_bindings(member_id) ON DELETE CASCADE,
+ client_type TEXT NOT NULL,
+ conversation_ref TEXT NOT NULL,
+ after_revision INTEGER NOT NULL,
+ enabled_at TEXT NOT NULL
 );`
 
 // UsageGap is the work window of a submission that reported no tokens.
 type UsageGap struct {
-	Start   time.Time
-	End     time.Time
-	Client  string
-	Session string
+	EnabledAt string
+	Start     time.Time
+	End       time.Time
+	Client    string
+	Session   string
 }
 
 // recordUsage runs inside the board commit, so a replayed submission, which commits nothing, adds no row.
@@ -98,23 +106,25 @@ func recordUsage(ctx context.Context, tx *sql.Tx, slug string, c *domain.Company
 }
 
 // UsageGap returns the window from the task's last start to the given submission when that
-// submission reported no tokens and the owner connected the worker's seat to its current CLI
+// submission reported no tokens and the owner enabled task usage for the current CLI
 // session. A conversation reference a client reported about itself never qualifies. ok is also
 // false when another seat of the same session worked during the window, because the session's
 // tokens could then not be told apart.
 func (s *Store) UsageGap(ctx context.Context, room string, revision int64) (gap UsageGap, ok bool, err error) {
 	const posted = " JOIN messages msg ON msg.room_slug=e.room_slug AND msg.seq=e.seq"
 	var task, member, start, end string
-	err = s.reader.QueryRowContext(ctx, `SELECT u.task,u.member_id,m.client_type,b.conversation_ref,msg.created_at FROM usage_events u
+	var after int64
+	err = s.reader.QueryRowContext(ctx, `SELECT u.task,u.member_id,m.client_type,b.conversation_ref,msg.created_at,p.after_revision,p.enabled_at FROM usage_events u
  JOIN members m ON m.member_id=u.member_id
  JOIN cli_bindings b ON b.member_id=m.member_id AND b.client_type=m.client_type AND b.conversation_ref=lower(m.conversation_ref)
+ JOIN cli_usage_opt_ins p ON p.member_id=b.member_id AND p.client_type=b.client_type AND p.conversation_ref=b.conversation_ref
  JOIN company_events e ON e.room_slug=u.room_slug AND e.revision=u.revision`+posted+`
  WHERE u.room_slug=? AND u.revision=? AND u.source=? AND u.input_tokens IS NULL AND u.output_tokens IS NULL`,
-		room, revision, domain.UsageSubmitted).Scan(&task, &member, &gap.Client, &gap.Session, &end)
+		room, revision, domain.UsageSubmitted).Scan(&task, &member, &gap.Client, &gap.Session, &end, &after, &gap.EnabledAt)
 	if err == nil {
 		err = s.reader.QueryRowContext(ctx, `SELECT msg.created_at FROM company_events e`+posted+`
- WHERE e.room_slug=? AND e.revision<? AND e.actor=? AND json_extract(e.action,'$.op')='start' AND json_extract(e.action,'$.id')=?
- ORDER BY e.revision DESC LIMIT 1`, room, revision, member, task).Scan(&start)
+ WHERE e.room_slug=? AND e.revision<? AND e.revision>? AND e.actor=? AND json_extract(e.action,'$.op')='start' AND json_extract(e.action,'$.id')=?
+ ORDER BY e.revision DESC LIMIT 1`, room, revision, after, member, task).Scan(&start)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return gap, false, nil
@@ -153,12 +163,14 @@ func (s *Store) UsageGap(ctx context.Context, room string, revision int64) (gap 
 
 // FillUsage stores what the worker's session log shows for a submission that reported no tokens.
 // A cost the worker did state is kept.
-func (s *Store) FillUsage(ctx context.Context, room string, revision, input, output int64, cached *int64, cost *float64) error {
+func (s *Store) FillUsage(ctx context.Context, room string, revision int64, gap UsageGap, input, output int64, cached *int64, cost *float64) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	_, err := s.writer.ExecContext(ctx, `UPDATE usage_events SET source=?,input_tokens=?,cached_input_tokens=?,output_tokens=?,cost_usd=COALESCE(cost_usd,?)
- WHERE room_slug=? AND revision=? AND source=? AND input_tokens IS NULL AND output_tokens IS NULL`,
-		domain.UsageSessionLog, input, cached, output, cost, room, revision, domain.UsageSubmitted)
+ WHERE room_slug=? AND revision=? AND source=? AND input_tokens IS NULL AND output_tokens IS NULL
+ AND EXISTS (SELECT 1 FROM cli_usage_opt_ins p
+ WHERE p.member_id=usage_events.member_id AND p.client_type=? AND p.conversation_ref=? AND p.enabled_at=?)`,
+		domain.UsageSessionLog, input, cached, output, cost, room, revision, domain.UsageSubmitted, gap.Client, gap.Session, gap.EnabledAt)
 	return err
 }
 

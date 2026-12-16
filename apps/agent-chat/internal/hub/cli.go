@@ -75,6 +75,17 @@ func cliWorkspace(raw string) (string, error) {
 	return filepath.Clean(path), nil
 }
 
+func (s *Service) TaskUsageSources(ctx context.Context, slug string) ([]domain.TaskUsageSource, error) {
+	return s.store.TaskUsageSources(ctx, slug)
+}
+
+func (s *Service) SetTaskUsage(ctx context.Context, slug string, input domain.TaskUsageSetting) error {
+	if input.Enabled != nil && *input.Enabled && s.sessionHome == "" {
+		return cliError("No local session folder is available.")
+	}
+	return s.store.SetTaskUsage(ctx, slug, input)
+}
+
 func (s *Service) LocalCLI(ctx context.Context, slug string, in CLIRequest) (CLIResult, error) {
 	empty := CLIResult{}
 	client, _, err := canonicalHarness(in.Client)

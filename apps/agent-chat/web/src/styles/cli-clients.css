@@ -89,6 +89,43 @@
   padding: 9px;
   border: 1px solid var(--hairline-strong);
 }
+.cli-usage {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--hairline);
+  padding-top: 14px;
+  min-width: 0;
+}
+.cli-usage .cli-usage-source {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 11px;
+  border: 1px solid var(--hairline);
+  border-radius: 9px;
+  background: var(--room-well);
+  padding: 11px 12px;
+  cursor: pointer;
+}
+.cli-usage .cli-usage-source:has(:checked) {
+  border-color: var(--signal-accent);
+}
+.cli-usage-source input {
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--signal-accent);
+}
+.cli-usage-source span {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.cli-usage-source code {
+  color: var(--ink-tertiary);
+  font-size: 11px;
+  font-weight: 400;
+}
 .agent-controls {
   display: grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);

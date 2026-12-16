@@ -68,11 +68,100 @@ function Check({ good, label }: { good: boolean; label: string }) {
   );
 }
 
+type UsageSource = {
+  member_id: string;
+  name: string;
+  client_type: Exclude<Harness, "antigravity">;
+  conversation_ref: string;
+  enabled: boolean;
+};
+
+function TaskUsageSources({ room }: { room: string }) {
+  const [sources, setSources] = useState<UsageSource[]>([]);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [retry, refresh] = useState(0);
+  const url = "/api/v1/rooms/" + encodeURIComponent(room) + "/task-usage-sources";
+  const options = { headers, cache: "no-store", redirect: "error" } as const;
+
+  useEffect(() => {
+    const life = new AbortController();
+    setError("");
+    setSources([]);
+    request<{ sources: UsageSource[] }>(url, { ...options, signal: life.signal })
+      .then(({ sources }) => {
+        if (!life.signal.aborted) setSources(sources);
+      })
+      .catch(() => {
+        if (!life.signal.aborted) setError("Could not load task usage settings.");
+      });
+    return () => life.abort();
+  }, [url, retry]);
+
+  async function toggle(source: UsageSource) {
+    if (pending) return;
+    setPending(true);
+    setError("");
+    const { member_id, client_type, conversation_ref, enabled } = source;
+    try {
+      const data = await request<{ sources: UsageSource[] }>(url, {
+        ...options,
+        method: "PATCH",
+        body: JSON.stringify({ member_id, client_type, conversation_ref, enabled: !enabled }),
+      });
+      setSources(data.sources);
+    } catch {
+      setError("The session or setting may have changed. Reload to check.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  if (!sources.length && !error) return null;
+  return (
+    <section className="cli-usage" aria-label="Task usage from logs">
+      <h3>Task usage from logs</h3>
+      <p id="usage-source-hint">
+        For tasks started after you enable this, the Hub can read the local log for this session when both
+        token counts are missing. It stores usage totals for the task window only. Turning it off keeps
+        earlier figures.
+      </p>
+      {sources.map((source) => (
+        <label className="cli-usage-source" key={source.member_id}>
+          <input
+            type="checkbox"
+            role="switch"
+            aria-describedby="usage-source-hint"
+            checked={source.enabled}
+            disabled={pending || !!error}
+            onChange={() => void toggle(source)}
+          />
+          <span>
+            <strong>
+              {source.name} · {names[source.client_type]}
+            </strong>
+            <code>{source.conversation_ref}</code>
+          </span>
+        </label>
+      ))}
+      {error && (
+        <div className="app-actions">
+          <p role="alert">{error}</p>
+          <button className="secondary" type="button" onClick={() => refresh((n) => n + 1)}>
+            Reload
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function CLIClients({ room, members, messages, wakeResults }: CLIProps) {
   const [clients, setClients] = useState<Client[]>([]);
   const [revision, refresh] = useState(0);
   const [selected, select] = useState<Harness>();
   const [seat, setSeat] = useState<Member>();
+  const [linked, updateSources] = useState(0);
   const [ref, setRef] = useState("");
   const [folder, setFolder] = useState("");
   const [error, setError] = useState("");
@@ -188,7 +277,10 @@ export function CLIClients({ room, members, messages, wakeResults }: CLIProps) {
         setRef(m.client_type === "invited" ? "" : m.conversation_ref);
         setFolder(m.workspace || room.workspace || room.workspaces?.[0] || "");
       }
-      if (action === "connect") setNotice("Session linked. No CLI has started yet.");
+      if (action === "connect") {
+        updateSources((v) => v + 1);
+        setNotice("Session linked. No CLI has started yet.");
+      }
       if (result.wake) {
         const w = result.wake;
         if (w.pending && w.wake_id) setReceipt({ id: w.wake_id, after, member: m.member_id, pid: w.pid });
@@ -343,7 +435,7 @@ export function CLIClients({ room, members, messages, wakeResults }: CLIProps) {
                             <small>
                               {bound
                                 ? "Starts one CLI turn. Provider charges may apply."
-                                : "Check the ID carefully. Linking preserves the role and does not enable auto-wake."}
+                                : "Check the ID carefully. Linking keeps the role unchanged. Automatic wake and log reading stay off."}
                             </small>
                             <button
                               type="button"
@@ -395,6 +487,7 @@ export function CLIClients({ room, members, messages, wakeResults }: CLIProps) {
         )}
         {error && <p role="alert">{error}</p>}
       </div>
+      <TaskUsageSources key={room.slug + "/" + revision + "/" + linked} room={room.slug} />
     </section>
   );
 }
