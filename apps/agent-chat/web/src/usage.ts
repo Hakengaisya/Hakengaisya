@@ -25,7 +25,26 @@ export type UsageTotals = {
   wall_seconds: number;
 };
 export type UsageRow = UsageTotals & { key: string; label?: string; room?: string };
+export type UsageFigures = {
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_input_tokens: number | null;
+  cost_usd: number | null;
+};
+export type UsageSession = {
+  name: string;
+  client: string;
+  rooms: string[];
+  since?: string;
+  collected_until?: string;
+  readable: boolean;
+  counting: boolean;
+  in_tasks: UsageFigures;
+  outside_tasks: UsageFigures;
+};
 export type Summary = {
+  sessions?: UsageSession[];
   server_id: string;
   scope: UsageScope;
   group_by: Dimension;
@@ -61,12 +80,76 @@ function totals(t: UsageTotals) {
   );
 }
 
+function validFigures(f: UsageFigures) {
+  return (
+    !!f &&
+    int(f.calls) &&
+    int(f.input_tokens) &&
+    int(f.output_tokens) &&
+    (f.cached_input_tokens === null ||
+      (int(f.cached_input_tokens) && f.cached_input_tokens <= f.input_tokens)) &&
+    (f.cost_usd === null || nonNegative(f.cost_usd)) &&
+    (!!f.calls || (!f.input_tokens && !f.output_tokens && !f.cost_usd))
+  );
+}
+
+export function sessionTotals(a: UsageFigures, b: UsageFigures): UsageFigures {
+  const combine = (key: "cached_input_tokens" | "cost_usd") => {
+    if (!a.calls && !b.calls) return null;
+    if (!a.calls) return b[key];
+    if (!b.calls) return a[key];
+    return a[key] === null || b[key] === null ? null : a[key] + b[key];
+  };
+  return {
+    calls: a.calls + b.calls,
+    input_tokens: a.input_tokens + b.input_tokens,
+    output_tokens: a.output_tokens + b.output_tokens,
+    cached_input_tokens: combine("cached_input_tokens"),
+    cost_usd: combine("cost_usd"),
+  };
+}
+
+export function collectionStatus(s: { counting: boolean; readable: boolean; collected_until?: string }) {
+  if (!s.counting) return "Stopped";
+  if (!s.collected_until) return "Waiting for first check";
+  if (!s.readable) return "Log unavailable";
+  return (
+    "Recorded through " +
+    new Date(s.collected_until).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })
+  );
+}
+
+function validSession(s: UsageSession, scope: UsageScope, seats?: Record<string, string>) {
+  const stamp = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value));
+  return (
+    !!s &&
+    typeof s.name === "string" &&
+    !!s.name &&
+    typeof s.client === "string" &&
+    !!s.client &&
+    Array.isArray(s.rooms) &&
+    s.rooms.length > 0 &&
+    s.rooms.every(
+      (room) =>
+        typeof room === "string" && !!room && (scope === "owner" || (!!seats && Object.hasOwn(seats, room))),
+    ) &&
+    typeof s.readable === "boolean" &&
+    typeof s.counting === "boolean" &&
+    (s.counting ? stamp(s.since) : s.since === undefined) &&
+    (s.collected_until === undefined || stamp(s.collected_until)) &&
+    validFigures(s.in_tasks) &&
+    validFigures(s.outside_tasks) &&
+    validFigures(sessionTotals(s.in_tasks, s.outside_tasks))
+  );
+}
+
 export function verifyUsage(
   data: Summary,
   server: string,
   scope: UsageScope,
   by: Dimension,
   seats?: Record<string, string>,
+  room?: string,
 ) {
   const groups = data?.groups ?? [];
   if (
@@ -74,6 +157,10 @@ export function verifyUsage(
     data?.scope !== scope ||
     data?.group_by !== by ||
     !totals(data.total) ||
+    (data.sessions !== undefined &&
+      (!Array.isArray(data.sessions) ||
+        (!!room && data.sessions.length > 0) ||
+        !data.sessions.every((s) => validSession(s, scope, seats)))) ||
     !Array.isArray(groups)
   )
     return false;
@@ -128,9 +215,12 @@ export function rate(t: UsageTotals) {
     : t.cache_hit_rate.toLocaleString(undefined, { style: "percent", maximumFractionDigits: 2 });
 }
 export function cost(t: UsageTotals) {
-  if (!t.cost_reported) return "—";
-  if (t.cost_usd > 0 && t.cost_usd < 0.0001) return "<$0.0001";
-  return t.cost_usd.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
+  return dollars(t.cost_reported ? t.cost_usd : null);
+}
+export function dollars(value: number | null) {
+  if (value === null) return "—";
+  if (value > 0 && value < 0.0001) return "<$0.0001";
+  return value.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
 }
 export function duration(t: UsageTotals) {
   if (!t.wall_reported) return "—";

@@ -13,8 +13,13 @@ import {
 import type { Server, Room, Access } from "../types/domain";
 import { request, APIError } from "../api/client";
 import {
+  collectionStatus,
   cost,
   count,
+  dollars,
+  sessionTotals,
+  type UsageSession,
+  type UsageFigures,
   dateRange,
   dimensions,
   duration,
@@ -68,6 +73,112 @@ function amount(r: UsageRow, order: Order) {
   )
     return -1;
   return r[order];
+}
+
+function callCount(calls: number) {
+  return count(calls) + (calls === 1 ? " call" : " calls");
+}
+
+function SessionBreakdown({ sessions, owner }: { sessions: UsageSession[]; owner: boolean }) {
+  const ordered = [...sessions].sort(
+    (a, b) =>
+      b.in_tasks.calls + b.outside_tasks.calls - a.in_tasks.calls - a.outside_tasks.calls ||
+      a.name.localeCompare(b.name),
+  );
+  return (
+    <div className="usage-sessions">
+      <div className="usage-note">
+        <Info size={15} />
+        <p>
+          Each session includes logged calls during tasks and between them. Task submissions can include the
+          same calls. Keep the two reports separate. A dash means a figure is missing.
+        </p>
+      </div>
+      {!ordered.length && (
+        <div className="usage-blank">
+          <ChartNoAxesColumn size={28} />
+          <h2>No session data</h2>
+          <p>
+            {owner
+              ? "In App settings, open CLI clients to enable session usage for a linked employee."
+              : "Your session totals will appear here when the owner enables collection for your linked session."}
+          </p>
+        </div>
+      )}
+      {ordered.map((s, index) => {
+        const total = sessionTotals(s.in_tasks, s.outside_tasks);
+        const percent = total.calls ? Math.round((100 * s.in_tasks.calls) / total.calls) : 0;
+        const rows: [string, UsageFigures][] = [
+          ["During tasks", s.in_tasks],
+          ["Outside tasks", s.outside_tasks],
+          ["Session total", total],
+        ];
+        return (
+          <article className="session-report" key={index}>
+            <header>
+              <div>
+                <h2>
+                  {s.name} <span>{s.client}</span>
+                </h2>
+                <p>{s.rooms.map((r) => "#" + r).join(" · ")}</p>
+              </div>
+              <small data-warning={s.counting && !!s.collected_until && !s.readable}>
+                {collectionStatus(s)}
+              </small>
+            </header>
+            {total.calls ? (
+              <>
+                <div className="session-split">
+                  <span>During tasks · {callCount(s.in_tasks.calls)}</span>
+                  <span>Outside tasks · {callCount(s.outside_tasks.calls)}</span>
+                  <div aria-hidden="true">
+                    <i style={{ width: percent + "%" }} />
+                  </div>
+                </div>
+                <div className="usage-table-wrap">
+                  <table className="usage-table" aria-label={s.name + " session usage"}>
+                    <thead>
+                      <tr>
+                        {["Activity", "Calls", "Input", "Output", "Cached", "Hit rate", "Cost"].map((h) => (
+                          <th key={h} scope="col">
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map(([name, f]) => {
+                        const hit =
+                          f.input_tokens && f.cached_input_tokens !== null
+                            ? (f.cached_input_tokens / f.input_tokens).toLocaleString(undefined, {
+                                style: "percent",
+                                maximumFractionDigits: 2,
+                              })
+                            : "—";
+                        return (
+                          <tr key={name}>
+                            <th scope="row">{name}</th>
+                            <td>{count(f.calls)}</td>
+                            <td>{count(f.input_tokens)}</td>
+                            <td>{count(f.output_tokens)}</td>
+                            <td>{f.cached_input_tokens === null ? "—" : count(f.cached_input_tokens)}</td>
+                            <td>{hit}</td>
+                            <td>{dollars(f.cost_usd)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : (
+              <p>No calls recorded in this period.</p>
+            )}
+          </article>
+        );
+      })}
+    </div>
+  );
 }
 
 function Totals({ t }: { t: UsageTotals }) {
@@ -223,6 +334,7 @@ function GroupTable({
 
 export default function UsageDesk({ server, self, rooms, revision, nav, close, openWork }: Props) {
   const [days, period] = useState(7);
+  const [sessions, showSessions] = useState(false);
   const [by, group] = useState<Dimension>("room");
   const [order, sort] = useState<Order>("submissions");
   const [query, search] = useState("");
@@ -243,7 +355,8 @@ export default function UsageDesk({ server, self, rooms, revision, nav, close, o
     })
       .then((summary) => {
         if (life.signal.aborted) return;
-        if (!verifyUsage(summary, server.id, scope, by, self?.seats)) throw Error("Unexpected usage scope");
+        if (!verifyUsage(summary, server.id, scope, by, self?.seats, selected.room))
+          throw Error("Unexpected usage scope");
         setResult({ key, summary });
       })
       .catch((e) => {
@@ -262,6 +375,19 @@ export default function UsageDesk({ server, self, rooms, revision, nav, close, o
   }, [key, url, server.id, by, scope, self?.seats]);
   const report = result?.key === key ? result : undefined;
   const summary = report?.summary;
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!document.hidden) reload((n) => n + 1);
+    }, 300000);
+    const resume = () => {
+      if (!document.hidden) reload((n) => n + 1);
+    };
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, []);
   const rows = (summary?.groups ?? [])
     .filter((row) => [label(row), row.key].join(" ").toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a, b) => amount(b, order) - amount(a, order) || label(a).localeCompare(label(b)));
@@ -297,7 +423,7 @@ export default function UsageDesk({ server, self, rooms, revision, nav, close, o
         </div>
         <div className="task-heading">
           <small>
-            {server.name} · {scopes[scope]}
+            {server.name} · {sessions ? (self ? "Your sessions" : "Linked sessions") : scopes[scope]}
           </small>
           <h1>Usage</h1>
         </div>
@@ -315,19 +441,35 @@ export default function UsageDesk({ server, self, rooms, revision, nav, close, o
       </header>
       <div className="usage-body">
         <div className="usage-top">
-          <nav aria-label="Usage filters">
-            <button onClick={() => back(0)} disabled={!steps.length}>
-              Overview
+          <div className="usage-views" role="group" aria-label="Usage report type">
+            <button aria-pressed={!sessions} onClick={() => showSessions(false)}>
+              Task submissions
             </button>
-            {steps.map((s, i) => (
-              <span key={i}>
-                <ChevronRight size={14} />
-                <button disabled={i === steps.length - 1} onClick={() => back(i + 1)}>
-                  {s.label}
-                </button>
-              </span>
-            ))}
-          </nav>
+            <button
+              aria-pressed={sessions}
+              onClick={() => {
+                showSessions(true);
+                back(0);
+              }}
+            >
+              Sessions
+            </button>
+          </div>
+          {!sessions && steps.length > 0 && (
+            <nav aria-label="Usage filters">
+              <button onClick={() => back(0)} disabled={!steps.length}>
+                Overview
+              </button>
+              {steps.map((s, i) => (
+                <span key={i}>
+                  <ChevronRight size={14} />
+                  <button disabled={i === steps.length - 1} onClick={() => back(i + 1)}>
+                    {s.label}
+                  </button>
+                </span>
+              ))}
+            </nav>
+          )}
           <select aria-label="Reporting period" value={days} onChange={(e) => period(Number(e.target.value))}>
             {periods.map(([n, label]) => (
               <option key={n} value={n}>
@@ -347,6 +489,8 @@ export default function UsageDesk({ server, self, rooms, revision, nav, close, o
               Try again
             </button>
           </div>
+        ) : sessions ? (
+          <SessionBreakdown sessions={summary?.sessions ?? []} owner={!self} />
         ) : summary?.total.submissions ? (
           <>
             <Totals t={summary.total} />

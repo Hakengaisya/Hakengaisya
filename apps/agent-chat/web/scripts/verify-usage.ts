@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  collectionStatus,
   cost,
+  dollars,
+  sessionTotals,
+  type UsageSession,
   dateRange,
   duration,
   narrow,
@@ -114,6 +118,64 @@ test("readings from logs count once and remain a subset of observed inputs", () 
   assert.equal(sourced(-1), false);
   assert.equal(sourced(3), false);
 });
+const during = { calls: 2, input_tokens: 2500, output_tokens: 380, cached_input_tokens: 2000, cost_usd: 0.8 };
+const outside = { calls: 1, input_tokens: 1500, output_tokens: 110, cached_input_tokens: 500, cost_usd: 0 };
+const active = {
+  name: "Author",
+  client: "codex",
+  rooms: ["general"],
+  since: "2026-01-01T00:00:00Z",
+  counting: true,
+  readable: true,
+  in_tasks: during,
+  outside_tasks: outside,
+};
+
+test("session totals combine only recorded calls and preserve partial prices and cache counts", () => {
+  assert.deepEqual(sessionTotals(during, outside), {
+    calls: 3,
+    input_tokens: 4000,
+    output_tokens: 490,
+    cached_input_tokens: 2500,
+    cost_usd: 0.8,
+  });
+  const missing = { ...outside, cached_input_tokens: null, cost_usd: null };
+  assert.deepEqual(sessionTotals(during, missing), {
+    calls: 3,
+    input_tokens: 4000,
+    output_tokens: 490,
+    cached_input_tokens: null,
+    cost_usd: null,
+  });
+  const noCalls = { ...missing, calls: 0, input_tokens: 0, output_tokens: 0 };
+  assert.deepEqual(sessionTotals(during, noCalls), during);
+  assert.deepEqual(sessionTotals(noCalls, outside), outside);
+  assert.deepEqual(sessionTotals(noCalls, noCalls), noCalls);
+  assert.equal(dollars(null), "—");
+  assert.equal(dollars(0), "$0.00");
+});
+
+test("session readings must match the visible rooms and overview", () => {
+  const ok = (session: UsageSession, room?: string) =>
+    verifyUsage({ ...result, sessions: [session] }, "home", "self", "member", seats, room);
+  assert(ok(active));
+  assert(ok({ ...active, since: undefined, counting: false }));
+  assert.equal(ok(active, "general"), false);
+  assert.equal(ok({ ...active, rooms: ["general", "private"] }), false);
+  assert.equal(ok({ ...active, rooms: [] }), false);
+  assert.equal(ok({ ...active, collected_until: "invalid" }), false);
+  assert.equal(ok({ ...active, in_tasks: { ...during, input_tokens: 20 } }), false);
+  assert.equal(ok({ ...active, outside_tasks: { ...outside, output_tokens: -1 } }), false);
+  assert.equal(ok({ ...active, outside_tasks: { ...outside, calls: 0 } }), false);
+  assert.equal(ok({ ...active, outside_tasks: { ...outside, cost_usd: Infinity } }), false);
+  assert.equal(collectionStatus(active), "Waiting for first check");
+  assert.equal(collectionStatus({ ...active, counting: false }), "Stopped");
+  assert.equal(
+    collectionStatus({ ...active, readable: false, collected_until: active.since }),
+    "Log unavailable",
+  );
+});
+
 test("drill-down keys stay local to a channel and date windows start at local midnight", () => {
   const room = narrow("room", { ...total, key: "dev", room: "dev" }, {});
   assert.deepEqual(room, { selection: { room: "dev" }, by: "department" });

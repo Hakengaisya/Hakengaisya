@@ -8,7 +8,7 @@ import {
   RefreshCw,
   Terminal,
 } from "lucide-react";
-import { request } from "../api/client";
+import { APIError, request } from "../api/client";
 import type { Member, Message, Room, WakeMemberResult } from "../types/domain";
 import "../styles/cli-clients.css";
 
@@ -75,41 +75,69 @@ type UsageSource = {
   conversation_ref: string;
   enabled: boolean;
 };
+type SessionSource = UsageSource & {
+  collected?: boolean;
+  readable?: boolean;
+  collected_until?: string;
+};
+const sourceOptions = { headers, cache: "no-store", redirect: "error" } as const;
 
 function TaskUsageSources({ room }: { room: string }) {
-  const [sources, setSources] = useState<UsageSource[]>([]);
+  const [tasks, setTasks] = useState<UsageSource[]>([]);
+  const [sessions, setSessions] = useState<SessionSource[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [retry, refresh] = useState(0);
-  const url = "/api/v1/rooms/" + encodeURIComponent(room) + "/task-usage-sources";
-  const options = { headers, cache: "no-store", redirect: "error" } as const;
+  const [confirm, setConfirm] = useState<SessionSource>();
+  const base = "/api/v1/rooms/" + encodeURIComponent(room) + "/";
+  const url = base + "task-usage-sources";
+  const sessionURL = base + "session-usage-sources";
 
   useEffect(() => {
     const life = new AbortController();
     setError("");
-    setSources([]);
-    request<{ sources: UsageSource[] }>(url, { ...options, signal: life.signal })
-      .then(({ sources }) => {
-        if (!life.signal.aborted) setSources(sources);
+    setTasks([]);
+    setSessions([]);
+    setConfirm(undefined);
+    const options = { ...sourceOptions, signal: life.signal };
+    Promise.all([
+      request<{ sources: UsageSource[] }>(url, options),
+      request<{ sources: SessionSource[] }>(sessionURL, options).catch((err) => {
+        if (err instanceof APIError && (err.status === 404 || err.status === 405)) return { sources: [] };
+        throw err;
+      }),
+    ])
+      .then(([task, session]) => {
+        if (life.signal.aborted) return;
+        setTasks(task.sources);
+        setSessions(session.sources);
       })
       .catch(() => {
-        if (!life.signal.aborted) setError("Could not load task usage settings.");
+        if (!life.signal.aborted) setError("Could not load usage settings.");
       });
     return () => life.abort();
-  }, [url, retry]);
+  }, [url, sessionURL, retry]);
 
-  async function toggle(source: UsageSource) {
+  async function save(source: UsageSource, session: boolean, forget = false) {
     if (pending) return;
     setPending(true);
     setError("");
+    setConfirm(undefined);
     const { member_id, client_type, conversation_ref, enabled } = source;
     try {
-      const data = await request<{ sources: UsageSource[] }>(url, {
-        ...options,
+      const data = await request<{ sources: SessionSource[] }>(session ? sessionURL : url, {
+        ...sourceOptions,
         method: "PATCH",
-        body: JSON.stringify({ member_id, client_type, conversation_ref, enabled: !enabled }),
+        body: JSON.stringify({
+          member_id,
+          client_type,
+          conversation_ref,
+          enabled: forget ? false : !enabled,
+          ...(forget ? { forget: true } : {}),
+        }),
       });
-      setSources(data.sources);
+      if (session) setSessions(data.sources);
+      else setTasks(data.sources);
     } catch {
       setError("The session or setting may have changed. Reload to check.");
     } finally {
@@ -117,33 +145,102 @@ function TaskUsageSources({ room }: { room: string }) {
     }
   }
 
-  if (!sources.length && !error) return null;
+  if (!tasks.length && !error) return null;
   return (
-    <section className="cli-usage" aria-label="Task usage from logs">
-      <h3>Task usage from logs</h3>
-      <p id="usage-source-hint">
-        For tasks started after you enable this, the Hub can read the local log for this session when both
-        token counts are missing. It stores usage totals for the task window only. Turning it off keeps
-        earlier figures.
+    <section className="cli-usage" aria-label="Usage from logs">
+      <h3>Usage from logs</h3>
+      <p id="task-log-hint">
+        Enable <strong>Task totals</strong> to fill missing token counts from the local log. This applies to
+        new tasks in this channel. Earlier figures stay available when you turn it off.
       </p>
-      {sources.map((source) => (
-        <label className="cli-usage-source" key={source.member_id}>
-          <input
-            type="checkbox"
-            role="switch"
-            aria-describedby="usage-source-hint"
-            checked={source.enabled}
-            disabled={pending || !!error}
-            onChange={() => void toggle(source)}
-          />
-          <span>
-            <strong>
-              {source.name} · {names[source.client_type]}
-            </strong>
+      {!!sessions.length && (
+        <p id="session-log-hint">
+          <strong>Whole session</strong> checks the log every 5 minutes, including calls outside tasks. The
+          Hub stores call times, token counts and costs. Switching it off keeps earlier figures.
+        </p>
+      )}
+      {tasks.map((source) => {
+        const session = sessions.find(
+          (s) =>
+            s.member_id === source.member_id &&
+            s.client_type === source.client_type &&
+            s.conversation_ref === source.conversation_ref,
+        );
+        const title = source.name + " · " + names[source.client_type];
+        const disabled = pending || !!error;
+        return (
+          <div className="cli-usage-source" key={source.member_id}>
+            <strong>{title}</strong>
             <code>{source.conversation_ref}</code>
-          </span>
-        </label>
-      ))}
+            <div className="cli-usage-options">
+              <label>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label={"Task totals for " + title}
+                  aria-describedby="task-log-hint"
+                  checked={source.enabled}
+                  disabled={disabled}
+                  onChange={() => void save(source, false)}
+                />
+                Task totals
+              </label>
+              {session && (
+                <label>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-label={"Whole session for " + title}
+                    aria-describedby="session-log-hint"
+                    checked={session.enabled}
+                    disabled={disabled}
+                    onChange={() => void save(session, true)}
+                  />
+                  Whole session
+                </label>
+              )}
+            </div>
+            {session?.enabled && (
+              <small>
+                {!session.collected_until
+                  ? "Waiting for first check"
+                  : !session.readable
+                    ? "Log unavailable. The Hub will retry."
+                    : "Recorded through " + new Date(session.collected_until).toLocaleString()}
+              </small>
+            )}
+            {session?.collected &&
+              !session.enabled &&
+              (confirm === session ? (
+                <div className="cli-forget">
+                  <p>Delete stored call figures for {title}? Task totals and the local log stay intact.</p>
+                  <div className="app-actions">
+                    <button type="button" className="secondary" onClick={() => setConfirm(undefined)}>
+                      Keep figures
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      disabled={disabled}
+                      onClick={() => void save(session, true, true)}
+                    >
+                      Delete figures
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="cli-forget-link"
+                  disabled={disabled}
+                  onClick={() => setConfirm(session)}
+                >
+                  Delete stored session figures…
+                </button>
+              ))}
+          </div>
+        );
+      })}
       {error && (
         <div className="app-actions">
           <p role="alert">{error}</p>

@@ -70,6 +70,110 @@
   color: var(--ink-primary);
   background: var(--room-surface);
 }
+.usage-views {
+  display: flex;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 9px;
+  background: var(--room-well);
+}
+.usage-views button {
+  min-height: 30px;
+  padding: 4px 13px;
+  color: var(--ink-tertiary);
+  font-size: 13px;
+  font-weight: 560;
+  border-radius: 6px;
+}
+.usage-views button[aria-pressed="true"] {
+  color: var(--ink-primary);
+  background: var(--room-elevated);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+}
+.usage-top nav {
+  order: 1;
+  flex: 1 0 100%;
+  padding-top: 6px;
+}
+.usage-sessions {
+  display: grid;
+  gap: 22px;
+  margin-top: 20px;
+}
+.session-report {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--hairline);
+}
+.session-report header,
+.session-split {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px 16px;
+  min-width: 0;
+}
+.session-report h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 630;
+  overflow-wrap: anywhere;
+}
+.session-report h2 span,
+.session-report p,
+.session-report small,
+.session-split {
+  font-weight: 450;
+  color: var(--ink-tertiary);
+  font-size: 12px;
+}
+.session-report h2 span {
+  margin-inline-start: 5px;
+  text-transform: uppercase;
+}
+.session-report p {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.session-report small[data-warning="true"] {
+  color: var(--gold);
+}
+.session-split span:first-child {
+  color: var(--signal-accent);
+}
+.session-split span:nth-child(2) {
+  color: var(--mint);
+}
+.session-split > div {
+  flex: 0 0 100%;
+  height: 5px;
+  overflow: hidden;
+  background: var(--mint);
+  border-radius: 6px;
+}
+.session-split i {
+  display: block;
+  height: 100%;
+  background: var(--signal-accent);
+}
+.session-report .usage-table-wrap {
+  min-width: 0;
+}
+.session-report .usage-table tr:last-child :is(th, td) {
+  font-weight: 650;
+  background: var(--room-surface);
+}
+@container (max-width: 520px) {
+  .usage-views {
+    flex: 1 0 100%;
+  }
+  .usage-views button {
+    flex: auto;
+  }
+}
 .usage-overview {
   margin-top: 21px;
   color: var(--ink-tertiary);
