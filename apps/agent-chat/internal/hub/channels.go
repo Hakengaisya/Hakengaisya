@@ -117,27 +117,15 @@ func (s *Service) seatJoin(ctx context.Context, in domain.JoinRoomInput, unbound
 	return res, fellBack, err
 }
 
-// boundSeat returns a seat of the invitation whose client binding is set, if any.
-func boundSeat(seats []channelSeat) *domain.Member {
-	for i := range seats {
-		if c := seats[i].member.ClientType; c != invitedClient && c != "" {
-			return &seats[i].member
-		}
-	}
-	return nil
-}
-
-// attachSeat joins another seat of the invitation on the same connection. With no client
-// binding of its own in the request, a still unbound seat takes the binding of the
-// invitation's bound seat, so a channel granted later can wake the same conversation.
-func (s *Service) attachSeat(ctx context.Context, a *domain.Access, name string, seat channelSeat, reported domain.JoinRoomInput, bound *domain.Member) (domain.JoinRoomResult, error) {
-	reported.Room, reported.ContextLimit = seat.room, 1
-	in, unbound := scopedJoin(a, seat.member.MemberID, name, reported)
-	if unbound == nil && bound != nil && seat.member.ClientType == invitedClient {
-		in, unbound = scopedJoin(a, seat.member.MemberID, name, domain.JoinRoomInput{
-			Room: seat.room, MCPSessionID: reported.MCPSessionID, ContextLimit: 1,
-			ClientType: bound.ClientType, ConversationRef: bound.ConversationRef, Workspace: bound.Workspace, AutoWake: bound.AutoWake,
-		})
+// Sibling joins follow the stored invitation, never an arbitrary reported client.
+func (s *Service) attachSeat(ctx context.Context, a *domain.Access, name string, seat channelSeat, session string) (domain.JoinRoomResult, error) {
+	in, _ := scopedJoin(a, seat.member.MemberID, name, domain.JoinRoomInput{Room: seat.room, MCPSessionID: session, ContextLimit: 1})
+	var unbound *domain.JoinRoomInput
+	if seat.member.ClientType == invitedClient {
+		plain := in
+		unbound = &plain
+		in.FollowAccess = true
+		in.BindAccess = a.ID
 	}
 	res, _, err := s.seatJoin(ctx, in, unbound)
 	if err != nil {
@@ -160,20 +148,18 @@ func (s *Service) joinChannels(ctx context.Context, a *domain.Access, name strin
 		return out
 	}
 	a = domain.Scope(ctx)
-	// The join result lists the channels, so every seat's client knows them from here on.
-	s.toldOf(seatList(seats), seatList(seats))
-	bound := boundSeat([]channelSeat{{joined.RoomSlug, joined}})
-	if bound == nil {
-		bound = boundSeat(seats)
-	}
 	for _, seat := range seats {
 		if seat.room == joined.RoomSlug {
 			continue
 		}
-		if res, err := s.attachSeat(ctx, a, name, seat, reported, bound); err == nil {
+		if res, err := s.attachSeat(ctx, a, name, seat, reported.MCPSessionID); err == nil {
 			out = append(out, domain.ChannelSeat{Room: res.Room.Slug, MemberID: res.Member.MemberID})
 		}
 	}
+	// Only seats actually returned by the join are known to the caller.
+	listed := slices.Clone(out)
+	slices.SortFunc(listed, func(x, y domain.ChannelSeat) int { return strings.Compare(x.Room, y.Room) })
+	s.toldOf(listed, listed)
 	return out
 }
 
@@ -284,13 +270,12 @@ func (s *Service) waitChannels(ctx context.Context, in domain.WaitForMessagesInp
 		return domain.WaitForMessagesResult{}, errNoChannel
 	}
 	a = domain.Scope(ctx)
-	bound := boundSeat(seats)
 	channels := make([]domain.ChannelSeat, len(seats))
 	after := make(map[string]int64, len(seats))
 	for i, seat := range seats {
 		attached := false
-		if bound != nil && seat.member.ClientType == invitedClient {
-			_, err := s.attachSeat(ctx, a, a.Name, seat, domain.JoinRoomInput{MCPSessionID: in.MCPSessionID}, bound)
+		if seat.member.ClientType == invitedClient && seat.member.Status == domain.StatusOffline {
+			_, err := s.attachSeat(ctx, a, a.Name, seat, in.MCPSessionID)
 			attached = err == nil
 		}
 		if !attached && seat.member.Status == domain.StatusOffline {

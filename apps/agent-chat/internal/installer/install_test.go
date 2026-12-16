@@ -38,6 +38,8 @@ func TestGroupchatDocsCodexDesktopForegroundWatch(t *testing.T) {
 		"wait_for_messages(after_seq=latest_seq, timeout_sec=30)",
 		"wait_for_messages(all_channels=true, after_seqs=",
 		"channels_changed",
+		"switch to all_channels=true",
+		"Owner keys or explicitly requested single-channel duty",
 		profile.Current.CLIName + " wait --all-channels --as <name> --follow --format jsonl --timeout 30",
 		cliCmdPrefix,
 		"停下",

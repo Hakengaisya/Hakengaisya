@@ -265,6 +265,21 @@ func (s *Store) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain.J
 				return fmt.Errorf("check invitation seat: %w", err)
 			}
 		}
+		if in.FollowAccess {
+			if a := domain.Scope(ctx); a == nil || in.BindAccess != a.ID {
+				return badInput("The invitation changed.")
+			}
+			source, err := invitationBinding(ctx, tx, in.BindAccess, slug)
+			if err != nil {
+				return err
+			}
+			if source.ClientType == "" {
+				in.BindAccess = ""
+				clientType, convRef, workspace, in.AutoWake = "unknown", "", "", false
+			} else {
+				clientType, convRef, workspace, in.AutoWake = source.ClientType, source.ConversationRef, source.Workspace, source.AutoWake
+			}
+		}
 		if in.BindAccess != "" {
 			if err := bindOnce(ctx, tx, existingID, in.BindAccess, &clientType, &convRef, &workspace, &in.AutoWake); err != nil {
 				return err

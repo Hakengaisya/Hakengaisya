@@ -245,6 +245,199 @@ func TestAllChannelWaitWatchesEveryChannel(t *testing.T) {
 	}
 }
 
+func TestFirstMentionInAnOwnerCreatedChannelTargetsTheSameSleepingClient(t *testing.T) {
+	owner := context.Background()
+	launches := make(chan domain.Member, 4)
+	h := newChannelHub(t, hub.WithWakeTimings(20*time.Millisecond, 10*time.Millisecond),
+		hub.WithResumeRunner(func(_ context.Context, _ string, _ domain.Room, m domain.Member, _ string) (int, func() error, error) {
+			launches <- m
+			return 1, func() error { return nil }, nil
+		}))
+	defer h.svc.CloseWakeWorkers()
+	_, sender := h.grant("", "Coordinator", "lead", "general")
+	ctx, employee := h.grant("", "Sam", "worker", "general")
+	folder := t.TempDir()
+	if _, err := h.svc.JoinRoom(ctx, domain.JoinRoomInput{Room: "general", AgentName: "Sam", ClientType: "codex", ConversationRef: "local-fixture", Workspace: folder, AutoWake: true, MCPSessionID: "prior"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.SetStatus(ctx, "general", employee.Seats["general"], domain.StatusIdle); err != nil {
+		t.Fatal(err)
+	}
+	r, err := h.svc.CreateRoom(owner, domain.CreateRoomInput{Slug: "handover", Title: "Handover", AccessIDs: []string{employee.ID, sender.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := h.svc.ResolveAccess(owner, sender.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller := domain.WithAccess(owner, fresh)
+	if _, err := h.svc.JoinRoom(caller, domain.JoinRoomInput{Room: r.Slug, AgentName: sender.Name, MCPSessionID: "sender"}); err != nil {
+		t.Fatal(err)
+	}
+	current, err := h.svc.ResolveAccess(owner, employee.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := h.member(r.Slug, current.Seats[r.Slug])
+	if !before.AutoWake || before.Status != domain.StatusIdle || before.MCPSessionID != "" || before.LastReadSeq != 0 || before.LastDeliveredSeq != 0 {
+		t.Fatal("new seat lost its wake binding or inherited presence")
+	}
+	sent := h.post(caller, fresh, r.Slug, "@Sam Can you check the handoff?")
+	select {
+	case m := <-launches:
+		if m.MemberID != before.MemberID || m.RoomSlug != r.Slug || m.Workspace != folder || m.ConversationRef != "local-fixture" || m.ClientType != "codex" {
+			t.Fatal("first mention went to the wrong seat or session")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("first mention never reached the resume runner")
+	}
+	if h.member(r.Slug, before.MemberID).LastReadSeq >= sent.Seq {
+		t.Fatal("launch marked a request as read")
+	}
+}
+
+func TestAllChannelWaitLeavesConflictingBindingsUnset(t *testing.T) {
+	h := newChannelHub(t)
+	owner := context.Background()
+	ctx, a := h.grant("", "Operator", "worker", "general")
+	if _, err := h.svc.JoinRoom(ctx, domain.JoinRoomInput{Room: "general", AgentName: a.Name, ClientType: "codex", ConversationRef: "thread-a", Workspace: t.TempDir(), AutoWake: true}); err != nil {
+		t.Fatal(err)
+	}
+	h.grant(a.ID, a.Name, a.Role, "general", "delivery")
+	fresh, err := h.svc.ResolveAccess(owner, a.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := "thread-b"
+	if _, err = h.svc.UpdateMember(owner, "delivery", fresh.Seats["delivery"], domain.UpdateMemberInput{ConversationRef: &other}); err != nil {
+		t.Fatal(err)
+	}
+	h.grant(a.ID, a.Name, a.Role, "general", "delivery", "review")
+	fresh, err = h.svc.ResolveAccess(owner, a.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := h.member("review", fresh.Seats["review"]); m.AutoWake || m.ClientType != "invited" {
+		t.Fatal("grant picked a conversation")
+	}
+	if _, err = h.svc.WaitForMessages(ctx, domain.WaitForMessagesInput{AllChannels: true, TimeoutSec: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if m := h.member("review", fresh.Seats["review"]); m.AutoWake || m.ClientType != "invited" {
+		t.Fatal("wait picked a conversation despite conflicting bindings")
+	}
+}
+
+func TestArchivedRoomsAndWorkFeedsCannotPropagateWakeBindings(t *testing.T) {
+	for _, origin := range []string{"left", "offline", "archived"} {
+		t.Run(origin, func(t *testing.T) {
+			h := newChannelHub(t)
+			owner := context.Background()
+			ctx, a := h.grant("", "Employee", "lead", "delivery")
+			link := domain.JoinRoomInput{Room: "delivery", AgentName: a.Name, ClientType: "codex", ConversationRef: "fixture-main", Workspace: t.TempDir(), AutoWake: true}
+			if _, err := h.svc.JoinRoom(ctx, link); err != nil {
+				t.Fatal(err)
+			}
+			feeds, err := h.svc.SetOwnFeeds(owner, "delivery", true)
+			if err != nil || len(feeds) != 2 {
+				t.Fatalf("create feeds: %v", err)
+			}
+			fresh, err := h.svc.ResolveAccess(owner, a.Digest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkFeeds := func() {
+				t.Helper()
+				for _, feed := range feeds {
+					m := h.member(feed.Slug, fresh.Seats[feed.Slug])
+					if m.AutoWake || m.ClientType != "invited" {
+						t.Fatal("automatic feed inherited a wake binding")
+					}
+				}
+			}
+			checkFeeds()
+			if _, err = h.svc.JoinRoom(ctx, link); err != nil {
+				t.Fatal(err)
+			}
+			checkFeeds()
+			direct := link
+			direct.Room = feeds[0].Slug
+			if _, err = h.svc.JoinRoom(domain.WithAccess(owner, fresh), direct); err != nil {
+				t.Fatal(err)
+			}
+			checkFeeds()
+			// Simulate a legacy feed carrying an old binding.
+			legacy := feeds[0].Slug
+			if _, err = h.svc.UpdateMember(owner, legacy, fresh.Seats[legacy], domain.UpdateMemberInput{
+				ClientType: &link.ClientType, ConversationRef: &link.ConversationRef, Workspace: &link.Workspace, AutoWake: &link.AutoWake,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			switch origin {
+			case "left":
+				_, err = h.svc.LeaveRoom(ctx, link.Room, a.Seats[link.Room])
+			case "offline":
+				_, err = h.svc.SetStatus(ctx, link.Room, a.Seats[link.Room], domain.StatusOffline)
+			case "archived":
+				_, err = h.svc.UpdateRoom(owner, link.Room, domain.UpdateRoomInput{Archived: new(true)})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			room, err := h.svc.CreateRoom(owner, domain.CreateRoomInput{Slug: "rollout", Title: "Rollout", AccessIDs: []string{a.ID}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fresh, err = h.svc.ResolveAccess(owner, a.Digest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := h.member(room.Slug, fresh.Seats[room.Slug])
+			if m.AutoWake || m.ClientType != "invited" || m.Status != domain.StatusOffline {
+				t.Fatal("retired room or feed armed the next channel")
+			}
+			if _, err = h.svc.JoinRoom(domain.WithAccess(owner, fresh), domain.JoinRoomInput{Room: room.Slug, AgentName: a.Name}); err != nil {
+				t.Fatal(err)
+			}
+			if m = h.member(room.Slug, m.MemberID); m.AutoWake || m.ClientType != "invited" {
+				t.Fatal("reconnect armed a retired binding")
+			}
+		})
+	}
+}
+
+func TestMismatchedWorkspacesStayUnboundAfterJoin(t *testing.T) {
+	h := newChannelHub(t)
+	owner := context.Background()
+	ctx, a := h.grant("", "Member", "worker", "general", "delivery")
+	in := domain.JoinRoomInput{Room: "general", AgentName: a.Name, ClientType: "codex", ConversationRef: "same", Workspace: t.TempDir(), AutoWake: true}
+	if _, err := h.svc.JoinRoom(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	if _, err := h.svc.UpdateMember(owner, "delivery", a.Seats["delivery"], domain.UpdateMemberInput{Workspace: &other}); err != nil {
+		t.Fatal(err)
+	}
+	room, err := h.svc.CreateRoom(owner, domain.CreateRoomInput{Slug: "new-project", Title: "New project", AccessIDs: []string{a.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := h.svc.ResolveAccess(owner, a.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := h.member(room.Slug, fresh.Seats[room.Slug]); m.AutoWake || m.ClientType != "invited" {
+		t.Fatal("grant chose one workspace")
+	}
+	if _, err = h.svc.JoinRoom(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	if m := h.member(room.Slug, fresh.Seats[room.Slug]); m.AutoWake || m.ClientType != "invited" {
+		t.Fatal("rejoin chose one workspace")
+	}
+}
+
 func TestCreateRoomGrantsOnlySelectedServerInvitations(t *testing.T) {
 	h := newChannelHub(t)
 	owner := context.Background()

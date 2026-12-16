@@ -34,39 +34,45 @@ func channelSlug(serverID, title string) string {
 	return prefix + base + "-" + domain.NewID("c")[2:6]
 }
 
-// grantSeat gives an invitation a new, not yet joined seat in a channel.
-//
-// A sleeping client never joins the new channel by itself, so a mention there could not wake
-// it. When every bound seat of the invitation has auto-wake on and they all name one client,
-// conversation and workspace, the new seat therefore takes that binding with auto-wake and
-// starts idle, the state a wake starts from (owner decision, 2026-12-16). Seats that left or
-// set themselves offline and Hub-run discussion workers do not count as bound here. Nothing
-// else of a seat carries over: not its session, its read position or its usage permissions.
+// Resolve implicit bindings at the write boundary. A feed, an archived room or a
+// conflicting client must never decide which session a newly granted channel resumes.
+func invitationBinding(ctx context.Context, tx *sql.Tx, accessID, slug string) (domain.Member, error) {
+	var count int
+	var client, ref, workspace sql.NullString
+	var wake sql.NullBool
+	err := tx.QueryRowContext(ctx, `SELECT COUNT(*),MIN(client_type),MIN(conversation_ref),MIN(workspace),MIN(wake)
+    FROM (
+        SELECT m.client_type,MIN(m.conversation_ref) conversation_ref,m.workspace,MIN(m.auto_wake) wake
+        FROM workspace_seats s JOIN members m ON m.member_id=s.member_id AND m.room_slug=s.room_slug
+        JOIN workspace_access a ON a.id=s.access_id
+        JOIN rooms r ON r.slug=s.room_slug AND r.server_id=a.server_id AND r.archived=0
+        WHERE s.access_id=? AND m.removed=0 AND m.is_human=0
+          AND (r.min_role='worker' OR r.min_role='lead' AND a.role='lead')
+          AND NOT EXISTS (SELECT 1 FROM company_feeds f WHERE f.destination IN (s.room_slug,?))
+          AND m.client_type NOT IN ('invited','','unknown','web','human','codex-worker','claude-worker','omp-worker')
+          AND trim(m.conversation_ref)<>'' AND lower(m.conversation_ref) NOT GLOB 'access_*' AND m.conversation_ref NOT LIKE '-%'
+          AND NOT (m.status='offline' AND m.status_reason IN (?,?))
+        GROUP BY m.client_type,lower(m.conversation_ref),m.workspace
+    )`, accessID, slug, domain.StatusReasonExplicitOffline, domain.StatusReasonLeftRoom).Scan(&count, &client, &ref, &workspace, &wake)
+	if err != nil || count != 1 {
+		return domain.Member{}, err
+	}
+	return domain.Member{ClientType: client.String, ConversationRef: ref.String, Workspace: workspace.String, AutoWake: wake.Bool}, nil
+}
+
+// A sleeping invitation needs its wake binding before the first mention.
 func grantSeat(ctx context.Context, tx *sql.Tx, accessID, name, role, slug, now string) (string, error) {
-	var (
-		bindings                 int
-		client, ref, workspace   sql.NullString
-		wake                     sql.NullBool
-		status, conversation, ws = "offline", accessID, ""
-	)
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(DISTINCT m.client_type||char(0)||lower(m.conversation_ref)||char(0)||m.workspace),
- MIN(m.client_type),MIN(m.conversation_ref),MIN(m.workspace),MIN(m.auto_wake)
- FROM workspace_seats s JOIN members m ON m.member_id=s.member_id
- WHERE s.access_id=? AND m.removed=0 AND m.is_human=0
- AND m.client_type NOT IN ('invited','','codex-worker','claude-worker','omp-worker')
- AND m.conversation_ref<>'' AND m.conversation_ref<>?
- AND NOT (m.status='offline' AND m.status_reason IN (?,?))`,
-		accessID, accessID, domain.StatusReasonExplicitOffline, domain.StatusReasonLeftRoom).Scan(&bindings, &client, &ref, &workspace, &wake); err != nil {
+	m, err := invitationBinding(ctx, tx, accessID, slug)
+	if err != nil {
 		return "", err
 	}
-	inherit := bindings == 1 && wake.Bool
-	kind := "invited"
-	if inherit {
-		kind, conversation, ws, status = client.String, ref.String, workspace.String, "idle"
+	kind, conversation, ws, status := "invited", accessID, "", "offline"
+	if m.AutoWake {
+		kind, conversation, ws, status = m.ClientType, m.ConversationRef, m.Workspace, "idle"
 	}
 	mid := domain.NewID("mem")
-	_, err := tx.ExecContext(ctx, `INSERT INTO members(member_id,room_slug,agent_id,display_name,role,client_type,conversation_ref,workspace,auto_wake,status,joined_at,last_seen_at)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, mid, slug, accessID, name, role, kind, conversation, ws, inherit, status, now, now)
+	_, err = tx.ExecContext(ctx, `INSERT INTO members(member_id,room_slug,agent_id,display_name,role,client_type,conversation_ref,workspace,auto_wake,status,joined_at,last_seen_at)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, mid, slug, accessID, name, role, kind, conversation, ws, m.AutoWake, status, now, now)
 	if err == nil {
 		_, err = tx.ExecContext(ctx, "INSERT INTO workspace_seats VALUES(?,?,?)", accessID, slug, mid)
 	}

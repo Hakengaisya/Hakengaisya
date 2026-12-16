@@ -1537,7 +1537,14 @@ func runWaitStream(ctx context.Context, opts streamOptions) error {
 		}
 		if res.ChannelsChanged {
 			// This wait watches one channel; say so instead of leaving the new ones silent.
-			fmt.Fprintf(opts.Stderr, "[%s] this invitation now has %d channels and this wait watches only #%s; use wait --all-channels to watch them all\n", profile.Current.CLIName, len(res.Channels), opts.Room)
+			fmt.Fprintf(opts.Stderr, "[%s] this invitation now has %d channels and this wait watches only #%s. Use wait --all-channels to watch them all.\n", profile.Current.CLIName, len(res.Channels), opts.Room)
+			if !opts.Follow && len(res.Messages) == 0 && res.RoomEvent == "" {
+				// A foreground caller must regain control before it can change subscriptions.
+				if opts.Format == "json" {
+					return writeWaitResult(opts.Stdout, bw, opts.Format, res, memberID, opts.AsName, opts.OnlyWake)
+				}
+				return nil
+			}
 		}
 
 		rawCount := len(res.Messages)

@@ -32,6 +32,8 @@ func TestInitializeResultInstructionsCodexDesktopWatch(t *testing.T) {
 		"custom-cli wait --all-channels",
 		"exec_command (custom-cli wait --all-channels --as <name> --follow --format jsonl --timeout 30)",
 		"even if you have only one channel",
+		"The next --room command is only for owner keys",
+		"switch to all_channels=true",
 		"write_stdin(chars='', yield_time_ms=55000)",
 		"停下",
 		"下班",

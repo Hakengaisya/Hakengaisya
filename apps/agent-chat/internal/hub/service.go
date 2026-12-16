@@ -508,6 +508,10 @@ func (s *Service) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain
 		}
 	}
 
+	if a != nil && targetRoom.Feed != nil {
+		in.ClientType, in.ConversationRef, in.Workspace, in.BindAccess, in.AutoWake = "", "", "", "", false
+		unbound = nil
+	}
 	if in.AutoWake && !in.IsHuman {
 		if err := s.validateAutoWakeConfig(in.ClientType, in.ConversationRef); err != nil {
 			return domain.JoinRoomResult{}, err

@@ -556,6 +556,8 @@ type JoinRoomInput struct {
 	ContextLimit    int    `json:"context_limit,omitempty"`
 	// BindAccess makes the client fields a first binding for that invitation's unbound seat.
 	BindAccess string `json:"-"`
+	// FollowAccess asks the store to resolve a sibling binding under the invitation grant.
+	FollowAccess bool `json:"-"`
 	// ClaimAccess names that invitation after AgentName while it has no name. The claim commits
 	// with the join, so a refused join leaves the invitation unnamed.
 	ClaimAccess string `json:"-"`

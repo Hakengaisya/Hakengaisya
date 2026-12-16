@@ -17,6 +17,45 @@ import (
 	"github.com/agent-chat/agent-chat/internal/store"
 )
 
+func TestSingleRoomCLIReportsNewSeatsBeforeReturningToWatch(t *testing.T) {
+	ctx := context.Background()
+	db := filepath.Join(t.TempDir(), "watch.db")
+	st, err := store.OpenWorkspace(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	svc := hub.NewService(st)
+	defer svc.CloseWakeWorkers()
+	ts := httptest.NewServer(api.NewRouter(svc, mcpserver.NewServer(svc), api.ServerMeta{Version: "test", DBPath: db, TokenRequired: true}, api.SecurityConfig{Token: "fixture-owner"}))
+	defer ts.Close()
+	key, err := svc.SaveAccess(ctx, "", domain.Access{ServerID: "home", Role: "worker", Name: "Receiver", Channels: []string{"general"}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := svc.ResolveAccess(ctx, domain.KeyHash(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.JoinRoom(domain.WithAccess(ctx, a), domain.JoinRoomInput{Room: "general", AgentName: a.Name}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.CreateRoom(ctx, domain.CreateRoomInput{Slug: "new-channel", Title: "New channel", AccessIDs: []string{a.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	var out, notice bytes.Buffer
+	run, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	err = runWaitStream(run, streamOptions{HubURL: ts.URL, Token: key, Room: "general", AsName: a.Name, MemberID: a.Seats["general"], TimeoutSec: 5, UntilWake: true, OnlyWake: true, Format: "json", Stdout: &out, Stderr: &notice})
+	if err != nil || run.Err() != nil {
+		t.Fatalf("caller kept waiting after the grant: %v %v", err, run.Err())
+	}
+	var result domain.WaitForMessagesResult
+	if err = json.Unmarshal(out.Bytes(), &result); err != nil || !result.ChannelsChanged || len(result.Channels) != 2 || len(result.Messages) > 0 || !bytes.Contains(notice.Bytes(), []byte("--all-channels")) {
+		t.Fatalf("missing channel handoff from the CLI: %v %+v", err, result)
+	}
+}
+
 // wait --all-channels watches every channel of the key's invitation and judges each message
 // against the seat of the channel it comes from.
 func TestWaitAllChannelsWakesOnAnyChannel(t *testing.T) {
