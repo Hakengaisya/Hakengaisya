@@ -287,12 +287,7 @@ func (s *Store) SaveAccess(ctx context.Context, id string, in domain.Access, rev
 				// A position the member chose for itself survives permission changes.
 				_, err = tx.ExecContext(ctx, "UPDATE members SET display_name=?,role=CASE WHEN role IN ('','worker','lead') THEN ? ELSE role END,removed=0 WHERE member_id=?", name, in.Role, mid)
 			} else {
-				mid = domain.NewID("mem")
-				_, err = tx.ExecContext(ctx, `INSERT INTO members(member_id,room_slug,agent_id,display_name,role,client_type,conversation_ref,status,joined_at,last_seen_at)
- VALUES(?,?,?,?,?,'invited',?,'offline',?,?)`, mid, slug, id, name, in.Role, id, now, now)
-				if err == nil {
-					_, err = tx.ExecContext(ctx, "INSERT INTO workspace_seats VALUES(?,?,?)", id, slug, mid)
-				}
+				_, err = grantSeat(ctx, tx, id, name, in.Role, slug, now)
 			}
 			if err != nil {
 				return "", err

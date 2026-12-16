@@ -35,10 +35,38 @@ func channelSlug(serverID, title string) string {
 }
 
 // grantSeat gives an invitation a new, not yet joined seat in a channel.
+//
+// A sleeping client never joins the new channel by itself, so a mention there could not wake
+// it. When every bound seat of the invitation has auto-wake on and they all name one client,
+// conversation and workspace, the new seat therefore takes that binding with auto-wake and
+// starts idle, the state a wake starts from (owner decision, 2026-12-16). Seats that left or
+// set themselves offline and Hub-run discussion workers do not count as bound here. Nothing
+// else of a seat carries over: not its session, its read position or its usage permissions.
 func grantSeat(ctx context.Context, tx *sql.Tx, accessID, name, role, slug, now string) (string, error) {
+	var (
+		bindings                 int
+		client, ref, workspace   sql.NullString
+		wake                     sql.NullBool
+		status, conversation, ws = "offline", accessID, ""
+	)
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(DISTINCT m.client_type||char(0)||lower(m.conversation_ref)||char(0)||m.workspace),
+ MIN(m.client_type),MIN(m.conversation_ref),MIN(m.workspace),MIN(m.auto_wake)
+ FROM workspace_seats s JOIN members m ON m.member_id=s.member_id
+ WHERE s.access_id=? AND m.removed=0 AND m.is_human=0
+ AND m.client_type NOT IN ('invited','','codex-worker','claude-worker','omp-worker')
+ AND m.conversation_ref<>'' AND m.conversation_ref<>?
+ AND NOT (m.status='offline' AND m.status_reason IN (?,?))`,
+		accessID, accessID, domain.StatusReasonExplicitOffline, domain.StatusReasonLeftRoom).Scan(&bindings, &client, &ref, &workspace, &wake); err != nil {
+		return "", err
+	}
+	inherit := bindings == 1 && wake.Bool
+	kind := "invited"
+	if inherit {
+		kind, conversation, ws, status = client.String, ref.String, workspace.String, "idle"
+	}
 	mid := domain.NewID("mem")
-	_, err := tx.ExecContext(ctx, `INSERT INTO members(member_id,room_slug,agent_id,display_name,role,client_type,conversation_ref,status,joined_at,last_seen_at)
- VALUES(?,?,?,?,?,'invited',?,'offline',?,?)`, mid, slug, accessID, name, role, accessID, now, now)
+	_, err := tx.ExecContext(ctx, `INSERT INTO members(member_id,room_slug,agent_id,display_name,role,client_type,conversation_ref,workspace,auto_wake,status,joined_at,last_seen_at)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, mid, slug, accessID, name, role, kind, conversation, ws, inherit, status, now, now)
 	if err == nil {
 		_, err = tx.ExecContext(ctx, "INSERT INTO workspace_seats VALUES(?,?,?)", accessID, slug, mid)
 	}

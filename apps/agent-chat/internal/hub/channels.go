@@ -67,6 +67,45 @@ func (s *Service) invitationSeats(ctx context.Context, a *domain.Access) (contex
 	return ctx, out, nil
 }
 
+// channelNews lists the invitation's channel seats and reports whether they differ from what
+// the client of seat memberID last learned. The first call for a seat only records them.
+func (s *Service) channelNews(ctx context.Context, a *domain.Access, memberID string) ([]domain.ChannelSeat, bool) {
+	_, seats, err := s.invitationSeats(ctx, a)
+	if err != nil {
+		return nil, false
+	}
+	channels := seatList(seats)
+	return channels, s.toldOf(channels, []domain.ChannelSeat{{MemberID: memberID}})
+}
+
+func seatList(seats []channelSeat) []domain.ChannelSeat {
+	channels := make([]domain.ChannelSeat, len(seats))
+	for i, seat := range seats {
+		channels[i] = domain.ChannelSeat{Room: seat.room, MemberID: seat.member.MemberID}
+	}
+	return channels
+}
+
+// toldOf records channels as known to the clients of the given seats and reports whether any
+// of them had learned of a different set.
+func (s *Service) toldOf(channels, seats []domain.ChannelSeat) bool {
+	var b strings.Builder
+	for _, c := range channels {
+		b.WriteString(c.Room + "=" + c.MemberID + ";")
+	}
+	key := b.String()
+	s.waiterMu.Lock()
+	defer s.waiterMu.Unlock()
+	changed := false
+	for _, seat := range seats {
+		if prev, ok := s.toldChannels[seat.MemberID]; ok && prev != key {
+			changed = true
+		}
+		s.toldChannels[seat.MemberID] = key
+	}
+	return changed
+}
+
 // seatJoin joins one invitation seat. A board position pins the seat's session, so that seat
 // joins without the first client binding; fellBack reports it.
 func (s *Service) seatJoin(ctx context.Context, in domain.JoinRoomInput, unbound *domain.JoinRoomInput) (res domain.JoinRoomResult, fellBack bool, err error) {
@@ -121,6 +160,8 @@ func (s *Service) joinChannels(ctx context.Context, a *domain.Access, name strin
 		return out
 	}
 	a = domain.Scope(ctx)
+	// The join result lists the channels, so every seat's client knows them from here on.
+	s.toldOf(seatList(seats), seatList(seats))
 	bound := boundSeat([]channelSeat{{joined.RoomSlug, joined}})
 	if bound == nil {
 		bound = boundSeat(seats)
@@ -262,6 +303,7 @@ func (s *Service) waitChannels(ctx context.Context, in domain.WaitForMessagesInp
 		}
 		after[seat.room] = cursor
 	}
+	s.toldOf(channels, channels)
 
 	waitCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -269,14 +311,14 @@ func (s *Service) waitChannels(ctx context.Context, in domain.WaitForMessagesInp
 	for _, c := range channels {
 		cursor := after[c.Room]
 		go func() {
-			res, err := s.WaitForMessages(waitCtx, domain.WaitForMessagesInput{
+			res, err := s.waitRoom(waitCtx, domain.WaitForMessagesInput{
 				Room:         c.Room,
 				MemberID:     c.MemberID,
 				AfterSeq:     cursor,
 				TimeoutSec:   in.TimeoutSec,
 				OnlyMentions: in.OnlyMentions,
 				MCPSessionID: in.MCPSessionID,
-			})
+			}, false)
 			done <- channelOutcome{c.Room, res, err}
 		}()
 	}
