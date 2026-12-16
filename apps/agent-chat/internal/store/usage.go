@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
@@ -29,7 +30,20 @@ CREATE TABLE IF NOT EXISTS usage_events (
  wall_seconds REAL,
  PRIMARY KEY(room_slug,revision)
 );
-CREATE INDEX IF NOT EXISTS usage_events_at ON usage_events(at);`
+CREATE INDEX IF NOT EXISTS usage_events_at ON usage_events(at);
+CREATE TABLE IF NOT EXISTS cli_bindings (
+ member_id TEXT PRIMARY KEY REFERENCES members(member_id) ON DELETE CASCADE,
+ client_type TEXT NOT NULL,
+ conversation_ref TEXT NOT NULL
+);`
+
+// UsageGap is the work window of a submission that reported no tokens.
+type UsageGap struct {
+	Start   time.Time
+	End     time.Time
+	Client  string
+	Session string
+}
 
 // recordUsage runs inside the board commit, so a replayed submission, which commits nothing, adds no row.
 func recordUsage(ctx context.Context, tx *sql.Tx, slug string, c *domain.CompanyCommit) error {
@@ -74,12 +88,78 @@ func recordUsage(ctx context.Context, tx *sql.Tx, slug string, c *domain.Company
 		if u := j.Usage; u != nil {
 			input, cached, output, cost, wall = u.Input, u.Cached, u.Output, u.Cost, u.Wall
 		}
+		c.UnreportedUsage = input == nil && output == nil
 		_, err := tx.ExecContext(ctx, `INSERT INTO usage_events(room_slug,revision,at,source,task,task_version,attempt,department,member_id,client_type,input_tokens,cached_input_tokens,output_tokens,cost_usd,wall_seconds)
  VALUES (?,?,?,?,?,?,1+(SELECT COUNT(*) FROM usage_events WHERE room_slug=? AND task=?),?,?,?,?,?,?,?,?)`,
 			slug, c.Revision, time.Now().UnixMilli(), domain.UsageSubmitted, j.ID, j.Version, slug, j.ID, j.Department, j.Worker, client, input, cached, output, cost, wall)
 		return err
 	}
 	return nil
+}
+
+// UsageGap returns the window from the task's last start to the given submission when that
+// submission reported no tokens and the owner connected the worker's seat to its current CLI
+// session. A conversation reference a client reported about itself never qualifies. ok is also
+// false when another seat of the same session worked during the window, because the session's
+// tokens could then not be told apart.
+func (s *Store) UsageGap(ctx context.Context, room string, revision int64) (gap UsageGap, ok bool, err error) {
+	const posted = " JOIN messages msg ON msg.room_slug=e.room_slug AND msg.seq=e.seq"
+	var task, member, start, end string
+	err = s.reader.QueryRowContext(ctx, `SELECT u.task,u.member_id,m.client_type,b.conversation_ref,msg.created_at FROM usage_events u
+ JOIN members m ON m.member_id=u.member_id
+ JOIN cli_bindings b ON b.member_id=m.member_id AND b.client_type=m.client_type AND b.conversation_ref=lower(m.conversation_ref)
+ JOIN company_events e ON e.room_slug=u.room_slug AND e.revision=u.revision`+posted+`
+ WHERE u.room_slug=? AND u.revision=? AND u.source=? AND u.input_tokens IS NULL AND u.output_tokens IS NULL`,
+		room, revision, domain.UsageSubmitted).Scan(&task, &member, &gap.Client, &gap.Session, &end)
+	if err == nil {
+		err = s.reader.QueryRowContext(ctx, `SELECT msg.created_at FROM company_events e`+posted+`
+ WHERE e.room_slug=? AND e.revision<? AND e.actor=? AND json_extract(e.action,'$.op')='start' AND json_extract(e.action,'$.id')=?
+ ORDER BY e.revision DESC LIMIT 1`, room, revision, member, task).Scan(&start)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return gap, false, nil
+	}
+	if err != nil {
+		return gap, false, err
+	}
+	gap.Start, gap.End = parseTime(start), parseTime(end)
+	// Another seat of this session that is working now, or a task such a seat ever started that
+	// was started, stopped or submitted inside the window. The stop may be confirmed by the owner
+	// and the seat may since be removed, so the task is followed, not the actor. A later worker of
+	// that task can also match; that only leaves this submission unknown.
+	rows, err := s.reader.QueryContext(ctx, `SELECT '' FROM members o JOIN company_rooms c ON c.room_slug=o.room_slug, json_each(c.board,'$.jobs') j
+ WHERE o.removed=0 AND lower(o.conversation_ref)=? AND o.member_id<>? AND json_extract(j.value,'$.worker')=o.member_id AND json_extract(j.value,'$.state') IN ('working','stopping')
+ UNION ALL SELECT msg.created_at FROM members o
+ JOIN company_events began ON began.room_slug=o.room_slug AND began.actor=o.member_id AND json_extract(began.action,'$.op')='start'
+ JOIN company_events e ON e.room_slug=began.room_slug AND e.revision>=began.revision AND json_extract(e.action,'$.id')=json_extract(began.action,'$.id')
+  AND json_extract(e.action,'$.op') IN ('start','stopped','submit')`+posted+`
+ WHERE lower(o.conversation_ref)=? AND o.member_id<>?`,
+		gap.Session, member, gap.Session, member)
+	if err != nil {
+		return gap, false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var at string
+		if err := rows.Scan(&at); err != nil {
+			return gap, false, err
+		}
+		if t := parseTime(at); at == "" || t.After(gap.Start) && !t.After(gap.End) {
+			return gap, false, nil
+		}
+	}
+	return gap, true, rows.Err()
+}
+
+// FillUsage stores what the worker's session log shows for a submission that reported no tokens.
+// A cost the worker did state is kept.
+func (s *Store) FillUsage(ctx context.Context, room string, revision, input, output int64, cached *int64, cost *float64) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.writer.ExecContext(ctx, `UPDATE usage_events SET source=?,input_tokens=?,cached_input_tokens=?,output_tokens=?,cost_usd=COALESCE(cost_usd,?)
+ WHERE room_slug=? AND revision=? AND source=? AND input_tokens IS NULL AND output_tokens IS NULL`,
+		domain.UsageSessionLog, input, cached, output, cost, room, revision, domain.UsageSubmitted)
+	return err
 }
 
 // UsageEvents returns a server's rows with from <= at < to; a zero bound is open.

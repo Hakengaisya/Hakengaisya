@@ -2,8 +2,12 @@ package domain
 
 import "time"
 
-// UsageSubmitted marks figures the worker stated when submitting a task.
-const UsageSubmitted = "submit"
+const (
+	// UsageSubmitted marks figures the worker stated when submitting a task, or none at all.
+	UsageSubmitted = "submit"
+	// UsageSessionLog marks figures the Hub read from the worker's local CLI session log.
+	UsageSessionLog = "session_log"
+)
 
 // UsageEvent is one committed task submission. A nil figure was not reported.
 type UsageEvent struct {
@@ -54,7 +58,9 @@ type UsageTotals struct {
 	CacheHitRate *float64 `json:"cache_hit_rate"`
 	Submissions  int      `json:"submissions"`
 	// Rework counts submissions after the task's first one.
-	Rework            int     `json:"rework"`
+	Rework int `json:"rework"`
+	// FromSessionLog counts submissions whose figures the Hub read from a local session log.
+	FromSessionLog    int     `json:"from_session_log"`
 	InputReported     int     `json:"input_reported"`
 	InputTokens       int64   `json:"input_tokens"`
 	OutputReported    int     `json:"output_reported"`

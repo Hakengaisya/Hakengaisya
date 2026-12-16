@@ -19,16 +19,18 @@ type CompanyCommit struct {
 	Delivery          *DeliveryWrite
 	Source            *ChecklistSource
 	ChangedRoadmaps   []string
-	ID                string
-	Revision          int64
-	Board             json.RawMessage
-	Targets           []string
-	Roster            []Member
-	Session           string
-	MemberBoard       bool
-	LeadSeats         []string
-	InvitedSeats      []string
-	Action            json.RawMessage
+	// UnreportedUsage is set when a committed submission stated no token counts.
+	UnreportedUsage bool
+	ID              string
+	Revision        int64
+	Board           json.RawMessage
+	Targets         []string
+	Roster          []Member
+	Session         string
+	MemberBoard     bool
+	LeadSeats       []string
+	InvitedSeats    []string
+	Action          json.RawMessage
 }
 
 type CompanyReceipt struct {

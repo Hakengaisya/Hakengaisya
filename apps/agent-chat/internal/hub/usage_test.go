@@ -3,11 +3,192 @@ package hub_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
+	"github.com/agent-chat/agent-chat/internal/hub"
 )
+
+func TestUnreportedUsageIsReadOnlyFromOwnerConfirmedSessionLogs(t *testing.T) {
+	const confirmed, claimed = "01234567-89ab-4cde-8123-456789abcdef", "11111111-89ab-4cde-8123-456789abcdef"
+	home := t.TempDir()
+	h := newChannelHub(t, hub.WithSessionLogs(home))
+	owner := context.Background()
+	if _, err := h.svc.CreateRoom(owner, domain.CreateRoomInput{Slug: "ops", Title: "Ops"}); err != nil {
+		t.Fatal(err)
+	}
+	_, lead := h.grant("", "Lead", "lead", "general", "delivery", "ops")
+	_, coder := h.grant("", "Coder", "worker", "delivery", "ops")
+	_, tester := h.grant("", "Tester", "worker", "delivery")
+	scoped := func(a *domain.Access) context.Context {
+		fresh, err := h.svc.ResolveAccess(owner, a.Digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh.Digest = a.Digest
+		return domain.WithAccess(owner, fresh)
+	}
+	leadCtx, coderCtx, testerCtx := scoped(lead), scoped(coder), scoped(tester)
+	// The owner connects both of the coder's seats to one CLI session.
+	for _, slug := range []string{"delivery", "ops"} {
+		before, err := h.st.GetMember(owner, slug, coder.Seats[slug])
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := before
+		next.ClientType, next.ConversationRef = "omp", confirmed
+		if _, err := h.st.ConnectCLI(owner, domain.Scope(coderCtx), before, next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	join := func(ctx context.Context, in domain.JoinRoomInput) {
+		t.Helper()
+		if _, err := h.svc.JoinRoom(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, slug := range []string{"delivery", "ops"} {
+		join(leadCtx, domain.JoinRoomInput{Room: slug, AgentName: "Lead", MCPSessionID: "s-lead"})
+		join(coderCtx, domain.JoinRoomInput{Room: slug, AgentName: "Coder", MCPSessionID: "s-coder"})
+	}
+	// The tester only reports a session about itself.
+	join(testerCtx, domain.JoinRoomInput{Room: "delivery", AgentName: "Tester", MCPSessionID: "s-tester", ClientType: "omp", ConversationRef: claimed, BindAccess: tester.ID})
+	if m, err := h.st.GetMember(owner, "delivery", tester.Seats["delivery"]); err != nil || m.ConversationRef != claimed || m.ClientType != "omp" {
+		t.Fatalf("the tester's own report did not bind its seat: %+v %v", m, err)
+	}
+
+	act := func(ctx context.Context, room, seat, session string, isOwner bool, change map[string]any) domain.CompanyView {
+		t.Helper()
+		body, _ := json.Marshal(change)
+		view, err := h.svc.CompanyAction(ctx, room, seat, session, isOwner, body)
+		if err != nil {
+			t.Fatalf("%s %v: %v", room, change["op"], err)
+		}
+		return view
+	}
+	for _, slug := range []string{"delivery", "ops"} {
+		act(owner, slug, "", "", true, map[string]any{"op": "open", "title": "Product", "member": lead.Seats[slug]})
+		act(owner, slug, "", "", true, map[string]any{"op": "department", "title": "Build", "member": lead.Seats[slug], "capacity": 2})
+		act(owner, slug, "", "", true, map[string]any{"op": "staff", "department": "D2", "member": coder.Seats[slug]})
+	}
+	act(owner, "delivery", "", "", true, map[string]any{"op": "staff", "department": "D2", "member": tester.Seats["delivery"]})
+
+	entry := 0
+	logged := func(session string, at time.Time) {
+		t.Helper()
+		entry++
+		dir := filepath.Join(home, ".omp", "agent", "sessions", "-work")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.OpenFile(filepath.Join(dir, "2026-12-01T09-00-00-000Z_"+session+".jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		fmt.Fprintf(f, `{"type":"message","id":"m%d","timestamp":%q,"message":{"role":"assistant","usage":{"input":2,"output":100,"cacheRead":5000,"cacheWrite":300,"cost":{"total":0.05}}}}`+"\n", entry, at.UTC().Format("2006-01-02T15:04:05.000Z"))
+	}
+	logged(confirmed, time.Now().Add(-time.Hour))
+	logged(claimed, time.Now().Add(-time.Hour))
+	create := func(room, title string) (string, domain.CompanyView) {
+		t.Helper()
+		view := act(leadCtx, room, lead.Seats[room], "s-lead", false, map[string]any{"op": "create", "department": "D2", "title": title, "acceptance": "Checks pass", "writes": []string{"src/" + title}})
+		return view.Receipt.ID, view
+	}
+	begin := func(ctx context.Context, room, seat, session, id string, view domain.CompanyView) domain.CompanyView {
+		t.Helper()
+		view = act(ctx, room, seat, session, false, map[string]any{"op": "claim", "id": id, "version": taskVersion(t, view, id)})
+		view = act(ctx, room, seat, session, false, map[string]any{"op": "start", "id": id, "version": taskVersion(t, view, id)})
+		// The log keeps milliseconds; keep its records clear of the window's edges.
+		time.Sleep(5 * time.Millisecond)
+		return view
+	}
+	submit := func(ctx context.Context, room, seat, session, id string, view domain.CompanyView, usage map[string]any) domain.CompanyView {
+		t.Helper()
+		time.Sleep(5 * time.Millisecond)
+		change := map[string]any{"op": "submit", "id": id, "version": taskVersion(t, view, id), "result": "commit abc", "evidence": "tests pass"}
+		if usage != nil {
+			change["usage"] = usage
+		}
+		return act(ctx, room, seat, session, false, change)
+	}
+	accept := func(room, id string, view domain.CompanyView) {
+		t.Helper()
+		act(leadCtx, room, lead.Seats[room], "s-lead", false, map[string]any{"op": "accept", "id": id, "version": taskVersion(t, view, id), "evidence": "checked", "note": "good"})
+	}
+	coderSeat, testerSeat := coder.Seats["delivery"], tester.Seats["delivery"]
+
+	filled, view := create("delivery", "filled")
+	view = begin(coderCtx, "delivery", coderSeat, "s-coder", filled, view)
+	logged(confirmed, time.Now())
+	logged(confirmed, time.Now())
+	accept("delivery", filled, submit(coderCtx, "delivery", coderSeat, "s-coder", filled, view, nil))
+
+	stated, view := create("delivery", "stated")
+	view = begin(coderCtx, "delivery", coderSeat, "s-coder", stated, view)
+	logged(confirmed, time.Now())
+	accept("delivery", stated, submit(coderCtx, "delivery", coderSeat, "s-coder", stated, view, map[string]any{"input_tokens": 10, "output_tokens": 1}))
+
+	priced, view := create("delivery", "priced")
+	view = begin(coderCtx, "delivery", coderSeat, "s-coder", priced, view)
+	logged(confirmed, time.Now())
+	accept("delivery", priced, submit(coderCtx, "delivery", coderSeat, "s-coder", priced, view, map[string]any{"input_tokens": nil, "output_tokens": nil, "cost_usd": 0}))
+
+	selfReported, view := create("delivery", "self-reported")
+	view = begin(testerCtx, "delivery", testerSeat, "s-tester", selfReported, view)
+	logged(claimed, time.Now())
+	submit(testerCtx, "delivery", testerSeat, "s-tester", selfReported, view, nil)
+
+	// The same session works in two channels at once: its tokens cannot be told apart.
+	elsewhere, opsView := create("ops", "elsewhere")
+	opsView = begin(coderCtx, "ops", coder.Seats["ops"], "s-coder", elsewhere, opsView)
+	shared, view := create("delivery", "shared")
+	view = begin(coderCtx, "delivery", coderSeat, "s-coder", shared, view)
+	logged(confirmed, time.Now())
+	accept("delivery", shared, submit(coderCtx, "delivery", coderSeat, "s-coder", shared, view, nil))
+	accept("ops", elsewhere, submit(coderCtx, "ops", coder.Seats["ops"], "s-coder", elsewhere, opsView, nil))
+
+	// The owner confirms the other channel's stop inside the window, so that seat is idle at the
+	// submission and took no action of its own.
+	halted, opsView := create("ops", "halted")
+	opsView = begin(coderCtx, "ops", coder.Seats["ops"], "s-coder", halted, opsView)
+	interrupted, view := create("delivery", "interrupted")
+	view = begin(coderCtx, "delivery", coderSeat, "s-coder", interrupted, view)
+	logged(confirmed, time.Now())
+	opsView = act(leadCtx, "ops", lead.Seats["ops"], "s-lead", false, map[string]any{"op": "cancel", "id": halted, "version": taskVersion(t, opsView, halted)})
+	act(owner, "ops", "", "", true, map[string]any{"op": "stopped", "id": halted, "version": taskVersion(t, opsView, halted), "evidence": "the worker has stopped"})
+	submit(coderCtx, "delivery", coderSeat, "s-coder", interrupted, view, nil)
+
+	got, err := h.svc.Usage(owner, domain.UsageQuery{GroupBy: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byTask := map[string]domain.UsageGroup{}
+	for _, g := range got.Groups {
+		byTask[g.Label] = g
+	}
+	if g := byTask["filled"]; g.FromSessionLog != 1 || g.InputReported != 1 || g.InputTokens != 2*5302 || g.CachedInputTokens != 2*5000 || g.OutputTokens != 200 || g.CostReported != 1 || g.CostUSD < 0.0999 || g.CostUSD > 0.1001 {
+		t.Fatalf("the confirmed session's window was not read: %+v", g)
+	}
+	if g := byTask["stated"]; g.FromSessionLog != 0 || g.InputTokens != 10 || g.OutputTokens != 1 || g.CostReported != 0 {
+		t.Fatalf("a stated figure was replaced from the log: %+v", g)
+	}
+	if g := byTask["priced"]; g.FromSessionLog != 1 || g.InputTokens != 5302 || g.CostReported != 1 || g.CostUSD != 0 {
+		t.Fatalf("a stated cost was replaced from the log: %+v", g)
+	}
+	for _, label := range []string{"self-reported", "shared", "elsewhere", "interrupted"} {
+		if g := byTask[label]; g.Submissions != 1 || g.FromSessionLog != 0 || g.InputReported != 0 || g.OutputReported != 0 {
+			t.Fatalf("%s was filled from a log: %+v", label, g)
+		}
+	}
+	if got.Total.Submissions != 7 || got.Total.FromSessionLog != 2 {
+		t.Fatalf("totals: %+v", got.Total)
+	}
+}
 
 func TestUsageCountsSubmissionsWithinEachReadersScope(t *testing.T) {
 	h := newChannelHub(t)

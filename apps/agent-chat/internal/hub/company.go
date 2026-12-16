@@ -419,6 +419,9 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 		if !posted.Posted || posted.Message == nil {
 			return empty, fmt.Errorf("company event was not committed")
 		}
+		if commit.UnreportedUsage && s.sessionHome != "" {
+			s.fillUsage(ctx, room.Slug, result.Revision)
+		}
 		for _, id := range commit.ChangedDeliveries {
 			s.emitDelivery(ctx, id)
 		}

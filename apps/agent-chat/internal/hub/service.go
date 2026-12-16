@@ -55,6 +55,7 @@ type Service struct {
 	offlineAfter        time.Duration
 	spawnApprovalPolicy SpawnApprovalPolicy
 	spawnEnv            func() []string
+	sessionHome         string
 }
 
 func (s *Service) SetActiveSessionsProvider(fn func() map[string]bool) {
