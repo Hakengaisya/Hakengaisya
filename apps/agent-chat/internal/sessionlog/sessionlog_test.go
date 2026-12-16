@@ -3,7 +3,9 @@ package sessionlog
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -118,6 +120,9 @@ func TestReadSumsOnlyTheWindowOfEachClientLog(t *testing.T) {
 		{name: "claude code negative count", client: "claude-code", files: files{claudeFile: {
 			claudeLine(10, "msg_a", claudeUsage(-4, 5, 0, 0)),
 		}}, outcome: "invalid"},
+		{name: "claude code negative part hidden by a larger one", client: "claude-code", files: files{claudeFile: {
+			claudeLine(10, "msg_a", claudeUsage(-50, 5, 0, 100)),
+		}}, outcome: "invalid"},
 		{name: "claude code count written as text", client: "claude-code", files: files{claudeFile: {
 			claudeLine(10, "msg_a", `{"input_tokens":"4","output_tokens":5}`),
 		}}, outcome: "invalid"},
@@ -132,6 +137,13 @@ func TestReadSumsOnlyTheWindowOfEachClientLog(t *testing.T) {
 			ompLine(60, "m3", "assistant", ompUsage(2, 3314, 297045, 902, 0.2)),
 			ompLine(61, "m4", "assistant", ompUsage(9, 9, 9, 9, 9)),
 		}}, want: Usage{Input: 594996, Output: 3431}, cached: 593084, cost: 0.28},
+		{name: "omp call without a cost leaves the cost unknown", client: "omp", files: files{ompFile: {
+			ompLine(10, "m2", "assistant", ompUsage(2, 117, 1000, 0, 0.08)),
+			ompLine(20, "m3", "assistant", `{"input":3,"output":10,"cacheRead":500,"cacheWrite":0}`),
+		}}, want: Usage{Input: 1505, Output: 127}, cached: 1500},
+		{name: "omp negative part hidden by a larger one", client: "omp", files: files{ompFile: {
+			ompLine(10, "m2", "assistant", ompUsage(-50, 117, 0, 100, 0.08)),
+		}}, outcome: "invalid"},
 		{name: "omp negative cost", client: "omp", files: files{ompFile: {
 			ompLine(10, "m2", "assistant", ompUsage(2, 117, 0, 0, -1)),
 		}}, outcome: "invalid"},
@@ -183,10 +195,16 @@ func TestReadStaysInsideTheClientsSessionDirectory(t *testing.T) {
 			t.Fatalf("%q was read: found=%v err=%v", ref, found, err)
 		}
 	}
-	outside := writeLog(t, home, "elsewhere/"+session+".jsonl", usage)
-	link := filepath.Join(home, ".claude", "projects", "p", session+".jsonl")
+	// A project directory that is a link, or on Windows a junction, to a directory elsewhere.
+	outside := filepath.Dir(writeLog(t, home, "elsewhere/"+session+".jsonl", usage))
+	link := filepath.Join(home, ".claude", "projects", "linked")
 	if err := os.Symlink(outside, link); err != nil {
-		t.Skipf("this account cannot create a link: %v", err)
+		if runtime.GOOS != "windows" || exec.Command("cmd", "/c", "mklink", "/J", link, outside).Run() != nil {
+			t.Skipf("this account cannot create a link: %v", err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(link, session+".jsonl")); err != nil {
+		t.Fatal(err)
 	}
 	if _, found, err := Read(home, "claude-code", session, start, start.Add(time.Hour)); found || err != nil {
 		t.Fatalf("a link out of the session directory was followed: found=%v err=%v", found, err)
