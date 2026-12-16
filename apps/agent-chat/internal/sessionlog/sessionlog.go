@@ -15,8 +15,8 @@ import (
 	"time"
 )
 
-// Usage is what one session spent in a window. Input includes the cached part. Cached is nil
-// when a record in the window did not say how much was read from cache.
+// Usage is what one session spent in a window. Input includes the cached part. Cached and Cost
+// are nil unless every record in the window stated them.
 type Usage struct {
 	Cached *int64
 	Cost   *float64
@@ -67,7 +67,7 @@ type format struct {
 	parse func(line []byte) (r record, ok bool, err error)
 }
 
-// decode reads a usage object. A missing or mistyped number is an error, never a zero.
+// decode reads a usage object. A missing or mistyped required number is an error, never a zero.
 func decode(raw json.RawMessage, into any, required ...**int64) error {
 	if err := json.Unmarshal(raw, into); err != nil {
 		return errInvalid
@@ -78,6 +78,22 @@ func decode(raw json.RawMessage, into any, required ...**int64) error {
 		}
 	}
 	return nil
+}
+
+// parts adds the components of an input count. A negative one is an error, so it cannot cancel
+// against the others.
+func parts(values ...*int64) (int64, error) {
+	var sum int64
+	for _, p := range values {
+		if p == nil {
+			continue
+		}
+		if *p < 0 {
+			return 0, errInvalid
+		}
+		sum += *p
+	}
+	return sum, nil
 }
 
 func value(p *int64) int64 {
@@ -162,8 +178,12 @@ var formats = map[string]format{
 			if err := decode(v.Message.Usage, &u, &u.Input, &u.Output); err != nil || v.Message.ID == "" {
 				return record{}, false, errInvalid
 			}
+			input, err := parts(u.Input, u.Read, u.Creation)
+			if err != nil {
+				return record{}, false, err
+			}
 			at, err := stamp(v.Timestamp)
-			return record{at: at, id: v.Message.ID, n: counts{*u.Input + value(u.Read) + value(u.Creation), value(u.Read), *u.Output, u.Read != nil}}, err == nil, err
+			return record{at: at, id: v.Message.ID, n: counts{input, value(u.Read), *u.Output, u.Read != nil}}, err == nil, err
 		},
 	},
 	"omp": {
@@ -195,14 +215,17 @@ var formats = map[string]format{
 			if err := decode(v.Message.Usage, &u, &u.Input, &u.Output); err != nil || v.ID == "" {
 				return record{}, false, errInvalid
 			}
-			r := record{id: v.ID, n: counts{*u.Input + value(u.CacheRead) + value(u.CacheWrite), value(u.CacheRead), *u.Output, u.CacheRead != nil}}
+			input, err := parts(u.Input, u.CacheRead, u.CacheWrite)
+			if err != nil {
+				return record{}, false, err
+			}
+			r := record{id: v.ID, n: counts{input, value(u.CacheRead), *u.Output, u.CacheRead != nil}}
 			if u.Cost != nil && u.Cost.Total != nil {
 				if c := *u.Cost.Total; c < 0 || math.IsNaN(c) || math.IsInf(c, 0) {
 					return r, false, errInvalid
 				}
 				r.cost = u.Cost.Total
 			}
-			var err error
 			r.at, err = stamp(v.Timestamp)
 			return r, err == nil, err
 		},
@@ -223,25 +246,16 @@ func Read(home, client, session string, start, end time.Time) (usage Usage, foun
 	if err != nil || len(paths) != 1 {
 		return Usage{}, false, err
 	}
-	// A link may not lead the reader out of the client's session directory.
-	inside, err := filepath.EvalSymlinks(root)
-	if err != nil {
+	if !plain(root, paths[0]) {
 		return Usage{}, false, nil
 	}
-	path, err := filepath.EvalSymlinks(paths[0])
-	if err != nil {
-		return Usage{}, false, nil
-	}
-	if rel, err := filepath.Rel(inside, path); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return Usage{}, false, nil
-	}
-	records, err := window(path, f, start, end)
+	records, err := window(paths[0], f, start, end)
 	if err != nil {
 		return Usage{}, false, err
 	}
 	total := counts{cacheKnown: true}
 	var cost float64
-	priced := false
+	priced := true
 	// records run from the newest back to the baseline at or before start, if the log has one.
 	for i, r := range records {
 		if !r.at.After(start) {
@@ -262,8 +276,8 @@ func Read(home, client, session string, start, end time.Time) (usage Usage, foun
 			return Usage{}, false, errInvalid
 		}
 		total = counts{total.input + n.input, total.cached + n.cached, total.output + n.output, total.cacheKnown && n.cacheKnown}
-		if r.cost != nil {
-			cost, priced = cost+*r.cost, true
+		if priced = priced && r.cost != nil; priced {
+			cost += *r.cost
 		}
 	}
 	if total.input == 0 && total.output == 0 {
@@ -277,6 +291,25 @@ func Read(home, client, session string, start, end time.Time) (usage Usage, foun
 		usage.Cost = &cost
 	}
 	return usage, true, nil
+}
+
+// plain reports whether path is a regular file reached from root without a symbolic link or a
+// Windows junction, either of which could lead out of the client's session directory.
+func plain(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	var mode os.FileMode
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		root = filepath.Join(root, part)
+		info, err := os.Lstat(root)
+		if err != nil || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			return false
+		}
+		mode = info.Mode()
+	}
+	return mode.IsRegular()
 }
 
 // window returns the file's usage records at or before end, newest first, ending with the first
