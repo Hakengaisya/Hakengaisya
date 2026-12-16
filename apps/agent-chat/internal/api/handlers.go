@@ -244,8 +244,8 @@ func (h *Handlers) Usage(w http.ResponseWriter, r *http.Request) {
 }
 
 // SessionUsageSources lists, for the owner on this machine only, a channel's seats connected to a
-// CLI session and whether everything that session logs is counted. PATCH {member_id, enabled}
-// changes one seat and returns the list.
+// CLI session and whether everything that session logs is counted. PATCH {member_id,
+// client_type, conversation_ref, enabled} changes one seat and returns the list.
 func (h *Handlers) SessionUsageSources(w http.ResponseWriter, r *http.Request) {
 	if h.meta.AllowNonLoopback || !localBoardRequest(r, false) {
 		denied(w)
@@ -253,17 +253,14 @@ func (h *Handlers) SessionUsageSources(w http.ResponseWriter, r *http.Request) {
 	}
 	slug := r.PathValue("slug")
 	if r.Method == http.MethodPatch {
-		var in struct {
-			MemberID string `json:"member_id"`
-			Enabled  *bool  `json:"enabled"`
-		}
+		var in domain.TaskUsageSetting
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
 		dec.DisallowUnknownFields()
 		if dec.Decode(&in) != nil || in.MemberID == "" || in.Enabled == nil {
-			writeAPIError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Send member_id and enabled.", "")
+			writeAPIError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Send member_id, client_type, conversation_ref and enabled.", "")
 			return
 		}
-		if err := h.svc.SetUsageSession(r.Context(), slug, in.MemberID, *in.Enabled); err != nil {
+		if err := h.svc.SetUsageSession(r.Context(), slug, in.MemberID, in.Client, in.Session, *in.Enabled); err != nil {
 			writeDomainError(w, err)
 			return
 		}

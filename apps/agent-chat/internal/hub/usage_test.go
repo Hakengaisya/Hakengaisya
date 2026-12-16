@@ -92,13 +92,16 @@ func TestCountedSessionsSplitCallsInsideAndOutsideTasks(t *testing.T) {
 	if got := sessions(owner, domain.UsageQuery{}); len(got) != 0 {
 		t.Fatalf("a session was counted without the owner's choice: %+v", got)
 	}
-	if err := h.svc.SetUsageSession(coderCtx, "delivery", coderSeat, true); err == nil {
+	if err := h.svc.SetUsageSession(coderCtx, "delivery", coderSeat, "omp", confirmed, true); err == nil {
 		t.Fatal("an invitation chose a session to count")
 	}
-	if err := h.svc.SetUsageSession(owner, "delivery", testerSeat, true); err == nil {
+	if err := h.svc.SetUsageSession(owner, "delivery", testerSeat, "omp", claimed, true); err == nil {
 		t.Fatal("a session only its client reported was accepted for counting")
 	}
-	if err := h.svc.SetUsageSession(owner, "delivery", coderSeat, true); err != nil {
+	if err := h.svc.SetUsageSession(owner, "delivery", coderSeat, "omp", claimed, true); err == nil {
+		t.Fatal("a session other than the connected one was accepted for counting")
+	}
+	if err := h.svc.SetUsageSession(owner, "delivery", coderSeat, "omp", confirmed, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -158,14 +161,14 @@ func TestCountedSessionsSplitCallsInsideAndOutsideTasks(t *testing.T) {
 	}
 
 	// Withdrawing forgets what was collected, and nothing logged while withdrawn is read later.
-	if err := h.svc.SetUsageSession(owner, "delivery", coderSeat, false); err != nil {
+	if err := h.svc.SetUsageSession(owner, "delivery", coderSeat, "omp", confirmed, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := sessions(owner, domain.UsageQuery{}); len(got) != 0 {
 		t.Fatalf("a session stayed counted after the owner withdrew: %+v", got)
 	}
 	ompCall(t, home, "-work", confirmed, "while-withdrawn", tick())
-	if err := h.svc.SetUsageSession(owner, "delivery", coderSeat, true); err != nil {
+	if err := h.svc.SetUsageSession(owner, "delivery", coderSeat, "omp", confirmed, true); err != nil {
 		t.Fatal(err)
 	}
 	ompCall(t, home, "-work", confirmed, "after-second-consent", tick())
@@ -281,6 +284,96 @@ func TestUnreportedUsageIsReadOnlyFromOwnerConfirmedSessionLogs(t *testing.T) {
 	}
 	coderSeat, testerSeat := coder.Seats["delivery"], tester.Seats["delivery"]
 
+	sources, err := h.svc.TaskUsageSources(owner, "delivery")
+	if err != nil || len(sources) != 1 || sources[0].MemberID != coderSeat || sources[0].Enabled {
+		t.Fatalf("only an owner-linked seat should be offered, initially disabled: %+v %v", sources, err)
+	}
+	yes, no := true, false
+	choice := domain.TaskUsageSetting{MemberID: coderSeat, Client: "omp", Session: confirmed, Enabled: &yes}
+	if _, err := h.svc.TaskUsageSources(leadCtx, "delivery"); err == nil {
+		t.Fatal("a lead read local settings")
+	}
+	if err := h.svc.SetTaskUsage(coderCtx, "delivery", choice); err == nil {
+		t.Fatal("an invitation changed local settings")
+	}
+	if err := h.svc.SetTaskUsage(owner, "ops", choice); err == nil {
+		t.Fatal("changed the wrong channel")
+	}
+	bad := choice
+	bad.Session = claimed
+	if err := h.svc.SetTaskUsage(owner, "delivery", bad); err == nil {
+		t.Fatal("enabled the wrong session")
+	}
+	bad = choice
+	bad.Client = "codex"
+	if err := h.svc.SetTaskUsage(owner, "delivery", bad); err == nil {
+		t.Fatal("enabled the wrong client")
+	}
+	bad = choice
+	bad.MemberID, bad.Session = testerSeat, claimed
+	if err := h.svc.SetTaskUsage(owner, "delivery", bad); err == nil {
+		t.Fatal("enabled a self-reported seat")
+	}
+	setUsage := func(on bool) {
+		t.Helper()
+		choice.Enabled = &on
+		if err := h.svc.SetTaskUsage(owner, "delivery", choice); err != nil {
+			t.Fatal(err)
+		}
+		current, err := h.svc.TaskUsageSources(owner, "delivery")
+		if err != nil || len(current) != 1 || current[0].Enabled != on {
+			t.Fatalf("unexpected setting: %+v %v", current, err)
+		}
+	}
+	untracked, view := create("delivery", "untracked")
+	view = begin(coderCtx, "delivery", coderSeat, "s-coder", untracked, view)
+	logged(confirmed, time.Now())
+	accept("delivery", untracked, submit(coderCtx, "delivery", coderSeat, "s-coder", untracked, view, nil))
+
+	late, view := create("delivery", "already-started")
+	view = begin(coderCtx, "delivery", coderSeat, "s-coder", late, view)
+	setUsage(true)
+	logged(confirmed, time.Now())
+	accept("delivery", late, submit(coderCtx, "delivery", coderSeat, "s-coder", late, view, nil))
+	if err := h.svc.SetTaskUsage(owner, "delivery", choice); err == nil {
+		t.Fatal("stale toggle silently changed future eligibility")
+	}
+	ops, err := h.svc.TaskUsageSources(owner, "ops")
+	if err != nil || len(ops) != 1 || ops[0].Enabled {
+		t.Fatalf("preference crossed channels: %+v %v", ops, err)
+	}
+	if err := h.svc.SetTaskUsage(owner, "ops", domain.TaskUsageSetting{MemberID: coder.Seats["ops"], Client: "omp", Session: confirmed, Enabled: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	revoked, view := create("delivery", "revoked")
+	view = begin(coderCtx, "delivery", coderSeat, "s-coder", revoked, view)
+	logged(confirmed, time.Now())
+	setUsage(false)
+	accept("delivery", revoked, submit(coderCtx, "delivery", coderSeat, "s-coder", revoked, view, nil))
+	bad = choice
+	bad.Enabled = &no
+	if err := h.svc.SetTaskUsage(owner, "delivery", bad); err == nil {
+		t.Fatal("no matching setting")
+	}
+	setUsage(true)
+	gap, ok, err := h.st.UsageGap(owner, "delivery", view.Revision)
+	if err != nil || ok {
+		t.Fatalf("re-enabling allowed a past attempt: %+v %v", gap, err)
+	}
+	pending, view := create("delivery", "in-flight")
+	view = begin(coderCtx, "delivery", coderSeat, "s-coder", pending, view)
+	view = submit(coderCtx, "delivery", coderSeat, "s-coder", pending, view, nil)
+	gap, ok, err = h.st.UsageGap(owner, "delivery", view.Revision)
+	if err != nil || !ok {
+		t.Fatalf("no pending window: %v", err)
+	}
+	setUsage(false)
+	setUsage(true)
+	if err := h.st.FillUsage(owner, "delivery", view.Revision, gap, 17, 8, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	accept("delivery", pending, view)
+
 	filled, view := create("delivery", "filled")
 	view = begin(coderCtx, "delivery", coderSeat, "s-coder", filled, view)
 	logged(confirmed, time.Now())
@@ -339,12 +432,12 @@ func TestUnreportedUsageIsReadOnlyFromOwnerConfirmedSessionLogs(t *testing.T) {
 	if g := byTask["priced"]; g.FromSessionLog != 1 || g.InputTokens != 5302 || g.CostReported != 1 || g.CostUSD != 0 {
 		t.Fatalf("a stated cost was replaced from the log: %+v", g)
 	}
-	for _, label := range []string{"self-reported", "shared", "elsewhere", "interrupted"} {
+	for _, label := range []string{"self-reported", "shared", "elsewhere", "interrupted", "untracked", "already-started", "revoked", "in-flight"} {
 		if g := byTask[label]; g.Submissions != 1 || g.FromSessionLog != 0 || g.InputReported != 0 || g.OutputReported != 0 {
 			t.Fatalf("%s was filled from a log: %+v", label, g)
 		}
 	}
-	if got.Total.Submissions != 7 || got.Total.FromSessionLog != 2 {
+	if got.Total.Submissions != 11 || got.Total.FromSessionLog != 2 {
 		t.Fatalf("totals: %+v", got.Total)
 	}
 }

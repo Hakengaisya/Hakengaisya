@@ -9,6 +9,22 @@ const (
 	UsageSessionLog = "session_log"
 )
 
+// TaskUsageSource is visible only in the local owner's settings.
+type TaskUsageSource struct {
+	MemberID string `json:"member_id"`
+	Name     string `json:"name"`
+	Client   string `json:"client_type"`
+	Session  string `json:"conversation_ref"`
+	Enabled  bool   `json:"enabled"`
+}
+
+type TaskUsageSetting struct {
+	MemberID string `json:"member_id"`
+	Client   string `json:"client_type"`
+	Session  string `json:"conversation_ref"`
+	Enabled  *bool  `json:"enabled"`
+}
+
 // UsageEvent is one committed task submission. A nil figure was not reported.
 type UsageEvent struct {
 	At                time.Time

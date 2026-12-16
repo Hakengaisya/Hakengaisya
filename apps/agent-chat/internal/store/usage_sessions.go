@@ -42,9 +42,10 @@ const countedSeats = ` FROM usage_session_opt_ins o
  JOIN cli_bindings b ON b.member_id=o.member_id AND b.client_type=o.client_type AND b.conversation_ref=o.conversation_ref
  JOIN rooms r ON r.slug=m.room_slug`
 
-// SetUsageSession records or withdraws that consent. Only a seat the owner connected to its
-// current session can be enabled; enabling it again keeps the first date.
-func (s *Store) SetUsageSession(ctx context.Context, room, member string, on bool) error {
+// SetUsageSession records or withdraws that consent. Enabling names the client and session the
+// owner saw, and only a seat the owner connected to exactly that session qualifies; enabling it
+// again keeps the first date.
+func (s *Store) SetUsageSession(ctx context.Context, room, member, client, session string, on bool) error {
 	if domain.Scope(ctx) != nil {
 		return domain.NewError(domain.ErrPermissionDenied, "Only the owner can choose which sessions are counted.", "")
 	}
@@ -63,24 +64,20 @@ func (s *Store) SetUsageSession(ctx context.Context, room, member string, on boo
 		return err
 	}
 	defer tx.Rollback()
-	// A row for another session of this seat is stale: the consent was for that session.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM usage_session_opt_ins WHERE member_id=? AND NOT EXISTS (
- SELECT 1 FROM members m WHERE m.member_id=usage_session_opt_ins.member_id AND m.client_type=usage_session_opt_ins.client_type AND lower(m.conversation_ref)=usage_session_opt_ins.conversation_ref)`, member); err != nil {
-		return err
-	}
+	// A consent for another session of this seat is replaced and starts from now.
 	if _, err := tx.ExecContext(ctx, `INSERT INTO usage_session_opt_ins(member_id,client_type,conversation_ref,since)
- SELECT m.member_id,m.client_type,b.conversation_ref,? FROM members m
- JOIN cli_bindings b ON b.member_id=m.member_id AND b.client_type=m.client_type AND b.conversation_ref=lower(m.conversation_ref)
- WHERE m.room_slug=? AND m.member_id=? AND m.removed=0 AND m.is_human=0
- ON CONFLICT(member_id) DO NOTHING`, time.Now().UnixMilli(), room, member); err != nil {
+ SELECT b.member_id,b.client_type,b.conversation_ref,?`+linkedCLI+` AND b.member_id=? AND b.client_type=? AND b.conversation_ref=?
+ ON CONFLICT(member_id) DO UPDATE SET client_type=excluded.client_type,conversation_ref=excluded.conversation_ref,since=excluded.since
+ WHERE usage_session_opt_ins.client_type<>excluded.client_type OR usage_session_opt_ins.conversation_ref<>excluded.conversation_ref`,
+		time.Now().UnixMilli(), room, member, client, session); err != nil {
 		return err
 	}
 	var enabled bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM usage_session_opt_ins WHERE member_id=?)", member).Scan(&enabled); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM usage_session_opt_ins WHERE member_id=? AND client_type=? AND conversation_ref=?)", member, client, session).Scan(&enabled); err != nil {
 		return err
 	}
 	if !enabled {
-		return badInput("Connect this seat to a CLI session in App settings first.")
+		return badInput("This session or its connection changed. Refresh the list and try again.")
 	}
 	return tx.Commit()
 }
@@ -173,11 +170,10 @@ func (s *Store) UsageCalls(ctx context.Context, session string, from, to time.Ti
 // UsageSessionSources lists a channel's seats the owner connected to a CLI session, and whether
 // the session is counted in full.
 func (s *Store) UsageSessionSources(ctx context.Context, room string) ([]domain.UsageSessionSource, error) {
-	rows, err := s.reader.QueryContext(ctx, `SELECT m.member_id,m.display_name,b.client_type,b.conversation_ref,o.since,st.until,st.readable FROM members m
- JOIN cli_bindings b ON b.member_id=m.member_id AND b.client_type=m.client_type AND b.conversation_ref=lower(m.conversation_ref)
- LEFT JOIN usage_session_opt_ins o ON o.member_id=m.member_id AND o.client_type=b.client_type AND o.conversation_ref=b.conversation_ref
- LEFT JOIN usage_call_state st ON st.session=o.conversation_ref
- WHERE m.room_slug=? AND m.removed=0 AND m.is_human=0 ORDER BY m.display_name,m.member_id`, room)
+	const counted = "FROM usage_session_opt_ins o WHERE o.member_id=b.member_id AND o.client_type=b.client_type AND o.conversation_ref=b.conversation_ref"
+	rows, err := s.reader.QueryContext(ctx, `SELECT m.member_id,m.display_name,b.client_type,b.conversation_ref,(SELECT o.since `+counted+`),
+ (SELECT st.until FROM usage_call_state st WHERE st.session=b.conversation_ref),(SELECT st.readable FROM usage_call_state st WHERE st.session=b.conversation_ref)`+linkedCLI+`
+ ORDER BY m.display_name,m.member_id`, room)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +190,7 @@ func (s *Store) UsageSessionSources(ctx context.Context, room string) ([]domain.
 			t := time.UnixMilli(since.Int64).UTC()
 			src.Since = &t
 		}
-		if until.Valid {
+		if src.Enabled && until.Valid {
 			t := time.UnixMilli(until.Int64).UTC()
 			src.CollectedUntil, src.Readable = &t, readable.Bool
 		}

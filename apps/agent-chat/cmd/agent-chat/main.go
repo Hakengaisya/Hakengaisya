@@ -281,7 +281,10 @@ func serveWithBrowser(args []string, openBrowserURL func(string)) error {
 		}
 	}
 	// Without a home directory no session log is read and unreported usage stays unknown.
-	home, _ := os.UserHomeDir()
+	var home string
+	if !*allowNonLoopback {
+		home, _ = os.UserHomeDir()
+	}
 	svc := hub.NewService(st, hub.WithSessionLogs(home))
 	defer svc.CloseWakeWorkers()
 	svc.StartPresenceReaper(ctx, 15*time.Second)

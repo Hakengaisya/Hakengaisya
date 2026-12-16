@@ -129,8 +129,8 @@ func addUsage(t *domain.UsageTotals, e domain.UsageEvent) {
 
 // SetUsageSession lets the owner choose whether everything a seat's connected CLI session logs
 // from now on is counted.
-func (s *Service) SetUsageSession(ctx context.Context, room, member string, on bool) error {
-	return s.store.SetUsageSession(ctx, room, member, on)
+func (s *Service) SetUsageSession(ctx context.Context, room, member, client, session string, on bool) error {
+	return s.store.SetUsageSession(ctx, room, member, client, session, on)
 }
 
 // UsageSessionSources lists, for the owner, a channel's seats that can be counted in full.
@@ -304,7 +304,7 @@ func (s *Service) fillUsage(ctx context.Context, room string, revision int64) {
 	if err != nil || !found {
 		return
 	}
-	_ = s.store.FillUsage(ctx, room, revision, u.Input, u.Output, u.Cached, u.Cost)
+	_ = s.store.FillUsage(ctx, room, revision, gap, u.Input, u.Output, u.Cached, u.Cost)
 }
 
 func finishUsage(t *domain.UsageTotals) {
