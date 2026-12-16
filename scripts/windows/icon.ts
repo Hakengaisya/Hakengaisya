@@ -26,6 +26,28 @@ export function buildWindowsIcon(svg: string, bin: string) {
   const file = renderWindowsIcon(svg, path.dirname(bin));
   const exe = NtExecutable.from(readFileSync(bin));
   const resources = NtExecutableResource.from(exe);
+  // Go may reuse the previous executable. Rewriting an identical icon changes resource padding.
+  const group = Resource.IconGroupEntry.fromEntries(resources.entries).find(
+    (item) => item.id === 1 && item.lang === 1033,
+  );
+  const existing = group?.getIconItemsFromEntries(resources.entries);
+  if (
+    existing?.length === file.icons.length &&
+    existing.every((entry, i) => {
+      const icon = file.icons[i].data;
+      return (
+        entry.isRaw() &&
+        icon.isRaw() &&
+        (entry.width || 256) === icon.width &&
+        (entry.height || 256) === icon.height &&
+        entry.bitCount === icon.bitCount &&
+        Buffer.from(entry.bin).equals(Buffer.from(icon.bin))
+      );
+    })
+  ) {
+    verifyWindowsIcon(bin);
+    return;
+  }
   Resource.IconGroupEntry.replaceIconsForResource(
     resources.entries,
     1,

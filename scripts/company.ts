@@ -103,7 +103,10 @@ async function stageWindowsRuntime() {
     throw new Error('Missing the complete Node distribution LICENSE');
   if (!existsSync(local) && !existsSync(cached)) writeFileSync(cached, notice);
   writeFileSync(path.join(dir, 'LICENSE'), notice);
-  copyFileSync(process.execPath, path.join(dir, 'node.exe'));
+  const runtime = path.join(dir, 'node.exe');
+  if (!existsSync(runtime) || digest(runtime) !== digest(process.execPath)) {
+    copyFileSync(process.execPath, runtime);
+  }
 }
 if (action === 'build' || action === 'test' || action === 'package' || action === 'release') {
   if (!existsSync(path.join(web, 'node_modules', 'esbuild', 'bin', 'esbuild')))

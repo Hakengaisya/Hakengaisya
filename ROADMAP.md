@@ -54,6 +54,8 @@ A project owner should be able to change one assignment while the rest of the te
 
 #### Implementation evidence
 
+On Windows, repeated builds reuse the existing icon when the image bytes and dimensions match. A regression fixture starts with a blank executable, applies the branding twice, changes the artwork and repeats the check. Staging skips copying the bundled Node executable only when its digest already matches the builder.
+
 A local D07 exercise checked separate task rules across a stop, a restart, a replacement and a cross-team handoff. The accepted artifact reached the receiving team without copying the producing task's constraints. The project board remains available for explicit inspection. Existing runs retain their stored dispatch. The optional compact MCP response carries the original receipt, task state and start dispatch without repeating the board. Check provider usage separately.
 
 The Sessions tab groups recorded calls by the linked session, separating task windows from other activity. It never adds those calls to the submission totals. Browser checks used a temporary home, seeded test binding and synthetic calls. On two restarts the report showed one call during a task, one outside it and none for the call logged after switching off. A separate fixture covered missing figures and unreadable logs. The owner can stop recording without deleting previous totals.

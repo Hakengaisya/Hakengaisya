@@ -826,6 +826,34 @@ test('invited MCP members retain board roles until the owner revokes channel acc
   await lead.act({ op: 'release', department, member: staff.member });
 });
 
+test('reapplying the same Windows icon preserves the application bytes', {
+  skip: process.platform !== 'win32',
+}, async (t) => {
+  const folder = await mkdtemp(path.join(tmpdir(), 'hkg-repeat-build-'));
+  t.after(() => rm(folder, { recursive: true, force: true, maxRetries: 4 }));
+  const app = path.join(folder, 'app.exe');
+  const svg = path.resolve('apps/agent-chat/web/public/hakengaisya.svg');
+  const { buildWindowsIcon, verifyWindowsIcon } = await import('../scripts/windows/icon.ts');
+  const { NtExecutable } = await import('resedit');
+  await writeFile(app, Buffer.from(NtExecutable.createEmpty(false, false).generate()));
+  buildWindowsIcon(svg, app);
+  const expected = await readFile(app);
+  buildWindowsIcon(svg, app);
+  verifyWindowsIcon(app);
+  assert.ok(expected.equals(await readFile(app)), 'an unchanged icon changed the bundle ID');
+  const replacement = path.join(folder, 'replacement.svg');
+  await writeFile(
+    replacement,
+    '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="blue"/></svg>',
+  );
+  buildWindowsIcon(replacement, app);
+  verifyWindowsIcon(app);
+  const changed = await readFile(app);
+  assert.ok(!expected.equals(changed), 'new icon artwork was ignored');
+  buildWindowsIcon(replacement, app);
+  assert.ok(changed.equals(await readFile(app)));
+});
+
 test('Windows install survives moving the source and rejects broken updates without losing its runtime', {
   skip: process.platform !== 'win32',
   timeout: 40000,
