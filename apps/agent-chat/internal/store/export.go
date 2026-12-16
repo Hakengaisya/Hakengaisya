@@ -52,6 +52,13 @@ func exportChecklist(room domain.Room, items []domain.RoadmapItem) string {
 		if it.Details != "" {
 			fmt.Fprintf(&b, "  %s\n", strings.ReplaceAll(it.Details, "\n", "\n  "))
 		}
+		if it.MessageSource != nil {
+			fmt.Fprintf(&b, "  - Request · #%s / message %d", it.MessageSource.Room, it.MessageSource.Seq)
+			if it.MessageChanged {
+				b.WriteString(" (edited after capture)")
+			}
+			b.WriteString("\n")
+		}
 		if it.DeliveryCheck != "" {
 			fmt.Fprintf(&b, "  - Acceptance at handoff · %s\n", strings.ReplaceAll(it.DeliveryCheck, "\n", "\n    "))
 		}

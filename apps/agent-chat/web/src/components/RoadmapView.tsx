@@ -66,8 +66,11 @@ function StatusIcon({ item }: { item: RoadmapItem }) {
 export function RoadmapView({
   room,
   targets,
+  channels,
+  sourceChange,
   focus,
   visit,
+  openMessage,
   editable,
   convert,
   openWork,
@@ -77,8 +80,11 @@ export function RoadmapView({
 }: {
   room: Room;
   targets: Room[];
+  channels: Room[];
+  sourceChange?: { room: string; id: number };
   focus?: string;
   visit: (slug: string, id: string) => void;
+  openMessage: (room: string, seq: number) => void;
   editable: boolean;
   convert: (item: RoadmapItem) => void;
   openWork: (slug: string, id?: string) => void;
@@ -100,7 +106,7 @@ export function RoadmapView({
   useEffect(() => {
     if (!items) return;
     const before = previous.current;
-    const stamps = new Map(items.map((item) => [item.id, JSON.stringify([item.updated_at, item.tasks, item.source, item.routes])]));
+    const stamps = new Map(items.map((item) => [item.id, JSON.stringify([item.updated_at, item.tasks, item.source, item.routes, item.message_source, item.message_changed])]));
     previous.current = stamps;
     if (!before) return;
     const ids = [...stamps.keys()].filter((id) => before.get(id) !== stamps.get(id));
@@ -153,6 +159,19 @@ export function RoadmapView({
       version.current++;
     };
   }, [room.slug, notify, reconnect, refresh]);
+  const latestItems = useRef(items);
+  latestItems.current = items;
+  useEffect(() => {
+    if (sourceChange && latestItems.current?.some(it => it.message_source?.room === sourceChange.room &&
+      it.message_source.id === sourceChange.id)) reload(value => value + 1);
+  }, [sourceChange]);
+  const channelState = JSON.stringify(channels.filter(r => r.server_id === room.server_id)
+    .map(r => [r.slug, r.archived, r.channel_type, r.history_revision ?? 0]).sort(([a], [b]) => String(a).localeCompare(String(b))));
+  const previousChannels = useRef(channelState);
+  useEffect(() => {
+    if (previousChannels.current !== channelState) reload(value => value + 1);
+    previousChannels.current = channelState;
+  }, [channelState]);
   const linkedRooms = useRef(new Set<string>());
   linkedRooms.current = new Set(items?.flatMap(it =>
     [...(it.source ? [it.source.room] : []), ...(it.routes?.map(route => route.room) ?? [])],
@@ -423,7 +442,7 @@ export function RoadmapView({
                             : undefined
                         }
                       >
-                        <RoadmapLinks item={it} visit={visit} />
+                        <RoadmapLinks item={it} visit={visit} openMessage={openMessage} />
                         <CompletionHistory item={it} />
                       </RoadmapDetails>
                     )}
@@ -505,7 +524,7 @@ export function RoadmapView({
                     </div>
                     {open.has(it.id) && (
                       <RoadmapDetails busy={busy} item={it} openWork={openWork}>
-                        <RoadmapLinks item={it} visit={visit} />
+                        <RoadmapLinks item={it} visit={visit} openMessage={openMessage} />
                         <small>
                           {it.phase || "General"} · {it.id}
                         </small>

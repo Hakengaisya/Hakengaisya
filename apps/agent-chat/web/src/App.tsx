@@ -35,6 +35,7 @@ import { DeliveryContext } from "./components/DeliveryApproval";
 import { TaskDesk, TaskForm, type TaskOrigin } from "./components/TaskDesk";
 import { Navigation, Header, Editor, type MemberListPosition, type Panel, type View, type Present } from "./components/Workspace";
 import { RoadmapView } from "./components/RoadmapView";
+import { CaptureRequest } from "./components/CaptureRequest";
 import { AppSettings } from "./components/AppSettings";
 import { StartAgent } from "./components/StartAgent";
 import { AnnouncementBoard } from "./components/AnnouncementBoard";
@@ -148,6 +149,7 @@ export const App: React.FC = () => {
   const [humanNickname, setHumanNickname] = useState<string>(() => getStoredNickname());
   const [boardRefresh, setBoardRefresh] = useState(0);
   const [roadmapReconnect, setRoadmapReconnect] = useState(0);
+  const [sourceChange, setSourceChange] = useState<{ room: string; id: number }>();
   const [roadmapUpdate, setRoadmapUpdate] = useState<{ slug: string; items: RoadmapItem[] }>();
   const [rooms, setRooms] = useState<Room[]>([]);
   const [activeSlug, setActiveSlug] = useState<string>(
@@ -206,6 +208,7 @@ export const App: React.FC = () => {
   const [decisionTarget, setDecisionTarget] = useState<{slug:string;seq:number}>();
   const [origin, setOrigin] = useState<TaskOrigin>();
   const [taskMessage, setTaskMessage] = useState<Message>();
+  const [designMessage, setDesignMessage] = useState<Message>();
   const [bootError, setBootError] = useState("");
   const sequence = useRef(0);
   const drafts = useRef(new Map<string, string>());
@@ -521,6 +524,7 @@ export const App: React.FC = () => {
     setRoadmapFocus(undefined);
     setOrigin(undefined);
     setTaskMessage(undefined);
+    setDesignMessage(undefined);
     setTypingMap({});
     setHasOlderMessages(false);
   }, []);
@@ -700,6 +704,9 @@ export const App: React.FC = () => {
           }
           break;
         case "message.updated":
+          if (ev.room_slug !== activeSlugRef.current) {
+            setSourceChange({ room: ev.room_slug, id: ev.payload.id });
+          }
           if (ev.room_slug === activeSlugRef.current) {
             setMessages((prev) => !prev.length || ev.payload.seq < prev[0]!.seq ? prev : upsertMessage(prev, ev.payload));
           }
@@ -1488,6 +1495,19 @@ export const App: React.FC = () => {
     )).some((field) => field.value.trim().length > 0) ||
     Array.from(drafts.current.values()).some((draft) => draft.trim().length > 0);
   const canWrite = !showServerPage && !activeRoom.feed && activeRoom.channel_type !== "roadmap" && activeRoom.channel_type !== "announcement" && !activeRoom.archived && (owner || (!!self?.writable[activeSlug] && !activeRoom.paused));
+  const writableRoadmaps = rooms.filter(r => r.server_id === activeRoom.server_id &&
+    r.channel_type === "roadmap" && !r.archived && r.slug !== activeSlug && (owner || !!self?.writable[r.slug]));
+  const canCapture = canWrite && !activeRoom.paused && (owner || self?.role === "lead") &&
+    (!activeRoom.max_auto_turns || activeRoom.auto_turns_used < activeRoom.max_auto_turns);
+  const visitRoadmap = (slug: string, id: string) => {
+    if (!rooms.some(r => r.channel_type === "roadmap" && r.server_id === activeRoom.server_id &&
+      !r.archived && r.slug === slug)) {
+      notify("This roadmap is unavailable.");
+      return;
+    }
+    handleSelectRoom(slug);
+    setRoadmapFocus(id);
+  };
   const showPeople = () => {
     if (window.matchMedia("(max-width: 1099px)").matches) setMobileMembersOpen(true);
     else setHidePeople(!hidePeople);
@@ -1655,16 +1675,11 @@ export const App: React.FC = () => {
             key={"roadmap-" + activeSlug}
             room={activeRoom}
             focus={roadmapFocus}
-            visit={(slug, id) => {
-              if (!rooms.some(r => r.channel_type === "roadmap" && !r.archived && r.slug === slug)) {
-                notify("This roadmap is unavailable.");
-                return;
-              }
-              handleSelectRoom(slug);
-              setRoadmapFocus(id);
-            }}
-            targets={rooms.filter(r => r.server_id === activeRoom.server_id && r.channel_type === "roadmap" &&
-              !r.archived && r.slug !== activeSlug && (owner || !!self?.writable[r.slug]))}
+            sourceChange={sourceChange}
+            channels={rooms}
+            visit={visitRoadmap}
+            openMessage={openChatMessage}
+            targets={writableRoadmaps}
             editable={!activeRoom.archived && (owner || !!self?.writable[activeSlug])}
             reconnect={roadmapReconnect}
             update={roadmapUpdate}
@@ -1699,9 +1714,8 @@ export const App: React.FC = () => {
               members={authors}
               roster={members}
               viewerSeat={activeSeat}
-              createTask={canWrite && !activeRoom.paused &&
-                (!activeRoom.max_auto_turns || activeRoom.auto_turns_used < activeRoom.max_auto_turns) &&
-                (owner || self?.role === "lead") ? setTaskMessage : undefined}
+              createTask={canCapture ? setTaskMessage : undefined}
+              capture={canCapture && writableRoadmaps.length ? setDesignMessage : undefined}
               openQuestions={openQuestions}
               onlyDecisions={onlyDecisions}
               searchQuery={searchQuery}
@@ -1764,6 +1778,17 @@ export const App: React.FC = () => {
         </>}
       </main>
 
+      {designMessage && canCapture && designMessage.room_slug === activeRoom.slug && (
+        <CaptureRequest
+          message={designMessage}
+          roadmaps={writableRoadmaps}
+          close={() => setDesignMessage(undefined)}
+          saved={(slug, id) => {
+            setDesignMessage(undefined);
+            if (activeSlugRef.current === designMessage.room_slug) visitRoadmap(slug, id);
+          }}
+        />
+      )}
       {taskMessage && taskMessage.room_slug === activeRoom.slug &&
         (owner || (self?.role === "lead" && self.writable[activeSlug])) && (
         <TaskForm message={taskMessage} server={server} rooms={rooms} self={self} active={activeSlug}

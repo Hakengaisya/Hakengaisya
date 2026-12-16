@@ -67,10 +67,7 @@ func companyTool(write bool) ToolDefinition {
 			fields[k] = map[string]string{"type": "integer"}
 		}
 		fields["decision"] = map[string]any{"type": "string", "enum": []string{"approve", "changes", "withdraw"}}
-		fields["message_source"] = map[string]any{"type": "object", "description": "For create only. Link an ordinary message from the same channel using its exact room, seq, id and timestamps. Set a stable request_id. Confirm the task objective and acceptance separately.", "properties": map[string]any{
-			"room": map[string]string{"type": "string"}, "seq": map[string]string{"type": "integer"}, "id": map[string]string{"type": "integer"},
-			"created_at": map[string]string{"type": "string"}, "edited_at": map[string]string{"type": "string"},
-		}, "required": []string{"room", "seq", "id", "created_at"}, "additionalProperties": false}
+		fields["message_source"] = messageSourceSchema("For create only. Link an ordinary message from the same channel using its exact room, seq, id and timestamps. Set a stable request_id. Confirm the task objective and acceptance separately.")
 		fields["review_policy"] = reviewPolicySchema()
 		fields["constraints"] = taskConstraintsSchema()
 		fields["writes"] = map[string]any{"type": "array", "items": map[string]string{"type": "string"}}
@@ -151,4 +148,11 @@ func (s *Server) companyToolCall(ctx context.Context, sessionID, name string, ar
 		return view, err
 	}
 	return compactAction(view), nil
+}
+
+func messageSourceSchema(description string) map[string]any {
+	return map[string]any{"type": "object", "description": description, "properties": map[string]any{
+		"room": map[string]string{"type": "string"}, "seq": map[string]string{"type": "integer"}, "id": map[string]string{"type": "integer"},
+		"created_at": map[string]string{"type": "string"}, "edited_at": map[string]string{"type": "string"},
+	}, "required": []string{"room", "seq", "id", "created_at"}, "additionalProperties": false}
 }

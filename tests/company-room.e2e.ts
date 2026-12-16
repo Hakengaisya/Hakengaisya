@@ -2578,6 +2578,99 @@ test('direct Work tasks link in place with structured hints and no extra chat re
   assert.equal((await lead.inbox()).roadmap_sync_hint, undefined);
 });
 
+test('a chat request reaches Design without copying the source or granting access', {
+  timeout: 20000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-chat-design-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Designer');
+  const author = await hub.invite('Author', 'worker');
+  const room = (
+    await hub.request<{ room: { slug: string } }>('channels', 'POST', {
+      key: 'design-requests',
+      title: 'Requests',
+      channel_type: 'roadmap',
+      members: [lead.member, author.member],
+    })
+  ).room.slug;
+  const { token } = await hub.request<{ token: string }>('access', 'POST', {
+    server_id: 'home',
+    role: 'lead',
+    name: 'Roadmap only',
+    channels: [room],
+  });
+  const limited = await hub.session(token);
+  const message = (
+    await author.tool('post_message', {
+      member_id: author.member,
+      content: 'Keep the original in this channel',
+    })
+  ).message;
+  const ref = { room: 'general', id: message.id, seq: message.seq, created_at: message.created_at };
+  const capture = {
+    op: 'capture',
+    message_source: ref,
+    title: 'Recover after interruptions',
+    details: 'Research local recovery',
+    phase: 'Design',
+  };
+  const edit = (change: object) => lead.tool('update_roadmap', { room, changes: [change] });
+  const first = { room, changes: [capture] };
+  await assert.rejects(limited('update_roadmap', first), /writable source/);
+  await assert.rejects(author.tool('update_roadmap', first), /outside|Lead/);
+  await assert.rejects(
+    edit({ ...capture, message_source: { ...ref, id: ref.id + 1 } }),
+    /source message changed/,
+  );
+  await assert.rejects(edit({ ...capture, op: 'add' }), /only with capture/);
+  const [a, b] = await Promise.all([edit(capture), edit(capture)]);
+  assert.deepEqual(a.items, b.items);
+  assert.equal(a.items.length, 1);
+  const original = a.items[0];
+  assert.deepEqual(original.message_source, ref);
+  assert.equal(original.status, 'pending');
+  assert.doesNotMatch(JSON.stringify(a.items), /Keep the original/);
+  assert.equal((await limited('read_roadmap', { room })).items[0].message_source, undefined);
+  await assert.rejects(edit({ ...capture, title: 'Replace original' }), /different brief/);
+  await edit({
+    op: 'update',
+    id: original.id,
+    expected_updated_at: original.updated_at,
+    details: 'New findings',
+  });
+  assert.equal((await edit(capture)).items[0].details, 'New findings');
+  const edited = (
+    await author.tool('edit_message', {
+      member_id: author.member,
+      seq: ref.seq,
+      content: 'An edited requirement',
+    })
+  ).message;
+  await assert.rejects(edit(capture), /source message changed/);
+  const second = {
+    ...capture,
+    title: 'Further investigation',
+    message_source: { ...ref, edited_at: edited.edited_at },
+  };
+  const changed = await edit(second);
+  assert.equal(changed.items.length, 2);
+  assert.equal(changed.items[0].message_changed, true);
+  assert.equal(changed.items[1].message_changed, undefined);
+  assert.equal(changed.items[1].message_source.edited_at, edited.edited_at);
+  await hub.stop();
+  hub = await launch(db);
+  const back = await hub.join('Author', author.token);
+  const read = async () => (await back.tool('read_roadmap', { room })).items;
+  assert.deepEqual((await read())[0].message_source, ref);
+  await back.tool('recall_message', { member_id: back.member, seq: ref.seq });
+  const restored = await read();
+  assert.equal(restored.length, 2);
+  assert.ok(restored.every((it: { message_source?: object }) => !it.message_source));
+  assert.equal(restored[0].details, 'New findings');
+  assert.equal((await hub.owner()).revision, 0);
+});
+
 test('route a researched request to two roadmaps with per-viewer links and no automatic dispatch', {
   timeout: 30000,
 }, async (t) => {

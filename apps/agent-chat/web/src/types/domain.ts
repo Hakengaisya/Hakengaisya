@@ -67,7 +67,10 @@ export interface RoadmapRoute {
   source_changed?: boolean;
 }
 
+export type RequestSource = { room: string; seq: number; id: number; created_at: string; edited_at?: string };
 export interface RoadmapItem {
+  message_source?: RequestSource;
+  message_changed?: boolean;
   routes?: RoadmapRoute[];
   source?: RoadmapRoute;
   delivery_check?: string;
@@ -87,6 +90,7 @@ export interface RoadmapItem {
 }
 
 export type RoadmapChange =
+  | { op: "capture"; message_source: RequestSource; title: string; details?: string; phase?: string }
   | { op: "route"; id: string; expected_updated_at: string; target_room: string; title: string; phase?: string; details: string; acceptance: string }
   | { op: "add"; title: string; phase?: string; details?: string; status?: RoadmapStatus }
   | { op: "update"; id: string; expected_updated_at?: string; title?: string; phase?: string; details?: string; status?: RoadmapStatus }

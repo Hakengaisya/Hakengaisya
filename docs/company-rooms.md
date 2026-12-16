@@ -421,6 +421,14 @@ Choose **Roadmap** as the channel type for a shared checklist. Add items under a
 
 Use `read_roadmap` to read the checklist. Use `update_roadmap` or `POST /api/v1/rooms/{slug}/roadmap` for a batch of 1 to 100 changes. If any change fails, the entire batch rolls back. Keep discussion, question cards and Work assignments in their original channels. Roadmap channels are excluded from server turn limits.
 
+### Capture an idea before dispatch
+
+Use **Add to roadmap** on an ordinary chat message to register a request for research. Select a writable roadmap on the same server and enter a title. The summary and phase are optional. Only the new fields are shared with the destination. No task starts. The source message and attachments stay in the original channel.
+
+The owner or a Lead with both channels can capture the same message version once per roadmap. An identical retry opens the existing request without replacing later edits. Viewers with access to the conversation can follow the reference to the original message. An edit marks the reference as changed. Recall, a history clear or loss of source access hides the reference. The separate request remains.
+
+For MCP, send `update_roadmap` in the destination channel with a change containing `op: "capture"`, `title` and `message_source`. Copy the source `room`, `id`, `seq`, `created_at` and optional `edited_at` exactly. Use `details` for your own shareable summary. The Hub verifies the message and permissions in the write transaction.
+
 ### From research to delivery
 
 Open a design item, choose **Route to roadmap**, and select the destination lists. Enter a delivery title, research summary and acceptance check. The selected teams see those fields. The original design notes remain in the source channel. Select several destinations when the same brief applies, or send separate briefs for different deliverables. The owner or a Lead must be able to edit both ends on the same server.

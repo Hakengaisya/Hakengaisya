@@ -3,7 +3,8 @@ import { ArrowUpRight, Network } from "lucide-react";
 import type { RoadmapChange, RoadmapItem, RoadmapRoute, Room } from "../types/domain";
 import { Dialog } from "./Workspace";
 
-export function RoadmapLinks({ item, visit }: {
+export function RoadmapLinks({ item, visit, openMessage }: {
+  openMessage: (room: string, seq: number) => void;
   item: RoadmapItem;
   visit: (slug: string, id: string) => void;
 }) {
@@ -20,6 +21,15 @@ export function RoadmapLinks({ item, visit }: {
   );
   return (
     <>
+      {item.message_source && (
+        <section className="roadmap-work">
+          <button type="button" onClick={() => openMessage(item.message_source!.room, item.message_source!.seq)}>
+            <ArrowUpRight size={15} />
+            Source message #{item.message_source.seq} · {item.message_source.room}
+            {item.message_changed && <small>Edited after capture</small>}
+          </button>
+        </section>
+      )}
       {item.delivery_check && (
         <div className="route-check">
           <strong>Acceptance at handoff</strong>

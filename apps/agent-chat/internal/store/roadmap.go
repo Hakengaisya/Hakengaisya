@@ -44,6 +44,15 @@ CREATE TABLE IF NOT EXISTS roadmap_routes (
     PRIMARY KEY(source_id,target_room,round)
 );
 CREATE INDEX IF NOT EXISTS idx_route_target ON roadmap_routes(target_room);
+CREATE TABLE IF NOT EXISTS roadmap_messages (
+    item_id TEXT PRIMARY KEY REFERENCES roadmap_items(id) ON DELETE CASCADE,
+    roadmap TEXT NOT NULL REFERENCES rooms(slug) ON DELETE CASCADE,
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    capture_hash TEXT NOT NULL,
+    edited_at TEXT NOT NULL,
+    UNIQUE(roadmap,message_id,edited_at)
+);
+CREATE INDEX IF NOT EXISTS idx_roadmap_messages_source ON roadmap_messages(message_id);
 `
 
 func migrateRoadmapColumns(ctx context.Context, db *sql.DB) error {
@@ -196,6 +205,15 @@ func (s *Store) UpdateRoadmap(ctx context.Context, slug, actor string, changes [
 	nowTime := time.Now().UTC()
 	now := formatTime(nowTime)
 	for i, c := range changes {
+		if c.Op == "capture" {
+			if err := captureRequest(ctx, tx, slug, actor, now, c); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if c.MessageSource != nil {
+			return nil, badInput("Use a message reference only with capture.")
+		}
 		if c.Op == "route" {
 			if err := routeRoadmap(ctx, tx, slug, actor, now, c); err != nil {
 				return nil, err
@@ -519,7 +537,7 @@ func applyRoadmapChange(ctx context.Context, tx *sql.Tx, slug, actor, actorKey s
 		return nil
 
 	default:
-		return domain.NewError(domain.ErrInvalidArgument, "A roadmap change op must be add, update, reopen, undo, or remove.", "")
+		return domain.NewError(domain.ErrInvalidArgument, "A roadmap change op must be add, capture, route, update, reopen, undo, or remove.", "")
 	}
 }
 

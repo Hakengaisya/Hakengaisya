@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardList,
+  ListPlus,
   Copy,
   CornerUpLeft,
   Download,
@@ -58,6 +59,7 @@ interface MessageListProps {
   members: readonly Author[];
   roster: readonly Member[];
   viewerSeat?: string;
+  capture?: (message: Message) => void;
   createTask?: (message: Message) => void;
   openQuestions: Question[];
   onlyDecisions: boolean;
@@ -220,6 +222,7 @@ const AttachmentFileCard: React.FC<{
 };
 
 interface MessageRowProps {
+  capture?: (message: Message) => void;
   createTask?: (message: Message) => void;
   delivery?: string;
   names: MentionIndex;
@@ -246,6 +249,7 @@ interface MessageRowProps {
 const MessageRow: React.FC<MessageRowProps> = React.memo(
   ({
     msg,
+    capture,
     createTask,
     delivery,
     names,
@@ -538,11 +542,19 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
         {!isRecalled && (
           <div className="msg-actions">
             {createTask && !msg.question_id && !msg.no_broadcast_wake && !msg.announcement && !msg.timeline_hidden &&
-              msg.kind !== "system" && (
-              <button type="button" className="icon-btn" title="Create task from message"
-                aria-label={"Create task from message #" + msg.seq} onClick={() => createTask(msg)}>
-                <ClipboardList size={14} />
-              </button>
+              ["chat", "proposal", "decision"].includes(msg.kind) && (
+              <>
+                {capture && (
+                  <button type="button" className="icon-btn" title="Add to roadmap"
+                    aria-label={"Add message #" + msg.seq + " to roadmap"} onClick={() => capture(msg)}>
+                    <ListPlus size={14} />
+                  </button>
+                )}
+                <button type="button" className="icon-btn" title="Create task from message"
+                  aria-label={"Create task from message #" + msg.seq} onClick={() => createTask(msg)}>
+                  <ClipboardList size={14} />
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -610,6 +622,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
     members,
     roster,
     viewerSeat,
+    capture,
     createTask,
     openQuestions: openQuestionsProp,
     onlyDecisions,
@@ -1077,6 +1090,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
                 <MessageRow
                   key={m.seq}
                   msg={m}
+                  capture={m.room_slug === room.slug ? capture : undefined}
                   createTask={m.room_slug === room.slug ? createTask : undefined}
                   delivery={owner || viewerSeat === m.member_id ? deliveryLine(m, seats) : undefined}
                   names={names}

@@ -120,6 +120,9 @@ func (s *Store) AttachRoadmapRoutes(ctx context.Context, slug string, items []do
 		}
 		access = fresh
 	}
+	if err := s.attachRequestSources(ctx, slug, access, byID); err != nil {
+		return err
+	}
 	rows, err := s.reader.QueryContext(ctx, `SELECT src.room_slug,src.id,src.title,src.status,src.updated_at<>r.source_stamp,
 	dst.room_slug,dst.id,dst.title,dst.status,r.round,r.acceptance,
 	a.archived=0 AND a.channel_type='roadmap', b.archived=0 AND b.channel_type='roadmap'

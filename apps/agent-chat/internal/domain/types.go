@@ -508,36 +508,39 @@ type RoadmapRoute struct {
 }
 
 type RoadmapItem struct {
-	Source        *RoadmapRoute       `json:"source,omitempty"`
-	Routes        []RoadmapRoute      `json:"routes,omitempty"`
-	DeliveryCheck string              `json:"delivery_check,omitempty"`
-	Tasks         []RoadmapTask       `json:"tasks,omitempty"`
-	ID            string              `json:"id"`
-	Phase         string              `json:"phase"`
-	Title         string              `json:"title"`
-	Details       string              `json:"details,omitempty"`
-	Status        string              `json:"status"`
-	Position      int                 `json:"position"`
-	UpdatedBy     string              `json:"updated_by,omitempty"`
-	UpdatedAt     time.Time           `json:"updated_at"`
-	CompletedAt   *time.Time          `json:"completed_at,omitempty"`
-	ArchivedAt    *time.Time          `json:"archived_at,omitempty"`
-	ReworkCount   int                 `json:"rework_count,omitempty"`
-	Completions   []RoadmapCompletion `json:"completions,omitempty"`
+	MessageSource  *MessageSource      `json:"message_source,omitempty"`
+	MessageChanged bool                `json:"message_changed,omitempty"`
+	Source         *RoadmapRoute       `json:"source,omitempty"`
+	Routes         []RoadmapRoute      `json:"routes,omitempty"`
+	DeliveryCheck  string              `json:"delivery_check,omitempty"`
+	Tasks          []RoadmapTask       `json:"tasks,omitempty"`
+	ID             string              `json:"id"`
+	Phase          string              `json:"phase"`
+	Title          string              `json:"title"`
+	Details        string              `json:"details,omitempty"`
+	Status         string              `json:"status"`
+	Position       int                 `json:"position"`
+	UpdatedBy      string              `json:"updated_by,omitempty"`
+	UpdatedAt      time.Time           `json:"updated_at"`
+	CompletedAt    *time.Time          `json:"completed_at,omitempty"`
+	ArchivedAt     *time.Time          `json:"archived_at,omitempty"`
+	ReworkCount    int                 `json:"rework_count,omitempty"`
+	Completions    []RoadmapCompletion `json:"completions,omitempty"`
 }
 
 // RoadmapChange is one batch edit against a roadmap channel's items.
 type RoadmapChange struct {
-	TargetRoom          string  `json:"target_room,omitempty"`
-	Acceptance          string  `json:"acceptance,omitempty"`
-	Op                  string  `json:"op"`
-	ID                  string  `json:"id,omitempty"`
-	Phase               *string `json:"phase,omitempty"`
-	Title               *string `json:"title,omitempty"`
-	Details             *string `json:"details,omitempty"`
-	Status              *string `json:"status,omitempty"`
-	ExpectedCompletedAt *string `json:"expected_completed_at,omitempty"`
-	ExpectedUpdatedAt   *string `json:"expected_updated_at,omitempty"`
+	MessageSource       *MessageSource `json:"message_source,omitempty"`
+	TargetRoom          string         `json:"target_room,omitempty"`
+	Acceptance          string         `json:"acceptance,omitempty"`
+	Op                  string         `json:"op"`
+	ID                  string         `json:"id,omitempty"`
+	Phase               *string        `json:"phase,omitempty"`
+	Title               *string        `json:"title,omitempty"`
+	Details             *string        `json:"details,omitempty"`
+	Status              *string        `json:"status,omitempty"`
+	ExpectedCompletedAt *string        `json:"expected_completed_at,omitempty"`
+	ExpectedUpdatedAt   *string        `json:"expected_updated_at,omitempty"`
 }
 
 type UpdateRoomInput struct {
