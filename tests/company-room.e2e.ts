@@ -31,7 +31,15 @@ type WorkDispatch = {
 type Board = {
   dispatch?: WorkDispatch;
   revision: number;
-  receipt?: { id: string; seq: number; revision: number; reused: boolean };
+  receipt?: {
+    id: string;
+    seq: number;
+    revision: number;
+    reused: boolean;
+    version?: number;
+    goal_version?: number;
+    state?: string;
+  };
   board: {
     director: string;
     objective: string;
@@ -729,6 +737,9 @@ test('compact Work updates return the selected task without repeating the channe
     });
   const project = await compact(lead, { op: 'open', title: 'Manager overview' });
   assert.equal(project.receipt.id, 'project');
+  assert.equal(project.receipt.version, undefined);
+  assert.equal(project.receipt.state, undefined);
+  assert.equal(project.receipt.goal_version, undefined);
   assert.equal(project.task, undefined);
   assert.equal(project.board, undefined);
   const department = (
@@ -778,18 +789,28 @@ test('compact Work updates return the selected task without repeating the channe
   );
   const active = await compact(staff, { op: 'start', id: won.task.id, version: won.task.version });
   assert.equal(active.task.state, 'working');
+  assert.equal(active.receipt.version, won.task.version + 1);
+  assert.equal(active.receipt.version, active.task.version);
+  assert.equal(active.receipt.state, 'working');
+  assert.equal(active.receipt.goal_version, 1);
   assert.equal(active.dispatch.task_objective, create.title);
   assert.deepEqual(active.dispatch.constraints, create.constraints);
   assert.deepEqual((await staff.inbox()).items[0].dispatch, active.dispatch);
   const submitted = await compact(staff, {
     op: 'submit',
-    id: active.task.id,
-    version: active.task.version,
+    id: active.receipt.id,
+    version: active.receipt.version,
     result: 'Verified row',
     evidence: 'Fixture check',
   });
   assert.equal(submitted.task.state, 'review');
+  assert.equal(submitted.receipt.version, submitted.task.version);
   assert.equal(submitted.dispatch, undefined);
+  const readback = await lead.act(create);
+  assert.equal(readback.receipt?.seq, normal.receipt?.seq);
+  assert.equal(readback.receipt?.revision, normal.receipt?.revision);
+  assert.equal(readback.receipt?.version, submitted.task.version);
+  assert.equal(readback.receipt?.state, 'review');
   const accepted = await compact(lead, {
     op: 'accept',
     id: submitted.task.id,
@@ -2077,7 +2098,11 @@ test('a revised chat request survives a restart and passes a checked artifact be
   assert.deepEqual(next.message_source, source);
   assert.deepEqual(next.supersedes, { id: original.id, version: 3, revision: updated.revision });
   await assert.rejects(worker.act(old), /task changed/);
-  const work = (await worker.act({ op: 'start', id: next.id, version: next.version })).dispatch;
+  const startedAgain = await worker.act({ op: 'start', id: next.id, version: next.version });
+  assert.equal(startedAgain.receipt?.version, next.version + 1);
+  assert.equal(startedAgain.receipt?.goal_version, 2);
+  assert.equal(startedAgain.receipt?.state, 'working');
+  const work = startedAgain.dispatch;
   assert.ok(work);
   assert.deepEqual(work.acceptance, ['Keeps versions 1 and 2']);
   assert.equal(work.inputs.find((i) => i.id === 'goal_version')?.external, 2);

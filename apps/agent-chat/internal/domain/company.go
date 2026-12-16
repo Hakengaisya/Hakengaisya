@@ -39,11 +39,15 @@ type ClaimHint struct {
 }
 
 type CompanyReceipt struct {
-	NextClaim *ClaimHint `json:"next_claim,omitempty"`
-	ID        string     `json:"id,omitempty"`
-	Seq       int64      `json:"seq"`
-	Revision  int64      `json:"revision"`
-	Reused    bool       `json:"reused"`
+	// The current task snapshot can be newer than a replayed event.
+	Version     int        `json:"version,omitempty"`
+	GoalVersion int        `json:"goal_version,omitempty"`
+	State       string     `json:"state,omitempty"`
+	NextClaim   *ClaimHint `json:"next_claim,omitempty"`
+	ID          string     `json:"id,omitempty"`
+	Seq         int64      `json:"seq"`
+	Revision    int64      `json:"revision"`
+	Reused      bool       `json:"reused"`
 }
 
 // ChecklistSource is set by a validated conversion, never by a client action field.

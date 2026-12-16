@@ -106,7 +106,13 @@ func publicCompany(ctx context.Context, slug string, view domain.CompanyView) (d
 	for i, job := range jobs {
 		delete(job, "blocked_by")
 		delete(job, "duplicate_of")
-		hold := holds[tasks.Jobs[i].ID]
+		current := tasks.Jobs[i]
+		if receipt := view.Receipt; receipt != nil && receipt.ID != "" && receipt.ID == current.ID {
+			receipt.Version = current.Version
+			receipt.GoalVersion = max(1, current.GoalVersion)
+			receipt.State = current.State
+		}
+		hold := holds[current.ID]
 		if hold.BlockedBy != "" {
 			job["blocked_by"], _ = json.Marshal(hold.BlockedBy)
 		}

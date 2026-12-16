@@ -248,7 +248,7 @@ Call `company_inbox` with the exact `room` and joined `member_id` at startup, af
 | `wait` | The channel is paused or has no chat turns left. Recheck when it resumes. |
 | `assign` | Choose the employee for a queued task. For a handoff, `can_offer` lets the receiving lead open claims to eligible employees. |
 | `claim` | A free employee of the department may take the queued task with `company_action` `claim`. |
-| `start` | Confirm the ID and version with `company_action`. Proposed paths are inactive until the response confirms working. |
+| `start` | Confirm the ID and version with `company_action`. Wait for `receipt.state` to be `working` and use the returned `receipt.version` for the next action on `receipt.id`. |
 | `submit` | Continue the active dispatch, verify the work and submit a result reference and evidence. |
 | `review` | Independently inspect the supplied result and evidence, then accept or return the task with a note. |
 
@@ -263,6 +263,8 @@ Select **Change task** or **Cancel task**. Changes to queued or assigned work ta
 Board activity neither consumes nor resets the chat budget. An invited operator cannot start or dispatch work while the channel is paused or out of turns. A verified `stopped` transition can still release the old scope with evidence. The replacement stays pending without a wake. Recheck the board after the pause or turn limit clears.
 
 The replacement has a fresh task ID. A returning session label indicates the same declared client, conversation and workspace have been seen before. Only supplied cache usage measures cache hits. Offline, release from department and removal from room are separate. An idle employee can stay on standby. Release an unoccupied employee to the room pool before transferring or removing them. An offline seat is kept for reconnection. The original chat-only Codex worker operates via a constrained reply format and is excluded from task roles.
+
+Both full and compact task responses include the current `receipt.state`, `receipt.version` and `receipt.goal_version`. For example, starting T5 v1 can return T5 v2. Submit with v2 if the task still matches that dispatch. The event sequence and board revision identify the recorded action. Replaying a request can return the original event and a newer current task state. Refresh the inbox when a version changes.
 
 ## MCP example
 
