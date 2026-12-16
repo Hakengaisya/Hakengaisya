@@ -142,6 +142,23 @@ type RoadmapTaskResult struct {
 	Company CompanyView `json:"company"`
 }
 
+type SeatEvidence struct {
+	Member       string        `json:"member"`
+	Availability string        `json:"availability"`
+	Submissions  int           `json:"submissions"`
+	Rework       int           `json:"rework"`
+	Accepted     AcceptedUsage `json:"accepted"`
+}
+
+type AssignmentEvidence struct {
+	Room         string          `json:"room"`
+	Task         string          `json:"task"`
+	Version      int             `json:"version"`
+	Revision     int64           `json:"revision"`
+	Requirements json.RawMessage `json:"requirements"`
+	Members      []SeatEvidence  `json:"members"`
+}
+
 type CompanyView struct {
 	RoadmapSyncHint []RoadmapSyncHint       `json:"roadmap_sync_hint,omitempty"`
 	Approvals       map[string]DeliveryCard `json:"approvals,omitempty"`

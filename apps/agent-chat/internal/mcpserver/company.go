@@ -86,6 +86,8 @@ func companyTool(write bool) ToolDefinition {
 		fields["usage"] = map[string]string{"type": "object", "description": "Observed input_tokens, output_tokens and optional cached_input_tokens, cost_usd, wall_seconds, evidence_reference. Unknown values stay null. Report this attempt only, never a session's running total: usage_summary adds every submission."}
 		props["change"] = map[string]any{"type": "object", "required": []string{"op"}, "properties": fields, "additionalProperties": false}
 		required = append(required, "member_id", "change")
+	} else {
+		props["compare_task"] = map[string]any{"type": "string", "description": "A queued task ID. Return assignment evidence instead of the full board. Only the owner or the direct department lead can compare local results for the same department, task type, difficulty and client. The report does not select a worker, verify a model or grant access."}
 	}
 	return ToolDefinition{Name: name, Description: description, InputSchema: map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}}
 }
@@ -136,12 +138,19 @@ func (s *Server) companyToolCall(ctx context.Context, sessionID, name string, ar
 		Member  string          `json:"member_id"`
 		Change  json.RawMessage `json:"change"`
 		Compact *bool           `json:"compact"`
+		Compare *string         `json:"compare_task"`
 	}
 	if err := decodeStrict(args, &input); err != nil {
 		return domain.CompanyView{}, err
 	}
 	if input.Compact != nil && name != "company_action" {
 		return nil, domain.NewError(domain.ErrInvalidArgument, "Use compact only with company_action.", "")
+	}
+	if input.Compare != nil {
+		if name != "company_board" || *input.Compare == "" {
+			return nil, domain.NewError(domain.ErrInvalidArgument, "Use compare_task on company_board with a queued task ID.", "")
+		}
+		return s.svc.CompareAssignments(ctx, input.Room, *input.Compare)
 	}
 	if name == "company_board" {
 		return s.svc.CompanyBoard(ctx, input.Room)

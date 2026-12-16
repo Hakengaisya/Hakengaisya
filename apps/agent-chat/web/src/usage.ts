@@ -160,24 +160,33 @@ function validSession(s: UsageSession, scope: UsageScope, seats?: Record<string,
   );
 }
 
+export function validEvidence(a: AcceptedUsage, submissions: number) {
+  if (!a || !int(a.tasks) || a.tasks > submissions || !int(a.complete) || a.complete > a.tasks) return false;
+  const covered = (n: number, value: number | null) =>
+    int(n) && n <= a.complete && (n === 0 ? value === null : nonNegative(value));
+  return (
+    covered(a.input_tasks, a.mean_input) && covered(a.output_tasks, a.mean_output) &&
+    covered(a.cost_tasks, a.mean_cost_usd) && covered(a.wall_tasks, a.mean_wall_seconds) &&
+    int(a.cache_tasks) && a.cache_tasks <= a.input_tasks &&
+    int(a.cache_input) && int(a.cached_input) && a.cached_input <= a.cache_input &&
+    (a.cache_tasks === 0
+      ? a.cache_input === 0 && a.cache_hit_rate === null
+      : a.cache_input > 0 && nonNegative(a.cache_hit_rate) && a.cache_hit_rate <= 1 &&
+        Math.abs(a.cache_hit_rate - a.cached_input / a.cache_input) < 0.000051)
+  );
+}
+
 function validAccepted(a: AcceptedUsage, t: UsageTotals) {
-  if (!a || !int(a.tasks) || a.tasks > t.submissions || !int(a.complete) || a.complete > a.tasks)
-    return false;
+  if (!validEvidence(a, t.submissions)) return false;
   const figure = (n: number, value: number | null, reported: number, total: number) =>
-    int(n) && n <= a.complete && n <= reported &&
-    (n === 0 ? value === null : nonNegative(value) && value <= total / n + Math.max(1, total) * 1e-12);
+    n <= reported && (value === null || value <= total / n + Math.max(1, total) * 1e-12);
   return (
     figure(a.input_tasks, a.mean_input, t.input_reported, t.input_tokens) &&
     figure(a.output_tasks, a.mean_output, t.output_reported, t.output_tokens) &&
     figure(a.cost_tasks, a.mean_cost_usd, t.cost_reported, t.cost_usd) &&
     figure(a.wall_tasks, a.mean_wall_seconds, t.wall_reported, t.wall_seconds) &&
-    int(a.cache_tasks) && a.cache_tasks <= a.input_tasks && a.cache_tasks <= t.cache_reported &&
-    int(a.cache_input) && int(a.cached_input) && a.cached_input <= a.cache_input &&
-    a.cache_input <= t.cache_input_tokens && a.cached_input <= t.cached_input_tokens &&
-    (a.cache_tasks === 0
-      ? a.cache_input === 0 && a.cache_hit_rate === null
-      : a.cache_input > 0 && nonNegative(a.cache_hit_rate) && a.cache_hit_rate <= 1 &&
-        Math.abs(a.cache_hit_rate - a.cached_input / a.cache_input) < 0.000051)
+    a.cache_tasks <= t.cache_reported && a.cache_input <= t.cache_input_tokens &&
+    a.cached_input <= t.cached_input_tokens
   );
 }
 

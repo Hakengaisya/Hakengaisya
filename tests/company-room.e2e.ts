@@ -935,6 +935,120 @@ test('compact Work updates return the selected task without repeating the channe
   assert.ok(Buffer.byteLength(JSON.stringify(item)) < Buffer.byteLength(JSON.stringify(normal)));
 });
 
+test('assignment evidence compares only the direct team and the same declared work', {
+  timeout: 30000,
+}, async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const [director, lead, producer, other] = await Promise.all([
+    hub.invite('Director'),
+    hub.invite('Team lead'),
+    hub.invite('Builder', 'worker'),
+    hub.invite('Reviewer', 'worker'),
+  ]);
+  await director.act({ op: 'open', title: 'Private owner objective' });
+  const department = (
+    await director.act({ op: 'department', member: lead.member, title: 'Exports', capacity: 2 })
+  ).board.departments[0].id;
+  for (const seat of [producer, other])
+    await lead.act({ op: 'staff', department, member: seat.member });
+  const requirements = { task_type: 'testing', difficulty: 'routine' };
+  const make = {
+    op: 'create',
+    department,
+    requirements,
+    acceptance: 'Verified locally',
+    writes: [],
+  };
+  const complete = async (title: string, kind: string, cost: number) => {
+    const delivery = (
+      await lead.act({
+        ...make,
+        title,
+        worker: producer.member,
+        requirements: { ...requirements, task_type: kind },
+      })
+    ).board.jobs.at(-1);
+    assert.ok(delivery);
+    const { id } = delivery;
+    await producer.act({ op: 'start', id, version: 1 });
+    await producer.act({
+      op: 'submit',
+      id,
+      version: 2,
+      result: 'private-file',
+      evidence: 'Private worker evidence',
+      usage: {
+        cost_usd: cost,
+        input_tokens: 400,
+        cached_input_tokens: 100,
+        output_tokens: 50,
+        wall_seconds: 20,
+      },
+    });
+    await lead.act({
+      op: 'accept',
+      id,
+      version: 3,
+      note: 'Good',
+      evidence: 'Reviewed private-file',
+    });
+    return id;
+  };
+  await complete('Old title', 'testing', 0.25);
+  const unrelated = await complete('Different task', 'debugging', 8);
+  const queued = await lead.act({
+    ...make,
+    title: 'New export',
+    review_policy: {
+      mode: 'cross_review',
+      required_count: 1,
+      pass_ratio: 100,
+      reviewers: [other.member],
+    },
+  });
+  const id = queued.board.jobs.at(-1)?.id;
+  assert.ok(id);
+  const compare = { compare_task: id };
+  const result = await lead.tool('company_board', compare);
+  const path = `rooms/general/company?compare_task=${id}`;
+  assert.deepEqual(await hub.request(path), result);
+  assert.deepEqual(await hub.request(path, 'GET', undefined, lead.token), result);
+  assert.equal(result.task, id);
+  assert.equal(result.version, 1);
+  assert.equal(result.revision, queued.revision);
+  assert.deepEqual(result.requirements, requirements);
+  assert.equal(result.members.length, 3);
+  const row = result.members.find((r: { member: string }) => r.member === producer.member);
+  assert.equal(row.submissions, 1);
+  assert.equal(row.accepted.tasks, 1);
+  assert.equal(row.accepted.mean_cost_usd, 0.25);
+  assert.equal(row.accepted.mean_wall_seconds, 20);
+  assert.equal(row.accepted.cache_hit_rate, 0.25);
+  assert.equal(row.availability, 'available');
+  const peer = result.members.find((r: { member: string }) => r.member === other.member);
+  assert.equal(peer.availability, 'reviewer');
+  assert.equal(peer.accepted.mean_cost_usd, null);
+  assert.doesNotMatch(
+    JSON.stringify(result),
+    /Private|private-file|Old title|conversation_ref|workspace|dispatch|usage_events/,
+  );
+  await assert.rejects(lead.tool('company_board', { compare_task: unrelated }), /queued delivery/);
+  for (const seat of [director, producer, other]) {
+    await assert.rejects(seat.tool('company_board', compare), /department lead/);
+    await assert.rejects(hub.request(path, 'GET', undefined, seat.token), /department lead/);
+  }
+  await assert.rejects(
+    lead.act({ op: 'assign', id, version: 1, worker: other.member }),
+    /review its own/,
+  );
+  assert.equal((await hub.owner()).revision, queued.revision);
+  assert.equal((await producer.inbox()).items[0].action, 'claim');
+  const won = await producer.act({ op: 'claim', id, version: 1 });
+  assert.equal(won.receipt?.state, 'assigned');
+  await assert.rejects(lead.tool('company_board', compare), /queued delivery/);
+});
+
 test('the usage ledger preserves partial and missing reports under each invitation across restart', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'company-usage-'));
   const db = path.join(dir, 'usage.db');

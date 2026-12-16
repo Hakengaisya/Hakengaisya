@@ -16,6 +16,7 @@ import {
 import { request } from "../api/client";
 import { isChatWorker, type Access, type Member, type Room } from "../types/domain";
 import "../styles/company.css";
+import { AssignmentEvidence } from "./AssignmentEvidence";
 import { RequirementsForm, requirementsLabel, readRequirements, type TaskRequirements } from "./TaskRequirements";
 import {
   ReviewHistory,
@@ -1253,6 +1254,17 @@ export function CompanyDesk({
               </details>
             )}
             {pendingInputs && <p className="company-note">This task will wait in the queue. No employee is reserved until all inputs are accepted.</p>}
+            {op === "assign" && canManageSelected && !draft.job?.dispute && draft.job?.requirements && view && (
+              <AssignmentEvidence
+                room={room.slug}
+                task={draft.job.id}
+                version={draft.job.version}
+                revision={view.revision}
+                requirements={draft.job.requirements}
+                name={name}
+                roster={members.map(m => [m.member_id, m.status === "offline", m.removed, m.muted, m.client_type].join("/")).sort().join(",")}
+              />
+            )}
             {needsWorker && canManageSelected && selectedTeam && !pendingInputs && (
               <label>
                 Employee

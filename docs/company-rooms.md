@@ -202,6 +202,12 @@ Choose a work type and difficulty when registering work, drafting a task from ch
 
 For MCP, pass `requirements` with `task_type` and `difficulty`. Supported types are `implementation`, `debugging`, `testing`, `code-review`, `research` and `technical-product-design`. Difficulty is `routine`, `standard` or `complex`. For compatibility a new task without these fields defaults to standard implementation. The controller uses the selected type as its primary skill and chooses the technical product domain for product design. These values describe what the work needs. They do not verify skills, choose a provider, grant tools or start additional sessions.
 
+### Comparing employees before assignment
+
+Open **Assign** on a queued department task. Its direct lead and the owner can compare the team's availability, submissions, rework and observations per accepted task. The comparison uses this channel, department, work type and difficulty. Each row uses only the same employee seat and client type. Older tasks without a declared profile and competing proposals are excluded. No comparison becomes a personnel rating. A missing measurement stays unknown, even if a different employee has measurable work on that task.
+
+Use `company_board` with `compare_task` set to the queued task ID for the same read-only report. Check `revision` and `version` before acting. Assignment and start enforce the current rules. The report does not inspect provider accounts, validate a model identity, reserve a worker or send a message. A client can change models between tasks. Do not treat a seat's past costs as a quote.
+
 ### Planning a task with prerequisites
 
 In a department's **Add task** or **Change task** form, expand **Prerequisite tasks** to choose up to 12 tasks from the same department. A queued task waits for every selected input to pass independent review. Pending inputs reserve no employee. **Tasks** links to the outstanding items, and **Work** shows each input's state. Once the last one is accepted the normal claim, handoff and write-scope rules still apply. A new dispatch receives the accepted result references, evidence and version numbers in `accepted_inputs`.

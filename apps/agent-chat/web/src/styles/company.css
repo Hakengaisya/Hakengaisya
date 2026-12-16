@@ -240,6 +240,38 @@
   max-height: 92dvh;
   overflow: auto;
 }
+.assignment-evidence { display: grid; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
+.assignment-evidence > strong { font-size: 14px; }
+.assignment-evidence small { line-height: 1.4; }
+.assignment-rows {
+  display: grid;
+  gap: 7px;
+  max-height: 34dvh;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.assignment-rows article {
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--room-canvas);
+}
+.company-form .assignment-rows header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.company-form .assignment-rows header small { text-transform: capitalize; }
+.assignment-rows dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 8px 0 0;
+}
+.assignment-rows dt { color: var(--ink-tertiary); font-size: 11px; }
+.assignment-rows dd { margin: 3px 0 0; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .company-form::backdrop {background: rgba(5,9,16,0.62);}
 .company-form form { display: grid; gap: 14px; padding: 20px; }
 .company-form header {justify-content: space-between; font-size: 18px;}

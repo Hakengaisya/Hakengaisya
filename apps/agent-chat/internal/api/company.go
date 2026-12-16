@@ -8,6 +8,16 @@ import (
 )
 
 func (h *Handlers) CompanyBoard(w http.ResponseWriter, r *http.Request) {
+	if task := r.URL.Query().Get("compare_task"); task != "" {
+		result, err := h.svc.CompareAssignments(r.Context(), r.PathValue("slug"), task)
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, result)
+		return
+	}
 	view, err := h.svc.CompanyBoard(r.Context(), r.PathValue("slug"))
 	if err != nil {
 		writeDomainError(w, err)
