@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
+	"github.com/agent-chat/agent-chat/internal/sessionlog"
 )
 
 // Usage sums the task submissions the caller may read: the owner reads a whole server, a Lead the
@@ -93,6 +94,9 @@ func addUsage(t *domain.UsageTotals, e domain.UsageEvent) {
 	if e.Attempt > 1 {
 		t.Rework++
 	}
+	if e.Source == domain.UsageSessionLog {
+		t.FromSessionLog++
+	}
 	if e.InputTokens != nil {
 		t.InputReported++
 		t.InputTokens += *e.InputTokens
@@ -115,6 +119,26 @@ func addUsage(t *domain.UsageTotals, e domain.UsageEvent) {
 		t.WallReported++
 		t.WallSeconds += *e.WallSeconds
 	}
+}
+
+// WithSessionLogs lets the Hub read local CLI session logs below home for submissions that
+// reported no tokens. Without it no log is read.
+func WithSessionLogs(home string) Option {
+	return func(s *Service) { s.sessionHome = home }
+}
+
+// fillUsage is best effort: any failure leaves the submission's usage unknown.
+func (s *Service) fillUsage(ctx context.Context, room string, revision int64) {
+	gap, ok, err := s.store.UsageGap(ctx, room, revision)
+	if err != nil || !ok {
+		return
+	}
+	client, _, _ := SupportsAutoResume(gap.Client)
+	u, found, err := sessionlog.Read(s.sessionHome, client, gap.Session, gap.Start, gap.End)
+	if err != nil || !found {
+		return
+	}
+	_ = s.store.FillUsage(ctx, room, revision, u.Input, u.Cached, u.Output, u.Cost)
 }
 
 func finishUsage(t *domain.UsageTotals) {

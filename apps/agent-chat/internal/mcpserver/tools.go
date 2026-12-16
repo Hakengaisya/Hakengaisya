@@ -154,7 +154,7 @@ func AllTools() []ToolDefinition {
 		},
 		{
 			Name:        "usage_summary",
-			Description: "Sum the usage reported with task submissions on your server: tokens, cached input, weighted cache hit rate, cost, duration, rework and how many submissions reported each figure. An unreported figure is unknown and adds nothing to a sum. The owner reads every channel, a Lead the channels where it holds a seat, any other invitation only its own submissions; scope in the result says which applied.",
+			Description: "Sum the usage reported with task submissions on your server: tokens, cached input, weighted cache hit rate, cost, duration, rework and how many submissions reported each figure. An unreported figure is unknown and adds nothing to a sum; from_session_log counts submissions the Hub filled from the local CLI session log of an owner-connected seat. The owner reads every channel, a Lead the channels where it holds a seat, any other invitation only its own submissions; scope in the result says which applied.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
