@@ -27,7 +27,7 @@ import {
 } from "./PeerReview";
 import { DeliveryRequest, DeliveryStatus, type Delivery } from "./DeliveryApproval";
 import { DisputeDesk } from "./DisputeDesk";
-import { proposalTaskActions, type Dispute } from "../disputes";
+import { proposalTaskActions, type Dispute, type SpikeTask } from "../disputes";
 
 interface Team {
   id: string;
@@ -61,6 +61,7 @@ interface Task extends ReviewData {
   writes: string[];
   /** Dispute this task competes in as a proposal. */
   dispute?: string;
+  request_id?: string;
   usage?: {
     input_tokens: number | null;
     cached_input_tokens?: number | null;
@@ -97,7 +98,14 @@ interface View {
   invited_seats: string[];
   board: Board | null;
 }
-type Form = { op: string; team?: Team; job?: Task; member?: string };
+type Form = {
+  op: string;
+  team?: Team;
+  job?: Task;
+  member?: string;
+  /** A spike of a split verdict: `create` without a team, prefilled and keyed by its request ID. */
+  spike?: NonNullable<SpikeTask["draft"]>;
+};
 const labels: Record<string, string> = {
   intake: "Register my task",
   rename_department: "Rename department",
@@ -799,6 +807,7 @@ export function CompanyDesk({
               owner={owner && !readonly}
               room={room.slug}
               send={sendDispute}
+              createSpike={(spike) => begin({ op: "create", spike })}
             />
           )}
         </div>
@@ -848,6 +857,13 @@ export function CompanyDesk({
             {op === "remove_department" && (
               <p>Remove the empty department “{draft.team?.name}” from this project?</p>
             )}
+            {draft.spike && (
+              <p className="company-note">
+                Spike task from a split verdict. Choose the department that investigates it
+                {draft.spike.previous ? `; it replaces the cancelled ${draft.spike.previous}` : ""}.
+                <input type="hidden" name="request_id" value={draft.spike.request_id} />
+              </p>
+            )}
             {(op === "open" || op === "department" || op === "rename_department" || needsScope) && (
               <label>
                 {op === "department" || op === "rename_department"
@@ -862,7 +878,11 @@ export function CompanyDesk({
                   required
                   maxLength={op === "department" || op === "rename_department" ? 60 : 500}
                   defaultValue={
-                    op === "rename_department" ? draft.team?.name : op === "revise" ? draft.job?.title : ""
+                    op === "rename_department"
+                      ? draft.team?.name
+                      : op === "revise"
+                        ? draft.job?.title
+                        : (draft.spike?.title ?? "")
                   }
                 />
               </label>
@@ -938,6 +958,19 @@ export function CompanyDesk({
             {op === "release" && (
               <p>Return {name(draft.member ?? "")} to the room pool. Their session remains available.</p>
             )}
+            {op === "create" && !draft.team && (
+              <label>
+                Department
+                <select name="department" className="input" required>
+                  <option value="">Choose a department</option>
+                  {teams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} · {name(t.lead)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {op === "handoff" && (
               <label>
                 Receiving department
@@ -962,7 +995,7 @@ export function CompanyDesk({
                     name="acceptance"
                     required
                     maxLength={500}
-                    defaultValue={op === "revise" ? draft.job?.acceptance : ""}
+                    defaultValue={op === "revise" ? draft.job?.acceptance : (draft.spike?.acceptance ?? "")}
                   />
                 </label>
                 <label>
@@ -977,7 +1010,7 @@ export function CompanyDesk({
                 </label>
               </>
             )}
-            {needsWorker && canManageSelected && (
+            {needsWorker && canManageSelected && selectedTeam && (
               <label>
                 Employee
                 <select
