@@ -635,6 +635,78 @@ interface RemovalPreview {
   fingerprint: string;
 }
 
+function ChannelMembers({
+  people,
+  groups,
+  selected,
+  setSelected,
+  busy,
+  restricted,
+}: {
+  people: Access[];
+  groups: Directory["groups"];
+  selected: string[];
+  setSelected: (ids: string[]) => void;
+  busy: boolean;
+  restricted: boolean;
+}) {
+  const [query, search] = useState("");
+  const term = query.trim().toLowerCase();
+  const visible = people.filter((p) => personName(p).toLowerCase().includes(term));
+  const all = visible.map((p) => p.id);
+  const toggle = (ids: string[]) =>
+    setSelected(ids.every((id) => selected.includes(id))
+      ? selected.filter((id) => !ids.includes(id))
+      : Array.from(new Set([...selected, ...ids])));
+  const choice = (label: string, ids: string[], key: string) =>
+    ids.length > 0 && (
+      <button type="button" key={key} aria-pressed={ids.every((id) => selected.includes(id))}
+        disabled={busy} onClick={() => toggle(ids)}>
+        {label} · {ids.length}
+      </button>
+    );
+  return (
+    <section className="channel-picker create-members" aria-label="Channel members">
+      <header>
+        <strong>Channel members</strong>
+        <span aria-live="polite">{selected.length} selected</span>
+      </header>
+      {!people.length ? (
+        <small>{restricted ? "No team leads on this server." : "No invitations on this server."} Add members later in Member access.</small>
+      ) : (
+        <>
+          <small>
+            {restricted ? "Only team leads are eligible. " : ""}
+            {selected.length ? "Live delivery needs an active listener or a working wake connection." : "Select who gets access. Leave empty to start alone."}
+          </small>
+          {people.length > 5 && (
+            <input type="search" aria-label="Find a server member" placeholder="Find a member"
+              value={query} disabled={busy} onChange={(e)=>search(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }} />
+          )}
+          <nav aria-label="Select channel members">
+            {choice(term ? "Matches" : "All eligible", all,"all")}
+            {!restricted && choice("Leads", visible.filter(p=>p.role==="lead").map(p=>p.id),"lead")}
+            {groups?.map((g) => choice(g.name, all.filter(id=>g.access_ids?.includes(id)), "group-"+g.id))}
+            {selected.length > 0 && <button type="button" disabled={busy} onClick={()=>setSelected([])}>Clear</button>}
+          </nav>
+          <div>
+            {visible.map((p) => (
+              <label key={p.id}>
+                <input type="checkbox" checked={selected.includes(p.id)} disabled={busy} onChange={() => toggle([p.id])}/>
+                <span>{personName(p)}{!p.name && " · " + p.id.slice(-6)}</span>
+                <small>{p.role === "lead" ? "Team lead" : "Worker"}</small>
+              </label>
+            ))}
+            {!visible.length && <p>No matching members.</p>}
+          </div>
+          {selected.length > 64 && <p role="alert">Select up to 64 members. You can add more later.</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
 export function Editor({
   panel,
   person,
@@ -695,6 +767,13 @@ export function Editor({
   const [kind, setKind] = useState<ChannelType>(edit ? room.channel_type : "work");
   const usesChatBudget = !["roadmap", "announcement"].includes(kind);
   const [floor, setFloor] = useState<Level>(edit ? room.min_role : "worker");
+  const [picks, selectMembers] = useState<string[]>([]);
+  const candidates = people.filter((p) => level[p.role] >= level[floor]);
+  const chosen = candidates.filter((p) => picks.includes(p.id)).map((p) => p.id);
+  const changeFloor = (next: Level) => {
+    setFloor(next);
+    selectMembers(people.filter(p=>level[p.role]>=level[next] && picks.includes(p.id)).map(p=>p.id));
+  };
   const [name, setName] = useState(
     panel === "rename"
       ? server.name
@@ -858,7 +937,12 @@ export function Editor({
         };
         if (edit) await api.updateRoom(room.slug, { ...base, channel, follow_server: usesChatBudget && inherit });
         else {
+          if (picks.length !== chosen.length) {
+            selectMembers(chosen);
+            throw new Error("The member list changed. Check the selection before creating this channel.");
+          }
           const created = await api.createRoom({
+            access_ids: chosen.length ? chosen : undefined,
             ...base,
             ...channel,
             slug: prefix + (slug || suggested || "channel-" + crypto.randomUUID().slice(0, 8)),
@@ -1120,7 +1204,7 @@ export function Editor({
                     onChange={(e) => {
                       const k = e.target.value as ChannelType;
                       setKind(k);
-                      if (k === "management" && floor === "worker") setFloor("lead");
+                      if (k === "management" && floor === "worker") changeFloor("lead");
                     }}
                   >
                     {Object.entries(kinds).map(([id, c]) => (
@@ -1132,7 +1216,7 @@ export function Editor({
                 </label>
                 <label>
                   Minimum role
-                  <select disabled={edit && !!room.feed} value={floor} onChange={(e) => setFloor(e.target.value as Level)}>
+                  <select disabled={edit && !!room.feed} value={floor} onChange={(e) => changeFloor(e.target.value as Level)}>
                     <option value="worker" disabled={kind === "management"}>
                       Worker
                     </option>
@@ -1145,7 +1229,7 @@ export function Editor({
                 {kinds[kind].hint}{" "}
                 {edit && room.feed?.shared ? "Every invitation on this server reads this channel." :
                   edit && room.feed ? "Manage access in the source channel." :
-                  floor === "owner" ? "This channel is private." : "Other members still need an invitation."}
+                  floor === "owner" ? "This channel is private." : edit ? "Other members still need an invitation." : ""}
               </small>
               {kind === "announcement" && !(edit && room.feed) && (
                 <label className="turn-follow">
@@ -1167,6 +1251,10 @@ export function Editor({
                   placeholder="What belongs in this channel?"
                 />
               </label>
+              {panel === "channel" && !self && floor !== "owner" && (
+                <ChannelMembers people={candidates} groups={groups} selected={chosen}
+                  setSelected={selectMembers} busy={busy} restricted={floor === "lead"} />
+              )}
               {edit && !self && (project || legacyFeeds || !!room.feed) && (
                 <section className="channel-picker">
                   <strong>Work updates</strong>
@@ -1439,7 +1527,7 @@ export function Editor({
             <button type="button" className="secondary" disabled={busy} onClick={() => showList()}>
               Cancel
             </button>
-            <button className="primary" disabled={busy || (!invite && !name.trim()) || (invite && !picked.length)}>
+            <button className="primary" disabled={busy || (!invite && !name.trim()) || (invite && !picked.length) || chosen.length > 64}>
               {busy
                 ? "Saving…"
                 : panel === "invite"

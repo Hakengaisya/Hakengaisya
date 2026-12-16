@@ -20,6 +20,7 @@ const STATUS_REASONS: Record<string, string> = {
 // Away members show why they stopped responding, so a closed connection is not mistaken for a deliberate exit.
 function statusText(m: Member): string {
   const reason = (m.status === "offline" || m.status === "idle") && m.status_reason;
+  if (!reason && m.status === "offline" && m.client_type === "invited") return "Awaiting connection";
   return reason ? `${m.status} · ${STATUS_REASONS[reason] ?? reason}` : m.status;
 }
 
@@ -119,7 +120,7 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
                         {m.display_name}
                         {m.member_id === directory.self?.seats[room.slug] && <small>You</small>}
                       </strong>
-                      <small>
+                      <small className="presence-description">
                         {info(m)} · {m.muted ? "Muted" : statusText(m)}
                       </small>
                       <Badges tags={m.tags} />
@@ -135,10 +136,16 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
             {!agents.length && (
               <>
                 <h3>Team</h3>
-                <p>Invited members appear here with their role and live status.</p>
+                <p>{room.min_role === "owner" ? "Only the owner has access." : room.feed ? "Manage members in the source channel." : "No agents have access here yet."}</p>
               </>
             )}
-            {agents.length > 0 && (
+            {!room.feed && room.min_role !== "owner" && (
+              <button onClick={() => present("access")}>
+                <UserPlus size={15} />
+                Member access
+              </button>
+            )}
+            {agents.length > 0 && !room.feed && room.min_role !== "owner" && (
               <button onClick={p.onOpenConnect}>
                 <UserPlus size={15} />
                 Invite member
@@ -149,7 +156,7 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
       </div>
       <div className="roster-foot">
         <span>
-          <span className="status-light" />
+          <span className="status-light" data-connected={connected > 0} />
           {connected} active
         </span>
         {room.channel_type === "roadmap" ? <span>Roadmap</span> : room.channel_type === "announcement" ? (
@@ -187,6 +194,9 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
               {statusText(active)} · {active.client_type} · Read #{active.last_read_seq} · Delivered
               #{active.last_delivered_seq} · Last seen {active.last_seen_at}
             </p>
+            {active.status === "offline" && !active.status_reason && active.client_type === "invited" && (
+              <p>Access granted. This seat is waiting for a client. Resume the conversation and listen on all its channels.</p>
+            )}
             <GroupDetails groups={(directory.groups ?? []).filter((g) => active.tags?.some((t) => t.id === g.id))} />
             {profile(active) ? (
               <button

@@ -245,6 +245,9 @@ func (s *Service) CreateRoom(ctx context.Context, in domain.CreateRoomInput) (do
 		return domain.Room{}, err
 	}
 	s.emit("room.created", r.Slug, r)
+	if len(in.AccessIDs) > 0 {
+		s.emit("workspace.changed", "", struct{}{})
+	}
 	return r, nil
 }
 
@@ -529,6 +532,7 @@ func (s *Service) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain
 	s.emit("room.updated", res.Room.Slug, res.Room)
 	if a != nil {
 		res.Channels = s.joinChannels(ctx, a, name, reported, res.Member)
+		res.EtiquetteHint = domain.InvitationWatchHint
 		res.Groups, err = s.store.InvitationGroups(ctx)
 		if err != nil {
 			return domain.JoinRoomResult{}, err

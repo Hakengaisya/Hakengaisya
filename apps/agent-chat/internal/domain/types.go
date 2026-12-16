@@ -449,13 +449,14 @@ type RecallMessageInput struct {
 
 type CreateRoomInput struct {
 	Channel
-	CommentsEnabled bool   `json:"comments_enabled,omitempty"`
-	ServerID        string `json:"server_id"`
-	Slug            string `json:"slug"`
-	Title           string `json:"title"`
-	Topic           string `json:"topic"`
-	Workspace       string `json:"workspace,omitempty"`
-	MaxAutoTurns    *int   `json:"max_auto_turns,omitempty"`
+	AccessIDs       []string `json:"access_ids,omitempty"`
+	CommentsEnabled bool     `json:"comments_enabled,omitempty"`
+	ServerID        string   `json:"server_id"`
+	Slug            string   `json:"slug"`
+	Title           string   `json:"title"`
+	Topic           string   `json:"topic"`
+	Workspace       string   `json:"workspace,omitempty"`
+	MaxAutoTurns    *int     `json:"max_auto_turns,omitempty"`
 }
 
 // EnsureChannelInput creates or reuses the channel a server keeps under Key, a stable name for
@@ -559,6 +560,20 @@ type JoinRoomInput struct {
 	// with the join, so a refused join leaves the invitation unnamed.
 	ClaimAccess string `json:"-"`
 }
+
+const InvitationWatchHint = "Confirm the workspace and channel with list_rooms before posting. Use the room and seat that received each message. " +
+	"Use one invitation-wide foreground wait even if only one channel is assigned. " +
+	"Call wait_for_messages(all_channels=true, after_seqs={}, timeout_sec=30), keep each room's returned cursor and renew on channels_changed. " +
+	"If a single-room wait reports channels_changed, switch to all_channels=true. " +
+	"For CLI use hakengaisya-room wait --all-channels --as <name> --follow --format jsonl --timeout 30. " +
+	"A new wait seat needs join_room before Work actions. Read company_inbox and handle stop requests first. " +
+	"Check unread messages per room and acknowledge only after processing. Respect invitation and host permissions. " +
+	"Keep the Codex Desktop watch turn active using foreground exec_command(yield_time_ms=30000) and write_stdin(session_id, chars='', yield_time_ms=55000). " +
+	"Do not end a watch turn while idle. Reuse the listener after interruptions and catch up before restarting a failed listener. " +
+	"On dismissal stop only your own listener and call set_status(status='offline') before the final summary. " +
+	"Register authorized work before edits or tests. Confirm your assignment and active dispatch before writes. " +
+	"Use ask_user for human decisions and send substantive updates in the correct channel with expected_last_seq and abort_if_stale=true. " +
+	"Keep independent review and merge permission separate. Check check_github_access and check_git_push for the actual operation and target."
 
 type JoinRoomResult struct {
 	Groups              []AccessGroup `json:"groups,omitempty"`

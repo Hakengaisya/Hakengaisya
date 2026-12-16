@@ -782,6 +782,14 @@
 .roster-scroll h3 span {
   font-weight: 450;
 }
+.person .presence-description {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-transform: none;
+}
+.status-light[data-connected="false"] {
+  background: var(--ink-muted);
+}
 .person strong small {
   display: inline;
   font-size: 10px;
@@ -1249,6 +1257,58 @@
   background: var(--active);
   border-color: var(--signal-accent);
   color: var(--signal-accent);
+}
+.create-members {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--hairline);
+}
+.create-members header, .create-members nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.create-members header {
+  justify-content: space-between;
+  font-size: 13px;
+}
+.create-members header span {
+  color: var(--signal-accent);
+  font-variant-numeric: tabular-nums;
+}
+.create-members nav button {
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 550;
+  border: 1px solid var(--hairline-strong);
+  padding: 5px 9px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.create-members nav button:is([aria-pressed="true"], :hover) {
+  color: var(--signal-accent);
+  border-color: currentColor;
+  background: var(--active);
+}
+.create-members.channel-picker > div {
+  margin-top: 0;
+  max-height: min(190px, 27vh);
+}
+.create-members label:has(:checked) {
+  background: var(--signal-accent-soft);
+}
+.create-members label span {
+  overflow-wrap: anywhere;
+}
+.create-members > div p {
+  padding: 8px 12px;
+}
+.create-members :is(input,button):focus-visible {
+  outline: 2px solid var(--signal-accent);
+  outline-offset: 2px;
 }
 .channel-picker > div,
 .starter {

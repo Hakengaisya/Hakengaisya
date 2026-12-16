@@ -180,6 +180,10 @@ func (h *Handlers) CreateRoom(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
+	if len(in.AccessIDs) > 0 && (!h.meta.TokenRequired || r.Context().Value(ownerContextKey{}) != true || domain.Scope(r.Context()) != nil) {
+		denied(w)
+		return
+	}
 	room, err := h.svc.CreateRoom(r.Context(), in)
 	if err != nil {
 		writeDomainError(w, err)

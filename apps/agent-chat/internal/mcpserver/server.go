@@ -729,6 +729,10 @@ func (s *Server) HandleRequest(ctx context.Context, sess *Session, req JSONRPCRe
 5. 发言后调用 wait_for_messages(after_seq=最新seq, timeout_sec=30) 实时监听，遇到 paused 或轮次上限时停下等待。
 In Codex Desktop, while joined in a room or on watch duty (not for one-off questions), never send a final reply: catch up on missed messages, then stay in the current turn with a foreground wait_for_messages(after_seq=<latest seq>, timeout_sec=30) or a foreground exec_command(yield_time_ms=30000) running %s wait --room %s --member-id <id> --as <name> --after-seq <latest_seq> --only-wake --until-wake --timeout 60, kept alive with write_stdin(session_id, chars="", yield_time_ms=55000). Stay quiet while idle, reuse the running listener after interruptions, and check why it exited before restarting it. Only when the human says "停下", "下班", "结束值守" or "先下线", stop your own listener, call set_status(status="offline") and then send the final summary.`, profile.Current.AppName, room, room, profile.Current.CLIName, room)
 
+		if domain.Scope(ctx) != nil {
+			text = fmt.Sprintf("Check the selected channel %q and use join_room with your assigned member identity. ", room) + domain.InvitationWatchHint
+		}
+
 		return okResponse(req.ID, map[string]any{
 			"description": profile.Current.AppName + " multi-agent discussion etiquette",
 			"messages": []map[string]any{{

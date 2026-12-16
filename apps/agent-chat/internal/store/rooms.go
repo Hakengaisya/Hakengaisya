@@ -304,9 +304,20 @@ func (s *Store) CreateRoom(ctx context.Context, in domain.CreateRoomInput) (doma
 	if in.ServerID == "" {
 		in.ServerID = "home"
 	}
+	if len(in.AccessIDs) > 0 && domain.Scope(ctx) != nil {
+		return domain.Room{}, domain.NewError(domain.ErrPermissionDenied, "Only the owner may select invitations when creating a channel.", "")
+	}
+	if len(in.AccessIDs) > maxChannelMembers {
+		return domain.Room{}, badInput(fmt.Sprintf("Select at most %d members at once.", maxChannelMembers))
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	maxTurns, err := serverTurns(ctx, s.writer, in.ServerID)
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.Room{}, err
+	}
+	defer tx.Rollback()
+	maxTurns, err := serverTurns(ctx, tx, in.ServerID)
 	if err != nil {
 		return domain.Room{}, err
 	}
@@ -317,13 +328,13 @@ func (s *Store) CreateRoom(ctx context.Context, in domain.CreateRoomInput) (doma
 		maxTurns = *in.MaxAutoTurns
 	}
 
-	joinCode, err := allocateUniqueJoinCodeTx(ctx, s.writer)
+	joinCode, err := allocateUniqueJoinCodeTx(ctx, tx)
 	if err != nil {
 		return domain.Room{}, err
 	}
 
 	now := formatTime(time.Now().UTC())
-	_, err = s.writer.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO rooms (slug, title, topic, workspace, join_code, paused, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq, created_at, updated_at,server_id,category,channel_type,min_role,follow_server,comments_enabled)
 		VALUES (?, ?, ?, ?, ?, 0, ?, 0, 0, 0, ?, ?,?,?,?,?,?,?)
 	`, slug, title, topic, workspace, joinCode, maxTurns, now, now, in.ServerID, in.Category, in.ChannelType, in.MinRole, in.MaxAutoTurns == nil, in.CommentsEnabled)
@@ -334,6 +345,26 @@ func (s *Store) CreateRoom(ctx context.Context, in domain.CreateRoomInput) (doma
 		return domain.Room{}, s.translateErr(fmt.Errorf("create room: %w", err))
 	}
 
+	seen := make(map[string]bool, len(in.AccessIDs))
+	for _, id := range in.AccessIDs {
+		if id == "" || seen[id] {
+			return domain.Room{}, badInput("Select each server invitation once.")
+		}
+		seen[id] = true
+		var allowed bool
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM workspace_access WHERE id=? AND server_id=?)", id, in.ServerID).Scan(&allowed); err != nil {
+			return domain.Room{}, err
+		}
+		if !allowed {
+			return domain.Room{}, badInput("An invitation changed or belongs to another server. Refresh the member list.")
+		}
+		if _, err = seatInvitation(ctx, tx, id, slug, in.MinRole, now); err != nil {
+			return domain.Room{}, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return domain.Room{}, s.translateErr(err)
+	}
 	return s.GetRoom(ctx, slug)
 }
 

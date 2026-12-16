@@ -176,6 +176,7 @@ export const api = {
 
   async createRoom(
     input: Pick<Room, "server_id" | "category" | "channel_type" | "min_role"> & {
+      access_ids?: string[];
       comments_enabled?: boolean;
       slug: string;
       title: string;

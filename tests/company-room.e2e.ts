@@ -2971,6 +2971,76 @@ test('joined members check current group policy without inheriting another invit
   assert.equal((await self(worker.token)).groups, undefined);
 });
 
+test('creating a channel grants selected invitations before the first message', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const receiver = await hub.invite('Receiver', 'worker');
+  const excluded = await hub.invite('Observer', 'worker');
+  const lead = await hub.invite('Lead');
+  const seats = async (token: string) =>
+    (
+      await hub.request<{ self: { id: string; seats: Record<string, string> } }>(
+        'directory',
+        'GET',
+        undefined,
+        token,
+      )
+    ).self;
+  const invited = await seats(receiver.token);
+  const channel = {
+    slug: 'billing',
+    title: 'Billing',
+    server_id: 'home',
+    category: 'Finance',
+    channel_type: 'work',
+    access_ids: [invited.id],
+  };
+  await assert.rejects(hub.request('rooms', 'POST', channel, lead.token), /access|forbidden/i);
+  await assert.rejects(hub.request('rooms', 'POST', { ...channel, min_role: 'lead' }), /below/);
+  await assert.rejects(
+    hub.request('rooms', 'POST', { ...channel, access_ids: [invited.id, 'stale'] }),
+    /invitation changed/i,
+  );
+  await assert.rejects(hub.request('rooms/billing'), /not found|does not exist|unknown/i);
+  await hub.request('rooms', 'POST', { slug: 'alone', title: 'Alone' });
+  const wait = (after_seqs: Record<string, number>) =>
+    receiver.tool('wait_for_messages', { all_channels: true, after_seqs, timeout_sec: 5 });
+  const waiting = wait({});
+  const deadline = Date.now() + 3000;
+  while (true) {
+    const roster = await hub.request<{ members: { member_id: string; status: string }[] }>(
+      'rooms/general/members',
+    );
+    if (roster.members.some((m) => m.member_id === receiver.member && m.status === 'listening'))
+      break;
+    assert.ok(Date.now() < deadline, 'listener did not attach');
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+  await hub.request('rooms', 'POST', channel);
+  await hub.request('rooms/billing/messages', 'POST', {
+    as_human: true,
+    author_name: 'Owner',
+    content: 'First request',
+  });
+  const change = await waiting;
+  assert.equal(change.channels_changed, true);
+  const next = await wait(change.after_seqs);
+  assert.equal(next.room, 'billing');
+  assert.equal(next.messages[0].content, 'First request');
+  assert.equal(next.after_seqs.billing, next.messages[0].seq);
+  const updated = await seats(receiver.token);
+  assert.equal(updated.seats.alone, undefined);
+  assert.equal(updated.seats.general, invited.seats.general);
+  assert.equal((await seats(excluded.token)).seats.billing, undefined);
+  assert.equal((await seats(lead.token)).seats.billing, undefined);
+  const args = { room: 'billing', member_id: updated.seats.billing };
+  await assert.rejects(receiver.tool('company_inbox', args), /acting session/);
+  const joined = await receiver.tool('join_room', { ...args, agent_name: 'Receiver' });
+  assert.match(joined.etiquette_hint, /all_channels=true/);
+  assert.equal(joined.member.auto_wake, false);
+  assert.deepEqual((await receiver.tool('company_inbox', args)).items, []);
+});
+
 test('one invited session can receive work in a second channel without mixing queues or grants', {
   timeout: 20000,
 }, async (t) => {

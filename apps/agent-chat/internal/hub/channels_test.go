@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -241,6 +242,133 @@ func TestAllChannelWaitWatchesEveryChannel(t *testing.T) {
 	}
 	if seen["general"] != 1 || seen["delivery"] != 1 {
 		t.Fatalf("a channel's message was skipped or repeated: %v", seen)
+	}
+}
+
+func TestCreateRoomGrantsOnlySelectedServerInvitations(t *testing.T) {
+	h := newChannelHub(t)
+	owner := context.Background()
+	leadCtx, lead := h.grant("", "Lead", "lead", "general")
+	_, worker := h.grant("", "Employee", "worker", "general")
+	_, other := h.grant("", "Other", "worker", "delivery")
+	server, err := h.st.SaveServer(owner, "", "Another server")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := h.svc.SaveAccess(owner, "", domain.Access{Name: "Outsider", ServerID: server.ID, Role: "lead", Channels: []string{server.ID + "-general"}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := h.svc.ResolveAccess(owner, domain.KeyHash(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := func(ctx context.Context, role string, ids ...string) error {
+		_, err := h.svc.CreateRoom(ctx, domain.CreateRoomInput{Slug: "intake", Title: "Intake", AccessIDs: ids, Channel: domain.Channel{MinRole: role}})
+		return err
+	}
+	if create(leadCtx, "worker", worker.ID) == nil {
+		t.Fatal("an invited lead could grant access through the owner route")
+	}
+	for _, ids := range [][]string{{lead.ID, worker.ID}, {lead.ID, foreign.ID}, {lead.ID, "missing"}, {lead.ID, lead.ID}, {lead.ID, ""}} {
+		if err := create(owner, "lead", ids...); err == nil {
+			t.Fatal("invalid selection was accepted")
+		}
+		if _, err := h.st.GetRoom(owner, "intake"); err == nil {
+			t.Fatal("the failed grant left a partial channel")
+		}
+	}
+	if err := create(owner, "owner", lead.ID); err == nil {
+		t.Fatal("private room accepted a member")
+	}
+	if err := create(owner, "worker", lead.ID, worker.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []*domain.Access{lead, worker, other, foreign} {
+		fresh, err := h.svc.ResolveAccess(owner, a.Digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mid := fresh.Seats["intake"]
+		if (mid != "") != (a == lead || a == worker) {
+			t.Fatalf("wrong member set for %s", a.Name)
+		}
+		if mid != "" {
+			m := h.member("intake", mid)
+			if m.Status != domain.StatusOffline || m.AutoWake || m.LastReadSeq != 0 || m.LastDeliveredSeq != 0 {
+				t.Fatalf("unexpected presence or cursor for %s", a.Name)
+			}
+		}
+		for old, seat := range a.Seats {
+			if fresh.Seats[old] != seat {
+				t.Fatal("changed existing channels")
+			}
+		}
+	}
+	if err := create(owner, "worker", other.ID); err == nil {
+		t.Fatal("duplicate channel replaced access")
+	}
+	fresh, err := h.svc.ResolveAccess(owner, other.Digest)
+	if err != nil || fresh.Seats["intake"] != "" {
+		t.Fatal("failed create modified an existing channel")
+	}
+}
+
+func TestCreateRoomSupportsAllChannelWaitWithoutClientBinding(t *testing.T) {
+	h := newChannelHub(t)
+	owner := context.Background()
+	ctx, worker := h.grant("", "Receiver", "worker", "general")
+	_, sender := h.grant("", "Sender", "lead", "general")
+	joined, err := h.svc.JoinRoom(ctx, domain.JoinRoomInput{Room: "general", AgentName: worker.Name, MCPSessionID: "foreground"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(joined.EtiquetteHint, "all_channels=true") || !strings.Contains(joined.EtiquetteHint, "channels_changed") || strings.Contains(joined.EtiquetteHint, "wait --room") {
+		t.Fatal("an invited client was directed to a single channel")
+	}
+	type outcome struct {
+		res domain.WaitForMessagesResult
+		err error
+	}
+	done := make(chan outcome, 1)
+	wait := func(after map[string]int64) (domain.WaitForMessagesResult, error) {
+		return h.svc.WaitForMessages(ctx, domain.WaitForMessagesInput{AllChannels: true, AfterSeqs: after, MCPSessionID: "foreground", TimeoutSec: 5})
+	}
+	go func() { r, e := wait(nil); done <- outcome{r, e} }()
+	deadline := time.Now().Add(3 * time.Second)
+	for h.member("general", worker.Seats["general"]).Status != domain.StatusListening {
+		if time.Now().After(deadline) {
+			t.Fatal("wait did not subscribe")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	r, err := h.svc.CreateRoom(owner, domain.CreateRoomInput{Slug: "new-team", Title: "New team", AccessIDs: []string{worker.ID, sender.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := h.svc.ResolveAccess(owner, sender.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.JoinRoom(domain.WithAccess(owner, fresh), domain.JoinRoomInput{Room: r.Slug, AgentName: sender.Name, MCPSessionID: "sender"}); err != nil {
+		t.Fatal(err)
+	}
+	sent := h.post(domain.WithAccess(owner, fresh), fresh, r.Slug, "First request")
+	first := <-done
+	if first.err != nil || !first.res.ChannelsChanged {
+		t.Fatalf("new grant did not refresh subscriptions: %+v %v", first.res, first.err)
+	}
+	second, err := wait(first.res.AfterSeqs)
+	if err != nil || second.Room != r.Slug || len(second.Messages) != 1 || second.Messages[0].Seq != sent.Seq || second.AfterSeqs[r.Slug] != sent.Seq {
+		t.Fatalf("first request was lost: %+v %v", second, err)
+	}
+	fresh, err = h.svc.ResolveAccess(owner, worker.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seat := h.member(r.Slug, fresh.Seats[r.Slug])
+	if seat.AutoWake || seat.LastReadSeq != 0 || seat.LastDeliveredSeq < sent.Seq {
+		t.Fatal("delivery, reading and wake are separate")
 	}
 }
 
