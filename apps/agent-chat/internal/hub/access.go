@@ -175,6 +175,13 @@ func (s *Service) UpdateRoadmap(ctx context.Context, slug string, changes []doma
 		return nil, err
 	}
 	s.emit("roadmap.updated", room.Slug, items)
+	notified := map[string]bool{}
+	for _, change := range changes {
+		if change.Op == "route" && !notified[change.TargetRoom] {
+			notified[change.TargetRoom] = true
+			s.emit("roadmap.updated", change.TargetRoom, []domain.RoadmapItem{})
+		}
+	}
 	return s.decorateRoadmap(ctx, room.Slug, items)
 }
 

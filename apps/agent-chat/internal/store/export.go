@@ -52,6 +52,15 @@ func exportChecklist(room domain.Room, items []domain.RoadmapItem) string {
 		if it.Details != "" {
 			fmt.Fprintf(&b, "  %s\n", strings.ReplaceAll(it.Details, "\n", "\n  "))
 		}
+		if it.DeliveryCheck != "" {
+			fmt.Fprintf(&b, "  - Acceptance at handoff · %s\n", strings.ReplaceAll(it.DeliveryCheck, "\n", "\n    "))
+		}
+		if it.Source != nil {
+			fmt.Fprintf(&b, "  - Source · #%s / %s · round %d\n", it.Source.Room, it.Source.ID, it.Source.Round+1)
+		}
+		for _, target := range it.Routes {
+			fmt.Fprintf(&b, "  - Delivery · #%s / %s · round %d · %s\n", target.Room, target.ID, target.Round+1, target.Status)
+		}
 		for _, entry := range it.Completions {
 			at := "(unknown date)"
 			if entry.CompletedAt != nil {
@@ -93,6 +102,9 @@ func (s *Store) ExportRoomMarkdown(ctx context.Context, slug string) (string, er
 	if room.ChannelType == "roadmap" {
 		items, err := s.Roadmap(ctx, room.Slug)
 		if err != nil {
+			return "", err
+		}
+		if err = s.AttachRoadmapRoutes(ctx, room.Slug, items); err != nil {
 			return "", err
 		}
 		return exportChecklist(room, items), nil

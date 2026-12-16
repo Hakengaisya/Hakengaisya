@@ -209,7 +209,7 @@ func AllTools() []ToolDefinition {
 		},
 		{
 			Name:        "update_roadmap",
-			Description: "Edit the checklist as owner or Lead. Use add, update or remove on active items. Setting status to done archives immediately. Use reopen to retain the original ID and record rework. Only the completing actor can undo with expected_completed_at within five seconds.",
+			Description: "Edit the checklist as owner or Lead. Use add, update or remove on active items. Use route with id, expected_updated_at, target_room, a delivery title, shareable research in details and an acceptance check. This creates one linked item per destination and source round. Send separate entries for different teams. No Work task starts automatically. Setting status to done archives immediately. Use reopen to retain the original ID and record rework. Only the completing actor can undo with expected_completed_at within five seconds.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -221,9 +221,11 @@ func AllTools() []ToolDefinition {
 						"items": map[string]any{
 							"type": "object",
 							"properties": map[string]any{
-								"op":                    map[string]any{"type": "string", "enum": []string{"add", "update", "remove", "reopen", "undo"}},
+								"op":                    map[string]any{"type": "string", "enum": []string{"add", "update", "route", "remove", "reopen", "undo"}},
 								"id":                    map[string]any{"type": "string"},
-								"expected_updated_at":   map[string]any{"type": "string", "description": "On update, copy updated_at to avoid overwriting newer edits."},
+								"expected_updated_at":   map[string]any{"type": "string", "description": "Copy updated_at on update and route to avoid stale edits."},
+								"target_room":           map[string]any{"type": "string", "description": "Destination roadmap on the same server. You must be able to edit both lists."},
+								"acceptance":            map[string]any{"type": "string", "description": "Required for route. A check for the receiving team, up to 500 characters."},
 								"expected_completed_at": map[string]any{"type": "string", "description": "For undo, copy the exact completed_at timestamp."},
 								"phase":                 map[string]any{"type": "string", "description": "Group heading, e.g. Phase 1 (up to 80 characters)."},
 								"title":                 map[string]any{"type": "string", "description": "Up to 200 characters."},

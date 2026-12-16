@@ -810,6 +810,7 @@ export function TaskForm({
           <textarea
             required
             name="acceptance"
+            defaultValue={origin?.item.delivery_check}
             disabled={busy}
             maxLength={500}
             rows={3}

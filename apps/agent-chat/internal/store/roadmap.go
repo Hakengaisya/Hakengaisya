@@ -33,6 +33,17 @@ CREATE TABLE IF NOT EXISTS roadmap_items(
     last_completion_stamp TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_roadmap_room ON roadmap_items(room_slug, position);
+CREATE TABLE IF NOT EXISTS roadmap_routes (
+    source_id TEXT NOT NULL REFERENCES roadmap_items(id) ON DELETE CASCADE,
+    target_id TEXT UNIQUE NOT NULL REFERENCES roadmap_items(id) ON DELETE CASCADE,
+    target_room TEXT NOT NULL REFERENCES rooms(slug) ON DELETE CASCADE,
+    source_stamp TEXT NOT NULL,
+    round INTEGER NOT NULL,
+    brief_hash TEXT NOT NULL,
+    acceptance TEXT NOT NULL,
+    PRIMARY KEY(source_id,target_room,round)
+);
+CREATE INDEX IF NOT EXISTS idx_route_target ON roadmap_routes(target_room);
 `
 
 func migrateRoadmapColumns(ctx context.Context, db *sql.DB) error {
@@ -172,19 +183,9 @@ func (s *Store) UpdateRoadmap(ctx context.Context, slug, actor string, changes [
 		}
 		return nil, badInput("This channel has no roadmap.")
 	}
-	if a := domain.Scope(ctx); a != nil {
-		err = tx.QueryRowContext(ctx, `SELECT a.name FROM workspace_access a
-  JOIN workspace_seats s ON s.access_id=a.id
-  JOIN rooms r ON r.slug=s.room_slug AND r.server_id=a.server_id
-  JOIN members m ON m.member_id=s.member_id AND m.room_slug=s.room_slug
-  WHERE a.id=? AND a.digest=? AND s.room_slug=? AND s.member_id=? AND a.role='lead'
-  AND r.min_role IN ('worker','lead') AND m.removed=0`, a.ID, a.Digest, slug, a.Seats[slug]).Scan(&actor)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, domain.NewError(domain.ErrPermissionDenied, "Roadmap access changed.", "")
-		}
-		if err != nil {
-			return nil, err
-		}
+	actor, err = roadmapActor(ctx, tx, slug, actor)
+	if err != nil {
+		return nil, err
 	}
 	actorKey := "owner"
 	if a := domain.Scope(ctx); a != nil {
@@ -195,6 +196,15 @@ func (s *Store) UpdateRoadmap(ctx context.Context, slug, actor string, changes [
 	nowTime := time.Now().UTC()
 	now := formatTime(nowTime)
 	for i, c := range changes {
+		if c.Op == "route" {
+			if err := routeRoadmap(ctx, tx, slug, actor, now, c); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if c.TargetRoom != "" || c.Acceptance != "" {
+			return nil, badInput("Use target_room and acceptance only with route.")
+		}
 		if (c.Op == "update" && c.Status != nil) || c.Op == "remove" {
 			var linked bool
 			err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM roadmap_task_links l JOIN roadmap_items i ON l.item_id=i.id
@@ -324,13 +334,7 @@ func applyRoadmapChange(ctx context.Context, tx *sql.Tx, slug, actor, actorKey s
 			t := nowTime
 			compJSON = encodeCompletions([]domain.RoadmapCompletion{{CompletedAt: &t, CompletedBy: actor}})
 		}
-		_, err := tx.ExecContext(ctx, `
-			INSERT INTO roadmap_items (
-				id, room_slug, phase, title, details, status, position, updated_by, updated_at,
-				completed_at, archived_at, rework_count, completions_json, previous_status, completed_actor_key, last_completion_stamp
-			)
-			VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM roadmap_items WHERE room_slug = ?), ?, ?, ?, ?, 0, ?, '', '', ?)
-		`, domain.NewID("rm"), slug, item.Phase, item.Title, item.Details, item.Status, slug, actor, nowStr, completedAtStr, archivedAtStr, compJSON, completedAtStr)
+		err := insertRoadmapItem(ctx, tx, domain.NewID("rm"), slug, item, actor, nowStr, completedAtStr, archivedAtStr, compJSON)
 		return err
 
 	case "update":
@@ -498,6 +502,13 @@ func applyRoadmapChange(ctx context.Context, tx *sql.Tx, slug, actor, actorKey s
 		if current == domain.RoadmapDone || archived != "" {
 			return badInput("Reopen this archived item before removing it.")
 		}
+		var routed bool
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM roadmap_routes WHERE source_id=? OR target_id=?)", id, id).Scan(&routed); err != nil {
+			return err
+		}
+		if routed {
+			return badInput("Keep items with delivery links for their history. Complete the item to archive it.")
+		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM roadmap_items WHERE id = ? AND room_slug = ?`, id, slug)
 		if err != nil {
 			return err
@@ -510,4 +521,22 @@ func applyRoadmapChange(ctx context.Context, tx *sql.Tx, slug, actor, actorKey s
 	default:
 		return domain.NewError(domain.ErrInvalidArgument, "A roadmap change op must be add, update, reopen, undo, or remove.", "")
 	}
+}
+
+func roadmapActor(ctx context.Context, tx *sql.Tx, slug, actor string) (string, error) {
+	if a := domain.Scope(ctx); a != nil {
+		err := tx.QueryRowContext(ctx, `SELECT a.name FROM workspace_access a
+  JOIN workspace_seats s ON s.access_id=a.id
+  JOIN rooms r ON r.slug=s.room_slug AND r.server_id=a.server_id
+  JOIN members m ON m.member_id=s.member_id AND m.room_slug=s.room_slug
+  WHERE a.id=? AND a.digest=? AND s.room_slug=? AND s.member_id=? AND a.role='lead'
+  AND r.min_role IN ('worker','lead') AND m.removed=0`, a.ID, a.Digest, slug, a.Seats[slug]).Scan(&actor)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", domain.NewError(domain.ErrPermissionDenied, "Roadmap access changed.", "")
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	return actor, nil
 }

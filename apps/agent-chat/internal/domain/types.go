@@ -497,24 +497,39 @@ type RoadmapCompletion struct {
 	UnknownDate bool       `json:"unknown_date,omitempty"`
 }
 
+// RoadmapRoute is a visible reference to the other side of a design handoff.
+type RoadmapRoute struct {
+	Room          string `json:"room"`
+	ID            string `json:"id"`
+	Title         string `json:"title"`
+	Status        string `json:"status"`
+	Round         int    `json:"round"`
+	SourceChanged bool   `json:"source_changed,omitempty"`
+}
+
 type RoadmapItem struct {
-	Tasks       []RoadmapTask       `json:"tasks,omitempty"`
-	ID          string              `json:"id"`
-	Phase       string              `json:"phase"`
-	Title       string              `json:"title"`
-	Details     string              `json:"details,omitempty"`
-	Status      string              `json:"status"`
-	Position    int                 `json:"position"`
-	UpdatedBy   string              `json:"updated_by,omitempty"`
-	UpdatedAt   time.Time           `json:"updated_at"`
-	CompletedAt *time.Time          `json:"completed_at,omitempty"`
-	ArchivedAt  *time.Time          `json:"archived_at,omitempty"`
-	ReworkCount int                 `json:"rework_count,omitempty"`
-	Completions []RoadmapCompletion `json:"completions,omitempty"`
+	Source        *RoadmapRoute       `json:"source,omitempty"`
+	Routes        []RoadmapRoute      `json:"routes,omitempty"`
+	DeliveryCheck string              `json:"delivery_check,omitempty"`
+	Tasks         []RoadmapTask       `json:"tasks,omitempty"`
+	ID            string              `json:"id"`
+	Phase         string              `json:"phase"`
+	Title         string              `json:"title"`
+	Details       string              `json:"details,omitempty"`
+	Status        string              `json:"status"`
+	Position      int                 `json:"position"`
+	UpdatedBy     string              `json:"updated_by,omitempty"`
+	UpdatedAt     time.Time           `json:"updated_at"`
+	CompletedAt   *time.Time          `json:"completed_at,omitempty"`
+	ArchivedAt    *time.Time          `json:"archived_at,omitempty"`
+	ReworkCount   int                 `json:"rework_count,omitempty"`
+	Completions   []RoadmapCompletion `json:"completions,omitempty"`
 }
 
 // RoadmapChange is one batch edit against a roadmap channel's items.
 type RoadmapChange struct {
+	TargetRoom          string  `json:"target_room,omitempty"`
+	Acceptance          string  `json:"acceptance,omitempty"`
 	Op                  string  `json:"op"`
 	ID                  string  `json:"id,omitempty"`
 	Phase               *string `json:"phase,omitempty"`

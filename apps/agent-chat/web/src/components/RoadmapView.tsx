@@ -15,6 +15,7 @@ import { api } from "../api/client";
 import type { RoadmapChange, RoadmapItem, RoadmapStatus, Room } from "../types/domain";
 import { currentTasks, itemProgress } from "../roadmapChecks";
 import { ProgressIcon, RoadmapDetails, RoadmapStats } from "./RoadmapDetails";
+import { RoadmapLinks, RouteForm } from "./RoadmapLinks";
 import "../styles/roadmap.css";
 
 function completedDate(at?: string) {
@@ -64,6 +65,9 @@ function StatusIcon({ item }: { item: RoadmapItem }) {
 // A live update takes precedence over an earlier HTTP response.
 export function RoadmapView({
   room,
+  targets,
+  focus,
+  visit,
   editable,
   convert,
   openWork,
@@ -72,10 +76,13 @@ export function RoadmapView({
   notify,
 }: {
   room: Room;
+  targets: Room[];
+  focus?: string;
+  visit: (slug: string, id: string) => void;
   editable: boolean;
   convert: (item: RoadmapItem) => void;
   openWork: (slug: string, id?: string) => void;
-  update?: RoadmapItem[];
+  update?: { slug: string; items: RoadmapItem[] };
   reconnect: number;
   notify: (msg: string) => void;
 }) {
@@ -83,12 +90,17 @@ export function RoadmapView({
   const version = useRef(0);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<RoadmapItem | null>(null);
+  const [routing, setRouting] = useState<RoadmapItem>();
+  const [refresh, reload] = useState(0);
+  const choices = (item: RoadmapItem) => targets.filter(
+    target => !item.routes?.some(route => route.room === target.slug && route.round === (item.rework_count ?? 0)),
+  );
   const [changed, setChanged] = useState<Set<string>>(new Set());
   const previous = useRef<Map<string, string> | null>(null);
   useEffect(() => {
     if (!items) return;
     const before = previous.current;
-    const stamps = new Map(items.map((item) => [item.id, JSON.stringify([item.updated_at, item.tasks])]));
+    const stamps = new Map(items.map((item) => [item.id, JSON.stringify([item.updated_at, item.tasks, item.source, item.routes])]));
     previous.current = stamps;
     if (!before) return;
     const ids = [...stamps.keys()].filter((id) => before.get(id) !== stamps.get(id));
@@ -140,12 +152,36 @@ export function RoadmapView({
     return () => {
       version.current++;
     };
-  }, [room.slug, notify, reconnect]);
+  }, [room.slug, notify, reconnect, refresh]);
+  const linkedRooms = useRef(new Set<string>());
+  linkedRooms.current = new Set(items?.flatMap(it =>
+    [...(it.source ? [it.source.room] : []), ...(it.routes?.map(route => route.room) ?? [])],
+  ));
   useEffect(() => {
     if (!update) return;
+    if (update.slug !== room.slug) {
+      if (linkedRooms.current.has(update.slug)) reload(value => value + 1);
+      return;
+    }
     version.current++;
-    setItems(update);
-  }, [update]);
+    setItems(update.items);
+  }, [update, room.slug]);
+  const focused = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!focus || !items || focused.current !== undefined) return;
+    focused.current = focus;
+    const target = items.find(it => it.id === focus);
+    if (!target) return;
+    if (target.archived_at || target.status === "done") revealArchive(true);
+    setOpen(current => new Set([...current, focus]));
+  }, [focus, items]);
+  useEffect(() => {
+    if (focus && open.has(focus) && focused.current === focus) {
+      focused.current = "";
+      document.querySelector<HTMLElement>(".roadmap-item[data-item-id='" + CSS.escape(focus) + "']")
+        ?.scrollIntoView({ block: "nearest" });
+    }
+  }, [focus, open]);
 
   const phases = useMemo(() => {
     const groups = new Map<string, RoadmapItem[]>();
@@ -157,7 +193,7 @@ export function RoadmapView({
   }, [items]);
   const done = items?.filter((it) => it.status === "done").length ?? 0;
 
-  const apply = async (changes: RoadmapChange[]) => {
+  const apply = async (changes: RoadmapChange[], onError = notify) => {
     if (busy || !editable) return false;
     setBusy(true);
     try {
@@ -178,7 +214,8 @@ export function RoadmapView({
       }
       return true;
     } catch (e) {
-      notify(e instanceof Error ? e.message : "Unable to save the roadmap.");
+      onError(e instanceof Error ? e.message : "Unable to save the roadmap.");
+      reload(value => value + 1);
       return false;
     } finally {
       setBusy(false);
@@ -247,6 +284,15 @@ export function RoadmapView({
 
   return (
     <section className="roadmap" aria-label={room.title}>
+      {routing && editable && (
+        <RouteForm
+          item={routing}
+          choices={choices(routing)}
+          busy={busy}
+          apply={apply}
+          close={() => setRouting(undefined)}
+        />
+      )}
       <header className="roadmap-bar">
         <strong>
           {done} / {items?.length ?? 0} done
@@ -349,7 +395,7 @@ export function RoadmapView({
                           <button
                             type="button"
                             className="plain"
-                            disabled={busy || !!it.tasks?.length}
+                            disabled={busy || !!it.tasks?.length || !!it.routes?.length || !!it.delivery_check}
                             aria-label={`Remove ${it.title}`}
                             onClick={() =>
                               window.confirm(`Remove "${it.title}"?`) &&
@@ -367,6 +413,7 @@ export function RoadmapView({
                         busy={busy}
                         openWork={openWork}
                         convert={editable ? () => convert(it) : undefined}
+                        route={editable && choices(it).length ? () => setRouting(it) : undefined}
                         save={
                           editable
                             ? (details) =>
@@ -376,6 +423,7 @@ export function RoadmapView({
                             : undefined
                         }
                       >
+                        <RoadmapLinks item={it} visit={visit} />
                         <CompletionHistory item={it} />
                       </RoadmapDetails>
                     )}
@@ -457,6 +505,7 @@ export function RoadmapView({
                     </div>
                     {open.has(it.id) && (
                       <RoadmapDetails busy={busy} item={it} openWork={openWork}>
+                        <RoadmapLinks item={it} visit={visit} />
                         <small>
                           {it.phase || "General"} · {it.id}
                         </small>

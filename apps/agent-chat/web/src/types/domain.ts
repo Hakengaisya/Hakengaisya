@@ -58,7 +58,19 @@ export type ChannelType = "discussion" | "work" | "review" | "announcement" | "m
 
 export type RoadmapStatus = "pending" | "in_progress" | "done";
 
+export interface RoadmapRoute {
+  room: string;
+  id: string;
+  title: string;
+  status: RoadmapStatus;
+  round: number;
+  source_changed?: boolean;
+}
+
 export interface RoadmapItem {
+  routes?: RoadmapRoute[];
+  source?: RoadmapRoute;
+  delivery_check?: string;
   tasks?: { room: string; id: string; title: string; state: string; round?: number }[];
   completed_at?: string;
   archived_at?: string;
@@ -75,6 +87,7 @@ export interface RoadmapItem {
 }
 
 export type RoadmapChange =
+  | { op: "route"; id: string; expected_updated_at: string; target_room: string; title: string; phase?: string; details: string; acceptance: string }
   | { op: "add"; title: string; phase?: string; details?: string; status?: RoadmapStatus }
   | { op: "update"; id: string; expected_updated_at?: string; title?: string; phase?: string; details?: string; status?: RoadmapStatus }
   | { op: "reopen"; id: string; status?: "pending" | "in_progress" }

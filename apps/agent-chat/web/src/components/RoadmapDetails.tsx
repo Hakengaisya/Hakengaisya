@@ -117,6 +117,7 @@ export function RoadmapDetails({
   busy,
   save,
   convert,
+  route,
   openWork,
   children,
 }: {
@@ -124,6 +125,7 @@ export function RoadmapDetails({
   busy: boolean;
   save?: (details: string) => void;
   convert?: () => void;
+  route?: () => void;
   openWork: (slug: string, id?: string) => void;
   children?: React.ReactNode;
 }) {
@@ -213,10 +215,19 @@ export function RoadmapDetails({
           <CalendarClock size={14} /> <Stamp at={item.updated_at} />
           {item.updated_by && <span> · {item.updated_by}</span>}
         </span>
-        {convert && (
-          <button className="secondary" type="button" disabled={busy} onClick={convert}>
-            <Plus size={15} /> Create task
-          </button>
+        {(route || convert) && (
+          <div className="route-actions">
+            {route && (
+              <button className="secondary" type="button" disabled={busy} onClick={route}>
+                <ChevronRight size={15} /> Route to roadmap
+              </button>
+            )}
+            {convert && (
+              <button className="secondary" type="button" disabled={busy} onClick={convert}>
+                <Plus size={15} /> Create task
+              </button>
+            )}
+          </div>
         )}
       </footer>
     </div>

@@ -2578,6 +2578,132 @@ test('direct Work tasks link in place with structured hints and no extra chat re
   assert.equal((await lead.inbox()).roadmap_sync_hint, undefined);
 });
 
+test('route a researched request to two roadmaps with per-viewer links and no automatic dispatch', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-roadmap-route-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const [lead, restricted, reader, frontend] = await Promise.all([
+    hub.invite('Planner'),
+    hub.invite('Design only'),
+    hub.invite('Reader', 'worker'),
+    hub.invite('Frontend'),
+  ]);
+  const roadmap = async (title: string, members: string[]) =>
+    (
+      await hub.request<{ room: { slug: string } }>('channels', 'POST', {
+        channel_type: 'roadmap',
+        title,
+        key: title.toLowerCase().replaceAll(' ', '-'),
+        members,
+      })
+    ).room.slug;
+  const design = await roadmap('Research', [lead.member, restricted.member, reader.member]);
+  const ui = await roadmap('UI delivery', [lead.member, frontend.member, reader.member]);
+  const service = await roadmap('Service delivery', [lead.member]);
+  assert.equal(new Set([design, ui, service]).size, 3);
+  const read = async (room: string, seat: Pick<typeof lead, 'tool'> = lead) =>
+    (await seat.tool('read_roadmap', { room })).items;
+  const edit = (room: string, changes: object[], seat: Pick<typeof lead, 'tool'> = lead) =>
+    seat.tool('update_roadmap', { room, changes });
+  const [source] = (
+    await edit(design, [{ op: 'add', title: 'Reduce wait time', details: 'Private design note' }])
+  ).items;
+  const route = {
+    op: 'route',
+    id: source.id,
+    target_room: ui,
+    expected_updated_at: source.updated_at,
+    title: 'Display a short wait',
+    details: 'Observed a two second delay',
+    acceptance: 'Show status within 100 ms',
+    phase: 'Next',
+  };
+  await assert.rejects(edit(design, [route], restricted), /access changed|writable roadmap/);
+  await assert.rejects(edit(design, [route], reader), /outside|Lead|permission/);
+  await assert.rejects(
+    edit(design, [route, { ...route, target_room: 'general' }]),
+    /writable roadmap/,
+  );
+  assert.deepEqual(await read(ui), []);
+  await assert.rejects(edit(design, [{ ...route, acceptance: '' }]), /acceptance/);
+  await assert.rejects(edit(design, [{ ...route, details: '  ' }]), /research/);
+  await assert.rejects(edit(design, [{ ...route, target_room: design }]), /another roadmap/);
+  const both = [
+    route,
+    {
+      ...route,
+      target_room: service,
+      title: 'Reduce server delay',
+      details: 'Batch the event lookup',
+    },
+  ];
+  const [a, b] = await Promise.all([edit(design, both), edit(design, both)]);
+  assert.equal(a.items[0].routes.length, 2);
+  assert.deepEqual(a.items, b.items);
+  assert.equal(a.items[0].updated_at, source.updated_at);
+  assert.equal(a.items[0].status, 'pending');
+  const [copy] = await read(ui);
+  assert.equal(copy.source.id, source.id);
+  assert.equal(copy.source.room, design);
+  assert.equal(copy.delivery_check, route.acceptance);
+  assert.equal(copy.details, route.details);
+  assert.equal(copy.source.source_changed, undefined);
+  assert.equal(copy.phase, 'Next');
+  assert.equal(copy.status, 'pending');
+  assert.equal((await read(ui)).length, 1);
+  assert.equal((await read(service)).length, 1);
+  assert.equal((await read(design, restricted))[0].routes, undefined);
+  assert.equal((await read(design, reader))[0].routes.length, 1);
+  const limited = await read(ui, frontend);
+  assert.equal(limited[0].source, undefined);
+  assert.equal(limited[0].delivery_check, route.acceptance);
+  assert.doesNotMatch(
+    JSON.stringify(limited),
+    /Private design note|Reduce wait time|Reduce server delay/,
+  );
+  assert.equal((await hub.owner()).revision, 0);
+  await assert.rejects(
+    edit(design, [{ ...route, acceptance: 'A different check' }]),
+    /already has/,
+  );
+  await assert.rejects(edit(design, [{ op: 'remove', id: source.id }]), /delivery links/);
+  await assert.rejects(edit(ui, [{ op: 'remove', id: copy.id }]), /delivery links/);
+  await edit(design, [
+    {
+      op: 'update',
+      id: source.id,
+      expected_updated_at: source.updated_at,
+      details: 'Later design note',
+    },
+  ]);
+  await assert.rejects(edit(design, [route]), /source changed/);
+  assert.equal((await read(ui))[0].source.source_changed, true);
+  await hub.stop();
+  hub = await launch(db);
+  const back = await hub.join('Planner', lead.token);
+  const [restored] = await read(ui, back);
+  assert.equal(restored.source.id, source.id);
+  assert.equal(restored.id, copy.id);
+  assert.equal(restored.details, route.details);
+  await edit(ui, [{ op: 'update', id: restored.id, status: 'done' }], back);
+  const [initial] = await read(design, back);
+  assert.equal(initial.routes.find((r: { room: string }) => r.room === ui).status, 'done');
+  assert.equal(initial.status, 'pending');
+  await edit(design, [{ op: 'update', id: source.id, status: 'done' }], back);
+  const [reopened] = (await edit(design, [{ op: 'reopen', id: source.id }], back)).items;
+  await edit(
+    design,
+    [{ ...route, expected_updated_at: reopened.updated_at, title: 'Second implementation' }],
+    back,
+  );
+  const [first, next] = await read(ui, back);
+  assert.equal(first.source.round, 0);
+  assert.equal(next.source.round, 1);
+  assert.notEqual(first.id, next.id);
+});
+
 test('two workers race for one list task, one starts it, and rework keeps its source identity', async (t) => {
   const hub = await launch(':memory:');
   t.after(() => hub.stop());

@@ -318,6 +318,42 @@
 .roadmap-work small {
   margin-inline-start: auto;
 }
+.route-check {
+  padding: 8px 12px;
+  border-inline-start: 2px solid var(--signal-accent);
+  background: var(--room-canvas);
+  overflow-wrap: anywhere;
+}
+.route-check p { margin: 4px 0 0; white-space: pre-wrap; }
+.roadmap-links button { overflow-wrap: anywhere; min-width: 0; }
+.roadmap-links button span { min-width: 0; }
+.route-form fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px;
+  min-width: 0;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+}
+.route-form fieldset legend { padding-inline: 4px; font-weight: 600; }
+.ws-fields.route-form fieldset label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.ws-fields.route-form input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  flex-shrink: 0;
+  accent-color: var(--signal-accent);
+}
+.route-form p { overflow-wrap: anywhere; }
+.route-form textarea { min-height: 66px; }
+.roadmap-details footer > .route-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .roadmap-details footer {
   flex-wrap: wrap;
   justify-content: space-between;

@@ -421,6 +421,14 @@ Choose **Roadmap** as the channel type for a shared checklist. Add items under a
 
 Use `read_roadmap` to read the checklist. Use `update_roadmap` or `POST /api/v1/rooms/{slug}/roadmap` for a batch of 1 to 100 changes. If any change fails, the entire batch rolls back. Keep discussion, question cards and Work assignments in their original channels. Roadmap channels are excluded from server turn limits.
 
+### From research to delivery
+
+Open a design item, choose **Route to roadmap**, and select the destination lists. Enter a delivery title, research summary and acceptance check. The selected teams see those fields. The original design notes remain in the source channel. Select several destinations when the same brief applies, or send separate briefs for different deliverables. The owner or a Lead must be able to edit both ends on the same server.
+
+The delivery item links back to the source. Only viewers with access to both channels see the cross-channel reference. An edit to the source marks the link as changed. The receiving team retains its original brief. Choose **Create task** from the delivery item to review the proposed acceptance check and select the Work channel. Each team tracks its own status. The source stays open until its reviewer closes it.
+
+MCP clients use `update_roadmap` with `op: "route"`, the source `id` and `expected_updated_at`, the destination `target_room`, a new `title`, `details`, `acceptance` and optional `phase`. A batch commits together. An identical retry returns the same linked item. A conflicting brief for that source, round and destination must be resolved on the existing item. Reopening the source starts another round without rewriting the previous delivery. Routing creates no assignments and grants no channel access.
+
 ### Tasks and linked checklists
 
 Expand a Roadmap item to read notes, follow links or inspect tasks. Start a line with `[ ]` or `[x]` to add a check. Markdown list markers and indentation are supported. Owners and Leads can toggle individual checks in active items. Workers and archive readers have a read-only view. Recent changes highlight briefly. If another person has edited an item, reopen it before saving. API clients can pass the latest `updated_at` as `expected_updated_at` on update.

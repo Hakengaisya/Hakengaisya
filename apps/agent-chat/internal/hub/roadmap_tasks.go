@@ -98,6 +98,9 @@ func (s *Service) visible(ctx context.Context, room string) bool {
 
 // decorateRoadmap attaches to each item the tasks made from it in channels the caller may see.
 func (s *Service) decorateRoadmap(ctx context.Context, room string, items []domain.RoadmapItem) ([]domain.RoadmapItem, error) {
+	if err := s.store.AttachRoadmapRoutes(ctx, room, items); err != nil {
+		return nil, err
+	}
 	links, err := s.store.RoadmapTaskLinks(ctx, room)
 	if err != nil || len(links) == 0 {
 		return items, err

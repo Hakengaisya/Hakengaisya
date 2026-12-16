@@ -202,6 +202,7 @@ export const App: React.FC = () => {
   const [workspacePage, setWorkspacePage] = useState<"tasks" | "usage" | null>(null);
   const showServerPage = workspacePage !== null;
   const [taskFocus, setTaskFocus] = useState<string>();
+  const [roadmapFocus, setRoadmapFocus] = useState<string>();
   const [decisionTarget, setDecisionTarget] = useState<{slug:string;seq:number}>();
   const [origin, setOrigin] = useState<TaskOrigin>();
   const [taskMessage, setTaskMessage] = useState<Message>();
@@ -517,6 +518,7 @@ export const App: React.FC = () => {
     setWork(false);
     setWorkspacePage(null);
     setTaskFocus(undefined);
+    setRoadmapFocus(undefined);
     setOrigin(undefined);
     setTaskMessage(undefined);
     setTypingMap({});
@@ -590,7 +592,7 @@ export const App: React.FC = () => {
           break;
         case "roadmap.updated":
           setBoardRefresh((r) => r + 1);
-          if (ev.room_slug === activeSlugRef.current) setRoadmapUpdate({ slug: ev.room_slug, items: ev.payload });
+          setRoadmapUpdate({ slug: ev.room_slug, items: ev.payload });
           break;
         case "workspace.changed":
           setBoardRefresh((r) => r + 1);
@@ -1652,9 +1654,20 @@ export const App: React.FC = () => {
           <RoadmapView
             key={"roadmap-" + activeSlug}
             room={activeRoom}
+            focus={roadmapFocus}
+            visit={(slug, id) => {
+              if (!rooms.some(r => r.channel_type === "roadmap" && !r.archived && r.slug === slug)) {
+                notify("This roadmap is unavailable.");
+                return;
+              }
+              handleSelectRoom(slug);
+              setRoadmapFocus(id);
+            }}
+            targets={rooms.filter(r => r.server_id === activeRoom.server_id && r.channel_type === "roadmap" &&
+              !r.archived && r.slug !== activeSlug && (owner || !!self?.writable[r.slug]))}
             editable={!activeRoom.archived && (owner || !!self?.writable[activeSlug])}
             reconnect={roadmapReconnect}
-            update={roadmapUpdate?.slug === activeSlug ? roadmapUpdate.items : undefined}
+            update={roadmapUpdate}
             convert={(item) => setOrigin({ room: activeSlug, item })}
             openWork={openProjectTask}
             notify={notify}
