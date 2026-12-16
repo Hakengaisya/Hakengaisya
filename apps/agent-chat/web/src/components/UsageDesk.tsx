@@ -14,6 +14,8 @@ import type { Server, Room, Access } from "../types/domain";
 import { request, APIError } from "../api/client";
 import {
   collectionStatus,
+  seconds,
+  type AcceptedUsage,
   cost,
   count,
   dollars,
@@ -178,6 +180,48 @@ function SessionBreakdown({ sessions, owner }: { sessions: UsageSession[]; owner
         );
       })}
     </div>
+  );
+}
+
+function AcceptedTasks({ report: a }: { report: AcceptedUsage }) {
+  const avg = (value: number | null) =>
+    value === null ? "—" : value.toLocaleString(undefined, { maximumFractionDigits: 1 });
+  const rate = a.cache_hit_rate === null
+    ? "—" : a.cache_hit_rate.toLocaleString(undefined, { style: "percent", maximumFractionDigits: 2 });
+  const stats = [
+    ["Mean input", avg(a.mean_input), a.input_tasks],
+    ["Mean output", avg(a.mean_output), a.output_tasks],
+    ["Cache hit rate", rate, a.cache_tasks],
+    ["Mean cost", dollars(a.mean_cost_usd), a.cost_tasks],
+    ["Mean work time", seconds(a.mean_wall_seconds), a.wall_tasks],
+  ] as const;
+  return (
+    <details className="usage-accepted">
+      <summary>
+        Per accepted task
+        <span>{count(a.tasks)} accepted · {count(a.complete)} with all attempts in view</span>
+      </summary>
+      {a.tasks ? (
+        <>
+          <dl className="usage-metrics">
+            {stats.map(([title, value, n]) => (
+              <div key={title}>
+                <dt>{title}</dt>
+                <dd>{value}</dd>
+                <small>{count(n)} of {count(a.tasks)} tasks</small>
+              </div>
+            ))}
+          </dl>
+          <p>
+            Uses the final submissions in this period that have been accepted. Each figure includes retries
+            of the same task only when all attempts are visible and reported that figure.
+            Time adds reported durations. Cache rate weights input tokens. A dash means no complete reports.
+          </p>
+        </>
+      ) : (
+        <p>No accepted submissions in this period. Pending and returned work stays in the totals above.</p>
+      )}
+    </details>
   );
 }
 
@@ -494,6 +538,7 @@ export default function UsageDesk({ server, self, rooms, revision, nav, close, o
         ) : summary?.total.submissions ? (
           <>
             <Totals t={summary.total} />
+            {summary.accepted && <AcceptedTasks report={summary.accepted} />}
             <div className="usage-sections" role="group" aria-label="Group usage by">
               {buttons.map((d) => (
                 <button key={d} onClick={() => change(d)} aria-pressed={by === d}>

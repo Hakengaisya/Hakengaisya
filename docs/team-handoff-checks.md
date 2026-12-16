@@ -64,6 +64,8 @@ This exercises actual Hub requests, policy decisions, SQLite persistence and fil
 
 ## Compare the result
 
+Use the existing **Usage** report to inspect the completed task and its retries. Limit the view to the final submission and confirm that the task still counts but its partial measurements drop out of each mean. For a project-wide comparison, record revision work under different task IDs and reviewer calls separately. The submission report cannot attribute those costs automatically.
+
 Run the same small task with the same allowed clients, model settings, inputs, time budget and checks. Keep first-run and warm-session results separate. Record the number of comparable runs and any differences in access or provider conditions.
 
 - Measure time to the first useful response from the original request. Exclude launch and presence events.

@@ -42,6 +42,22 @@ const result: Summary = {
   total,
 };
 const seats = { general: "author" };
+test("per-task evidence excludes partial attempts and inconsistent cache reports", () => {
+  const accepted = {
+    tasks: 2, complete: 1, input_tasks: 1, output_tasks: 1, cost_tasks: 0, wall_tasks: 1, cache_tasks: 1,
+    mean_input: 1500, mean_output: 35, mean_cost_usd: null, mean_wall_seconds: 0,
+    cached_input: 700, cache_input: 1500, cache_hit_rate: 0.4667,
+  };
+  const valid = (overrides: object) => verifyUsage(
+    { ...result, accepted: { ...accepted, ...overrides } }, "home", "self", "member", seats,
+  );
+  assert.ok(valid({}));
+  for (const bad of [
+    { tasks: 4 }, { complete: 3 }, { wall_tasks: 2 }, { mean_cost_usd: 0 }, { mean_input: null },
+    { mean_input: 1501 }, { mean_output: -1 }, { mean_wall_seconds: Infinity },
+    { cache_hit_rate: 0.5 }, { cache_tasks: 0 }, { cached_input: 1501 }, { cache_input: 0 },
+  ]) assert.equal(valid(bad), false);
+});
 test("unknown values differ from a measured zero", () => {
   const empty = {
     ...total,

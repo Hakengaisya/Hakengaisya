@@ -27,6 +27,7 @@ type TaskUsageSetting struct {
 
 // UsageEvent is one committed task submission. A nil figure was not reported.
 type UsageEvent struct {
+	Accepted          bool
 	At                time.Time
 	InputTokens       *int64
 	CachedInputTokens *int64
@@ -186,10 +187,29 @@ type UsageSession struct {
 	OutsideTasks UsageFigures `json:"outside_tasks"`
 }
 
+// Only tasks with all their attempts in scope contribute to an observed average.
+type AcceptedUsage struct {
+	Tasks           int      `json:"tasks"`
+	Complete        int      `json:"complete"`
+	InputTasks      int      `json:"input_tasks"`
+	OutputTasks     int      `json:"output_tasks"`
+	CostTasks       int      `json:"cost_tasks"`
+	WallTasks       int      `json:"wall_tasks"`
+	CacheTasks      int      `json:"cache_tasks"`
+	MeanInput       *float64 `json:"mean_input"`
+	MeanOutput      *float64 `json:"mean_output"`
+	MeanCostUSD     *float64 `json:"mean_cost_usd"`
+	MeanWallSeconds *float64 `json:"mean_wall_seconds"`
+	CacheInput      int64    `json:"cache_input"`
+	CachedInput     int64    `json:"cached_input"`
+	CacheHitRate    *float64 `json:"cache_hit_rate"`
+}
+
 type UsageSummary struct {
-	From     *time.Time `json:"from,omitempty"`
-	To       *time.Time `json:"to,omitempty"`
-	ServerID string     `json:"server_id"`
+	Accepted AcceptedUsage `json:"accepted"`
+	From     *time.Time    `json:"from,omitempty"`
+	To       *time.Time    `json:"to,omitempty"`
+	ServerID string        `json:"server_id"`
 	// Scope is owner, lead (channels where the invitation holds a seat) or self (own submissions only).
 	Scope   string       `json:"scope"`
 	GroupBy string       `json:"group_by,omitempty"`

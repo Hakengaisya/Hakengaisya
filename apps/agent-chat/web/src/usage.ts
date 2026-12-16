@@ -43,7 +43,24 @@ export type UsageSession = {
   in_tasks: UsageFigures;
   outside_tasks: UsageFigures;
 };
+export type AcceptedUsage = {
+  tasks: number;
+  complete: number;
+  input_tasks: number;
+  output_tasks: number;
+  cost_tasks: number;
+  wall_tasks: number;
+  cache_tasks: number;
+  mean_input: number | null;
+  mean_output: number | null;
+  mean_cost_usd: number | null;
+  mean_wall_seconds: number | null;
+  cache_input: number;
+  cached_input: number;
+  cache_hit_rate: number | null;
+};
 export type Summary = {
+  accepted?: AcceptedUsage;
   sessions?: UsageSession[];
   server_id: string;
   scope: UsageScope;
@@ -143,6 +160,27 @@ function validSession(s: UsageSession, scope: UsageScope, seats?: Record<string,
   );
 }
 
+function validAccepted(a: AcceptedUsage, t: UsageTotals) {
+  if (!a || !int(a.tasks) || a.tasks > t.submissions || !int(a.complete) || a.complete > a.tasks)
+    return false;
+  const figure = (n: number, value: number | null, reported: number, total: number) =>
+    int(n) && n <= a.complete && n <= reported &&
+    (n === 0 ? value === null : nonNegative(value) && value <= total / n + Math.max(1, total) * 1e-12);
+  return (
+    figure(a.input_tasks, a.mean_input, t.input_reported, t.input_tokens) &&
+    figure(a.output_tasks, a.mean_output, t.output_reported, t.output_tokens) &&
+    figure(a.cost_tasks, a.mean_cost_usd, t.cost_reported, t.cost_usd) &&
+    figure(a.wall_tasks, a.mean_wall_seconds, t.wall_reported, t.wall_seconds) &&
+    int(a.cache_tasks) && a.cache_tasks <= a.input_tasks && a.cache_tasks <= t.cache_reported &&
+    int(a.cache_input) && int(a.cached_input) && a.cached_input <= a.cache_input &&
+    a.cache_input <= t.cache_input_tokens && a.cached_input <= t.cached_input_tokens &&
+    (a.cache_tasks === 0
+      ? a.cache_input === 0 && a.cache_hit_rate === null
+      : a.cache_input > 0 && nonNegative(a.cache_hit_rate) && a.cache_hit_rate <= 1 &&
+        Math.abs(a.cache_hit_rate - a.cached_input / a.cache_input) < 0.000051)
+  );
+}
+
 export function verifyUsage(
   data: Summary,
   server: string,
@@ -157,6 +195,7 @@ export function verifyUsage(
     data?.scope !== scope ||
     data?.group_by !== by ||
     !totals(data.total) ||
+    (data.accepted !== undefined && !validAccepted(data.accepted, data.total)) ||
     (data.sessions !== undefined &&
       (!Array.isArray(data.sessions) ||
         (!!room && data.sessions.length > 0) ||
@@ -223,8 +262,10 @@ export function dollars(value: number | null) {
   return value.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
 }
 export function duration(t: UsageTotals) {
-  if (!t.wall_reported) return "—";
-  const s = t.wall_seconds;
+  return seconds(t.wall_reported ? t.wall_seconds : null);
+}
+export function seconds(s: number | null) {
+  if (s === null) return "—";
   if (s > 0 && s < 0.1) return "<0.1s";
   if (s < 60) return Math.round(s * 10) / 10 + "s";
   const whole = Math.round(s);

@@ -47,6 +47,7 @@ func (s *Service) Usage(ctx context.Context, q domain.UsageQuery) (domain.UsageS
 		return domain.UsageSummary{}, err
 	}
 	groups := map[string]*domain.UsageGroup{}
+	var accepted taskReport
 	for _, e := range events {
 		if a != nil && (a.Seats[e.Room] == "" || out.Scope == "self" && a.Seats[e.Room] != e.MemberID) {
 			continue
@@ -55,6 +56,7 @@ func (s *Service) Usage(ctx context.Context, q domain.UsageQuery) (domain.UsageS
 			continue
 		}
 		addUsage(&out.Total, e)
+		accepted.record(e)
 		if q.GroupBy == "" {
 			continue
 		}
@@ -76,6 +78,7 @@ func (s *Service) Usage(ctx context.Context, q domain.UsageQuery) (domain.UsageS
 		}
 		addUsage(&groups[g.Key].UsageTotals, e)
 	}
+	out.Accepted = accepted.acceptedSummary()
 	finishUsage(&out.Total)
 	if s.sessionHome != "" && q.Room == "" {
 		if out.Sessions, err = s.sessionUsage(ctx, a, out.ServerID, q.From, q.To); err != nil {

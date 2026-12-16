@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS usage_events (
  PRIMARY KEY(room_slug,revision)
 );
 CREATE INDEX IF NOT EXISTS usage_events_at ON usage_events(at);
+CREATE INDEX IF NOT EXISTS usage_accepted_version ON company_events(room_slug,json_extract(action,'$.id'),json_extract(action,'$.version'))
+ WHERE json_extract(action,'$.op')='accept';
 CREATE TABLE IF NOT EXISTS cli_bindings (
  member_id TEXT PRIMARY KEY REFERENCES members(member_id) ON DELETE CASCADE,
  client_type TEXT NOT NULL,
@@ -176,7 +178,9 @@ func (s *Store) FillUsage(ctx context.Context, room string, revision int64, gap 
 
 // UsageEvents returns a server's rows with from <= at < to; a zero bound is open.
 func (s *Store) UsageEvents(ctx context.Context, serverID string, from, to time.Time) ([]domain.UsageEvent, error) {
-	query := `SELECT u.room_slug,u.at,u.source,u.task,u.task_version,u.attempt,u.department,u.member_id,u.client_type,u.input_tokens,u.cached_input_tokens,u.output_tokens,u.cost_usd,u.wall_seconds
+	query := `SELECT u.room_slug,u.at,u.source,u.task,u.task_version,u.attempt,u.department,u.member_id,u.client_type,u.input_tokens,u.cached_input_tokens,u.output_tokens,u.cost_usd,u.wall_seconds,
+ EXISTS(SELECT 1 FROM company_events e WHERE e.room_slug=u.room_slug AND json_extract(e.action,'$.op')='accept'
+  AND json_extract(e.action,'$.id')=u.task AND json_extract(e.action,'$.version')=u.task_version AND e.revision>u.revision)
  FROM usage_events u JOIN rooms r ON r.slug=u.room_slug WHERE r.server_id=?`
 	args := []any{serverID}
 	if !from.IsZero() {
@@ -198,7 +202,7 @@ func (s *Store) UsageEvents(ctx context.Context, serverID string, from, to time.
 		var at int64
 		var input, cached, output sql.NullInt64
 		var cost, wall sql.NullFloat64
-		if err := rows.Scan(&e.Room, &at, &e.Source, &e.Task, &e.TaskVersion, &e.Attempt, &e.Department, &e.MemberID, &e.ClientType, &input, &cached, &output, &cost, &wall); err != nil {
+		if err := rows.Scan(&e.Room, &at, &e.Source, &e.Task, &e.TaskVersion, &e.Attempt, &e.Department, &e.MemberID, &e.ClientType, &input, &cached, &output, &cost, &wall, &e.Accepted); err != nil {
 			return nil, err
 		}
 		e.At = time.UnixMilli(at).UTC()

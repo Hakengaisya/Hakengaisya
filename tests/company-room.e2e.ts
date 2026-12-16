@@ -938,6 +938,13 @@ test('the usage ledger preserves partial and missing reports under each invitati
   assert.equal(before.total.output_reported, 2);
   assert.equal(before.total.cache_input_tokens, 1500);
   assert.equal(before.total.cache_hit_rate, 0.4667);
+  assert.equal(before.accepted?.tasks, 1);
+  assert.equal(before.accepted?.complete, 1);
+  assert.equal(before.accepted?.mean_input, 0);
+  assert.equal(before.accepted?.mean_output, null);
+  assert.equal(before.accepted?.mean_cost_usd, 0);
+  assert.equal(before.accepted?.mean_wall_seconds, null);
+  assert.equal(before.accepted?.cache_hit_rate, null);
   assert.equal(JSON.stringify(before).includes('private-meter'), false);
   await hub.stop();
   hub = await launch(db);
@@ -958,6 +965,10 @@ test('the usage ledger preserves partial and missing reports under each invitati
   assert.equal(self.total.cost_usd, 0);
   assert.equal(self.total.cost_reported, 1);
   assert.equal(self.total.cache_hit_rate, null);
+  assert.equal(self.accepted?.tasks, 1);
+  const writerOnly = await summary(writer.token);
+  assert.equal(writerOnly.accepted?.tasks, 0);
+  assert.equal(writerOnly.accepted?.mean_input, null);
   const tool = await hub.session(checker.token);
   assert.deepEqual(await tool('usage_summary', { group_by: 'member' }), self);
   assert.equal((await summary(checker.token, `&member=${writer.member}`)).total.submissions, 0);
@@ -1544,6 +1555,9 @@ test('delivery choices defer, return or accept without unintended permission', a
     assert.equal(result.closed, true);
     assert.equal(result.review?.decision, review);
     assert.equal(result.merge?.decision, review === 'accept' ? 'allow' : 'defer');
+    const usage = await h.request<Summary>('usage?room=general');
+    assert.equal(usage.accepted?.tasks, review === 'accept' ? 1 : 0);
+    assert.equal(usage.accepted?.mean_cost_usd, null);
   }
 });
 

@@ -226,6 +226,14 @@ When two or more departments disagree on how to reach one objective, the owner c
 - Verdict and reopen apply to the version you reviewed. If the dispute changed meanwhile, the dialog asks you to review it again. A verdict given in Work also closes the verdict card in chat; the card itself cannot be dismissed.
 - Invited members see the desk read-only.
 
+### Per accepted task
+
+Expand **Per accepted task** in **Usage** for the current period and selection. Each accepted task counts once, tied to the date of the final submission. The Hub matches an acceptance to that exact channel, task and submitted version. The count can change when a pending submission is accepted later. A return or a merge decision alone does not count.
+
+A task contributes to a mean only when every submission of that task is visible in this selection and reports the metric. The per-task figure sums those attempts before averaging. If the first attempt was outside the time range or belonged to another employee outside your view, a later acceptance still counts but its partial usage is excluded from the means. A measured zero is valid. A dash means no complete observations. Cache hit rate divides observed cached tokens by paired input tokens across fully covered tasks.
+
+These are submission measurements. Reported duration excludes any unreported waiting or review time. Replacement task IDs, cancelled work, whole sessions, supervisor calls and other work outside a submission are not added to its per-task figures. The numbers alone cannot establish cost savings or a model recommendation. `usage_summary.accepted` provides the same counts, nullable means and weighted cache rate.
+
 ### Usage reported with deliveries
 
 An employee may submit `usage` with `input_tokens`, `output_tokens` and optional `cached_input_tokens`, `cost_usd` and `wall_seconds`. Report the attempt being submitted, never a session's running total. The Hub records every committed submission once. Missing readings stay unknown unless the owner has enabled the task log option and a matching measurement is available. A submission after a return counts as rework.
