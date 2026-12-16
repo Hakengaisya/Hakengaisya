@@ -12,6 +12,8 @@ const checks = {
 const base = { repository: 'https://github.com/example/app.git', commit: 'a'.repeat(40) };
 const alphaCommit = 'b'.repeat(40);
 const betaCommit = 'c'.repeat(40);
+// Replayed requests return no decision flag; only a fresh verdict event is a decision.
+const isDecision = (result: object) => 'decision' in result && result.decision === true;
 const twoProposals = [
   { department: 'D2', title: 'a' },
   { department: 'D3', title: 'b' },
@@ -528,13 +530,23 @@ test('the owner adopts one proposal; losers stop, dissent is kept and the winner
     () => f.apply(owner, { ...verdict, version: d.version - 1, outcome: 'defer', rationale: 'x' }),
     /changed/,
   );
-  f.apply(owner, {
+  const event = f.apply(owner, {
     ...verdict,
     outcome: 'adopt',
     proposal: f.beta,
     rationale: 'Interop is a hard requirement; the speed advantage is recorded as dissent.',
   });
   const decided = f.dispute();
+  const pkg = d.package;
+  assert.ok(pkg);
+  const recommended = `${pkg.recommendation.outcome}${pkg.recommendation.proposal ? ` ${pkg.recommendation.proposal}` : ''}`;
+  assert.equal(isDecision(event), true);
+  assert.deepEqual(event.message.split('\n'), [
+    `Dispute ${f.disputeID} · Digest choice · verdict adopt ${f.beta}`,
+    'Rationale: Interop is a hard requirement; the speed advantage is recorded as dissent.',
+    `Decision package ${pkg.digest} · round 1 · stop ${pkg.stop} · recommended ${recommended}`,
+    `Dissent: ${f.alpha} ${alphaClaim.id} supported`,
+  ]);
   assert.equal(decided.state, 'adopted');
   assert.equal(decided.verdict?.package_digest, d.package?.digest);
   assert.deepEqual(decided.verdict?.dissent, [
@@ -566,7 +578,7 @@ test('split turns open points into spike questions and stops every proposal', ()
   f.argue();
   const alphaClaim = f.contestAlpha();
   f.file('alphaDev', f.alpha, { op: 'dispute_respond', responses: [] });
-  f.apply(owner, {
+  const event = f.apply(owner, {
     op: 'dispute_verdict',
     dispute: f.disputeID,
     version: f.dispute().version,
@@ -575,6 +587,9 @@ test('split turns open points into spike questions and stops every proposal', ()
   });
   const d = f.dispute();
   assert.equal(d.state, 'split');
+  assert.equal(isDecision(event), true);
+  assert.equal(event.message.split('\n').at(-1), `Spikes: ${alphaClaim.id}`);
+  assert.doesNotMatch(event.message, /Dissent:/);
   assert.equal(d.verdict?.spikes.length, 1);
   assert.match(d.verdict?.spikes[0].question ?? '', new RegExp(`${alphaClaim.id}.*interop`));
   assert.equal(f.job(f.alpha)?.state, 'stopping');
@@ -589,7 +604,7 @@ test('a withdrawal ends the argument and a deferred dispute reopens in a new rou
   assert.equal(d.state, 'decision');
   assert.equal(d.package?.stop, 'withdrawn');
   assert.equal(f.job(f.beta)?.state, 'stopping');
-  f.apply(owner, {
+  const deferred = f.apply(owner, {
     op: 'dispute_verdict',
     dispute: f.disputeID,
     version: d.version,
@@ -597,7 +612,14 @@ test('a withdrawal ends the argument and a deferred dispute reopens in a new rou
     rationale: 'Wait for the next release window.',
   });
   assert.equal(f.dispute().state, 'deferred');
-  f.apply(owner, { op: 'dispute_reopen', dispute: f.disputeID, version: f.dispute().version });
+  assert.equal(isDecision(deferred), true);
+  assert.equal(deferred.message.split('\n').length, 3);
+  const reopened = f.apply(owner, {
+    op: 'dispute_reopen',
+    dispute: f.disputeID,
+    version: f.dispute().version,
+  });
+  assert.equal(isDecision(reopened), false);
   assert.equal(f.dispute().state, 'arguing');
   assert.equal(f.dispute().round, 2);
   assert.equal(f.dispute().previous_verdicts?.[0].outcome, 'defer');

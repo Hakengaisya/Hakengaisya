@@ -40,9 +40,10 @@ type verdictTestBoard struct {
 		Version int    `json:"version"`
 		State   string `json:"state"`
 		Verdict *struct {
-			Outcome  string `json:"outcome"`
-			Proposal string `json:"proposal"`
-			Revision int64  `json:"revision"`
+			Outcome       string `json:"outcome"`
+			Proposal      string `json:"proposal"`
+			Revision      int64  `json:"revision"`
+			PackageDigest string `json:"package_digest"`
 		} `json:"verdict"`
 	} `json:"disputes"`
 }
@@ -376,6 +377,19 @@ func TestVerdictCardAdoptCommitsTheVerdictAndTheCardTogether(t *testing.T) {
 	if q.Status != domain.QuestionAnswered || len(q.Answers) != 1 || !slices.Equal(q.Answers[0].SelectedOptionIDs, []string{"adopt:" + h.alpha}) ||
 		q.AnswerNote != "Alpha meets the throughput check" || q.AnswerSeq == nil || *q.AnswerSeq != seq || res.ReplyMessage.Seq != seq {
 		t.Fatalf("the card was not answered by the verdict commit %d: %+v reply %d", seq, q, res.ReplyMessage.Seq)
+	}
+	// The verdict event is the channel's decision record.
+	reply := res.ReplyMessage
+	if reply.Kind != domain.KindDecision || !reply.IsDecision || !strings.Contains(reply.Content, "Rationale: Alpha meets the throughput check") ||
+		d.Verdict.PackageDigest == "" || !strings.Contains(reply.Content, "Decision package "+d.Verdict.PackageDigest) {
+		t.Fatalf("the verdict event is not the decision record: %+v", reply)
+	}
+	decisions, err := h.svc.SearchMessages(ctx, domain.SearchMessagesInput{Room: "delivery", OnlyDecisions: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(decisions.Messages) != 1 || decisions.Messages[0].Seq != seq {
+		t.Fatalf("the channel's decisions do not list exactly the verdict: %+v", decisions.Messages)
 	}
 	if len(h.cards()) != 1 {
 		t.Fatal("deciding the dispute opened another card")

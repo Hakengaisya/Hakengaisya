@@ -26,6 +26,7 @@ type companyChange struct {
 	ID          string          `json:"id"`
 	Reused      bool            `json:"reused"`
 	StopReceipt bool            `json:"stopReceipt"`
+	Decision    bool            `json:"decision"`
 	Board       json.RawMessage `json:"board"`
 	Revision    int64           `json:"revision"`
 	Message     string          `json:"message"`
@@ -356,7 +357,11 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 			}
 		}
 		body := strings.TrimSpace(strings.Join(names, " ") + " " + result.Message)
-		posted, err := s.PostMessage(ctx, domain.PostMessageInput{Room: room.Slug, MemberID: memberID, Kind: domain.KindChat, Content: body, Company: commit, Control: control})
+		kind := domain.KindChat
+		if result.Decision {
+			kind = domain.KindDecision
+		}
+		posted, err := s.PostMessage(ctx, domain.PostMessageInput{Room: room.Slug, MemberID: memberID, Kind: kind, Content: body, Company: commit, Control: control})
 		if de, ok := domain.AsError(err); ok && de.Code == domain.ErrRoomMismatch && attempt < 2 {
 			continue
 		}

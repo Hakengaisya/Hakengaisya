@@ -698,7 +698,11 @@ export function withdrawProposal(d: Dispute, job: string) {
     if (claim.proposal === job && claim.status === 'pending') claim.status = 'unverified';
 }
 
-/** Applies the owner's verdict. Returns the proposal jobs that must stop. */
+/**
+ * Applies the owner's verdict. Returns the proposal jobs that must stop and the lines the channel's
+ * decision record carries: rationale, package digest, dissent and spikes. Dissent and spikes name
+ * claim IDs only; their text stays in the verdict on the board, which keeps the record bounded.
+ */
 export function applyVerdict(
   d: Dispute,
   input: { outcome: unknown; proposal: unknown; rationale: unknown; by: string; revision: number },
@@ -753,8 +757,19 @@ export function applyVerdict(
     spikes,
   };
   d.state = outcome === 'adopt' ? 'adopted' : outcome === 'split' ? 'split' : 'deferred';
-  if (outcome === 'defer') return [];
-  return d.proposals.map((p) => p.job).filter((job) => job !== winner);
+  const rec = d.package.recommendation;
+  const record = [
+    `Rationale: ${rationale}`,
+    `Decision package ${d.package.digest} · round ${d.package.round} · stop ${d.package.stop} · recommended ${rec.outcome}${rec.proposal ? ` ${rec.proposal}` : ''}`,
+  ];
+  if (dissent.length)
+    record.push(
+      `Dissent: ${dissent.map((entry) => `${entry.job} ${entry.claims.map((c) => `${c.id} ${c.status}`).join(', ')}`).join('; ')}`,
+    );
+  if (spikes.length) record.push(`Spikes: ${spikes.map((s) => s.claim).join(', ')}`);
+  const stops =
+    outcome === 'defer' ? [] : d.proposals.map((p) => p.job).filter((job) => job !== winner);
+  return { stops, record };
 }
 
 export function reopen(d: Dispute) {
