@@ -195,6 +195,10 @@ func (s *Service) CompanyBoard(ctx context.Context, slug string) (domain.Company
 
 // CompanyInbox returns only the next steps for the requesting MCP conversation.
 func (s *Service) CompanyInbox(ctx context.Context, slug, id, session string) (json.RawMessage, error) {
+	return s.readCompanyInbox(ctx, slug, id, session, applyCompanyPolicy, 2)
+}
+
+func (s *Service) readCompanyInbox(ctx context.Context, slug, id, session string, evaluate func(context.Context, any) (companyChange, error), retries int) (json.RawMessage, error) {
 	room, err := s.store.GetRoom(ctx, slug)
 	if err != nil {
 		return nil, err
@@ -225,7 +229,7 @@ func (s *Service) CompanyInbox(ctx context.Context, slug, id, session string) (j
 	if _, root, ok := arenaRoot(room); ok {
 		request["worktreeRoot"] = filepath.ToSlash(root)
 	}
-	result, err := applyCompanyPolicy(ctx, request)
+	result, err := evaluate(ctx, request)
 	if err != nil {
 		return nil, err
 	}
@@ -251,9 +255,15 @@ func (s *Service) CompanyInbox(ctx context.Context, slug, id, session string) (j
 		return nil, err
 	}
 	nowHeld := latest.Paused || latest.MaxAutoTurns > 0 && latest.AutoTurnsUsed >= latest.MaxAutoTurns
-	if current.MCPSessionID != session || current.Removed || current.Muted || current.Status == domain.StatusOffline ||
-		latest.Archived || snapshot.Revision != view.Revision || held != nowHeld {
-		return nil, domain.NewError(domain.ErrRoomMismatch, "Channel changed. Read company_inbox again.", "")
+	if current.MCPSessionID != session || current.Removed || current.Muted || current.Status == domain.StatusOffline || latest.Archived {
+		return nil, domain.NewError(domain.ErrRoomMismatch, "The work seat changed. Rejoin the channel before reading the inbox.", "")
+	}
+	if snapshot.Revision != view.Revision || held != nowHeld {
+		// A concurrent transition can finish while the controller prepares this read.
+		if retries > 0 && ctx.Err() == nil {
+			return s.readCompanyInbox(ctx, slug, id, session, evaluate, retries-1)
+		}
+		return nil, domain.NewError(domain.ErrRoomMismatch, "Work changed during the read. Check company_inbox again.", "")
 	}
 	inbox, err := s.withDeliveryReceipts(ctx, room.Slug, id, view.Board, result.Inbox)
 	if err != nil {

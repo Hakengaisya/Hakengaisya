@@ -308,10 +308,19 @@ func (s *Service) waitChannels(ctx context.Context, in domain.WaitForMessagesInp
 		}()
 	}
 
-	var (
-		firstErr error
-		timeout  *channelOutcome
-	)
+	changed := func(seats []channelSeat) domain.WaitForMessagesResult {
+		next := make(map[string]int64, len(seats))
+		for _, seat := range seats {
+			if seatOf(channels, seat.room) == seat.member.MemberID {
+				next[seat.room] = after[seat.room]
+			} else {
+				next[seat.room] = seat.member.LastReadSeq
+			}
+		}
+		return domain.WaitForMessagesResult{Messages: []domain.Message{}, ChannelsChanged: true, Channels: seatList(seats), AfterSeqs: next}
+	}
+	var firstErr error
+	timedOut := false
 	for pending := len(channels); pending > 0; {
 		select {
 		case <-ctx.Done():
@@ -321,11 +330,14 @@ func (s *Service) waitChannels(ctx context.Context, in domain.WaitForMessagesInp
 				continue
 			}
 			_, now, err := s.invitationSeats(callerCtx, a)
-			if err == nil && sameChannels(now, channels) {
+			if err != nil {
+				return domain.WaitForMessagesResult{}, err
+			}
+			if sameChannels(now, channels) {
 				continue
 			}
 			cancel(siblingDone{domain.StatusOnline, 1500 * time.Millisecond})
-			return domain.WaitForMessagesResult{Messages: []domain.Message{}, ChannelsChanged: true, Channels: channels, AfterSeqs: after}, nil
+			return changed(now), nil
 		case o := <-done:
 			pending--
 			switch {
@@ -338,16 +350,18 @@ func (s *Service) waitChannels(ctx context.Context, in domain.WaitForMessagesInp
 			case o.res.TimedOut:
 				// Every channel times out together; each cursor moves past what it scanned.
 				after[o.room] = s.scannedTo(ctx, o.room, seatOf(channels, o.room), after[o.room], in.OnlyMentions)
-				if timeout == nil {
-					timeout = &o
-				}
+				timedOut = true
 				continue
 			}
 			if n := len(o.res.Messages); n > 0 {
 				if fresh, err := s.store.ResolveAccess(ctx, a.Digest); err != nil || fresh.Seats[o.room] != seatOf(channels, o.room) {
 					// The invitation lost this channel while waiting: withhold its messages.
 					cancel(siblingDone{domain.StatusOnline, 1500 * time.Millisecond})
-					return domain.WaitForMessagesResult{Messages: []domain.Message{}, ChannelsChanged: true, Channels: channels, AfterSeqs: after}, nil
+					_, now, err := s.invitationSeats(callerCtx, a)
+					if err != nil {
+						return domain.WaitForMessagesResult{}, err
+					}
+					return changed(now), nil
 				}
 				after[o.room] = max(after[o.room], o.res.Messages[n-1].Seq)
 			}
@@ -355,8 +369,9 @@ func (s *Service) waitChannels(ctx context.Context, in domain.WaitForMessagesInp
 			return withChannels(o, channels, after), nil
 		}
 	}
-	if timeout != nil {
-		return withChannels(*timeout, channels, after), nil
+	if timedOut {
+		// No channel produced an event. Never attribute the timeout to the fastest waiter.
+		return domain.WaitForMessagesResult{TimedOut: true, Messages: []domain.Message{}, Channels: channels, AfterSeqs: after}, nil
 	}
 	if firstErr == nil {
 		firstErr = errNoChannel

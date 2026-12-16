@@ -1667,8 +1667,8 @@ func runChannelsStream(ctx context.Context, opts streamOptions) error {
 			lastErr = nil
 			backoff = 500 * time.Millisecond
 		}
-		for room, seq := range res.AfterSeqs {
-			after[room] = seq
+		if res.AfterSeqs != nil || res.ChannelsChanged {
+			after = res.AfterSeqs
 		}
 		if res.ChannelsChanged {
 			fmt.Fprintf(opts.Stderr, "[%s] channels changed; watching %d channels\n", profile.Current.CLIName, len(res.Channels))

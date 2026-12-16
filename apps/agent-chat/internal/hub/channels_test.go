@@ -195,6 +195,9 @@ func TestAllChannelWaitWatchesEveryChannel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if res.Room != "" || res.RoomState.Room != "" || res.LatestSeq != 0 || len(res.Channels) != 2 {
+		t.Fatalf("a quiet timeout must not name a source room: %+v", res)
+	}
 	if !res.TimedOut || len(res.Messages) != 0 || res.AfterSeqs["delivery"] != sent.Seq {
 		t.Fatalf("expected a clean timeout without repeats: %+v", res)
 	}
@@ -551,6 +554,9 @@ func TestCreateRoomSupportsAllChannelWaitWithoutClientBinding(t *testing.T) {
 	if first.err != nil || !first.res.ChannelsChanged {
 		t.Fatalf("new grant did not refresh subscriptions: %+v %v", first.res, first.err)
 	}
+	if !slices.Equal(rooms(first.res.Channels), []string{"general", "new-team"}) || len(first.res.AfterSeqs) != 2 || first.res.AfterSeqs[r.Slug] != 0 {
+		t.Fatalf("missing grant or skipped first message: %+v", first.res)
+	}
 	second, err := wait(first.res.AfterSeqs)
 	if err != nil || second.Room != r.Slug || len(second.Messages) != 1 || second.Messages[0].Seq != sent.Seq || second.AfterSeqs[r.Slug] != sent.Seq {
 		t.Fatalf("first request was lost: %+v %v", second, err)
@@ -611,6 +617,41 @@ func TestAllChannelWaitFollowsChannelGrants(t *testing.T) {
 	}
 	if m := h.member("leads", fresh.Seats["leads"]); m.ClientType != "codex" || m.ConversationRef != "thread-7" {
 		t.Fatalf("the new seat did not take the invitation's client binding: %+v", m)
+	}
+}
+
+func TestAllChannelChangeDropsRetiredSeatsAndPreservesUnchangedCursors(t *testing.T) {
+	h := newChannelHub(t)
+	ctx, worker := h.grant("", "Reader", "worker", "general", "delivery")
+	if _, err := h.svc.JoinRoom(ctx, domain.JoinRoomInput{Room: "general", AgentName: worker.Name}); err != nil {
+		t.Fatal(err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	type outcome struct {
+		res domain.WaitForMessagesResult
+		err error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		r, e := h.svc.WaitForMessages(waitCtx, domain.WaitForMessagesInput{AllChannels: true, TimeoutSec: 5, AfterSeqs: map[string]int64{"general": 8, "delivery": 6}})
+		done <- outcome{r, e}
+	}()
+	for h.member("general", worker.Seats["general"]).Status != domain.StatusListening ||
+		h.member("delivery", worker.Seats["delivery"]).Status != domain.StatusListening {
+		if waitCtx.Err() != nil {
+			t.Fatal("wait did not start")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.grant(worker.ID, worker.Name, "worker", "general", "review")
+	o := <-done
+	if o.err != nil || !o.res.ChannelsChanged || !slices.Equal(rooms(o.res.Channels), []string{"general", "review"}) ||
+		len(o.res.AfterSeqs) != 2 || o.res.AfterSeqs["general"] != 8 || o.res.AfterSeqs["review"] != 0 {
+		t.Fatalf("unexpected grant update: %+v %v", o.res, o.err)
+	}
+	if _, ok := o.res.AfterSeqs["delivery"]; ok {
+		t.Fatal("retired cursor was retained")
 	}
 }
 

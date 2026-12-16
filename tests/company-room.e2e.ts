@@ -3312,6 +3312,9 @@ test('creating a channel grants selected invitations before the first message', 
   });
   const change = await waiting;
   assert.equal(change.channels_changed, true);
+  assert.ok(change.channels.some((seat: { room: string }) => seat.room === 'billing'));
+  assert.equal(change.after_seqs.billing, 0);
+  assert.deepEqual((await receiver.inbox()).items, []);
   const next = await wait(change.after_seqs);
   assert.equal(next.room, 'billing');
   assert.equal(next.messages[0].content, 'First request');
@@ -3325,6 +3328,7 @@ test('creating a channel grants selected invitations before the first message', 
   await assert.rejects(receiver.tool('company_inbox', args), /acting session/);
   const joined = await receiver.tool('join_room', { ...args, agent_name: 'Receiver' });
   assert.match(joined.etiquette_hint, /all_channels=true/);
+  assert.doesNotMatch(joined.etiquette_hint, /update_room|invite_agent|mark_decision/);
   assert.equal(joined.member.auto_wake, false);
   assert.deepEqual((await receiver.tool('company_inbox', args)).items, []);
 });
@@ -3388,6 +3392,21 @@ test('one invited session can receive work in a second channel without mixing qu
   assert.equal(started.dispatch.actor_context, second.member_id);
   assert.deepEqual((await tool('company_inbox', general)).items, []);
   assert.equal((await tool('company_board', { room: 'general' })).revision, 0);
+  const timeout = await tool('wait_for_messages', {
+    all_channels: true,
+    after_seqs: { ...follow.after_seqs, delivery: started.receipt.seq },
+    timeout_sec: 1,
+    only_mentions: true,
+  });
+  assert.equal(timeout.timed_out, true);
+  assert.equal(timeout.room, undefined);
+  assert.equal(timeout.room_state, undefined);
+  assert.equal(timeout.after_seqs.delivery, started.receipt.seq);
+  assert.ok(timeout.channels.length >= 2);
+  assert.equal(
+    (await tool('company_inbox', second)).items[0].dispatch.run_id,
+    started.dispatch.run_id,
+  );
   await post('review', '@all A review requested before access');
   await hub.request(`access/${self.id}`, 'PATCH', {
     ...grant,

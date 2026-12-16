@@ -767,7 +767,7 @@ type WaitForMessagesResult struct {
 	Messages  []Message     `json:"messages"`
 	RoomEvent RoomEventKind `json:"room_event,omitempty"`
 	LatestSeq int64         `json:"latest_seq"`
-	RoomState RoomState     `json:"room_state"`
+	RoomState RoomState     `json:"room_state,omitzero"`
 	// Set by an all-channel wait: the channel this result comes from, the channels watched,
 	// and the cursors to pass as after_seqs next time. ChannelsChanged ends a wait early when
 	// the invitation's channels change; wait again to watch the new set.
