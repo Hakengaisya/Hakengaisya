@@ -16,6 +16,7 @@ The mode extends the existing Work board. It does not replace supervision, indep
 | 2026-12-15 | First scope is invited participants on one host. Remote teams stay deferred until sandboxing and the remote trust model exist. | Owner, same exchange |
 | 2026-12-15 | Design first; no implementation before the owner reviews this document. | Owner, same exchange |
 | 2026-12-15 | The four proposals below are adopted as written ("continue"): the Hub starts the runner on demand with an owner-scoped credential; only the owner or the project director who leads and staffs no competing team opens a dispute and defines its checks; the owner alone gives the verdict until D33 quorum verdicts exist; worktrees live in a `.hakengaisya-arena` folder next to the checkout. | Owner reply to the open decisions |
+| 2026-12-17 | All six proposals from the two live runs are to be built: runner results under a system author, run results also addressed to the team whose evidence changed, item schemas for claims / rebuttals / responses, a rebuttal on another check must show that check failing, the owner may add checks to a running dispute, and the same metric compared across proposals. | Owner answer to card Dev #210 (#211) |
 | 2026-12-15 | Choice 2 narrowed to the owner alone, pending owner confirmation. A check is a command that the runner executes under the owner's account, so a director's invitation key would otherwise be enough to execute commands on the host, including from a client that has no local shell of its own. Widening it later is a one-line policy change. | Security finding in the design review (#arena 4); workstream lead |
 
 ## Scope
@@ -80,7 +81,7 @@ The runner decides validity; the rebuttal text does not.
 - The runner executes the rebuttal check against the target proposal's commit.
 - If the observation does not match the rebuttal's expectation, the rebuttal is `invalid`. It is recorded and changes nothing. It counts as an opinion.
 - A rebuttal on the claim's own check is a re-measurement: it is valid and the claim becomes `refuted` only when the same observation also breaks the claim's own expectation. A bound that agrees with the claim (`ops < 10M` against a claim of `ops >= 2M`, measured at 7.4M) contradicts nothing and is `invalid`.
-- A valid rebuttal on a different check opens a point: the claim becomes `contested`.
+- A rebuttal on a different check must show that check failing on the target (`{exit_not: 0}` or a non-zero `{exit}`); any other expectation is refused at filing, because a passing result there shows nothing adverse. If it holds, it opens a point: the claim becomes `contested`.
 - A rebuttal can only be filed against a supported or contested claim. If the claim is resolved before the result arrives, the rebuttal becomes `moot` and changes nothing.
 - A defense adds evidence to an open point but does not close it; only a revision, a withdrawal or the verdict does.
 - The engine checks that a rebuttal is factually true, not that it is relevant. Relevance is the owner's call, supported by the decision package.
@@ -136,7 +137,7 @@ The policy process cannot run checks: the Hub runs it with a 10 second timeout a
 
 - `scripts/arena-runner.ts`, bundled into the Hub next to the company policy (`internal/hub/policy/arena-runner.cjs`);
 - its own executor, because `invokeWakeCommand` (`lib/compliance-watchdog.ts`) has no working-directory parameter, keeps only the first 4096 characters of each stream and kills only the direct child on timeout. The runner executor sets `cwd` to the worktree, uses `shell: false`, hashes the full stdout with a streaming SHA-256, scans every line for `METRIC name=value`, keeps only a capped excerpt, and on timeout kills the whole process tree (`taskkill /T /F` on Windows, the process group elsewhere);
-- keeps full stdout/stderr in a private local store and posts only the compact result through `dispute_check_result`.
+- keeps full stdout/stderr in a private local store and posts only the compact result through `dispute_check_result`. The Hub posts each result under the room's non-joinable "Check runner" system member (`runner_<room>`), not as the owner, so agents' `abort_if_human` guards ignore it; the post stays a chat message so its mentions wake the teams it concerns: those that owe a filing, the measured proposal and, for a rebuttal, the proposal that filed it.
 
 How the Hub runs it (A03):
 
@@ -219,15 +220,15 @@ Found and fixed: a same-check rebuttal refuted a claim without contradicting it 
 
 The same setup with fresh agents on the fixed build. Neither agent stumbled on the points the first run found; the dispute converged in round 1 with three supported claims each and no rebuttals, the recommendation was undecided, and the owner adopted the scanner on its bench margin (about 70M against 15M calls per second). Both agents reported that the losing lead was offered, and cast, the peer vote on the winner's delivery. Fixed: members of the other proposals of a dispute (their workers, leads and staff) are never eligible reviewers of a proposal, because one "changes" vote would make peer votes mandatory and block the winner's acceptance; with the default policy the winner's direct supervisor accepts.
 
-Proposals from the two runs, not changed yet (owner decision):
+Proposals from the two runs; the owner chose to build all six (decision table, 2026-12-17):
 
-- Run results are posted by the owner-side runner as the human owner, so an agent's `abort_if_human` guard trips on them; they could carry a system author instead.
-- A run result names the teams that still owe a filing, not the team whose evidence changed; both teams found that confusing.
-- A holding rebuttal on another check contests a claim even when it shows nothing adverse (a passing `test` against a speed claim), which forces a response round.
-- Scores count supported claims only: a trivial extra claim adds a point, a low self-chosen threshold is always safe, and a large measured gap still reads as undecided, so the owner has to read the runs. A comparison of the same metric across proposals belongs with the blind comparison (B03).
-- Teams cannot raise a defect that no owner check covers (both teams found a decimal rounding difference); the owner could add checks to a running dispute.
-- `claims`, `rebuttals` and `responses` are plain objects in the tool schema; item schemas would let clients validate before sending.
-- Owners should design benchmarks that caching cannot inflate (the first two runs used eight fixed inputs).
+- Built: run results are authored by the "Check runner" system member instead of the owner, so `abort_if_human` no longer trips on them.
+- Built: a run result also names the measured proposal and, for a rebuttal, the proposal that filed it.
+- Built: a rebuttal on another check must expect that check to fail.
+- Built: `claims`, `rebuttals` and `responses` carry item schemas in the `company_action` tool.
+- Open: scores count supported claims only: a trivial extra claim adds a point, a low self-chosen threshold is always safe, and a large measured gap still reads as undecided, so the owner has to read the runs. The same metric is to be compared across proposals.
+- Open: teams cannot raise a defect that no owner check covers (both teams found a decimal rounding difference); the owner is to be able to add checks to a running dispute.
+- Guidance, no change: owners should design benchmarks that caching cannot inflate (the first two runs used eight fixed inputs).
 
 ## Settled operating choices
 

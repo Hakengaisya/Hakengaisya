@@ -1589,6 +1589,14 @@ export function changeCompany(input: CompanyRequest) {
       d.version++;
       const notes = advance(d);
       notifyFilers(d);
+      // The teams whose evidence this run settles: the measured proposal and, for a rebuttal,
+      // the proposal that filed it.
+      const filer =
+        run.kind === 'rebuttal' ? d.rebuttals.find((b) => b.id === run.ref)?.by : undefined;
+      for (const jobID of [run.job, filer]) {
+        const j = board.jobs.find((job) => job.id === jobID);
+        if (j && live(j)) tell(j.worker || department(board, j.department).lead);
+      }
       message = disputeMessage(
         d,
         `${run.id} ${run.check} on ${run.job}@${run.commit}: ${run.status}${run.holds === undefined ? '' : run.holds ? ', holds' : ', fails'}${note ? ` (${note})` : ''}`,

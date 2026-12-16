@@ -433,6 +433,14 @@ export function fileRebuttals(d: Dispute, job: string, value: unknown) {
       `Claim ${target.id} is already ${target.status}`,
     );
     const draft = claimDraft(d, raw);
+    // A rebuttal on another check contests the claim, so it must show that the target fails that
+    // check; a passing result there ("test exits 0" against a speed claim) shows nothing adverse.
+    check(
+      draft.check === target.check ||
+        draft.expect.exit_not === 0 ||
+        (draft.expect.exit !== undefined && draft.expect.exit !== 0),
+      'A rebuttal on another check must show that check failing: expect {exit_not: 0} or a non-zero {exit}',
+    );
     const key = sha256Digest([target.id, draft.check, draft.expect]);
     check(!seen.has(key), 'Each rebuttal needs a different target, check or expectation');
     seen.add(key);

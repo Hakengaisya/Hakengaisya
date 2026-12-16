@@ -133,7 +133,12 @@ func commitCompany(ctx context.Context, tx *sql.Tx, slug string, actor domain.Me
 	if !slices.Equal(leads, c.LeadSeats) || !slices.Equal(invited, c.InvitedSeats) {
 		return companyConflict()
 	}
-	if c.MemberBoard {
+	if c.Runner {
+		// The Hub's check runner has no MCP session; only its system member may author the commit.
+		if actor.ClientType != "system" || domain.Scope(ctx) != nil {
+			return companyConflict()
+		}
+	} else if c.MemberBoard {
 		a := domain.Scope(ctx)
 		if a == nil || a.Seats[slug] != actor.MemberID || actor.IsHuman {
 			return companyConflict()
@@ -141,7 +146,7 @@ func commitCompany(ctx context.Context, tx *sql.Tx, slug string, actor domain.Me
 	} else if !actor.IsHuman && (c.Session == "" || actor.MCPSessionID != c.Session) {
 		return companyConflict()
 	}
-	if archived || c.Revision != revision+1 || (!actor.IsHuman && actor.Status == domain.StatusOffline) {
+	if archived || c.Revision != revision+1 || (!actor.IsHuman && !c.Runner && actor.Status == domain.StatusOffline) {
 		return companyConflict()
 	}
 	for _, expected := range c.Roster {
