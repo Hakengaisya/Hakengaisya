@@ -18,6 +18,9 @@ export interface RunRequest {
   run: string;
   path_key: string;
   commit: string;
+  /** Dispute base commit and the proposal's write scope: a check verifies only in-scope changes. */
+  base: string;
+  writes: string[];
   argv: string[];
   timeout_s: number;
 }
@@ -127,6 +130,25 @@ export function worktreeMatches(target: string, commit: string) {
   return dirty ? 'the worktree has uncommitted changes' : '';
 }
 
+/**
+ * Names the files the submitted commit changes outside the proposal's write scope. Checks run the
+ * worktree's own files, so a change to a check script or fixture would let a team grade itself.
+ * Scope matching follows `scopesConflict` in lib/planning.ts: a write path covers itself and
+ * everything below it, case-insensitively. Deleted and renamed files count on both sides.
+ */
+export function outsideWriteScope(target: string, base: string, commit: string, writes: string[]) {
+  const scope = writes.map((w) => w.toLowerCase());
+  const outside = git(target, ['diff', '--name-only', '--no-renames', '-z', base, commit])
+    .split('\0')
+    .filter((file) => {
+      const lower = file.toLowerCase();
+      return file && !scope.some((w) => lower === w || lower.startsWith(`${w}/`));
+    });
+  if (!outside.length) return '';
+  const more = outside.length > 5 ? ` and ${outside.length - 5} more` : '';
+  return `changes outside the write scope: ${outside.slice(0, 5).join(', ')}${more}`;
+}
+
 function killTree(child: ChildProcess) {
   if (child.pid === undefined) return;
   if (process.platform === 'win32') {
@@ -157,7 +179,8 @@ export async function runCheck(
   if (!existsSync(target)) return { observed: staleObservation(), note: 'worktree missing' };
   let mismatch: string;
   try {
-    mismatch = worktreeMatches(target, r.commit);
+    mismatch =
+      worktreeMatches(target, r.commit) || outsideWriteScope(target, r.base, r.commit, r.writes);
   } catch (error) {
     mismatch = `git failed: ${(error as Error).message.split('\n')[0]}`;
   }
