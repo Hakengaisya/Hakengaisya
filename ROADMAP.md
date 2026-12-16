@@ -48,6 +48,7 @@ A project owner should be able to change one assignment while the rest of the te
 | P1 | D03 and D05, local intake | An owner or a writable Lead can draft a task from a current chat message. The board rechecks the source and stores only a same-channel reference with the separate task objective and acceptance. Real client execution and final acceptance remain open. |
 | P1 | D43, local exercise | The board records the prior task version, change request and stop receipt. In an isolated two-team exercise the modified worker received the new criterion after stopping and the unrelated assignment stayed unchanged. Real client reuse, cost comparison, project-wide goal history and owner acceptance remain open. |
 | Supporting | D41, local candidate | Rank all proposed tasks in one answer and preserve the chosen order on readback. Applying that order to the board remains a separate action. |
+| P1 | D18, submission ledger | The Hub records the usage stated with each committed task submission and sums it by channel, department, member, task or client with reporting coverage and a weighted cache hit rate. The owner reads everything, a Lead the channels where it holds a seat, other invitations only their own figures. Reading local client session logs for unreported figures, a model dimension, one identity across channels and real client reports remain open. The integrated web summary uses the same server-side scope. |
 
 #### Implementation evidence
 

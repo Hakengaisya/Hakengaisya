@@ -61,7 +61,7 @@ func companyTool(write bool) ToolDefinition {
 		}, "required": []string{"room", "seq", "id", "created_at"}, "additionalProperties": false}
 		fields["review_policy"] = reviewPolicySchema()
 		fields["writes"] = map[string]any{"type": "array", "items": map[string]string{"type": "string"}}
-		fields["usage"] = map[string]string{"type": "object", "description": "Observed input_tokens, output_tokens and optional cached_input_tokens, cost_usd, wall_seconds, evidence_reference. Unknown values stay null."}
+		fields["usage"] = map[string]string{"type": "object", "description": "Observed input_tokens, output_tokens and optional cached_input_tokens, cost_usd, wall_seconds, evidence_reference. Unknown values stay null. Report this attempt only, never a session's running total: usage_summary adds every submission."}
 		props["change"] = map[string]any{"type": "object", "required": []string{"op"}, "properties": fields, "additionalProperties": false}
 		required = append(required, "member_id", "change")
 	}

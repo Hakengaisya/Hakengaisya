@@ -80,11 +80,14 @@ func applyCompanyPolicy(ctx context.Context, input any) (companyChange, error) {
 	return result, nil
 }
 
-// Keep the controller journals in SQLite and return compact assignment data.
-func publicCompany(view domain.CompanyView) (domain.CompanyView, error) {
+// Keep the controller journals in SQLite and return compact assignment data. An invitation below
+// Lead also loses the usage other workers reported, the same limit Usage applies.
+func publicCompany(ctx context.Context, slug string, view domain.CompanyView) (domain.CompanyView, error) {
 	if len(view.Board) == 0 {
 		return view, nil
 	}
+	a := domain.Scope(ctx)
+	own := a != nil && a.Role != "lead"
 	var board map[string]json.RawMessage
 	if err := json.Unmarshal(view.Board, &board); err != nil {
 		return domain.CompanyView{}, err
@@ -98,6 +101,13 @@ func publicCompany(view domain.CompanyView) (domain.CompanyView, error) {
 		delete(job, "dispatch")
 		delete(job, "binding")
 		delete(job, "review_bindings")
+		if own {
+			var worker string
+			_ = json.Unmarshal(job["worker"], &worker)
+			if worker != a.Seats[slug] {
+				delete(job, "usage")
+			}
+		}
 	}
 	delete(board, "sessions")
 	board["jobs"], _ = json.Marshal(jobs)
@@ -142,7 +152,7 @@ func (s *Service) CompanyBoard(ctx context.Context, slug string) (domain.Company
 	if err != nil {
 		return domain.CompanyView{}, err
 	}
-	return publicCompany(view)
+	return publicCompany(ctx, room.Slug, view)
 }
 
 // CompanyInbox returns only the next steps for the requesting MCP conversation.
@@ -266,7 +276,7 @@ func (s *Service) actionView(ctx context.Context, slug string, view domain.Compa
 			}
 		}
 	}
-	return publicCompany(view)
+	return publicCompany(ctx, slug, view)
 }
 
 func (s *Service) CompanyAction(ctx context.Context, slug, memberID, session string, owner bool, change json.RawMessage) (domain.CompanyView, error) {

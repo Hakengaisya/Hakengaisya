@@ -153,6 +153,24 @@ func AllTools() []ToolDefinition {
 			},
 		},
 		{
+			Name:        "usage_summary",
+			Description: "Sum the usage reported with task submissions on your server: tokens, cached input, weighted cache hit rate, cost, duration, rework and how many submissions reported each figure. An unreported figure is unknown and adds nothing to a sum. The owner reads every channel, a Lead the channels where it holds a seat, any other invitation only its own submissions; scope in the result says which applied.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"server_id":  map[string]any{"type": "string", "description": "Owner only: server to read (default home)."},
+					"from":       map[string]any{"type": "string", "description": "Include submissions at or after this RFC 3339 time."},
+					"to":         map[string]any{"type": "string", "description": "Include submissions before this RFC 3339 time."},
+					"group_by":   map[string]any{"type": "string", "enum": []string{"room", "department", "member", "task", "client"}},
+					"room":       map[string]any{"type": "string", "description": "Only this channel."},
+					"department": map[string]any{"type": "string", "description": "Only this department ID of room."},
+					"member":     map[string]any{"type": "string", "description": "Only this member ID of room."},
+					"task":       map[string]any{"type": "string", "description": "Only this task ID of room."},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "roadmap_to_task",
 			Description: "To attach a current Work task, pass existing from list_tasks.link_candidate or roadmap_sync_hint.task with expected_updated_at from read_roadmap. Omit all creation fields. A link follows the current task and may complete the item. Otherwise supply acceptance to turn a roadmap item into a Work task in a channel's department (Leads and the owner; the department's rules decide who may create there). An item may produce several tasks; its status then follows them and it completes once all are accepted. Repeating the same request returns the same task. On TASK_CANCELLED the hint is the cancelled task ID. Only for an intentional replacement, repeat with after_cancel set to that ID.",
 			InputSchema: map[string]any{
@@ -543,7 +561,7 @@ func decodeStrict(raw json.RawMessage, dst any) error {
 
 func scopedTool(name string) bool {
 	switch name {
-	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "edit_message", "recall_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action", "company_inbox", "check_git_push", "check_github_access", "update_member", "ensure_channel", "read_roadmap", "update_roadmap", "list_tasks", "roadmap_to_task", "set_work_feeds", "archive_channel":
+	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "edit_message", "recall_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "company_board", "company_action", "company_inbox", "check_git_push", "check_github_access", "update_member", "ensure_channel", "read_roadmap", "update_roadmap", "list_tasks", "roadmap_to_task", "set_work_feeds", "archive_channel", "usage_summary":
 		return true
 	}
 	return false
@@ -584,7 +602,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		// An all-channel wait and ensure_channel name no room; the service limits them to the
 		// invitation's own seats and server. An archived channel is no longer among the seats,
 		// so the store checks the seat behind archive_channel itself.
-		unbound := name == "ensure_channel" || name == "list_tasks" || name == "archive_channel" || name == "wait_for_messages" && p.AllChannels && p.Room == "" && p.Member == ""
+		unbound := name == "ensure_channel" || name == "list_tasks" || name == "usage_summary" || name == "archive_channel" || name == "wait_for_messages" && p.AllChannels && p.Room == "" && p.Member == ""
 		if !scopedTool(name) || name != "list_rooms" && !unbound && (a.Seats[p.Room] == "" || p.Member != "" && p.Member != a.Seats[p.Room] ||
 			(name == "post_message" && p.Kind != "comment" || name == "company_action" || name == "ask_user" || name == "edit_message" || name == "recall_message" || name == "update_roadmap" || name == "roadmap_to_task" || name == "set_work_feeds") && !a.Writable[p.Room] ||
 			name == "post_message" && strings.EqualFold(strings.TrimSpace(p.Kind), "decision") && a.Role != "lead") {
@@ -744,6 +762,33 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			return wrapDomainErr(err), nil
 		}
 		return toolJSONResult(map[string]any{"tasks": tasks}, false), nil
+	case "usage_summary":
+		var p struct {
+			ServerID   string `json:"server_id"`
+			From       string `json:"from"`
+			To         string `json:"to"`
+			GroupBy    string `json:"group_by"`
+			Room       string `json:"room"`
+			Department string `json:"department"`
+			Member     string `json:"member"`
+			Task       string `json:"task"`
+		}
+		if err := decodeStrict(args, &p); err != nil {
+			return wrapDomainErr(err), nil
+		}
+		q := domain.UsageQuery{ServerID: p.ServerID, GroupBy: p.GroupBy, Room: p.Room, Department: p.Department, Member: p.Member, Task: p.Task}
+		var err error
+		if q.From, err = domain.UsageBound(p.From); err != nil {
+			return wrapDomainErr(err), nil
+		}
+		if q.To, err = domain.UsageBound(p.To); err != nil {
+			return wrapDomainErr(err), nil
+		}
+		summary, err := s.svc.Usage(ctx, q)
+		if err != nil {
+			return wrapDomainErr(err), nil
+		}
+		return toolJSONResult(summary, false), nil
 
 	case "roadmap_to_task":
 		var p struct {

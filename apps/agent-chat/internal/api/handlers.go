@@ -220,6 +220,29 @@ func (h *Handlers) RoadmapToTask(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+// Usage sums reported task usage within the caller's reading scope.
+func (h *Handlers) Usage(w http.ResponseWriter, r *http.Request) {
+	v := r.URL.Query()
+	q := domain.UsageQuery{
+		ServerID: v.Get("server_id"), GroupBy: v.Get("group_by"), Room: v.Get("room"),
+		Department: v.Get("department"), Member: v.Get("member"), Task: v.Get("task"),
+	}
+	var err error
+	if q.From, err = domain.UsageBound(v.Get("from")); err == nil {
+		q.To, err = domain.UsageBound(v.Get("to"))
+	}
+	var summary domain.UsageSummary
+	if err == nil {
+		summary, err = h.svc.Usage(r.Context(), q)
+	}
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, summary)
+}
+
 // Tasks lists the Work tasks of a server's channels the caller may see.
 func (h *Handlers) Tasks(w http.ResponseWriter, r *http.Request) {
 	tasks, err := h.svc.Tasks(r.Context(), r.URL.Query().Get("server_id"))
