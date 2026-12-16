@@ -59,6 +59,7 @@ type ChecklistSource struct {
 
 // TaskEntry is one Work task as the task list shows it across a server's channels.
 type TaskEntry struct {
+	Requirements   json.RawMessage       `json:"requirements,omitempty"`
 	GoalVersion    int                   `json:"goal_version"`
 	MessageSeq     int64                 `json:"message_seq,omitempty"`
 	LinkCandidate  *RoadmapLinkCandidate `json:"link_candidate,omitempty"`
@@ -120,6 +121,7 @@ type RoadmapSyncHint struct {
 
 // RoadmapTaskInput turns a roadmap item into a task in a Work channel's department.
 type RoadmapTaskInput struct {
+	Requirements json.RawMessage   `json:"requirements,omitempty"`
 	GoalVersion  *int              `json:"goal_version,omitempty"`
 	Existing     *RoadmapLinkInput `json:"existing,omitempty"`
 	ReviewPolicy *ReviewPolicy     `json:"review_policy,omitempty"`

@@ -16,6 +16,7 @@ import {
 import { request } from "../api/client";
 import { isChatWorker, type Access, type Member, type Room } from "../types/domain";
 import "../styles/company.css";
+import { RequirementsForm, requirementsLabel, readRequirements, type TaskRequirements } from "./TaskRequirements";
 import {
   ReviewHistory,
   ReviewMeter,
@@ -56,6 +57,7 @@ interface Team {
   staff: string[];
 }
 interface Task extends ReviewData {
+  requirements?: TaskRequirements;
   id: string;
   title: string;
   acceptance: string;
@@ -77,7 +79,7 @@ interface Task extends ReviewData {
   evidence?: string;
   feedback?: string;
   reuse?: boolean;
-  replacement?: { title: string; goal_version?: number; worker?: string; acceptance: string; writes: string[]; constraints?: string[] };
+  replacement?: { title: string; goal_version?: number; requirements?: TaskRequirements; worker?: string; acceptance: string; writes: string[]; constraints?: string[] };
   supersedes?: { id: string; version: number; revision: number };
   superseded_by?: string;
   message_source?: { seq: number };
@@ -298,8 +300,10 @@ export function CompanyDesk({
     if (!draft || busy) return;
     const form = new FormData(e.currentTarget);
     const goal = form.has("goal-criteria") ? takeGoal(form, draft.op === "open" ? 0 : draft.goalVersion ?? 1) : undefined;
+    const requirements = needsScope ? readRequirements(form) : undefined;
     const data = Object.fromEntries(form);
     const action: Record<string, unknown> = { op: draft.op, ...data };
+    if (requirements) action.requirements = requirements;
     if (op === "create" || op === "revise") action.depends_on = inputs;
     if (pendingInputs && inputs.length) action.worker = "";
     if (goal) action.goal = goal;
@@ -574,6 +578,12 @@ export function CompanyDesk({
                   <dt>Acceptance</dt>
                   <dd>{j.acceptance}</dd>
                 </div>
+                {j.requirements && (
+                  <div>
+                    <dt>Work type</dt>
+                    <dd>{requirementsLabel(j.requirements)}</dd>
+                  </div>
+                )}
                 {!!j.constraints?.length && (
                   <div>
                     <dt>Constraints</dt>
@@ -646,6 +656,7 @@ export function CompanyDesk({
                   <strong>Waiting for {name(j.worker)} to stop</strong>
                   <p>Next · Goal v{j.replacement.goal_version ?? 1} · {j.replacement.title}</p>
                   <p>New check · {j.replacement.acceptance}</p>
+                  {j.replacement.requirements && <p>{requirementsLabel(j.replacement.requirements)}</p>}
                   {j.replacement.constraints?.map(rule => <p key={rule}>New constraint · {rule}</p>)}
                   <p>Proposed writes · {j.replacement.writes.join(", ") || "Read only"}</p>
                 </div>
@@ -1191,6 +1202,7 @@ export function CompanyDesk({
             )}
             {needsScope && (
               <>
+                <RequirementsForm original={op === "revise" ? draft.job?.requirements : undefined} />
                 <label>
                   Completion check
                   <input

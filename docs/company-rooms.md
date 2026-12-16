@@ -196,6 +196,12 @@ Clients may pass `review_policy` to `intake`, `create`, `handoff` or `roadmap_to
 
 Read `company_inbox` for review requests. Call `company_action` with `op: "vote"`, the current task ID and version, `decision` of `approve` or `changes`, evidence and a note. Include the previous vote's `revision` as `vote_revision` to change it or to send `decision: "withdraw"`. The designated reviewer checks the latest evidence and includes the current `review_revision` on accept or return when present. The board and linked decision card use the same votes. Room membership and reported conversation bindings identify seats. Independent human identities or model processes are outside the local Hub's verification scope.
 
+### Describing the work before assigning it
+
+Choose a work type and difficulty when registering work, drafting a task from chat or a roadmap, revising a brief or handing it to a department. The same values appear in Work, task details, the inbox and the dispatch. Revisions inherit the existing requirements unless the editor changes them. The completion check and independent review stay in place.
+
+For MCP, pass `requirements` with `task_type` and `difficulty`. Supported types are `implementation`, `debugging`, `testing`, `code-review`, `research` and `technical-product-design`. Difficulty is `routine`, `standard` or `complex`. For compatibility a new task without these fields defaults to standard implementation. The controller uses the selected type as its primary skill and chooses the technical product domain for product design. These values describe what the work needs. They do not verify skills, choose a provider, grant tools or start additional sessions.
+
 ### Planning a task with prerequisites
 
 In a department's **Add task** or **Change task** form, expand **Prerequisite tasks** to choose up to 12 tasks from the same department. A queued task waits for every selected input to pass independent review. Pending inputs reserve no employee. **Tasks** links to the outstanding items, and **Work** shows each input's state. Once the last one is accepted the normal claim, handoff and write-scope rules still apply. A new dispatch receives the accepted result references, evidence and version numbers in `accepted_inputs`.

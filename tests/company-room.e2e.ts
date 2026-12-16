@@ -717,7 +717,13 @@ test('a prerequisite keeps the queue on hold across restart until an independent
   const make = { op: 'create', department, acceptance: 'Checks pass', writes: [] };
   const upstream = (await lead.act({ ...make, title: 'Build manifest', worker: first.member }))
     .board.jobs[0];
-  const queued = await lead.web({ ...make, title: 'Verify manifest', depends_on: [upstream.id] });
+  const requirements = { task_type: 'testing', difficulty: 'routine' };
+  const queued = await lead.web({
+    ...make,
+    title: 'Verify manifest',
+    depends_on: [upstream.id],
+    requirements,
+  });
   const blocked = queued.board.jobs[1];
   assert.deepEqual(blocked.waiting_for, [upstream.id]);
   const claim = { op: 'claim', id: blocked.id, version: 1 };
@@ -730,6 +736,7 @@ test('a prerequisite keeps the queue on hold across restart until an independent
   const pending = (await next.tool('list_tasks', {})).tasks.find(
     (j: { id: string }) => j.id === blocked.id,
   );
+  assert.deepEqual(pending.requirements, requirements);
   assert.deepEqual(pending.waiting_for, [upstream.id]);
   assert.equal(pending.can_claim, false);
   const started = await first.act({ op: 'start', id: upstream.id, version: upstream.version });
@@ -767,6 +774,8 @@ test('a prerequisite keeps the queue on hold across restart until an independent
   );
   assert.equal(ready.can_claim, true);
   assert.equal(ready.waiting_for, undefined);
+  assert.deepEqual(ready.requirements, requirements);
+  assert.deepEqual((await worker.inbox()).items[0].requirements, requirements);
   assert.equal((await worker.inbox()).items[0].action, 'claim');
   const won = await worker.act(claim);
   const live = await worker.act({ op: 'start', id: blocked.id, version: won.receipt?.version });
@@ -865,6 +874,7 @@ test('compact Work updates return the selected task without repeating the channe
   assert.equal(item.receipt.seq, normal.receipt?.seq);
   assert.equal(item.task.id, normal.receipt?.id);
   assert.equal(item.task.state, 'queued');
+  assert.deepEqual(item.task.requirements, { task_type: 'implementation', difficulty: 'standard' });
   const claim = { op: 'claim', id: item.task.id, version: item.task.version };
   const won = await compact(staff, claim);
   assert.equal(won.task.state, 'assigned');
@@ -3103,10 +3113,17 @@ test('two workers race for one list task, one starts it, and rework keeps its so
     lead.tool('roadmap_to_task', { ...retryRequest, after_cancel: next.id }),
     /goal changed/,
   );
+  const requirements = { task_type: 'debugging', difficulty: 'complex' };
   const replace = () =>
-    lead.tool('roadmap_to_task', { ...retryRequest, goal_version: 2, after_cancel: next.id });
+    lead.tool('roadmap_to_task', {
+      ...retryRequest,
+      requirements,
+      goal_version: 2,
+      after_cancel: next.id,
+    });
   const fresh = await replace();
   assert.equal(fresh.company.board.jobs.at(-1).goal_version, 2);
+  assert.deepEqual(fresh.company.board.jobs.at(-1).requirements, requirements);
   assert.notEqual(fresh.id, next.id);
   assert.deepEqual(fresh.company.board.jobs.at(-1).constraints, ['Keep prior states']);
   assert.equal((await replace()).id, fresh.id);

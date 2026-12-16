@@ -15,6 +15,15 @@ func companyInboxTool() ToolDefinition {
 	}
 }
 
+func workRequirementsSchema() map[string]any {
+	return map[string]any{"type": "object", "additionalProperties": false, "required": []string{"task_type", "difficulty"},
+		"description": "Work type and difficulty for the delivery. Omit on revision to keep the existing requirements. No model or tool access is granted.",
+		"properties": map[string]any{
+			"task_type":  map[string]any{"type": "string", "enum": []string{"implementation", "debugging", "testing", "code-review", "research", "technical-product-design"}},
+			"difficulty": map[string]any{"type": "string", "enum": []string{"routine", "standard", "complex"}},
+		}}
+}
+
 func taskConstraintsSchema() map[string]any {
 	return map[string]any{"type": "array", "maxItems": 12, "uniqueItems": true, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 500},
 		"description": "Task-specific requirements for create, intake, handoff or revise. A revision keeps them if omitted. An empty list clears them."}
@@ -71,6 +80,7 @@ func companyTool(write bool) ToolDefinition {
 		fields["message_source"] = messageSourceSchema("For create only. Link an ordinary message from the same channel using its exact room, seq, id and timestamps. Set a stable request_id. Confirm the task objective and acceptance separately.")
 		fields["review_policy"] = reviewPolicySchema()
 		fields["depends_on"] = map[string]any{"type": "array", "maxItems": 12, "uniqueItems": true, "items": map[string]string{"type": "string"}, "description": "For create or revise. Use task IDs in this department only. Queue without a worker until every prerequisite is accepted. On revision omit to keep inputs or pass an empty list to clear them. Use handoff for another department."}
+		fields["requirements"] = workRequirementsSchema()
 		fields["constraints"] = taskConstraintsSchema()
 		fields["writes"] = map[string]any{"type": "array", "items": map[string]string{"type": "string"}}
 		fields["usage"] = map[string]string{"type": "object", "description": "Observed input_tokens, output_tokens and optional cached_input_tokens, cost_usd, wall_seconds, evidence_reference. Unknown values stay null. Report this attempt only, never a session's running total: usage_summary adds every submission."}
@@ -82,14 +92,15 @@ func companyTool(write bool) ToolDefinition {
 
 // Keep receipts useful after a replay without returning unrelated tasks or roster entries.
 type taskState struct {
-	GoalVersion    int    `json:"goal_version,omitempty"`
-	ID             string `json:"id"`
-	Department     string `json:"department"`
-	State          string `json:"state"`
-	Version        int    `json:"version"`
-	Worker         string `json:"worker,omitempty"`
-	Reviewer       string `json:"reviewer,omitempty"`
-	ReviewRevision *int64 `json:"review_revision,omitempty"`
+	Requirements   json.RawMessage `json:"requirements,omitempty"`
+	GoalVersion    int             `json:"goal_version,omitempty"`
+	ID             string          `json:"id"`
+	Department     string          `json:"department"`
+	State          string          `json:"state"`
+	Version        int             `json:"version"`
+	Worker         string          `json:"worker,omitempty"`
+	Reviewer       string          `json:"reviewer,omitempty"`
+	ReviewRevision *int64          `json:"review_revision,omitempty"`
 }
 
 type actionReceipt struct {

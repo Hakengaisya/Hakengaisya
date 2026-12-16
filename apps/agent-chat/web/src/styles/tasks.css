@@ -244,6 +244,15 @@
   color: var(--signal-accent);
   margin-bottom: 4px;
 }
+.task-requirements {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 10px;
+}
+.task-requirements :is(label, select) { min-width: 0; }
+@media (max-width: 400px) {
+  .task-requirements { grid-template-columns: 1fr; }
+}
 .task-form textarea {
   width: 100%;
   box-sizing: border-box;

@@ -36,6 +36,7 @@ type taskBoard struct {
 		RequestID     string                `json:"request_id"`
 		Version       int                   `json:"version"`
 		GoalVersion   int                   `json:"goal_version"`
+		Requirements  json.RawMessage       `json:"requirements,omitempty"`
 		Title         string                `json:"title"`
 		Acceptance    string                `json:"acceptance"`
 		Writes        []string              `json:"writes"`
@@ -176,7 +177,7 @@ func (s *Service) RoadmapToTask(ctx context.Context, slug, itemID string, in dom
 		return empty, err
 	}
 	if in.Existing != nil {
-		if in.GoalVersion != nil || in.Acceptance != "" || in.Title != "" || in.Department != "" || in.AfterCancel != "" || in.ReviewPolicy != nil || in.Member != "" || in.Writes != nil || in.Constraints != nil {
+		if in.Requirements != nil || in.GoalVersion != nil || in.Acceptance != "" || in.Title != "" || in.Department != "" || in.AfterCancel != "" || in.ReviewPolicy != nil || in.Member != "" || in.Writes != nil || in.Constraints != nil {
 			return empty, domain.NewError(domain.ErrInvalidArgument, "Existing tasks accept only the task reference and roadmap timestamp.", "")
 		}
 		source := domain.ChecklistSource{Room: room.Slug, Item: item.ID, Round: item.ReworkCount}
@@ -239,6 +240,9 @@ func (s *Service) RoadmapToTask(ctx context.Context, slug, itemID string, in dom
 	payload := map[string]any{
 		"op": "create", "title": title, "acceptance": in.Acceptance, "writes": writes,
 		"request_id": requestID,
+	}
+	if in.Requirements != nil {
+		payload["requirements"] = in.Requirements
 	}
 	if in.GoalVersion != nil {
 		payload["goal_version"] = *in.GoalVersion
@@ -445,7 +449,7 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 		for _, j := range tb.Jobs {
 			e := domain.TaskEntry{
 				Room: r.Slug, RoomTitle: r.Title, ID: j.ID, Version: j.Version, GoalVersion: max(1, j.GoalVersion), Title: j.Title, Acceptance: j.Acceptance,
-				Department: j.Department, State: j.State, Worker: j.Worker, WorkerName: names[j.Worker],
+				Department: j.Department, Requirements: j.Requirements, State: j.State, Worker: j.Worker, WorkerName: names[j.Worker],
 				Reviewer: j.Reviewer, ReviewerName: names[j.Reviewer],
 			}
 			if j.MessageSource != nil {

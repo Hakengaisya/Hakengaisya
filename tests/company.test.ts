@@ -160,6 +160,103 @@ test('a combined goal and task change commits together and freezes the replaceme
   );
 });
 
+test('a work brief carries the declared discipline and difficulty through review and rework', () => {
+  const { apply, input } = fixture();
+  const department = apply('director', {
+    op: 'department',
+    member: 'manager',
+    title: 'Planning',
+    capacity: 1,
+  }).id;
+  apply('manager', { op: 'staff', department, member: 'producer' });
+  const requirements = { task_type: 'technical-product-design', difficulty: 'routine' } as const;
+  const spec = {
+    ...scope,
+    op: 'create',
+    department,
+    requirements,
+    worker: 'producer',
+    request_id: 'plan-a',
+  };
+  for (const invalid of [{ task_type: 'unknown' }, { difficulty: 'fast' }, { model: 'premium' }]) {
+    assert.throws(
+      () =>
+        apply('manager', {
+          ...spec,
+          requirements: { ...requirements, ...invalid } as typeof requirements,
+        }),
+      /task type/,
+    );
+  }
+  const { id } = apply('manager', spec);
+  assert.equal(apply('manager', spec).reused, true);
+  assert.throws(() => apply('manager', { ...spec, requirements: undefined }), /different work/);
+  assert.throws(
+    () => apply('manager', { ...spec, request_id: undefined, requirements: undefined }),
+    /different work requirements/,
+  );
+  const start = { op: 'start', id, version: 1 };
+  assert.throws(() => apply('producer', { ...start, requirements }), /on the task brief/);
+  const active = apply('producer', start);
+  const run = active.board.jobs[0].run;
+  assert.ok(run);
+  assert.equal(run.domain, 'technical-product-design');
+  const delivery = run.packets.work_delivery;
+  assert.equal(delivery.task_type, requirements.task_type);
+  assert.equal(delivery.difficulty, requirements.difficulty);
+  assert.deepEqual(delivery.skills, ['technical-product-design']);
+  assert.equal(delivery.assignment?.reviewer_context, 'manager');
+  assert.ok('dispatch' in active);
+  assert.deepEqual(active.dispatch?.inputs.find((i) => i.id === 'work_requirements')?.external, {
+    ...requirements,
+    skills: ['technical-product-design'],
+  });
+  const revision = apply('manager', {
+    op: 'revise',
+    id,
+    version: 2,
+    ...scope,
+    worker: 'producer',
+    title: 'Revised design',
+  });
+  assert.deepEqual(revision.board.jobs[0].replacement?.requirements, requirements);
+  const next = apply('producer', { op: 'stopped', id, version: 3, evidence: 'Stopped' }).board
+    .jobs[1];
+  assert.deepEqual(next.requirements, requirements);
+  const changed = apply('manager', {
+    op: 'revise',
+    id: next.id,
+    version: 1,
+    ...scope,
+    worker: 'producer',
+    requirements: { task_type: 'testing', difficulty: 'complex' },
+  }).board.jobs[2];
+  const worker = nextCompanyWork({ ...input, actor: 'producer', workerOnly: true });
+  assert.equal(worker.items[0].requirements?.task_type, 'testing');
+  apply('producer', { op: 'start', id: changed.id, version: 1 });
+  const result = apply('producer', {
+    op: 'submit',
+    id: changed.id,
+    version: 2,
+    result: 'check.log',
+    evidence: 'Verified',
+  });
+  const review = {
+    op: 'accept',
+    id: changed.id,
+    version: 3,
+    note: 'Independent check',
+    evidence: 'Replayed',
+  };
+  const altered = structuredClone(result.board);
+  altered.jobs[2].requirements = requirements;
+  assert.throws(
+    () => changeCompany({ ...input, board: altered, actor: 'manager', change: review }),
+    /brief differs/,
+  );
+  assert.equal(apply('manager', review).board.jobs[2].state, 'accepted');
+});
+
 test('dependencies hold claims and carry only accepted same-team inputs into dispatch', () => {
   const { apply, input } = fixture();
   const department = apply('director', {

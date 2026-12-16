@@ -28,8 +28,8 @@ import {
 import { prepareDispatch, prepareReview } from './dispatch.ts';
 import { normalizeWrites, scopesConflict } from './planning.ts';
 import { createSupervision, directSupervisor } from './supervision.ts';
-import type { PacketUsage, Run } from './types.ts';
-import { check, isText } from './validate.ts';
+import type { Difficulty, PacketUsage, Run } from './types.ts';
+import { check, isRecord, isText } from './validate.ts';
 import { applyEvents, createWorkRun } from './workflow.ts';
 
 interface Seat {
@@ -80,7 +80,48 @@ interface Goal extends GoalUpdate {
   actor?: string;
   affected?: { id: string; version: number; department: string };
 }
+const workTypes = [
+  'implementation',
+  'debugging',
+  'testing',
+  'code-review',
+  'research',
+  'technical-product-design',
+] as const;
+interface WorkRequirements {
+  task_type: (typeof workTypes)[number];
+  difficulty: Difficulty;
+}
+const defaultRequirements: WorkRequirements = {
+  task_type: 'implementation',
+  difficulty: 'standard',
+};
+
+function workRequirements(value: unknown): WorkRequirements {
+  check(
+    isRecord(value) &&
+      Object.keys(value).every((key) => key === 'task_type' || key === 'difficulty') &&
+      workTypes.some((kind) => kind === value.task_type) &&
+      typeof value.difficulty === 'string' &&
+      ['routine', 'standard', 'complex'].includes(value.difficulty),
+    'Choose a supported task type and difficulty',
+  );
+  return {
+    task_type: value.task_type as WorkRequirements['task_type'],
+    difficulty: value.difficulty as Difficulty,
+  };
+}
+
+function taskProfile(requirements: WorkRequirements) {
+  const { task_type, difficulty } = requirements;
+  const domain =
+    task_type === 'technical-product-design' ? 'technical-product-design' : 'software-engineering';
+  const skills = [task_type];
+  return { domain, task_type, difficulty, skills };
+}
+
 interface Scope {
+  requirements?: WorkRequirements;
   depends_on?: string[];
   goal_version?: number;
   constraints?: string[];
@@ -147,6 +188,7 @@ interface Board {
   disputes?: Dispute[];
 }
 interface Action {
+  requirements?: WorkRequirements;
   depends_on?: string[];
   goal?: GoalUpdate;
   goal_version?: number;
@@ -507,6 +549,7 @@ export function nextCompanyWork(input: CompanyRequest) {
       id: j.id,
       version: j.version,
       goal_version: j.goal_version ?? 1,
+      ...(j.requirements ? { requirements: j.requirements } : {}),
       department: d.id,
       state: j.state,
       title: j.title,
@@ -815,6 +858,10 @@ export function changeCompany(input: CompanyRequest) {
     }
     const goalVersion = goalAtHead(board).version;
     const original = c.op === 'revise' ? board.jobs.find((j) => j.id === c.id) : undefined;
+    const requirements =
+      c.requirements === undefined
+        ? (original?.requirements ?? defaultRequirements)
+        : workRequirements(c.requirements);
     const policy = normalizePolicy(
       c.review_policy === undefined ? original?.review_policy : c.review_policy,
     );
@@ -842,6 +889,7 @@ export function changeCompany(input: CompanyRequest) {
     return {
       department: d.id,
       goal_version: goalVersion,
+      requirements,
       ...(depends.length ? { depends_on: depends } : {}),
       review_policy: policy,
       ...(constraints?.length ? { constraints } : {}),
@@ -980,6 +1028,8 @@ export function changeCompany(input: CompanyRequest) {
           !!prior.message_source === !!src &&
           (!c.department || prior.department === scope.department) &&
           taskKey(prior) === key &&
+          sha256Digest(prior.requirements ?? defaultRequirements) ===
+            sha256Digest(scope.requirements) &&
           sha256Digest(prior.depends_on ?? []) === sha256Digest(scope.depends_on ?? []) &&
           sha256Digest(prior.constraints ?? []) === sha256Digest(scope.constraints ?? []) &&
           (!c.review_policy ||
@@ -1004,6 +1054,12 @@ export function changeCompany(input: CompanyRequest) {
       (j) =>
         live(j) && j.from === source?.id && j.department === scope.department && taskKey(j) === key,
     );
+    if (duplicate)
+      check(
+        sha256Digest(duplicate.requirements ?? defaultRequirements) ===
+          sha256Digest(scope.requirements),
+        'Existing task has different work requirements. Revise that task instead.',
+      );
     if (duplicate)
       check(
         sha256Digest(duplicate.depends_on ?? []) === sha256Digest(scope.depends_on ?? []),
@@ -1085,6 +1141,11 @@ export function changeCompany(input: CompanyRequest) {
     check(
       c.op === 'create' || c.op === 'revise',
       'Set prerequisites when creating or revising a task',
+    );
+  if (c.requirements !== undefined)
+    check(
+      ['intake', 'create', 'handoff', 'revise'].includes(c.op),
+      'Set work requirements on the task brief or a revision',
     );
   if (c.constraints !== undefined)
     check(
@@ -1691,12 +1752,12 @@ export function changeCompany(input: CompanyRequest) {
       const correction = lastCorrection(j);
       if (correction) contextInputs.correction = correction;
       if (j.feedback) contextInputs.review_feedback = j.feedback;
+      const { domain, ...profile } = taskProfile(j.requirements ?? defaultRequirements);
+      if (j.requirements) contextInputs.work_requirements = profile;
       const task = {
         id: 'delivery',
         objective: j.title,
-        task_type: 'implementation',
-        skills: ['implementation'],
-        difficulty: 'standard' as const,
+        ...profile,
         inputs: ['task_brief', ...Object.keys(contextInputs)],
         outputs: ['delivery'],
         writes: j.writes,
@@ -1706,7 +1767,7 @@ export function changeCompany(input: CompanyRequest) {
       };
       const run = createWorkRun({
         run_id: `${room}-${j.id}-${j.version}`,
-        domain: 'software-engineering',
+        domain,
         lead_context: hierarchy.root_context,
         objective: j.title,
         constraints: j.constraints ?? [],
@@ -1905,11 +1966,17 @@ export function changeCompany(input: CompanyRequest) {
         !ownerAccept || !!j.review_policy?.require_owner_note,
       );
       const packet = j.run.packets.work_delivery;
+      const expected = j.requirements ? taskProfile(j.requirements) : undefined;
       check(
         packet &&
           packet.checks.length === 1 &&
           packet.checks[0] === j.acceptance &&
           packet.objective === j.title &&
+          (!expected ||
+            (packet.task_type === expected.task_type &&
+              packet.difficulty === expected.difficulty &&
+              j.run.domain === expected.domain &&
+              sha256Digest(packet.skills ?? []) === sha256Digest(expected.skills))) &&
           sha256Digest(j.run.constraints) === sha256Digest(j.constraints ?? []) &&
           sha256Digest(packet.declared_writes ?? []) === sha256Digest(j.writes) &&
           (j.run.external_inputs.goal_version ?? 1) === (j.goal_version ?? 1),

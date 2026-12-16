@@ -19,11 +19,13 @@ import { APIError, api, request } from "../api/client";
 import { isChatWorker, type Access, type Member, type Message, type RoadmapItem, type Room, type Server } from "../types/domain";
 import { Dialog } from "./Workspace";
 import { PolicyForm, readPolicy } from "./PeerReview";
+import { RequirementsForm, readRequirements, requirementsLabel, type TaskRequirements } from "./TaskRequirements";
 import "../styles/tasks.css";
 
 export type OpenWork = (room: string, id?: string) => void;
 export type TaskOrigin = { room: string; item: RoadmapItem };
 type Task = {
+  requirements?: TaskRequirements;
   room: string;
   id: string;
   title: string;
@@ -348,6 +350,7 @@ export function TaskDesk({
                     <CheckCheck size={16} />
                     <span>{t.acceptance}</span>
                   </p>
+                  {t.requirements && <small>{requirementsLabel(t.requirements)}</small>}
                   {t.reviewer && <small>Reviewer · {t.reviewer_name || t.reviewer}</small>}
                   {t.waiting_for?.map(id => (
                     <button key={id} className="secondary" onClick={() => openWork(t.room, id)}>
@@ -674,6 +677,7 @@ export function TaskForm({
     const base = {
       title: title.trim(),
       goal_version: view.board?.goal_version ?? 1,
+      requirements: readRequirements(data),
       constraints: String(data.get("constraints") ?? "").split("\n").map(line => line.trim()).filter(Boolean),
       acceptance,
       writes,
@@ -812,6 +816,7 @@ export function TaskForm({
             placeholder="Describe the deliverable"
           />
         </label>
+        <RequirementsForm />
         <label>
           Acceptance criteria
           <textarea
