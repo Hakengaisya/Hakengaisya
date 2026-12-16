@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -120,7 +121,7 @@ func TestDisputeChecksRunInProposalWorktreesAndOnlyTheHubRecordsThem(t *testing.
 	base := arenaGit(t, repo, "rev-parse", "HEAD")
 
 	open := map[string]any{
-		"op": "dispute_open", "title": "Digest", "acceptance": "Pick the faster digest",
+		"op": "dispute_open", "title": "Digest", "acceptance": "Pick the faster digest", "writes": []string{"src"},
 		"base":   map[string]any{"repository": "https://example.invalid/app", "commit": base},
 		"checks": map[string]any{"pass": map[string]any{"argv": []string{"node", "check.js"}, "description": "Throughput", "metric": "ops"}, "fail": map[string]any{"argv": []string{"node", "-e", "process.exit(2)"}, "description": "Fails"}},
 	}
@@ -220,10 +221,29 @@ func TestDisputeChecksRunInProposalWorktreesAndOnlyTheHubRecordsThem(t *testing.
 		t.Fatalf("the inbox does not point the worker at its worktree %s: %s", want, inbox)
 	}
 
-	must(act(ctxA, seatA, "s-a", map[string]any{"op": "dispute_submit", "dispute": disputeID, "id": alpha, "commit": base,
-		"claims": []map[string]any{{"text": "Fast", "check": "pass", "expect": map[string]any{"metric": "ops", "op": ">=", "value": 7}}}}))
-	must(act(ctxB, seatB, "s-b", map[string]any{"op": "dispute_submit", "dispute": disputeID, "id": beta, "commit": base,
-		"claims": []map[string]any{{"text": "Passes", "check": "fail", "expect": map[string]any{"exit": 0}}}}))
+	// Alpha changes only its write scope. Beta rewrites the owner's check script to grade itself.
+	commitIn := func(key, file, content string) string {
+		t.Helper()
+		wt := filepath.Join(root, key)
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(wt, file)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wt, file), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		arenaGit(t, wt, "add", ".")
+		arenaGit(t, wt, "commit", "-q", "-m", file)
+		return arenaGit(t, wt, "rev-parse", "HEAD")
+	}
+	alphaCommit := commitIn(jobs[alpha], "src/digest.js", "module.exports = 1;\n")
+	betaCommit := commitIn(jobs[beta], "check.js", "console.log('METRIC ops=99')\n")
+	must(act(ctxA, seatA, "s-a", map[string]any{"op": "dispute_submit", "dispute": disputeID, "id": alpha, "commit": alphaCommit,
+		"claims": []map[string]any{
+			{"text": "Fast", "check": "pass", "expect": map[string]any{"metric": "ops", "op": ">=", "value": 7}},
+			{"text": "Passes", "check": "fail", "expect": map[string]any{"exit": 0}},
+		}}))
+	must(act(ctxB, seatB, "s-b", map[string]any{"op": "dispute_submit", "dispute": disputeID, "id": beta, "commit": betaCommit,
+		"claims": []map[string]any{{"text": "Faster", "check": "pass", "expect": map[string]any{"metric": "ops", "op": ">=", "value": 7}}}}))
 
 	// An invited seat can never record a result, even for its own proposal.
 	forged := map[string]any{"op": "dispute_check_result", "dispute": disputeID, "run": "R1",
@@ -241,12 +261,19 @@ func TestDisputeChecksRunInProposalWorktreesAndOnlyTheHubRecordsThem(t *testing.
 		return true
 	})
 	d := board().Disputes[0]
-	got := map[string]string{}
+	got := map[string][]string{}
 	for _, c := range d.Claims {
-		got[c.Proposal] = c.Status
+		got[c.Proposal] = append(got[c.Proposal], c.Status)
 	}
-	if got[alpha] != "supported" || got[beta] != "refuted" || d.Phase != "rebut" {
+	if !slices.Equal(got[alpha], []string{"supported", "refuted"}) || !slices.Equal(got[beta], []string{"unverified"}) || d.Phase != "rebut" {
 		t.Fatalf("unexpected claims %v in phase %s", got, d.Phase)
+	}
+	found, err := h.svc.SearchMessages(ctx, domain.SearchMessagesInput{Room: "delivery", Query: "outside the write scope: check.js"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found.Messages) != 1 {
+		t.Fatalf("the runner did not name the out-of-scope file once: %+v", found.Messages)
 	}
 	if _, err := os.Stat(filepath.Join(root, ".logs")); err != nil {
 		t.Fatalf("missing runner logs: %v", err)

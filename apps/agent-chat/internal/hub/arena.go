@@ -41,6 +41,8 @@ type arenaRun struct {
 	Run      string   `json:"run"`
 	PathKey  string   `json:"path_key"`
 	Commit   string   `json:"commit"`
+	Base     string   `json:"base"`
+	Writes   []string `json:"writes"`
 	Argv     []string `json:"argv"`
 	TimeoutS int      `json:"timeout_s"`
 	dispute  string
@@ -61,9 +63,10 @@ type arenaResult struct {
 
 type arenaBoard struct {
 	Jobs []struct {
-		ID        string `json:"id"`
-		State     string `json:"state"`
-		Dispute   string `json:"dispute"`
+		ID        string   `json:"id"`
+		State     string   `json:"state"`
+		Dispute   string   `json:"dispute"`
+		Writes    []string `json:"writes"`
 		Workspace *struct {
 			Branch  string `json:"branch"`
 			PathKey string `json:"path_key"`
@@ -108,6 +111,7 @@ func nextArenaWork(board json.RawMessage, root string, failed func(string) bool)
 		return nil, nil, err
 	}
 	keys := map[string]string{}
+	writes := map[string][]string{}
 	var prepare []arenaPrepare
 	var run *arenaRun
 	for _, d := range b.Disputes {
@@ -119,6 +123,7 @@ func nextArenaWork(board json.RawMessage, root string, failed func(string) bool)
 				continue
 			}
 			keys[j.ID] = j.Workspace.PathKey
+			writes[j.ID] = j.Writes
 			if j.State == "cancelled" || j.State == "accepted" || failed("prepare/"+j.Workspace.PathKey) {
 				continue
 			}
@@ -134,7 +139,9 @@ func nextArenaWork(board json.RawMessage, root string, failed func(string) bool)
 			if !ok || keys[r.Job] == "" {
 				continue
 			}
-			run = &arenaRun{Run: r.ID, PathKey: keys[r.Job], Commit: r.Commit, Argv: spec.Argv, TimeoutS: spec.TimeoutS, dispute: d.ID}
+			// A nil scope would marshal as null; an empty one means every change is out of scope.
+			scope := append([]string{}, writes[r.Job]...)
+			run = &arenaRun{Run: r.ID, PathKey: keys[r.Job], Commit: r.Commit, Base: d.Base.Commit, Writes: scope, Argv: spec.Argv, TimeoutS: spec.TimeoutS, dispute: d.ID}
 		}
 	}
 	return prepare, run, nil

@@ -44,10 +44,19 @@ function setup(t: test.TestContext) {
   return { dir, repo, base, request, worktree: prepared.path, prepared };
 }
 
-const run = (commit: string, argv: string[], timeout_s = 30) => ({
+// By default the base is the submitted commit itself, so no file changed and the scope is moot.
+const run = (
+  commit: string,
+  argv: string[],
+  timeout_s = 30,
+  base = commit,
+  writes: string[] = [],
+) => ({
   run: 'R1',
   path_key: 'x7-t7a',
   commit,
+  base,
+  writes,
   argv,
   timeout_s,
 });
@@ -130,6 +139,37 @@ test('a dirty or moved worktree is stale, not a pass or a fail', async (t) => {
   assert.match(moved.note ?? '', /HEAD is/);
   const missing = await runCheck(s.request, { ...run(s.base, [node]), path_key: 'x7-t7z' });
   assert.equal(missing.observed.stale, true);
+});
+
+test('a commit that changes files outside the write scope verifies nothing', async (t) => {
+  const s = setup(t);
+  const commit = (message: string) => {
+    git(s.worktree, 'add', '-A');
+    git(s.worktree, 'commit', '-q', '-m', message);
+    return git(s.worktree, 'rev-parse', 'HEAD');
+  };
+  // Scope matching ignores case, as on Windows.
+  mkdirSync(path.join(s.worktree, 'Src'));
+  writeFileSync(path.join(s.worktree, 'Src', 'impl.js'), 'module.exports = 1;\n');
+  const inScope = commit('impl');
+  const ok = await runCheck(s.request, run(inScope, [node, 'check.js'], 30, s.base, ['src']));
+  assert.equal(ok.observed.stale, undefined);
+  assert.equal(ok.observed.exit, 0);
+  assert.equal(ok.note, undefined);
+  // A read-only proposal may change nothing at all.
+  const readOnly = await runCheck(s.request, run(inScope, [node, 'check.js'], 30, s.base, []));
+  assert.equal(readOnly.observed.stale, true);
+  assert.equal(readOnly.note, 'changes outside the write scope: Src/impl.js');
+  // The team rewrites the owner's check script; a sibling folder sharing the prefix is outside too.
+  writeFileSync(path.join(s.worktree, 'check.js'), 'process.exit(0);\n');
+  mkdirSync(path.join(s.worktree, 'srcfoo'));
+  writeFileSync(path.join(s.worktree, 'srcfoo', 'x.js'), '\n');
+  const graded = await runCheck(
+    s.request,
+    run(commit('lenient check'), [node, 'check.js'], 30, s.base, ['src']),
+  );
+  assert.equal(graded.observed.stale, true);
+  assert.equal(graded.note, 'changes outside the write scope: check.js, srcfoo/x.js');
 });
 
 test('a run without a valid commit is stale', async (t) => {
