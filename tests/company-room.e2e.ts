@@ -35,6 +35,17 @@ type Board = {
   board: {
     director: string;
     objective: string;
+    goal_version: number;
+    goals?: {
+      version: number;
+      objective: string;
+      actor?: string;
+      affected?: { id: string; version: number; department: string };
+      reason?: string;
+      decisions: string[];
+      criteria: string[];
+      constraints: string[];
+    }[];
     departments: {
       id: string;
       name: string;
@@ -47,6 +58,7 @@ type Board = {
     jobs: {
       id: string;
       version: number;
+      goal_version?: number;
       constraints?: string[];
       worker: string;
       reviewer?: string;
@@ -1908,7 +1920,19 @@ test('a revised chat request survives a restart and passes a checked artifact be
     hub.invite('Packager', 'worker'),
     hub.invite('Verifier', 'worker'),
   ]);
-  await director.act({ op: 'open', title: 'Ship a recoverable update' });
+  const opening = {
+    version: 0,
+    objective: 'Ship a recoverable update',
+    constraints: ['Keep builds on this host'],
+    criteria: ['Current build ID recorded'],
+    decisions: ['Keep the release private'],
+  };
+  await hub.owner({ op: 'open', title: opening.objective, goal: opening, member: director.member });
+  assert.deepEqual(
+    (await pack.tool('company_board', {})).board.goals[0].decisions,
+    opening.decisions,
+  );
+  assert.equal((await builder.tool('company_board', {})).board.goals, undefined);
   const team = async (title: string, lead: typeof pack, member: string) => {
     const result = await director.act({
       op: 'department',
@@ -1967,8 +1991,16 @@ test('a revised chat request survives a restart and passes a checked artifact be
   const baseline = path.join(dir, 'migration.json');
   const draft = JSON.stringify({ current: '2' });
   await writeFile(output, draft);
+  const goal = {
+    ...opening,
+    version: 1,
+    criteria: ['Keep both build IDs'],
+    reason: 'Rollback needs an earlier build',
+  };
+  await assert.rejects(director.act({ op: 'revise_goal', goal }), /project owner/);
   const updated = await hub.owner({
     op: 'revise',
+    goal,
     id: original.id,
     version: 3,
     department: packaging,
@@ -1979,7 +2011,30 @@ test('a revised chat request survives a restart and passes a checked artifact be
     writes: ['package.json'],
   });
   assert.equal(updated.board.jobs.length, 2);
+  assert.equal(updated.board.goal_version, 2);
+  assert.equal(updated.board.goals?.[0].actor, 'human_general');
+  assert.deepEqual(updated.board.goals?.[0].criteria, opening.criteria);
+  assert.deepEqual(updated.board.goals?.[1].affected, {
+    id: original.id,
+    version: 3,
+    department: packaging,
+  });
+  assert.equal(updated.board.jobs[1].goal_version, 1);
   assert.equal(updated.board.jobs[0].state, 'stopping');
+  assert.deepEqual((await pack.inbox()).goal.criteria, goal.criteria);
+  assert.equal((await analyst.inbox()).goal, undefined);
+  assert.equal((await analyst.inbox()).items[0].goal_version, 1);
+  await assert.rejects(hub.owner({ op: 'revise_goal', goal }), /goal changed/);
+  await assert.rejects(
+    qa.act({
+      op: 'create',
+      department: verification,
+      title: 'Obsolete',
+      acceptance: 'Outdated',
+      writes: [],
+    }),
+    /goal changed/,
+  );
   assert.deepEqual((await builder.inbox()).items[0].writes, []);
   await writeFile(baseline, JSON.stringify([1, 2, 3]));
   const old = {
@@ -2000,6 +2055,8 @@ test('a revised chat request survives a restart and passes a checked artifact be
   ]);
   const stop = (await worker.inbox()).items[0];
   assert.equal(stop.action, 'stopped');
+  assert.equal(stop.goal_version, 1);
+  assert.equal((await hub.owner()).board.goals?.[1].reason, goal.reason);
   assert.equal(stop.dispatch, undefined);
   assert.deepEqual(stop.release, ['package.json']);
   assert.deepEqual((await checker.inbox()).items[0].dispatch, b);
@@ -2015,6 +2072,7 @@ test('a revised chat request survives a restart and passes a checked artifact be
   await assert.rejects(worker.act(release), /task changed|closed/);
   const next = replaced.board.jobs[2];
   assert.equal(next.worker, builder.member);
+  assert.equal(next.goal_version, 2);
   assert.equal(next.reuse, true);
   assert.deepEqual(next.message_source, source);
   assert.deepEqual(next.supersedes, { id: original.id, version: 3, revision: updated.revision });
@@ -2022,6 +2080,8 @@ test('a revised chat request survives a restart and passes a checked artifact be
   const work = (await worker.act({ op: 'start', id: next.id, version: next.version })).dispatch;
   assert.ok(work);
   assert.deepEqual(work.acceptance, ['Keeps versions 1 and 2']);
+  assert.equal(work.inputs.find((i) => i.id === 'goal_version')?.external, 2);
+  assert.equal(JSON.stringify(work).includes(opening.decisions[0]), false);
   assert.deepEqual(work.constraints, ['Keep the existing schema', 'Retain the previous release']);
   assert.deepEqual((await worker.inbox()).items[0].dispatch, work);
   assert.equal(
@@ -2062,6 +2122,7 @@ test('a revised chat request survives a restart and passes a checked artifact be
     id: next.id,
     version,
     department: verification,
+    goal_version: 2,
     title: 'Verify rollback',
     acceptance: 'The previous build matches the baseline',
     writes: [],
@@ -2069,6 +2130,7 @@ test('a revised chat request survives a restart and passes a checked artifact be
   await assert.rejects(producerLead.act({ ...handoff, worker: checker.member }), /receiving lead/);
   const task = (await producerLead.act(handoff)).board.jobs[3];
   assert.equal(task.from, next.id);
+  assert.equal(task.goal_version, 2);
   assert.equal(task.source, 'package.json');
   assert.equal(task.message_source, undefined);
   const pending = (await checker.tool('list_tasks', {})).tasks.find(
@@ -2095,8 +2157,10 @@ test('a revised chat request survives a restart and passes a checked artifact be
   const received = final.inputs.find((i) => i.id === 'accepted_handoff')?.external as {
     reference: string;
     task: string;
+    goal_version: number;
   };
   assert.equal(received.task, next.id);
+  assert.equal(received.goal_version, 2);
   assert.equal(received.reference, 'package.json');
   assert.deepEqual(final.constraints, []);
   assert.equal(JSON.stringify(final).includes('Retain the previous release'), false);
@@ -2299,6 +2363,7 @@ test('a real file crosses joined seats through dispatch, independent review, res
   const source = dispatch.inputs.find((v) => v.id === 'accepted_handoff');
   assert.deepEqual(source?.external, {
     task: task.id,
+    goal_version: 1,
     department: billing,
     reference: file,
     evidence: '7 + 8 + 9 = 24',
@@ -2630,8 +2695,25 @@ test('two workers race for one list task, one starts it, and rework keeps its so
     writes: ['src/checklist'],
   };
   await assert.rejects(lead.tool('roadmap_to_task', retryRequest), /TASK_CANCELLED/);
-  const replace = () => lead.tool('roadmap_to_task', { ...retryRequest, after_cancel: next.id });
+  await hub.owner({
+    op: 'revise_goal',
+    goal: {
+      version: 1,
+      objective: 'Ship an updated checklist',
+      reason: 'Track rework',
+      constraints: [],
+      decisions: [],
+      criteria: ['Retain previous states'],
+    },
+  });
+  await assert.rejects(
+    lead.tool('roadmap_to_task', { ...retryRequest, after_cancel: next.id }),
+    /goal changed/,
+  );
+  const replace = () =>
+    lead.tool('roadmap_to_task', { ...retryRequest, goal_version: 2, after_cancel: next.id });
   const fresh = await replace();
+  assert.equal(fresh.company.board.jobs.at(-1).goal_version, 2);
   assert.notEqual(fresh.id, next.id);
   assert.deepEqual(fresh.company.board.jobs.at(-1).constraints, ['Keep prior states']);
   assert.equal((await replace()).id, fresh.id);

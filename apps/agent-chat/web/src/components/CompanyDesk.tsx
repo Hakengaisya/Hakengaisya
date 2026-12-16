@@ -27,6 +27,7 @@ import {
 } from "./PeerReview";
 import { DeliveryRequest, DeliveryStatus, type Delivery } from "./DeliveryApproval";
 import { DisputeDesk } from "./DisputeDesk";
+import { GoalFields, GoalHistory, takeGoal, type Goal } from "./ProjectGoal";
 import { proposalTaskActions, type Dispute, type SpikeTask } from "../disputes";
 
 interface SeatRequest {
@@ -59,6 +60,7 @@ interface Task extends ReviewData {
   acceptance: string;
   state: string;
   version: number;
+  goal_version?: number;
   worker: string;
   blocked_by?: string;
   duplicate_of?: string;
@@ -72,7 +74,7 @@ interface Task extends ReviewData {
   evidence?: string;
   feedback?: string;
   reuse?: boolean;
-  replacement?: { title: string; worker?: string; acceptance: string; writes: string[]; constraints?: string[] };
+  replacement?: { title: string; goal_version?: number; worker?: string; acceptance: string; writes: string[]; constraints?: string[] };
   supersedes?: { id: string; version: number; revision: number };
   superseded_by?: string;
   message_source?: { seq: number };
@@ -107,6 +109,8 @@ function TaskChange({ previous, name }: { previous?: Task; name: (id: string) =>
 interface Board {
   director: string;
   objective: string;
+  goals?: Goal[];
+  goal_version?: number;
   departments: Team[];
   jobs: Task[];
   disputes?: Dispute[];
@@ -121,6 +125,8 @@ interface View {
 }
 type Form = {
   op: string;
+  goal?: Goal;
+  goalVersion?: number;
   team?: Team;
   job?: Task;
   member?: string;
@@ -141,6 +147,7 @@ const labels: Record<string, string> = {
   director: "Replace director",
   lead: "Replace lead",
   open: "Open project",
+  revise_goal: "Change goal",
   department: "Create department",
   capacity: "Change capacity",
   request_capacity: "Request seats",
@@ -231,6 +238,10 @@ export function CompanyDesk({
     id === "human_" + room.slug
       ? "Project owner"
       : (employees.find((m) => m.member_id === id)?.display_name ?? "Unavailable");
+  const goals: Goal[] = board?.goals ?? (board ? [{
+    version: board.goal_version ?? 1,
+    revision: 1, objective: board.objective, constraints: [], criteria: [], decisions: [],
+  }] : []);
   const teams = board?.departments ?? [];
   const jobs = board?.jobs ?? [];
   const reserved = new Set([board?.director, ...teams.flatMap((d) => [d.lead, ...d.staff])]);
@@ -265,7 +276,7 @@ export function CompanyDesk({
     if (readonly || (locked && f.op !== "stopped")) return;
     setParent(director ? "" : (myTeams[0]?.id ?? ""));
     setNotice("");
-    setDraft(f);
+    setDraft({ ...f, goal: goals.at(-1), goalVersion: board?.goal_version ?? 1 });
     setError("");
   };
   const exit = () => {
@@ -276,8 +287,11 @@ export function CompanyDesk({
     e.preventDefault();
     if (!draft || busy) return;
     const form = new FormData(e.currentTarget);
+    const goal = form.has("goal-criteria") ? takeGoal(form, draft.op === "open" ? 0 : draft.goalVersion ?? 1) : undefined;
     const data = Object.fromEntries(form);
     const action: Record<string, unknown> = { op: draft.op, ...data };
+    if (goal) action.goal = goal;
+    else if (needsScope) action.goal_version = draft.goalVersion;
     if (form.has("reviewMode")) {
       action.review_policy = readPolicy(form);
       for (const key of [
@@ -519,7 +533,7 @@ export function CompanyDesk({
           .map((j) => (
             <div className="company-job" key={j.id} data-focused={j.id === focus}>
               <div className="company-row">
-                <span className="mono company-id">{j.id}</span>
+                <span className="mono company-id">{j.id} · Goal v{j.goal_version ?? 1}</span>
                 <strong>{j.title}</strong>
                 <span className={"company-status " + j.state}>
                   {j.state === "queued" && j.from
@@ -569,7 +583,7 @@ export function CompanyDesk({
               )}
               {j.from && (
                 <p className="company-note">
-                  From {j.from} · {j.source}
+                  From {j.from} · Goal v{jobs.find(job => job.id === j.from)?.goal_version ?? 1} · {j.source}
                   {j.state === "queued" && (j.handoff_offer
                     ? " · Opened for team claims by " + name(j.handoff_offer.actor)
                     : " · Waiting for " + name(d.lead) + " to assign or open for claims")}
@@ -592,7 +606,7 @@ export function CompanyDesk({
               {j.replacement && (
                 <div className="task-change">
                   <strong>Waiting for {name(j.worker)} to stop</strong>
-                  <p>Next · {j.replacement.title}</p>
+                  <p>Next · Goal v{j.replacement.goal_version ?? 1} · {j.replacement.title}</p>
                   <p>New check · {j.replacement.acceptance}</p>
                   {j.replacement.constraints?.map(rule => <p key={rule}>New constraint · {rule}</p>)}
                   <p>Proposed writes · {j.replacement.writes.join(", ") || "Read only"}</p>
@@ -897,6 +911,14 @@ export function CompanyDesk({
               </button>
             )}
           </div>
+          {(owner || lead) && (
+            <GoalHistory
+              goals={goals}
+              name={name}
+              department={id => teams.find(team => team.id === id)?.name ?? id}
+              edit={owner && !readonly ? () => begin({ op: "revise_goal" }) : undefined}
+            />
+          )}
           {teams.length === 0 && (
             <p className="company-note">
               {director
@@ -1002,6 +1024,16 @@ export function CompanyDesk({
                   }
                 />
               </label>
+            )}
+            {owner && op === "open" && (
+              <details className="goal-opening">
+                <summary>Project requirements (optional)</summary>
+                <GoalFields />
+              </details>
+            )}
+            {owner && op === "revise_goal" && draft.goal && <GoalFields goal={draft.goal} />}
+            {owner && op === "revise" && draft.goal && draft.job && (
+              <GoalFields goal={draft.goal} task={draft.job.id} />
             )}
             {op === "department" && (
               <label>
@@ -1263,7 +1295,10 @@ export function CompanyDesk({
             {op === "cancel" && <p>Cancel “{draft.job?.title}” without pausing the room?</p>}
             {op === "revise" && draft.job && (
               <div className="task-change">
-                <strong>Changing {draft.job.id} v{draft.job.version}</strong>
+                <strong>Changing {draft.job.id} v{draft.job.version} · Goal v{draft.job.goal_version ?? 1}</strong>
+                {draft.goalVersion !== (draft.job.goal_version ?? 1) && (
+                  <p>The revised brief will use the current goal v{draft.goalVersion}. Check the latest requirements.</p>
+                )}
                 <p>Current check · {draft.job.acceptance}</p>
                 <p>Current writes · {draft.job.writes.join(", ") || "Read only"}</p>
                 <p>Other tasks currently working · {jobs.filter(j => j.id !== draft.job?.id && j.state === "working").length}</p>

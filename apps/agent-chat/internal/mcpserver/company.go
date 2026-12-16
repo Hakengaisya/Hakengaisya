@@ -10,7 +10,7 @@ import (
 func companyInboxTool() ToolDefinition {
 	return ToolDefinition{
 		Name:        "company_inbox",
-		Description: "Read your actionable work after joining or reconnecting. Optional pending_mentions are unread chat references, distinct from assignments. Deduplicate by room and seq. Read from your saved cursor and acknowledge only after processing. No side effects. Process stopped first. For assign with can_offer, only the receiving Lead or owner can open team claims with offer_handoff. To take eligible work, call company_action claim with the ID and version. Refresh after a conflict. Claiming does not authorize writes. Start an assignment through company_action and wait for the working state and dispatch. Follow its objective, constraints and acceptance. Only managers receive the project objective in this inbox. Check capacity_requests separately from task items. Each decision uses the request revision. Resume only an active dispatch for your own seat. A review packet requires independent verification. Optional roadmap_sync_hint entries are suggestions only. Link relevant tasks with roadmap_to_task after verifying the intended checklist and task. When held, wait except for stop acknowledgements. Recheck before writing or submitting.",
+		Description: "Read your actionable work after joining or reconnecting. Optional pending_mentions are unread chat references, distinct from assignments. Deduplicate by room and seq. Read from your saved cursor and acknowledge only after processing. No side effects. Process stopped first. For assign with can_offer, only the receiving Lead or owner can open team claims with offer_handoff. To take eligible work, call company_action claim with the ID and version. Refresh after a conflict. Claiming does not authorize writes. Start an assignment through company_action and wait for the working state and dispatch. Follow its objective, constraints and acceptance. Managers receive the current goal and its version. Task items keep their goal_version across later changes. Check capacity_requests separately from task items. Each decision uses the request revision. Resume only an active dispatch for your own seat. A review packet requires independent verification. Optional roadmap_sync_hint entries are suggestions only. Link relevant tasks with roadmap_to_task after verifying the intended checklist and task. When held, wait except for stop acknowledgements. Recheck before writing or submitting.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"room", "member_id"}, "properties": map[string]any{"room": map[string]string{"type": "string"}, "member_id": map[string]string{"type": "string"}}, "additionalProperties": false},
 	}
 }
@@ -39,6 +39,7 @@ func companyTool(write bool) ToolDefinition {
 	if write {
 		name = "company_action"
 		description = "Use the joined seat and inspect company_inbox. Leads check company_board before organizing work. Include applicable constraints in the brief. An invited Lead uses intake(title,acceptance,writes,request_id?,department?) for their own work, or open(title) to coordinate a team. " +
+			"Include the current project goal_version from company_board with each intake, create, handoff or revise. It is required after the first goal change. Recheck the task brief against the new goal. " +
 			"Supply a stable request_id per source and deliverable on intake/create/handoff. Check receipt.id, seq and reused. " +
 			"A director or parent uses department(title,member,capacity,parent?), capacity(department,capacity) or remove_department(department). " +
 			"A department lead can request_capacity(department,version,capacity,note) using capacity_revision or 0 and a larger total. Withdraw with withdraw_capacity(department,version). The direct supervisor uses approve_capacity(department,version) or decline_capacity(department,version,note). Use capacity_request.revision for a decision or withdrawal. Approval adds slots only. " +
@@ -58,7 +59,7 @@ func companyTool(write bool) ToolDefinition {
 		for _, k := range []string{"claims", "rebuttals", "responses"} {
 			fields[k] = map[string]any{"type": "array", "maxItems": 12, "items": map[string]string{"type": "object"}}
 		}
-		for _, k := range []string{"version", "capacity", "vote_revision", "review_revision"} {
+		for _, k := range []string{"version", "goal_version", "capacity", "vote_revision", "review_revision"} {
 			fields[k] = map[string]string{"type": "integer"}
 		}
 		fields["decision"] = map[string]any{"type": "string", "enum": []string{"approve", "changes", "withdraw"}}
@@ -78,6 +79,7 @@ func companyTool(write bool) ToolDefinition {
 
 // Keep receipts useful after a replay without returning unrelated tasks or roster entries.
 type taskState struct {
+	GoalVersion    int    `json:"goal_version,omitempty"`
 	ID             string `json:"id"`
 	Department     string `json:"department"`
 	State          string `json:"state"`

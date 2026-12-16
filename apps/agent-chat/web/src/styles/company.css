@@ -92,6 +92,44 @@
 .company-title { flex: 1; min-width: 86px; display: grid; overflow-wrap: anywhere; }
 .dept { border-top: 1px solid var(--hairline); padding-bottom: 8px; }
 .dept .dept { margin: 10px 0 0 12px; border-left: 2px solid var(--hairline); padding-left: 12px; }
+.project-goals {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-bottom: 10px;
+}
+.project-goals details { min-width: 0; flex: 1; }
+.project-goals summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+.project-goals summary span, .project-goals svg { color: var(--signal-accent); }
+.project-goals summary span { font-weight: 400; font-size: 12px; }
+.project-goals article {
+  display: grid;
+  gap: 6px;
+  padding: 12px 0 12px 12px;
+  border-inline-start: 2px solid var(--hairline);
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.project-goals article:first-of-type { border-color: var(--signal-accent); }
+.project-goals article strong { color: var(--ink-primary); font-size: 14px; }
+.project-goals :is(ul,p) { margin: 0; line-height: 1.5; }
+.project-goals ul { padding-inline-start: 18px; }
+.project-goals details[open] + button { align-self: flex-start; }
+.goal-fields { display: grid; gap: 12px; }
+.goal-opening summary { cursor: pointer; font-size: 13px; }
+.goal-opening[open] summary { margin-bottom: 12px; }
+.company-form .goal-include { display: flex; align-items: center; gap: 8px; }
+.goal-include input { accent-color: var(--signal-accent); }
 .company-people { margin: 0 0 8px; }
 .company-desk .company-load {
   display: flex;

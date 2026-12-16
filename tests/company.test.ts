@@ -34,6 +34,151 @@ function fixture() {
 
 const scope = { title: 'Export', acceptance: 'Consistent totals', writes: ['src/export'] };
 
+const updatedGoal = {
+  version: 1,
+  objective: 'Finance with rollback',
+  reason: 'Restore prior reports',
+  constraints: ['Keep customer data local'],
+  criteria: ['Totals match'],
+  decisions: ['Use the prior schema'],
+};
+
+test('only the owner can revise a goal and existing assignments stay pinned to their version', () => {
+  const { input, apply } = fixture();
+  const owner = (change: CompanyRequest['change']) => {
+    const result = changeCompany({ ...input, actor: 'human_work', human: true, change });
+    input.board = result.board;
+    return result;
+  };
+  const department = apply('director', {
+    op: 'department',
+    member: 'manager',
+    title: 'Reports',
+    capacity: 1,
+  }).id;
+  const create = { op: 'create', department, ...scope, request_id: 'prior-request' };
+  const first = apply('manager', create);
+  const prior = structuredClone(first.board.jobs);
+  const revise = { op: 'revise_goal', goal: updatedGoal };
+  for (const actor of ['director', 'manager', 'producer'])
+    assert.throws(() => apply(actor, revise), /project owner/);
+  assert.throws(() => owner({ ...revise, id: first.id }), /task revision/);
+  assert.throws(() => owner({ ...revise, goal: { ...updatedGoal, reason: '' } }), /reason/);
+  assert.throws(
+    () => owner({ ...revise, goal: { ...updatedGoal, decisions: ['x', 'x'] } }),
+    /duplicate/,
+  );
+  assert.throws(
+    () => owner({ ...revise, goal: { ...updatedGoal, criteria: Array(13).fill('x') } }),
+    /up to 12/,
+  );
+  const updated = owner(revise);
+  assert.equal(updated.board.goals?.length, 2);
+  assert.equal(updated.board.goals?.[0].actor, 'director');
+  assert.equal(updated.board.goals?.[0].objective, 'Finance');
+  assert.deepEqual(updated.board.goals?.[1], {
+    ...updatedGoal,
+    version: 2,
+    actor: 'human_work',
+    revision: updated.revision,
+  });
+  assert.deepEqual(updated.board.jobs, prior);
+  assert.deepEqual(updated.targets, ['director']);
+  assert.throws(() => owner(revise), /goal changed/);
+  assert.throws(() => owner({ ...revise, goal: { ...updatedGoal, version: 2 } }), /before saving/);
+  assert.equal(apply('manager', create).reused, true);
+  const { request_id: _, ...missing } = create;
+  assert.throws(() => apply('manager', missing), /goal changed/);
+  assert.throws(() => apply('manager', { ...missing, goal_version: 2 }), /earlier goal/);
+  const fresh = apply('manager', { ...missing, goal_version: 2, title: 'Check invoices' });
+  assert.equal(fresh.board.jobs[1].goal_version, 2);
+  assert.equal(nextCompanyWork({ ...input, actor: 'manager' }).goal?.version, 2);
+  assert.equal(nextCompanyWork({ ...input, actor: 'producer', workerOnly: true }).goal, undefined);
+  assert.equal(nextCompanyWork({ ...input, actor: 'manager' }).items[0].goal_version, 1);
+});
+
+test('a combined goal and task change commits together and freezes the replacement while stopping', () => {
+  const { input, apply } = fixture();
+  const department = apply('director', {
+    op: 'department',
+    member: 'manager',
+    title: 'Sales',
+    capacity: 1,
+  }).id;
+  apply('manager', { op: 'staff', department, member: 'producer' });
+  const task = apply('manager', { op: 'create', department, ...scope, worker: 'producer' });
+  const started = apply('producer', { op: 'start', id: task.id, version: 1 });
+  const change = {
+    op: 'revise',
+    goal: updatedGoal,
+    id: task.id,
+    version: 2,
+    ...scope,
+    acceptance: 'Both versions match',
+    worker: 'producer',
+  };
+  const owner = { ...input, actor: 'human_work', human: true };
+  assert.throws(() => apply('manager', change), /project owner/);
+  assert.throws(
+    () => changeCompany({ ...owner, change: { ...change, worker: 'director' } }),
+    /department/,
+  );
+  assert.throws(
+    () => changeCompany({ ...owner, change: { ...change, version: 1 } }),
+    /task changed/,
+  );
+  assert.equal(started.board.objective, 'Finance');
+  assert.equal(started.board.goals?.length, 1);
+  const stop = changeCompany({ ...owner, change });
+  assert.equal(stop.board.jobs[0].goal_version, 1);
+  assert.equal(stop.board.jobs[0].replacement?.goal_version, 2);
+  assert.deepEqual(stop.board.goals?.[1].affected, { id: task.id, version: 2, department });
+  input.board = changeCompany({
+    ...owner,
+    board: stop.board,
+    change: {
+      op: 'revise_goal',
+      goal: { ...updatedGoal, version: 2, objective: 'New requests use CSV' },
+    },
+  }).board;
+  const replacement = apply('producer', {
+    op: 'stopped',
+    id: task.id,
+    version: 3,
+    evidence: 'Closed the writer',
+  }).board.jobs[1];
+  assert.equal(replacement.goal_version, 2);
+  const next = apply('producer', { op: 'start', id: replacement.id, version: 1 });
+  assert.ok('dispatch' in next);
+  assert.equal(next.dispatch?.inputs.find((i) => i.id === 'goal_version')?.external, 2);
+  assert.equal(JSON.stringify(next.dispatch).includes('customer data'), false);
+  assert.equal(next.board.goals?.at(-1)?.version, 3);
+  assert.throws(
+    () => apply('producer', { op: 'submit', id: task.id, version: 2 }),
+    new RegExp(`replacement ${replacement.id}`),
+  );
+});
+
+test('a legacy board preserves the original goal without inventing an author', () => {
+  const { input, board } = fixture();
+  delete board.goals;
+  const updated = changeCompany({
+    ...input,
+    board,
+    human: true,
+    actor: 'human_work',
+    change: { op: 'revise_goal', goal: updatedGoal },
+  });
+  assert.deepEqual(updated.board.goals?.[0], {
+    version: 1,
+    revision: 1,
+    objective: 'Finance',
+    constraints: [],
+    criteria: [],
+    decisions: [],
+  });
+});
+
 test('seat requests are local to the reporting line, versioned, and do not add staff', () => {
   const { input, apply } = fixture();
   const department = apply('director', {

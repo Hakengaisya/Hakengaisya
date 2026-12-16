@@ -185,6 +185,7 @@ func AllTools() []ToolDefinition {
 					}},
 					"review_policy": reviewPolicySchema(),
 					"after_cancel":  map[string]any{"type": "string", "description": "ID of a cancelled task to replace with the same scope."},
+					"goal_version":  map[string]any{"type": "integer", "minimum": 1, "description": "When creating a task use the current project goal_version from the target company_board. Omit for an existing link."},
 					"member":        map[string]any{"type": "string", "description": "The owner selects an online lead for an empty project."},
 					"department":    map[string]any{"type": "string", "description": "Department ID. Omit for the first task or the only department."},
 					"title":         map[string]any{"type": "string", "description": "Task objective; defaults to the item title."},
@@ -799,6 +800,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			Existing     *domain.RoadmapLinkInput `json:"existing"`
 			ReviewPolicy *domain.ReviewPolicy     `json:"review_policy"`
 			AfterCancel  string                   `json:"after_cancel"`
+			GoalVersion  *int                     `json:"goal_version"`
 			Member       string                   `json:"member"`
 			Department   string                   `json:"department"`
 			Title        string                   `json:"title"`
@@ -810,7 +812,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			return wrapDomainErr(err), nil
 		}
 		res, err := s.svc.RoadmapToTask(ctx, p.Room, p.Item, domain.RoadmapTaskInput{
-			Existing: p.Existing, ReviewPolicy: p.ReviewPolicy, Room: p.TargetRoom, AfterCancel: p.AfterCancel, Member: p.Member, Department: p.Department, Title: p.Title, Acceptance: p.Acceptance, Constraints: p.Constraints, Writes: p.Writes,
+			Existing: p.Existing, ReviewPolicy: p.ReviewPolicy, Room: p.TargetRoom, GoalVersion: p.GoalVersion, AfterCancel: p.AfterCancel, Member: p.Member, Department: p.Department, Title: p.Title, Acceptance: p.Acceptance, Constraints: p.Constraints, Writes: p.Writes,
 		})
 		if err != nil {
 			return wrapDomainErr(err), nil

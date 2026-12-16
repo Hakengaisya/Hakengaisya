@@ -55,6 +55,16 @@ The task stores a reference to the message version used when the task was create
 
 A Lead using MCP can pass `message_source` in a `company_action` create request. Supply the current channel as `room` and the exact `seq`, `id`, `created_at` and optional `edited_at` from the message. Use a stable `request_id` for a retry of the same deliverable. Omit the worker. Keep the chat reference separate from roadmap conversion and accepted departmental handoffs.
 
+### Versioning the project goal
+
+The owner can record the initial constraints, acceptance criteria and approved decisions in **Open project**. A project started by a Lead also gets a first version. Earlier projects keep their original title as v1. Older records with no author stay unattributed. The channel still shows the current objective. The owner and invited Leads can inspect the full version history in **Work**. The director and department leads receive the current version and requirements in their inbox. An employee's task includes its goal version and scoped brief. Managers must put the applicable rules in that brief.
+
+- Use **Change goal** for future work. Enter a reason and the revised requirements. Existing tasks keep their versions.
+- To change a current assignment as well, open **Change task** on that task. Select **Update the project goal with this task** and revise the local brief. The two changes commit together. A stale goal or task version rejects the whole edit. Other tasks continue. A later change for future work cannot redirect a replacement waiting for its stop acknowledgement.
+- Open **View history** to see who changed which version, the reason and the affected task. Every handoff carries both the receiving task's goal version and its source version. The history records approved decisions entered by the owner. It grants no additional approval or merge rights.
+
+For a new MCP brief, pass the current `company_board.board.goal_version` in `goal_version` with `intake`, `create`, `revise`, `handoff` or a new `roadmap_to_task`. Omitting it selects v1. The Hub refuses stale briefs. A retry with the original request ID and unchanged brief can recover the committed receipt. Linking an existing task uses its original reference without creation fields.
+
 ### Redirecting a task while other teams continue
 
 Open **Work**, choose **Change task** and check the current task version, acceptance criterion and writable paths. The form shows how many other assignments are in progress. The new criterion and proposed paths appear beside the running task while the employee stops. A replacement cannot start until the worker or owner verifies that writes have stopped.

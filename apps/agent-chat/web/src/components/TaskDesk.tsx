@@ -30,6 +30,7 @@ type Task = {
   acceptance: string;
   state: string;
   version: number;
+  goal_version?: number;
   department: string;
   department_name?: string;
   worker?: string;
@@ -48,7 +49,7 @@ type Team = { id: string; name: string; lead: string };
 type View = {
   lead_seats: string[];
   invited_seats: string[];
-  board: { director: string; departments: Team[] } | null;
+  board: { director: string; departments: Team[]; goal_version?: number } | null;
   receipt?: { id: string; reused: boolean };
 };
 type Scope = { server: Server; rooms: Room[]; self?: Access; active: string; openWork: OpenWork };
@@ -313,7 +314,7 @@ export function TaskDesk({
                     <span className="task-id">{t.id}</span> <strong>{t.title}</strong>
                     <small>
                       {names.get(t.room)} · {t.department_name || t.department} ·{" "}
-                      {t.worker_name || t.worker || "Unassigned"}
+                      {t.worker_name || t.worker || "Unassigned"} · Goal v{t.goal_version ?? 1}
                     </small>
                   </span>
                 </button>
@@ -665,6 +666,7 @@ export function TaskForm({
       .filter(Boolean);
     const base = {
       title: title.trim(),
+      goal_version: view.board?.goal_version ?? 1,
       constraints: String(data.get("constraints") ?? "").split("\n").map(line => line.trim()).filter(Boolean),
       acceptance,
       writes,

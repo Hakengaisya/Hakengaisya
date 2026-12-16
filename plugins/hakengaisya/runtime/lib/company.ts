@@ -67,7 +67,21 @@ interface Department {
   };
   staff: string[];
 }
+interface GoalUpdate {
+  version: number;
+  objective: string;
+  constraints: string[];
+  criteria: string[];
+  decisions: string[];
+  reason?: string;
+}
+interface Goal extends GoalUpdate {
+  revision: number;
+  actor?: string;
+  affected?: { id: string; version: number; department: string };
+}
 interface Scope {
+  goal_version?: number;
   constraints?: string[];
   review_policy?: ReviewPolicy;
   department: string;
@@ -107,6 +121,7 @@ interface Job extends Scope, ReviewState {
   workspace?: { kind: 'worktree'; branch: string; path_key: string };
 }
 interface Board {
+  goals?: Goal[];
   revision: number;
   director: string;
   objective: string;
@@ -116,6 +131,8 @@ interface Board {
   disputes?: Dispute[];
 }
 interface Action {
+  goal?: GoalUpdate;
+  goal_version?: number;
   review_policy?: ReviewPolicy;
   decision?: 'approve' | 'changes' | 'withdraw';
   vote_revision?: number;
@@ -304,6 +321,26 @@ function availableForClaim(board: Board, job: Job) {
   );
 }
 
+function goalAtHead(board: Board): Goal {
+  return (
+    board.goals?.at(-1) ?? {
+      version: 1,
+      revision: 1,
+      objective: board.objective,
+      constraints: [],
+      criteria: [],
+      decisions: [],
+    }
+  );
+}
+
+function goalList(value: unknown, field: string) {
+  check(Array.isArray(value) && value.length <= 12, `Supply up to 12 entries for ${field}`);
+  const lines = value.map((line) => label(line, field));
+  check(new Set(lines).size === lines.length, `Remove duplicate entries for ${field}`);
+  return lines;
+}
+
 function supervisor(board: Board, team: Department) {
   return team.parent ? department(board, team.parent).lead : board.director;
 }
@@ -323,18 +360,33 @@ export function nextCompanyWork(input: CompanyRequest) {
             ? [{ department: d.id, name: d.name, ...d.capacity_request }]
             : [],
         );
+  const goal =
+    board &&
+    !workerOnly &&
+    (actor === board.director || board.departments.some((d) => d.lead === actor))
+      ? goalAtHead(board)
+      : undefined;
   const view = {
     ...(requests?.length ? { capacity_requests: requests } : {}),
     room,
     member_id: actor,
     revision: board?.revision ?? 0,
     held: !!held,
-    objective:
-      board &&
-      !workerOnly &&
-      (actor === board.director || board.departments.some((d) => d.lead === actor))
-        ? board.objective
-        : null,
+    objective: goal?.objective ?? null,
+    ...(goal
+      ? {
+          goal: {
+            version: goal.version,
+            revision: goal.revision,
+            constraints: goal.constraints,
+            criteria: goal.criteria,
+            decisions: goal.decisions,
+            affected: goal.affected,
+            actor: goal.actor,
+            reason: goal.reason,
+          },
+        }
+      : {}),
   };
   if (!board) return { ...view, items: [] };
   const items = [];
@@ -344,6 +396,7 @@ export function nextCompanyWork(input: CompanyRequest) {
     const identity = {
       id: j.id,
       version: j.version,
+      goal_version: j.goal_version ?? 1,
       department: d.id,
       state: j.state,
       title: j.title,
@@ -557,6 +610,56 @@ export function changeCompany(input: CompanyRequest) {
   };
   let message = '';
   const owner = () => check(human, 'Only the project owner can do this');
+  const saveGoal = (affected?: Job) => {
+    owner();
+    const data = c.goal;
+    const opening = c.op === 'open';
+    const previous = goalAtHead(board);
+    check(
+      data && data.version === (opening ? 0 : previous.version),
+      'Project goal changed. Refresh Work before revising.',
+    );
+    const goal: Goal = {
+      version: data.version + 1,
+      revision,
+      actor: ownerID,
+      objective: label(data.objective, 'the project goal'),
+      constraints: goalList(data.constraints, 'project constraints'),
+      criteria: goalList(data.criteria, 'acceptance criteria'),
+      decisions: goalList(data.decisions, 'approved decisions'),
+      ...(opening ? {} : { reason: label(data.reason, 'a reason for the goal change') }),
+      ...(affected
+        ? {
+            affected: {
+              id: affected.id,
+              version: affected.version,
+              department: affected.department,
+            },
+          }
+        : {}),
+    };
+    if (opening) check(goal.objective === board.objective, 'The opening objectives must match');
+    else {
+      check(
+        goal.objective !== previous.objective ||
+          (['constraints', 'criteria', 'decisions'] as const).some(
+            (key) => sha256Digest(goal[key]) !== sha256Digest(previous[key]),
+          ),
+        'Change the goal, constraints, criteria or decisions before saving',
+      );
+      tell(board.director);
+    }
+    board.objective = goal.objective;
+    board.goals = [...(opening ? [] : (board.goals ?? [previous])), goal];
+    return goal;
+  };
+  if (c.goal !== undefined) {
+    check(
+      c.op === 'open' || c.op === 'revise' || c.op === 'revise_goal',
+      'Use a project goal change or an owner task revision',
+    );
+    owner();
+  }
   const manages = (d: Department) =>
     check(
       human || actor === d.lead,
@@ -597,6 +700,7 @@ export function changeCompany(input: CompanyRequest) {
         'Assign work within the receiving department',
       );
     }
+    const goalVersion = goalAtHead(board).version;
     const original = c.op === 'revise' ? board.jobs.find((j) => j.id === c.id) : undefined;
     const policy = normalizePolicy(
       c.review_policy === undefined ? original?.review_policy : c.review_policy,
@@ -618,6 +722,7 @@ export function changeCompany(input: CompanyRequest) {
     check(writes.length <= 32 && writes.every((s) => s.length < 256), 'Write scope is too large');
     return {
       department: d.id,
+      goal_version: goalVersion,
       review_policy: policy,
       ...(constraints?.length ? { constraints } : {}),
       title: label(c.title, 'work objective'),
@@ -778,6 +883,11 @@ export function changeCompany(input: CompanyRequest) {
     );
     if (duplicate)
       check(
+        (duplicate.goal_version ?? 1) === scope.goal_version,
+        'Existing task follows an earlier goal. Revise that task instead.',
+      );
+    if (duplicate)
+      check(
         sha256Digest(duplicate.constraints ?? []) === sha256Digest(scope.constraints ?? []),
         'Existing task has different constraints. Revise that task instead.',
       );
@@ -804,7 +914,12 @@ export function changeCompany(input: CompanyRequest) {
     const j = board.jobs.find((job) => job.id === c.id);
     check(j, 'Unknown task in this room');
     id = j.id;
-    check(j.version === c.version, 'This task changed. Refresh before acting.');
+    check(
+      j.version === c.version,
+      j.superseded_by
+        ? `This task changed. See replacement ${j.superseded_by}.`
+        : `This task changed. Refresh before acting. Current version is ${j.version}.`,
+    );
     check(live(j), 'This task is closed');
     return j;
   };
@@ -843,6 +958,14 @@ export function changeCompany(input: CompanyRequest) {
       ['intake', 'create', 'handoff', 'revise'].includes(c.op),
       'Set task constraints on the brief or a revision',
     );
+  if (['create', 'intake', 'handoff', 'revise'].includes(c.op) && c.goal === undefined) {
+    const replay = requestID && board.jobs.find((j) => j.request_id === requestID);
+    check(
+      (c.goal_version ?? 1) === goalAtHead(board).version ||
+        (replay && (c.goal_version ?? 1) === (replay.goal_version ?? 1)),
+      'Project goal changed. Check the current goal_version and refresh the task brief.',
+    );
+  }
   if (c.worker !== undefined) check(typeof c.worker === 'string', 'Employee ID must be text');
   if (c.parent !== undefined) check(typeof c.parent === 'string', 'Parent department must be text');
   switch (c.op) {
@@ -856,12 +979,23 @@ export function changeCompany(input: CompanyRequest) {
       if (board.director) return reuse('project', 1);
       board.objective = objective;
       board.director = manager(human ? c.member : actor);
+      if (c.goal !== undefined) saveGoal();
       id = 'project';
       tell(board.director);
       message =
         'Project opened · ' +
         board.objective +
         '. Organize departments with company_action. Ask the owner for any additional channel access.';
+      break;
+    }
+    case 'revise_goal': {
+      check(
+        c.id === undefined && c.worker === undefined && c.department === undefined,
+        'Use a task revision to redirect a specific assignment',
+      );
+      const goal = saveGoal();
+      id = 'project';
+      message = `Project goal v${goal.version} · New work only · Current assignments keep their briefs`;
       break;
     }
     case 'intake': {
@@ -1257,6 +1391,7 @@ export function changeCompany(input: CompanyRequest) {
         check(!dispute || !undecided(dispute), 'Withdraw or cancel through the dispute');
       }
       check(j.state !== 'stopping', 'Wait for the current worker to release the task');
+      const goal = c.goal !== undefined ? saveGoal(j) : undefined;
       const replacement = c.op === 'revise' ? makeScope(d) : undefined;
 
       const previous = j.worker;
@@ -1317,6 +1452,7 @@ export function changeCompany(input: CompanyRequest) {
         message = `Closed · ${prior}`;
         if (replacement) message += ` → ${describe(replaceTask(j, replacement))}`;
       }
+      if (goal) message = `Project goal v${goal.version} · ${message}`;
       tell(previous);
       tell(d.lead);
       break;
@@ -1379,7 +1515,7 @@ export function changeCompany(input: CompanyRequest) {
                 ...tree.reporting_lines,
               ])
             : tree;
-      const contextInputs: Record<string, unknown> = {};
+      const contextInputs: Record<string, unknown> = { goal_version: j.goal_version ?? 1 };
       if (j.supersedes) contextInputs.replaced_task = j.supersedes;
       if (j.from) {
         const source = board.jobs.find((job) => job.id === j.from);
@@ -1389,6 +1525,7 @@ export function changeCompany(input: CompanyRequest) {
         );
         contextInputs.accepted_handoff = {
           task: source.id,
+          goal_version: source.goal_version ?? 1,
           department: source.department,
           reference: source.result,
           evidence: source.evidence,
@@ -1731,6 +1868,7 @@ export function changeCompany(input: CompanyRequest) {
           writes,
           worker: entry.worker,
           id: jobID,
+          goal_version: goalAtHead(board).version,
           version: 1,
           state: 'queued',
           dispute: disputeID,
@@ -1851,6 +1989,7 @@ export function changeCompany(input: CompanyRequest) {
     default:
       throw new Error('Unknown company action');
   }
+  if (!input.board && !board.goals) board.goals = [{ ...goalAtHead(board), actor, revision }];
   // Recheck after replacements are installed. A stop request alone releases no writes.
   const released = ['accept', 'return', 'stopped', 'revise', 'cancel'].includes(c.op)
     ? input.board?.jobs.find((job) => job.id === c.id && job.state !== 'queued')

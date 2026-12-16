@@ -126,6 +126,22 @@ func publicCompany(ctx context.Context, slug string, view domain.CompanyView) (d
 		}
 	}
 	delete(board, "sessions")
+	var goals []struct {
+		Version int `json:"version"`
+	}
+	if data := board["goals"]; len(data) > 0 {
+		if err := json.Unmarshal(data, &goals); err != nil {
+			return domain.CompanyView{}, err
+		}
+	}
+	version := 1
+	if len(goals) > 0 {
+		version = goals[len(goals)-1].Version
+	}
+	board["goal_version"], _ = json.Marshal(version)
+	if own {
+		delete(board, "goals")
+	}
 	board["jobs"], _ = json.Marshal(jobs)
 	view.Board, _ = json.Marshal(board)
 	return view, nil
