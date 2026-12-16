@@ -28,6 +28,7 @@ type CompanyCommit struct {
 	Roster          []Member
 	Session         string
 	MemberBoard     bool
+	Runner          bool
 	LeadSeats       []string
 	InvitedSeats    []string
 	Action          json.RawMessage

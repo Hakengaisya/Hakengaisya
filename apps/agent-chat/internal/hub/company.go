@@ -477,7 +477,18 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 		if result.Decision {
 			kind = domain.KindDecision
 		}
-		posted, err := s.PostMessage(ctx, domain.PostMessageInput{Room: room.Slug, MemberID: memberID, Kind: kind, Content: body, Company: commit, Control: control})
+		author := memberID
+		if runner {
+			// Check results come from the Hub's runner, not from the owner speaking: an owner
+			// author would trip agents' abort_if_human guards. Chat kind keeps mentions waking.
+			if author, err = s.store.EnsureRunnerMember(ctx, room.Slug); err != nil {
+				return empty, err
+			}
+			control.SystemAuthor = true
+			control.BypassChatGuards = true
+			commit.Runner = true
+		}
+		posted, err := s.PostMessage(ctx, domain.PostMessageInput{Room: room.Slug, MemberID: author, Kind: kind, Content: body, Company: commit, Control: control})
 		if de, ok := domain.AsError(err); ok && de.Code == domain.ErrRoomMismatch && attempt < 2 {
 			continue
 		}

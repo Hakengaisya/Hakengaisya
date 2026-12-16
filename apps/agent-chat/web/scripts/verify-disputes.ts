@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { normalizeDisputeSpec } from "../../../../lib/company-dispute.ts";
 import {
+  buildAddCheck,
   buildDisputeOpen,
   competingReviewer,
   defaultDispute,
@@ -13,6 +14,7 @@ import {
   proposalTaskActions,
   spikeTasks,
   verdictOptions,
+  type CheckFields,
   type Dispute,
   type EvidenceRun,
   type OpenFields,
@@ -181,23 +183,46 @@ function decided(): Dispute {
     { round: 1, open_points: 2 },
     { round: 2, open_points: 1, stop: "max_rounds" },
   ];
+  d.checks.bench = { ...d.checks.bench!, better: "higher" };
+  d.checks.latency = { argv: ["node", "latency.ts"], timeout_s: 60, description: "Latency", metric: "ms", better: "lower" };
   const counts = { pending: 0, supported: 1, refuted: 0, contested: 0, superseded: 0, withdrawn: 1, unverified: 2 };
   d.package = {
     stop: "max_rounds",
     round: 2,
     proposals: [
-      { job: "T10a", commit: alpha, withdrawn: false, counts, score: 1 },
+      { job: "T10a", commit: alpha, withdrawn: false, counts, score: 2, metric_wins: 1 },
       {
         job: "T10b",
         commit: beta,
         withdrawn: false,
         counts: { ...counts, supported: 1, refuted: 1, contested: 1, superseded: 1, withdrawn: 0, unverified: 0 },
         score: 0,
+        metric_wins: 0,
       },
-      { job: "T10c", withdrawn: true, counts: { ...counts, supported: 0, withdrawn: 0, unverified: 0 }, score: 0 },
+      {
+        job: "T10c",
+        withdrawn: true,
+        counts: { ...counts, supported: 0, withdrawn: 0, unverified: 0 },
+        score: 0,
+        metric_wins: 0,
+      },
+    ],
+    // T10b never measured latency, so that ranked check has no leader.
+    metrics: [
+      {
+        check: "bench",
+        metric: "ops",
+        better: "higher",
+        values: [
+          { job: "T10a", value: 1200, run: "R2" },
+          { job: "T10b", value: 900, run: "R9" },
+        ],
+        leader: "T10a",
+      },
+      { check: "latency", metric: "ms", better: "lower", values: [{ job: "T10a", value: 3.5, run: "R10" }] },
     ],
     open_points: [{ claim: "C4", proposal: "T10b", rebuttals: ["B1"], defenses: ["F1"] }],
-    recommendation: { outcome: "adopt", proposal: "T10a", reason: "Highest supported-minus-refuted score (1) with no open points" },
+    recommendation: { outcome: "adopt", proposal: "T10a", reason: "Highest score (2) with no open points" },
   };
   d.verdict = {
     outcome: "adopt",
@@ -253,7 +278,7 @@ test("an arguing dispute shows every claim status, its latest runs, valid rebutt
     ["C4"],
   );
   assert.deepEqual(v.history, [{ round: 1, openPoints: 2 }]);
-  assert.deepEqual(v.actions, { escalate: true, cancel: true, reopen: false, verdict: false });
+  assert.deepEqual(v.actions, { escalate: true, cancel: true, reopen: false, verdict: false, addCheck: true });
   assert.deepEqual(v.options, []);
   assert.equal(v.package, undefined);
   assert.equal(v.verdict, undefined);
@@ -268,7 +293,7 @@ test("a decided dispute shows the package, verdict, dissent and spikes and allow
   assert.deepEqual(
     v.package?.scores.map((s) => [s.job, s.title, s.score, s.counts.refuted, s.withdrawn]),
     [
-      ["T10a", "BLAKE2b", 1, 0, false],
+      ["T10a", "BLAKE2b", 2, 0, false],
       ["T10b", "HMAC-SHA256", 0, 1, false],
       ["T10c", "CRC", 0, 0, true],
     ],
@@ -283,7 +308,7 @@ test("a decided dispute shows the package, verdict, dissent and spikes and allow
   assert.match(v.verdict?.spikes[0]?.question ?? "", /B1 on interop/);
   assert.deepEqual(v.history.at(-1), { round: 2, openPoints: 1, stop: "Round limit reached" });
   assert.ok(v.proposals.every((p) => !p.owes));
-  assert.deepEqual(v.actions, { escalate: false, cancel: false, reopen: false, verdict: false });
+  assert.deepEqual(v.actions, { escalate: false, cancel: false, reopen: false, verdict: false, addCheck: false });
   assert.deepEqual(v.options, []);
   const split = decided();
   split.state = "split";
@@ -292,6 +317,69 @@ test("a decided dispute shows the package, verdict, dissent and spikes and allow
   assert.equal(defaultDispute([decided(), arguing()]), "X10");
   assert.equal(defaultDispute([split]), "X10");
   assert.equal(defaultDispute([]), undefined);
+});
+
+test("the decision package compares metrics per live proposal and marks a leader only when the policy set one", () => {
+  const v = disputeView(decided(), jobs);
+  // The withdrawn proposal gets no column.
+  assert.deepEqual(v.package?.columns, ["T10a", "T10b"]);
+  assert.deepEqual(v.package?.metrics, [
+    {
+      check: "bench",
+      metric: "ops",
+      direction: "Higher is better",
+      values: [
+        { job: "T10a", value: 1200, run: "R2", leader: true },
+        { job: "T10b", value: 900, run: "R9", leader: false },
+      ],
+      leader: "T10a",
+    },
+    {
+      check: "latency",
+      metric: "ms",
+      direction: "Lower is better",
+      values: [
+        { job: "T10a", value: 3.5, run: "R10", leader: false },
+        { job: "T10b", leader: false },
+      ],
+    },
+  ]);
+  assert.deepEqual(
+    v.package?.scores.map((s) => [s.job, s.score, s.metricWins]),
+    [
+      ["T10a", 2, 1],
+      ["T10b", 0, 0],
+      ["T10c", 0, 0],
+    ],
+  );
+  // Proposal cards show the package score once it exists, so the two never disagree.
+  assert.deepEqual(
+    v.proposals.map((p) => p.score),
+    v.package?.scores.map((s) => s.score),
+  );
+  assert.deepEqual(
+    v.checks.map((c) => [c.id, c.metric, c.better]),
+    [
+      ["bench", "ops", "Higher is better"],
+      ["build", undefined, undefined],
+      ["interop", undefined, undefined],
+      ["latency", "ms", "Lower is better"],
+    ],
+  );
+  // An unranked metric is listed without a leader even if one value is highest.
+  const unranked = decided();
+  unranked.package!.metrics = [{ ...unranked.package!.metrics![0]!, better: undefined, leader: undefined }];
+  assert.deepEqual(
+    disputeView(unranked, jobs).package?.metrics.map((m) => [m.direction, m.leader, m.values.map((c) => c.leader)]),
+    [["Not ranked", undefined, [false, false]]],
+  );
+  // A package stored before metric comparison has no metrics and no wins.
+  const legacy = decided();
+  delete legacy.package!.metrics;
+  for (const p of legacy.package!.proposals) delete p.metric_wins;
+  const old = disputeView(legacy, jobs).package;
+  assert.deepEqual(old?.metrics, []);
+  assert.ok(old?.scores.every((s) => s.metricWins === 0));
 });
 
 test("spikes of a split verdict link their task or offer a keyed draft, replacing cancelled attempts", () => {
@@ -349,17 +437,24 @@ test("owner actions follow the dispute state and carry the reviewed version", ()
   const at = (state: Dispute["state"], extra: Partial<Dispute> = {}) => ownerActions({ ...arguing(), state, ...extra });
   const pkg = decided().package;
   const verdict = decided().verdict;
-  assert.deepEqual(at("arguing"), { escalate: true, cancel: true, reopen: false, verdict: false });
-  assert.deepEqual(at("decision", { package: pkg }), { escalate: false, cancel: true, reopen: false, verdict: true });
-  assert.deepEqual(at("decision"), { escalate: false, cancel: true, reopen: false, verdict: false });
+  assert.deepEqual(at("arguing"), { escalate: true, cancel: true, reopen: false, verdict: false, addCheck: true });
+  assert.deepEqual(at("decision", { package: pkg }), {
+    escalate: false,
+    cancel: true,
+    reopen: false,
+    verdict: true,
+    addCheck: false,
+  });
+  assert.deepEqual(at("decision"), { escalate: false, cancel: true, reopen: false, verdict: false, addCheck: false });
   assert.deepEqual(at("deferred", { verdict: { ...verdict!, outcome: "defer" } }), {
     escalate: false,
     cancel: true,
     reopen: true,
     verdict: false,
+    addCheck: false,
   });
   for (const state of ["adopted", "split", "cancelled"] as const)
-    assert.deepEqual(at(state), { escalate: false, cancel: false, reopen: false, verdict: false });
+    assert.deepEqual(at(state), { escalate: false, cancel: false, reopen: false, verdict: false, addCheck: false });
 
   const deciding: Dispute = { ...arguing(), state: "decision", package: pkg, proposals: [...arguing().proposals, { job: "T10d" }] };
   // Withdrawn proposals and proposals without a commit cannot be adopted.
@@ -426,8 +521,8 @@ function filled(): OpenFields {
     writes: "src/digest\n\n",
     rules: { max_rounds: "4", no_shrink_rounds: "", max_claims: "", max_rebuttals: "0" },
     checks: [
-      { id: "build", argv: "npm\r\n run \n\nbuild\n", description: "Builds", metric: "", timeout: "" },
-      { id: "bench", argv: "node\nbench.ts", description: "Throughput", metric: "ops", timeout: "60" },
+      { id: "build", argv: "npm\r\n run \n\nbuild\n", description: "Builds", metric: "", better: "", timeout: "" },
+      { id: "bench", argv: "node\nbench.ts", description: "Throughput", metric: "ops", better: "", timeout: "60" },
     ],
     proposals: [
       { department: "D2", title: "BLAKE2b", worker: "alphaDev" },
@@ -497,6 +592,8 @@ test("missing fields and malformed argv produce field errors instead of an actio
   assert.deepEqual(Object.keys(errorsOf((f) => (f.checks[0]!.id = "Build"))), ["checks.0.id"]);
   assert.deepEqual(Object.keys(errorsOf((f) => (f.checks[1]!.metric = "9ops"))), ["checks.1.metric"]);
   assert.deepEqual(Object.keys(errorsOf((f) => (f.checks[1]!.timeout = "3601"))), ["checks.1.timeout"]);
+  // A ranking needs a metric to rank by.
+  assert.deepEqual(Object.keys(errorsOf((f) => (f.checks[0]!.better = "higher"))), ["checks.0.better"]);
   assert.deepEqual(Object.keys(errorsOf((f) => (f.checks = []))), ["checks"]);
   assert.deepEqual(Object.keys(errorsOf((f) => (f.commit = "A".repeat(40)))), ["commit"]);
   assert.deepEqual(Object.keys(errorsOf((f) => (f.repository = "C:\\work\\app"))), ["repository"]);
@@ -504,4 +601,75 @@ test("missing fields and malformed argv produce field errors instead of an actio
   assert.deepEqual(Object.keys(errorsOf((f) => (f.proposals[1]!.department = "D2"))), ["proposals.1.department"]);
   assert.deepEqual(Object.keys(errorsOf((f) => f.proposals.pop())), ["proposals"]);
   assert.deepEqual(Object.keys(errorsOf((f) => (f.objective = "x".repeat(480)))), ["acceptance"]);
+});
+
+test("a ranked metric check carries its direction in dispute_open", () => {
+  const f = filled();
+  f.checks[1]!.better = "lower";
+  const built = buildDisputeOpen(f);
+  assert.ok(built.ok, JSON.stringify(built));
+  assert.deepEqual(built.payload.checks.bench, {
+    argv: ["node", "bench.ts"],
+    description: "Throughput",
+    timeout_s: 60,
+    metric: "ops",
+    better: "lower",
+  });
+  assert.equal(normalizeDisputeSpec(built.payload).checks.bench?.better, "lower");
+});
+
+test("the add-check dialog builds dispute_add_check for the reviewed version with the open form's rules", () => {
+  const d = arguing();
+  const fields: CheckFields = {
+    id: " rounding ",
+    argv: "node\n rounding.ts \n",
+    description: " Decimal rounding matches ",
+    metric: "errors",
+    better: "lower",
+    timeout: "120",
+  };
+  const added = buildAddCheck(d, 14, fields);
+  assert.deepEqual(added, {
+    ok: true,
+    payload: {
+      op: "dispute_add_check",
+      dispute: "X10",
+      version: 14,
+      check: "rounding",
+      spec: {
+        argv: ["node", "rounding.ts"],
+        description: "Decimal rounding matches",
+        timeout_s: 120,
+        metric: "errors",
+        better: "lower",
+      },
+    },
+  });
+  // The policy reads the spec like a catalog entry of dispute_open.
+  assert.ok(added.ok);
+  assert.deepEqual(normalizeDisputeSpec({ base: d.base, checks: { rounding: added.payload.spec }, rules: {} }).checks, {
+    rounding: { argv: ["node", "rounding.ts"], timeout_s: 120, description: "Decimal rounding matches", metric: "errors", better: "lower" },
+  });
+  // Without a metric, a check is pass/fail only and its payload has neither field.
+  const plain = buildAddCheck(d, 14, { ...fields, metric: "", better: "", timeout: "" });
+  assert.deepEqual(plain.ok && plain.payload.spec, {
+    argv: ["node", "rounding.ts"],
+    description: "Decimal rounding matches",
+  });
+  const errorsOf = (patch: Partial<CheckFields>, dispute = d) => {
+    const built = buildAddCheck(dispute, 14, { ...fields, ...patch });
+    assert.equal(built.ok, false);
+    return Object.keys(built.ok ? {} : built.errors).sort();
+  };
+  assert.deepEqual(errorsOf({ id: "bench" }), ["id"]);
+  assert.deepEqual(errorsOf({ id: "Rounding" }), ["id"]);
+  assert.deepEqual(errorsOf({ metric: "" }), ["better"]);
+  assert.deepEqual(errorsOf({ metric: "9errors" }), ["metric"]);
+  assert.deepEqual(errorsOf({ argv: " \n ", description: " ", timeout: "0" }), ["argv", "description", "timeout"]);
+  const catalog = (size: number) => ({
+    ...d,
+    checks: Object.fromEntries(Array.from({ length: size }, (_, i) => [`c${i}`, d.checks.build!])),
+  });
+  assert.ok(buildAddCheck(catalog(15), 14, fields).ok);
+  assert.deepEqual(errorsOf({}, catalog(16)), ["checks"]);
 });

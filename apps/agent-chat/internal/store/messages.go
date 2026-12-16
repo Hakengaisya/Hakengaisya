@@ -561,7 +561,8 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 				return nil
 			}
 		}
-		if member.Removed {
+		systemAuthor := ctrl != nil && ctrl.SystemAuthor && member.ClientType == "system"
+		if member.Removed && !systemAuthor {
 			return domain.NewError(domain.ErrMemberRemoved, "you have been removed from this room by the owner", "Do not continue posting; notify your user.")
 		}
 
@@ -798,8 +799,8 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE members
 			SET status = ?, last_read_seq = MAX(last_read_seq, ?), last_delivered_seq = MAX(last_delivered_seq, ?), last_seen_at = ?
-			WHERE member_id = ?
-		`, string(nextStatus), readTarget, newSeq, nowStr, member.MemberID); err != nil {
+			WHERE member_id = ? AND NOT ?
+		`, string(nextStatus), readTarget, newSeq, nowStr, member.MemberID, systemAuthor); err != nil {
 			return fmt.Errorf("update member after post: %w", err)
 		}
 

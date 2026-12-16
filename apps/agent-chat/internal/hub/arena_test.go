@@ -275,6 +275,31 @@ func TestDisputeChecksRunInProposalWorktreesAndOnlyTheHubRecordsThem(t *testing.
 	if len(found.Messages) != 1 {
 		t.Fatalf("the runner did not name the out-of-scope file once: %+v", found.Messages)
 	}
+	// Run results come from the Hub's runner, not from the owner, so an agent's human guard holds.
+	read, err := h.svc.ReadMessages(ctx, domain.ReadMessagesInput{Room: "delivery", Limit: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var firstResult int64
+	for _, m := range read.Messages {
+		if strings.Contains(m.Content, " on "+alpha+"@") || strings.Contains(m.Content, " on "+beta+"@") {
+			if m.MemberID != "runner_delivery" || m.AuthorIsHuman || m.AuthorName != "Check runner" {
+				t.Fatalf("a run result is not authored by the check runner: %+v", m)
+			}
+			if firstResult == 0 {
+				firstResult = m.Seq
+			}
+		}
+	}
+	if firstResult == 0 {
+		t.Fatal("no run result message")
+	}
+	before := firstResult - 1
+	posted, err := h.svc.PostMessage(ctxA, domain.PostMessageInput{Room: "delivery", MemberID: seatA, Content: "Reviewing the runs",
+		ExpectedLastSeq: &before, AbortIfHuman: true})
+	if err != nil || !posted.Posted || posted.HasHumanInterjection {
+		t.Fatalf("run results counted as the owner interjecting: %+v %v", posted, err)
+	}
 	if _, err := os.Stat(filepath.Join(root, ".logs")); err != nil {
 		t.Fatalf("missing runner logs: %v", err)
 	}

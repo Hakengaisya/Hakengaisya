@@ -728,6 +728,9 @@ type PostControlOptions struct {
 	SuppressWakeWhenPaused bool
 	// OverrideMentions, when non-nil, replaces parsed @mentions with exact target IDs (empty slice clears mentions).
 	OverrideMentions []string
+	// SystemAuthor lets a non-joinable system member (client_type "system", removed) author the post,
+	// as the Hub's check runner does. Its status and cursors stay untouched.
+	SystemAuthor bool
 }
 
 type PostMessageInput struct {

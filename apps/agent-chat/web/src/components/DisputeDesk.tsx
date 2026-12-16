@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Gavel, Plus, Scale, Trash2, X } from "lucide-react";
 import { APIError } from "../api/client";
 import {
+  betterLabels,
+  buildAddCheck,
   buildDisputeOpen,
   defaultDispute,
   describeRun,
@@ -28,7 +30,7 @@ import {
 import "../styles/disputes.css";
 
 type Team = { id: string; name: string; lead: string; staff: string[] };
-type Draft = { op: "open" } | { op: OwnerOp; dispute: string; version: number };
+type Draft = { op: "open" } | { op: OwnerOp | "addCheck"; dispute: string; version: number };
 type Receipt = { id?: string; seq: number; reused: boolean };
 const titles: Record<Draft["op"], string> = {
   open: "Open dispute",
@@ -36,13 +38,108 @@ const titles: Record<Draft["op"], string> = {
   cancel: "Cancel dispute",
   reopen: "Reopen dispute",
   verdict: "Give verdict",
+  addCheck: "Add check",
 };
+// Same cap as the policy's check catalog.
+const maxChecks = 16;
 const ruleFields: [keyof OpenFields["rules"], string, number][] = [
   ["max_rounds", "Max rounds", 3],
   ["no_shrink_rounds", "Stop after rounds without progress", 2],
   ["max_claims", "Claims per submission", 4],
   ["max_rebuttals", "Rebuttals per round", 3],
 ];
+
+/** The fields of one check, shared by the open form and the add-check dialog. */
+function CheckInputs({
+  value,
+  prefix,
+  set,
+  fieldError,
+  autoFocus,
+}: {
+  value: CheckFields;
+  /** Prefix of this check's error keys, such as "checks.0.". */
+  prefix: string;
+  set: (patch: Partial<CheckFields>) => void;
+  fieldError: (key: string) => ReactNode;
+  autoFocus?: boolean;
+}) {
+  return (
+    <>
+      <div className="dispute-pair">
+        <label>
+          Name
+          <input
+            className="input mono"
+            autoFocus={autoFocus}
+            maxLength={40}
+            placeholder="build"
+            value={value.id}
+            onChange={(e) => set({ id: e.target.value })}
+          />
+          {fieldError(`${prefix}id`)}
+        </label>
+        <label>
+          Timeout (s, optional)
+          <input
+            className="input"
+            inputMode="numeric"
+            placeholder="300"
+            value={value.timeout}
+            onChange={(e) => set({ timeout: e.target.value })}
+          />
+          {fieldError(`${prefix}timeout`)}
+        </label>
+      </div>
+      <label>
+        Command, one argument per line
+        <textarea
+          className="input mono"
+          rows={3}
+          placeholder={"npm\nrun\nbuild"}
+          value={value.argv}
+          onChange={(e) => set({ argv: e.target.value })}
+        />
+        {fieldError(`${prefix}argv`)}
+      </label>
+      <label>
+        Description
+        <input
+          className="input"
+          maxLength={300}
+          value={value.description}
+          onChange={(e) => set({ description: e.target.value })}
+        />
+        {fieldError(`${prefix}description`)}
+      </label>
+      <div className="dispute-pair">
+        <label>
+          Metric (optional)
+          <input
+            className="input mono"
+            maxLength={64}
+            value={value.metric}
+            onChange={(e) => set({ metric: e.target.value })}
+          />
+          {fieldError(`${prefix}metric`)}
+        </label>
+        <label>
+          Ranking
+          <select
+            className="input"
+            value={value.better}
+            onChange={(e) => set({ better: e.target.value as CheckFields["better"] })}
+          >
+            <option value="">Not ranked</option>
+            <option value="higher">{betterLabels.higher}</option>
+            <option value="lower">{betterLabels.lower}</option>
+          </select>
+          {fieldError(`${prefix}better`)}
+        </label>
+      </div>
+    </>
+  );
+}
 
 function Filing({ item, label }: { item: FilingView; label: string }) {
   return (
@@ -120,6 +217,7 @@ export function DisputeDesk({
   const [selected, setSelected] = useState<string>();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [fields, setFields] = useState<OpenFields>(emptyOpenFields);
+  const [added, setAdded] = useState<CheckFields>(emptyCheck);
   const [choice, setChoice] = useState("");
   const [rationale, setRationale] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -155,6 +253,7 @@ export function DisputeDesk({
       setFields(emptyOpenFields());
       pending.current = undefined;
     }
+    if (next.op === "addCheck") setAdded(emptyCheck());
   };
   const exit = () => {
     if (!busy) setDraft(null);
@@ -178,6 +277,11 @@ export function DisputeDesk({
       const body = JSON.stringify(built.payload);
       if (pending.current?.body !== body) pending.current = { body, id: crypto.randomUUID() };
       action = { ...built.payload, request_id: pending.current.id };
+    } else if (draft.op === "addCheck") {
+      if (!target) return;
+      const built = buildAddCheck(target, draft.version, added);
+      if (!built.ok) return setErrors(built.errors);
+      action = { ...built.payload };
     } else {
       const built = ownerAction({ id: draft.dispute }, draft.op, draft.version, { choice, rationale });
       if (!built.ok) return setErrors(built.errors);
@@ -298,6 +402,21 @@ export function DisputeDesk({
                   Escalate
                 </button>
               )}
+              {view.actions.addCheck && (
+                <button
+                  className="btn"
+                  disabled={view.checks.length >= maxChecks}
+                  title={
+                    view.checks.length >= maxChecks
+                      ? `A dispute holds at most ${maxChecks} checks`
+                      : undefined
+                  }
+                  onClick={() => begin({ op: "addCheck", dispute: view.id, version: view.version })}
+                >
+                  <Plus size={14} />
+                  Add check
+                </button>
+              )}
               {view.actions.reopen && (
                 <button
                   className="btn"
@@ -386,10 +505,58 @@ export function DisputeDesk({
                     <span className="mono">{s.job}</span> {s.title}
                     {s.withdrawn ? " · withdrawn" : ""} · score {s.score} · {s.counts.supported}{" "}
                     supported · {s.counts.refuted} refuted · {s.counts.contested} contested
+                    {view.package?.metrics.length
+                      ? ` · ${s.metricWins} metric win${s.metricWins === 1 ? "" : "s"}`
+                      : ""}
                     {s.commit ? <span className="mono"> · {s.commit.slice(0, 12)}</span> : ""}
                   </li>
                 ))}
               </ul>
+              {view.package.metrics.length > 0 && (
+                <>
+                  <h5>Metrics</h5>
+                  <table className="dispute-metrics">
+                    <thead>
+                      <tr>
+                        <th scope="col">Check</th>
+                        <th scope="col">Metric</th>
+                        <th scope="col">Ranking</th>
+                        {view.package.columns.map((job) => (
+                          <th key={job} scope="col" className="mono">
+                            {job}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {view.package.metrics.map((m) => (
+                        <tr key={m.check}>
+                          <th scope="row" className="mono">
+                            {m.check}
+                          </th>
+                          <td className="mono" data-label="Metric">
+                            {m.metric}
+                          </td>
+                          <td data-label="Ranking">{m.direction}</td>
+                          {m.values.map((v) => (
+                            <td key={v.job} data-label={v.job} data-leader={v.leader || undefined}>
+                              {v.value === undefined ? (
+                                <small>Not measured</small>
+                              ) : (
+                                <>
+                                  <span className="mono">{v.value}</span>
+                                  {v.leader && <span className="dispute-badge leader">Leader</span>}
+                                  <small className="mono">{v.run}</small>
+                                </>
+                              )}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </>
+              )}
             </section>
           )}
           {undecided(view) && view.openPoints.length > 0 && (
@@ -470,6 +637,7 @@ export function DisputeDesk({
                   <small>
                     {" "}
                     · {c.timeout} s{c.metric ? ` · metric ${c.metric}` : ""}
+                    {c.better ? ` · ${c.better.toLowerCase()}` : ""}
                   </small>
                 </li>
               ))}
@@ -511,6 +679,21 @@ export function DisputeDesk({
             {draft.op === "cancel" && <p>Cancel {draft.dispute} and stop every proposal task?</p>}
             {draft.op === "reopen" && (
               <p>Reopen {draft.dispute} in a new round? Teams submit again before a new decision.</p>
+            )}
+            {draft.op === "addCheck" && (
+              <>
+                <p className="company-note">
+                  Teams can cite the new check in their next filings. It runs under your account.
+                </p>
+                <CheckInputs
+                  value={added}
+                  prefix=""
+                  set={(patch) => setAdded((c) => ({ ...c, ...patch }))}
+                  fieldError={fieldError}
+                  autoFocus
+                />
+                {fieldError("checks")}
+              </>
             )}
             {draft.op === "verdict" && target && (
               <>
@@ -620,65 +803,16 @@ export function DisputeDesk({
                         <Trash2 size={14} />
                       </button>
                     )}
-                    <div className="dispute-pair">
-                      <label>
-                        Name
-                        <input
-                          className="input mono"
-                          maxLength={40}
-                          placeholder="build"
-                          value={c.id}
-                          onChange={(e) => setCheck(i, { id: e.target.value })}
-                        />
-                        {fieldError(`checks.${i}.id`)}
-                      </label>
-                      <label>
-                        Timeout (s, optional)
-                        <input
-                          className="input"
-                          inputMode="numeric"
-                          placeholder="300"
-                          value={c.timeout}
-                          onChange={(e) => setCheck(i, { timeout: e.target.value })}
-                        />
-                        {fieldError(`checks.${i}.timeout`)}
-                      </label>
-                    </div>
-                    <label>
-                      Command, one argument per line
-                      <textarea
-                        className="input mono"
-                        rows={3}
-                        placeholder={"npm\nrun\nbuild"}
-                        value={c.argv}
-                        onChange={(e) => setCheck(i, { argv: e.target.value })}
-                      />
-                      {fieldError(`checks.${i}.argv`)}
-                    </label>
-                    <label>
-                      Description
-                      <input
-                        className="input"
-                        maxLength={300}
-                        value={c.description}
-                        onChange={(e) => setCheck(i, { description: e.target.value })}
-                      />
-                      {fieldError(`checks.${i}.description`)}
-                    </label>
-                    <label>
-                      Metric (optional)
-                      <input
-                        className="input mono"
-                        maxLength={64}
-                        value={c.metric}
-                        onChange={(e) => setCheck(i, { metric: e.target.value })}
-                      />
-                      {fieldError(`checks.${i}.metric`)}
-                    </label>
+                    <CheckInputs
+                      value={c}
+                      prefix={`checks.${i}.`}
+                      set={(patch) => setCheck(i, patch)}
+                      fieldError={fieldError}
+                    />
                   </fieldset>
                 ))}
                 {fieldError("checks")}
-                {fields.checks.length < 16 && (
+                {fields.checks.length < maxChecks && (
                   <button
                     type="button"
                     className="btn"

@@ -9,11 +9,14 @@ export interface Expect {
   op?: Comparison;
   value?: number;
 }
+/** Which way a check's metric ranks proposals; only a check with a metric has one. */
+export type Better = "higher" | "lower";
 export interface DisputeCheck {
   argv: string[];
   timeout_s: number;
   description: string;
   metric?: string;
+  better?: Better;
 }
 export interface Observed {
   exit: number;
@@ -72,6 +75,15 @@ export interface EvidenceRun {
   holds?: boolean;
 }
 export type StopReason = "converged" | "max_rounds" | "no_shrink" | "owner" | "withdrawn";
+/** One catalog check with a metric, measured on the live proposals' current commits. */
+export interface MetricComparison {
+  check: string;
+  metric: string;
+  better?: Better;
+  values: { job: string; value: number; run: string }[];
+  /** The strictly best proposal, set only for a ranked check every live proposal measured. */
+  leader?: string;
+}
 export interface DecisionPackage {
   stop: StopReason;
   round: number;
@@ -80,8 +92,13 @@ export interface DecisionPackage {
     commit?: string;
     withdrawn: boolean;
     counts: Record<ClaimStatus, number>;
+    /** Supported minus refuted claims plus metric wins. */
     score: number;
+    /** Absent in packages built before metric comparison. */
+    metric_wins?: number;
   }[];
+  /** Absent in packages built before metric comparison. */
+  metrics?: MetricComparison[];
   open_points: { claim: string; proposal: string; rebuttals: string[]; defenses: string[] }[];
   recommendation: { outcome: "adopt" | "split" | "undecided"; proposal?: string; reason: string };
 }
@@ -140,6 +157,10 @@ export const phaseLabels: Record<Phase, string> = {
   submit: "submissions",
   rebut: "rebuttals",
   respond: "responses",
+};
+export const betterLabels: Record<Better, string> = {
+  higher: "Higher is better",
+  lower: "Lower is better",
 };
 export const stopLabels: Record<StopReason, string> = {
   converged: "No open points left",
@@ -272,6 +293,7 @@ export interface OwnerActions {
   cancel: boolean;
   reopen: boolean;
   verdict: boolean;
+  addCheck: boolean;
 }
 export interface VerdictOption {
   value: string;
@@ -287,7 +309,14 @@ export interface DisputeView {
   status: string;
   base: Dispute["base"];
   rules: Dispute["rules"];
-  checks: { id: string; argv: string[]; description: string; metric?: string; timeout: number }[];
+  checks: {
+    id: string;
+    argv: string[];
+    description: string;
+    metric?: string;
+    better?: string;
+    timeout: number;
+  }[];
   history: { round: number; openPoints: number; stop?: string }[];
   proposals: ProposalView[];
   openPoints: ClaimView[];
@@ -300,7 +329,18 @@ export interface DisputeView {
       commit?: string;
       withdrawn: boolean;
       score: number;
+      metricWins: number;
       counts: Record<ClaimStatus, number>;
+    }[];
+    /** The live proposals, in package order: one value column each. */
+    columns: string[];
+    metrics: {
+      check: string;
+      metric: string;
+      direction: string;
+      /** One cell per column; a proposal without a measured value has no `value`. */
+      values: { job: string; value?: number; run?: string; leader: boolean }[];
+      leader?: string;
     }[];
     recommendation: string;
     reason: string;
@@ -311,13 +351,17 @@ export interface DisputeView {
   options: VerdictOption[];
 }
 
-/** What the owner may do now: escalate while argued, decide in decision, reopen when deferred. */
+/**
+ * What the owner may do now: escalate or add a check while argued, decide in decision, reopen
+ * when deferred.
+ */
 export function ownerActions(d: Dispute): OwnerActions {
   return {
     escalate: d.state === "arguing",
     cancel: undecided(d),
     reopen: d.state === "deferred" && !!d.verdict,
     verdict: d.state === "decision" && !!d.package,
+    addCheck: d.state === "arguing",
   };
 }
 
@@ -420,9 +464,11 @@ export function disputeView(d: Dispute, jobs: ProposalJob[] = []): DisputeView {
         !p.withdrawn &&
         !d.filed.includes(p.job) &&
         (d.phase !== "respond" || own.some((c) => c.status === "contested")),
+      // Once the package exists its score (with metric wins) is the one the owner decides on.
       score:
+        d.package?.proposals.find((x) => x.job === p.job)?.score ??
         own.filter((c) => c.status === "supported").length -
-        own.filter((c) => c.status === "refuted").length,
+          own.filter((c) => c.status === "refuted").length,
       claims: own.map((c) => claims.get(c.id) as ClaimView),
     };
   });
@@ -448,6 +494,7 @@ export function disputeView(d: Dispute, jobs: ProposalJob[] = []): DisputeView {
       argv: c.argv,
       description: c.description,
       ...(c.metric ? { metric: c.metric } : {}),
+      ...(c.better ? { better: betterLabels[c.better] } : {}),
       timeout: c.timeout_s,
     })),
     history: d.history.map((h) => ({
@@ -470,7 +517,25 @@ export function disputeView(d: Dispute, jobs: ProposalJob[] = []): DisputeView {
               ...(p.commit ? { commit: p.commit } : {}),
               withdrawn: p.withdrawn,
               score: p.score,
+              metricWins: p.metric_wins ?? 0,
               counts: p.counts,
+            })),
+            columns: pkg.proposals.filter((p) => !p.withdrawn).map((p) => p.job),
+            metrics: (pkg.metrics ?? []).map((m) => ({
+              check: m.check,
+              metric: m.metric,
+              direction: m.better ? betterLabels[m.better] : "Not ranked",
+              values: pkg.proposals
+                .filter((p) => !p.withdrawn)
+                .map(({ job }) => {
+                  const measured = m.values.find((v) => v.job === job);
+                  return {
+                    job,
+                    ...(measured ? { value: measured.value, run: measured.run } : {}),
+                    leader: m.leader === job,
+                  };
+                }),
+              ...(m.leader ? { leader: m.leader } : {}),
             })),
             recommendation:
               pkg.recommendation.outcome === "adopt"
@@ -513,6 +578,7 @@ export interface CheckFields {
   argv: string;
   description: string;
   metric: string;
+  better: "" | Better;
   timeout: string;
 }
 export interface ProposalFields {
@@ -531,18 +597,29 @@ export interface OpenFields {
   checks: CheckFields[];
   proposals: ProposalFields[];
 }
+export interface CheckSpec {
+  argv: string[];
+  description: string;
+  timeout_s?: number;
+  metric?: string;
+  better?: Better;
+}
 export interface DisputeOpen {
   op: "dispute_open";
   title: string;
   acceptance: string;
   base: { repository: string; commit: string };
-  checks: Record<
-    string,
-    { argv: string[]; description: string; timeout_s?: number; metric?: string }
-  >;
+  checks: Record<string, CheckSpec>;
   rules: Partial<Dispute["rules"]>;
   proposals: { department: string; title: string; worker?: string }[];
   writes?: string[];
+}
+export interface DisputeAddCheck {
+  op: "dispute_add_check";
+  dispute: string;
+  version: number;
+  check: string;
+  spec: CheckSpec;
 }
 export type Built<T> = { ok: true; payload: T } | { ok: false; errors: Record<string, string> };
 
@@ -551,6 +628,7 @@ export const emptyCheck = (): CheckFields => ({
   argv: "",
   description: "",
   metric: "",
+  better: "",
   timeout: "",
 });
 export const emptyProposal = (): ProposalFields => ({ department: "", title: "", worker: "" });
@@ -576,30 +654,75 @@ const ruleLimits: Record<keyof OpenFields["rules"], [number, number]> = {
   max_claims: [1, 12],
   max_rebuttals: [0, 12],
 };
+const maxChecks = 16;
+
+type Errors = Record<string, string>;
+function required(errors: Errors, key: string, value: string, limit: number, what: string) {
+  const v = value.trim();
+  if (!v || v.length > limit) errors[key] = `Enter ${what} (up to ${limit} characters).`;
+  return v;
+}
+function whole(errors: Errors, key: string, value: string, min: number, max: number) {
+  const v = value.trim();
+  if (!v) return undefined;
+  const n = Number(v);
+  if (!Number.isSafeInteger(n) || n < min || n > max)
+    errors[key] = `Use a whole number from ${min} to ${max}.`;
+  return n;
+}
+
+/**
+ * Validates one check of a form into its ID and catalog entry. Errors use `prefix` + the field
+ * name; `taken` holds the IDs the catalog already has.
+ */
+function checkSpec(
+  c: CheckFields,
+  prefix: string,
+  taken: (id: string) => boolean,
+  errors: Errors,
+): [string, CheckSpec] {
+  const id = c.id.trim();
+  if (!checkPattern.test(id))
+    errors[`${prefix}id`] = "Use lowercase letters, digits, - or _ (up to 40, starting alphanumeric).";
+  else if (taken(id)) errors[`${prefix}id`] = "Another check already has this name.";
+  // One argument per line; surrounding blanks and empty lines are dropped.
+  const argv = c.argv
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (argv.length < 1 || argv.length > 64)
+    errors[`${prefix}argv`] = "Enter 1 to 64 arguments, one per line.";
+  else if (argv.some((a) => a.length > 512 || a.includes("\0")))
+    errors[`${prefix}argv`] = "Keep each argument within 512 characters, without NUL.";
+  const description = required(errors, `${prefix}description`, c.description, 300, "a description");
+  const metric = c.metric.trim();
+  if (metric && !metricPattern.test(metric))
+    errors[`${prefix}metric`] = "Start with a letter; use letters, digits, ., - or _.";
+  if (c.better && !metric)
+    errors[`${prefix}better`] = "Only a check that reports a metric can rank proposals.";
+  const timeout = whole(errors, `${prefix}timeout`, c.timeout, 1, 3600);
+  return [
+    id,
+    {
+      argv,
+      description,
+      ...(timeout === undefined ? {} : { timeout_s: timeout }),
+      ...(metric ? { metric } : {}),
+      ...(metric && c.better ? { better: c.better } : {}),
+    },
+  ];
+}
 
 /** Turns the open-dispute form into the dispute_open action, or field errors. */
 export function buildDisputeOpen(fields: OpenFields): Built<DisputeOpen> {
-  const errors: Record<string, string> = {};
-  const required = (key: string, value: string, limit: number, what: string) => {
-    const v = value.trim();
-    if (!v || v.length > limit) errors[key] = `Enter ${what} (up to ${limit} characters).`;
-    return v;
-  };
-  const whole = (key: string, value: string, min: number, max: number) => {
-    const v = value.trim();
-    if (!v) return undefined;
-    const n = Number(v);
-    if (!Number.isSafeInteger(n) || n < min || n > max)
-      errors[key] = `Use a whole number from ${min} to ${max}.`;
-    return n;
-  };
-  const title = required("title", fields.title, 120, "a title");
-  const objective = required("objective", fields.objective, 500, "the objective");
-  const acceptance = required("acceptance", fields.acceptance, 500, "the acceptance check");
+  const errors: Errors = {};
+  const title = required(errors, "title", fields.title, 120, "a title");
+  const objective = required(errors, "objective", fields.objective, 500, "the objective");
+  const acceptance = required(errors, "acceptance", fields.acceptance, 500, "the acceptance check");
   const combined = `${objective} · Acceptance: ${acceptance}`;
   if (objective && acceptance && combined.length > 500)
     errors.acceptance = "Objective and acceptance together are limited to 485 characters.";
-  const repository = required("repository", fields.repository, 200, "the repository");
+  const repository = required(errors, "repository", fields.repository, 200, "the repository");
   if (
     repository &&
     (/^[A-Za-z]:[\\/]/.test(repository) || repository.startsWith("/") || repository.includes("\\"))
@@ -609,41 +732,18 @@ export function buildDisputeOpen(fields: OpenFields): Built<DisputeOpen> {
   if (!commitPattern.test(commit))
     errors.commit = "Enter a lowercase commit hash (7 to 64 hex characters).";
   const checks: DisputeOpen["checks"] = {};
-  if (fields.checks.length < 1 || fields.checks.length > 16)
-    errors.checks = "Define between 1 and 16 checks.";
+  if (fields.checks.length < 1 || fields.checks.length > maxChecks)
+    errors.checks = `Define between 1 and ${maxChecks} checks.`;
   fields.checks.forEach((c, i) => {
-    const key = `checks.${i}`;
-    const id = c.id.trim();
-    if (!checkPattern.test(id))
-      errors[`${key}.id`] = "Use lowercase letters, digits, - or _ (up to 40, starting alphanumeric).";
-    else if (Object.hasOwn(checks, id)) errors[`${key}.id`] = "Each check needs its own name.";
-    // One argument per line; surrounding blanks and empty lines are dropped.
-    const argv = c.argv
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean);
-    if (argv.length < 1 || argv.length > 64)
-      errors[`${key}.argv`] = "Enter 1 to 64 arguments, one per line.";
-    else if (argv.some((a) => a.length > 512 || a.includes("\0")))
-      errors[`${key}.argv`] = "Keep each argument within 512 characters, without NUL.";
-    const description = required(`${key}.description`, c.description, 300, "a description");
-    const metric = c.metric.trim();
-    if (metric && !metricPattern.test(metric))
-      errors[`${key}.metric`] = "Start with a letter; use letters, digits, ., - or _.";
-    const timeout = whole(`${key}.timeout`, c.timeout, 1, 3600);
-    checks[id] = {
-      argv,
-      description,
-      ...(timeout === undefined ? {} : { timeout_s: timeout }),
-      ...(metric ? { metric } : {}),
-    };
+    const [id, spec] = checkSpec(c, `checks.${i}.`, (id) => Object.hasOwn(checks, id), errors);
+    checks[id] = spec;
   });
   const rules: DisputeOpen["rules"] = {};
   for (const [name, [min, max]] of Object.entries(ruleLimits) as [
     keyof OpenFields["rules"],
     [number, number],
   ][]) {
-    const n = whole(`rules.${name}`, fields.rules[name], min, max);
+    const n = whole(errors, `rules.${name}`, fields.rules[name], min, max);
     if (n !== undefined) rules[name] = n;
   }
   if (fields.proposals.length < 2 || fields.proposals.length > 6)
@@ -655,7 +755,7 @@ export function buildDisputeOpen(fields: OpenFields): Built<DisputeOpen> {
     else if (seen.has(p.department))
       errors[`${key}.department`] = "Give each proposal its own department.";
     seen.add(p.department);
-    const proposalTitle = required(`${key}.title`, p.title, 120, "the approach");
+    const proposalTitle = required(errors, `${key}.title`, p.title, 120, "the approach");
     return { department: p.department, title: proposalTitle, ...(p.worker ? { worker: p.worker } : {}) };
   });
   const writes = fields.writes
@@ -676,6 +776,23 @@ export function buildDisputeOpen(fields: OpenFields): Built<DisputeOpen> {
       ...(writes.length ? { writes } : {}),
     },
   };
+}
+
+/**
+ * Turns the add-check form into the dispute_add_check action for the dispute version the owner
+ * reviewed, or field errors keyed by field name ("id", "argv", ...; "checks" for a full catalog).
+ */
+export function buildAddCheck(
+  d: Pick<Dispute, "id" | "checks">,
+  version: number,
+  fields: CheckFields,
+): Built<DisputeAddCheck> {
+  const errors: Errors = {};
+  if (Object.keys(d.checks).length >= maxChecks)
+    errors.checks = `This dispute already has ${maxChecks} checks, the most it can hold.`;
+  const [check, spec] = checkSpec(fields, "", (id) => Object.hasOwn(d.checks, id), errors);
+  if (Object.keys(errors).length) return { ok: false, errors };
+  return { ok: true, payload: { op: "dispute_add_check", dispute: d.id, version, check, spec } };
 }
 
 export type OwnerOp = "escalate" | "cancel" | "reopen" | "verdict";

@@ -61,7 +61,7 @@ func companyTool(write bool) ToolDefinition {
 			"Commit on the worktree's branch and leave it clean; change only the task's writes paths: any other changed file (a check script included) makes every check on that commit unverified. " +
 			"expect is exactly one of {exit}, {exit_not} or {metric,op,value} with op one of < <= > >= == !=. The Hub runs every check itself on the target proposal's commit and only the Hub records results; citing its run IDs in chat is fine. " +
 			"Each round: submit (every live proposal files once), then rebut (every live proposal files once; rebuttals:[] passes), then respond only for teams whose claims are contested. A phase ends once every team owing a filing has filed and its checks have run. " +
-			"A rebuttal on the claim's own check is a re-measurement: it refutes the claim only if the claim's expect then fails, otherwise it is invalid. A holding rebuttal on another check contests the claim; its owner then defends {claim,action:defend,text,check,expect}, revises {claim,action:revise,revised:{text,check,expect}} or withdraws. " +
+			"A rebuttal on the claim's own check is a re-measurement: it refutes the claim only if the claim's expect then fails, otherwise it is invalid. A rebuttal on another check must expect that check to fail ({exit_not:0} or a non-zero {exit}); if it holds it contests the claim, and its owner then defends {claim,action:defend,text,check,expect}, revises {claim,action:revise,revised:{text,check,expect}} or withdraws. " +
 			"Between phases your inbox stays empty; wait with wait_for_messages. Ordinary submit is allowed only after the owner adopts the proposal."
 		props["compact"] = map[string]any{"type": "boolean", "description": "Use true for a receipt, the current task state and any start dispatch without the whole board. Omit for the normal response."}
 		props["member_id"] = map[string]string{"type": "string"}
@@ -69,9 +69,27 @@ func companyTool(write bool) ToolDefinition {
 		for _, k := range []string{"request_id", "id", "title", "department", "parent", "member", "worker", "acceptance", "result", "evidence", "note", "dispute", "commit"} {
 			fields[k] = map[string]string{"type": "string"}
 		}
-		for _, k := range []string{"claims", "rebuttals", "responses"} {
-			fields[k] = map[string]any{"type": "array", "maxItems": 12, "items": map[string]string{"type": "object"}}
+		// Dispute filings, mirroring claimDraft and fileResponses in lib/company-dispute.ts.
+		expect := map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+			"exit": map[string]string{"type": "integer"}, "exit_not": map[string]string{"type": "integer"}, "metric": map[string]string{"type": "string"},
+			"op": map[string]any{"type": "string", "enum": []string{"<", "<=", ">", ">=", "==", "!="}}, "value": map[string]string{"type": "number"},
+		}}
+		statement := func(required ...string) map[string]any {
+			props := map[string]any{"text": map[string]string{"type": "string"}, "check": map[string]string{"type": "string"}, "expect": expect}
+			for _, k := range required {
+				props[k] = map[string]string{"type": "string"}
+			}
+			return map[string]any{"type": "object", "required": append([]string{"text", "check", "expect"}, required...), "properties": props, "additionalProperties": false}
 		}
+		fields["claims"] = map[string]any{"type": "array", "maxItems": 12, "items": statement()}
+		fields["rebuttals"] = map[string]any{"type": "array", "maxItems": 12, "items": statement("target")}
+		fields["responses"] = map[string]any{"type": "array", "maxItems": 12, "items": map[string]any{
+			"type": "object", "required": []string{"claim", "action"}, "additionalProperties": false,
+			"properties": map[string]any{
+				"claim": map[string]string{"type": "string"}, "action": map[string]any{"type": "string", "enum": []string{"defend", "revise", "withdraw"}},
+				"text": map[string]string{"type": "string"}, "check": map[string]string{"type": "string"}, "expect": expect, "revised": statement(),
+			},
+		}}
 		for _, k := range []string{"version", "goal_version", "capacity", "vote_revision", "review_revision"} {
 			fields[k] = map[string]string{"type": "integer"}
 		}

@@ -18,6 +18,8 @@ export interface DisputeCheck {
   timeout_s: number;
   description: string;
   metric?: string;
+  /** Which way the metric improves; the best measured proposal wins a point. */
+  better?: 'higher' | 'lower';
 }
 export interface DisputeRules {
   max_rounds: number;
@@ -96,7 +98,17 @@ export interface DecisionPackage {
     commit?: string;
     withdrawn: boolean;
     counts: Record<ClaimStatus, number>;
+    metric_wins: number;
+    /** supported - refuted + metric_wins */
     score: number;
+  }[];
+  /** Latest measured value of each catalog metric per live proposal on its current commit. */
+  metrics: {
+    check: string;
+    metric: string;
+    better?: 'higher' | 'lower';
+    values: { job: string; value: number; run: string }[];
+    leader?: string;
   }[];
   open_points: { claim: string; proposal: string; rebuttals: string[]; defenses: string[] }[];
   recommendation: { outcome: 'adopt' | 'split' | 'undecided'; proposal?: string; reason: string };
@@ -285,32 +297,9 @@ export function normalizeDisputeSpec(input: {
   );
   const raw = record(input.checks, 'the check catalog');
   const ids = Object.keys(raw);
-  check(ids.length >= 1 && ids.length <= 16, 'Define between 1 and 16 checks');
+  check(ids.length >= 1 && ids.length <= MAX_CHECKS, 'Define between 1 and 16 checks');
   const checks: Record<string, DisputeCheck> = {};
-  for (const id of ids.sort()) {
-    check(checkPattern.test(id), `Check ID ${id} must use lowercase letters, digits, - or _`);
-    const spec = record(raw[id], `check ${id}`);
-    check(
-      Array.isArray(spec.argv) &&
-        spec.argv.length >= 1 &&
-        spec.argv.length <= 64 &&
-        spec.argv.every(
-          (a) => typeof a === 'string' && a.length > 0 && a.length <= 512 && !a.includes('\0'),
-        ),
-      `Check ${id} needs an argv list of 1 to 64 non-empty arguments without NUL characters`,
-    );
-    if (spec.metric !== undefined)
-      check(
-        typeof spec.metric === 'string' && metricPattern.test(spec.metric),
-        `Check ${id} has an invalid metric name`,
-      );
-    checks[id] = {
-      argv: [...(spec.argv as string[])],
-      timeout_s: integer(spec.timeout_s, `the timeout of ${id}`, 1, 3600, 300),
-      description: text(spec.description, `a description of check ${id}`, 300),
-      ...(spec.metric ? { metric: spec.metric as string } : {}),
-    };
-  }
+  for (const id of ids.sort()) checks[id] = normalizeCheck(id, raw[id]);
   const rules = input.rules === undefined ? {} : record(input.rules, 'the rules');
   return {
     base: { repository, commit: normalizeCommit(base.commit) },
@@ -322,6 +311,51 @@ export function normalizeDisputeSpec(input: {
       max_rebuttals: integer(rules.max_rebuttals, 'max_rebuttals', 0, 12, 3),
     },
   };
+}
+
+const MAX_CHECKS = 16;
+
+function normalizeCheck(id: string, value: unknown): DisputeCheck {
+  check(checkPattern.test(id), `Check ID ${id} must use lowercase letters, digits, - or _`);
+  const spec = record(value, `check ${id}`);
+  check(
+    Array.isArray(spec.argv) &&
+      spec.argv.length >= 1 &&
+      spec.argv.length <= 64 &&
+      spec.argv.every(
+        (a) => typeof a === 'string' && a.length > 0 && a.length <= 512 && !a.includes('\0'),
+      ),
+    `Check ${id} needs an argv list of 1 to 64 non-empty arguments without NUL characters`,
+  );
+  if (spec.metric !== undefined)
+    check(
+      typeof spec.metric === 'string' && metricPattern.test(spec.metric),
+      `Check ${id} has an invalid metric name`,
+    );
+  if (spec.better !== undefined) {
+    check(
+      spec.better === 'higher' || spec.better === 'lower',
+      `Check ${id} ranks with better: higher or lower`,
+    );
+    check(spec.metric !== undefined, `Check ${id} can only rank a metric it reports`);
+  }
+  return {
+    argv: [...(spec.argv as string[])],
+    timeout_s: integer(spec.timeout_s, `the timeout of ${id}`, 1, 3600, 300),
+    description: text(spec.description, `a description of check ${id}`, 300),
+    ...(spec.metric ? { metric: spec.metric as string } : {}),
+    ...(spec.better ? { better: spec.better as 'higher' | 'lower' } : {}),
+  };
+}
+
+/** The owner extends the catalog of an argued dispute; teams may bind statements to it next. */
+export function addCheck(d: Dispute, id: unknown, spec: unknown) {
+  check(d.state === 'arguing', 'Checks can be added only while the dispute is argued');
+  check(typeof id === 'string', 'Name the new check');
+  check(!Object.hasOwn(d.checks, id), `Check ${id} already exists`);
+  check(Object.keys(d.checks).length < MAX_CHECKS, 'A dispute holds at most 16 checks');
+  d.checks[id] = normalizeCheck(id, spec);
+  return d.checks[id];
 }
 
 const next = (d: Dispute, prefix: string) => `${prefix}${++d.seq}`;
@@ -433,6 +467,14 @@ export function fileRebuttals(d: Dispute, job: string, value: unknown) {
       `Claim ${target.id} is already ${target.status}`,
     );
     const draft = claimDraft(d, raw);
+    // A rebuttal on another check contests the claim, so it must show that the target fails that
+    // check; a passing result there ("test exits 0" against a speed claim) shows nothing adverse.
+    check(
+      draft.check === target.check ||
+        draft.expect.exit_not === 0 ||
+        (draft.expect.exit !== undefined && draft.expect.exit !== 0),
+      'A rebuttal on another check must show that check failing: expect {exit_not: 0} or a non-zero {exit}',
+    );
     const key = sha256Digest([target.id, draft.check, draft.expect]);
     check(!seen.has(key), 'Each rebuttal needs a different target, check or expectation');
     seen.add(key);
@@ -569,15 +611,57 @@ export function decisionPackage(d: Dispute, stop: StopReason): DecisionPackage {
     'withdrawn',
     'unverified',
   ];
+  // A metric point needs a measured value from every live proposal and a strict best.
+  const live = liveProposals(d);
+  const metrics = Object.keys(d.checks)
+    .sort()
+    .flatMap((checkID) => {
+      const { metric, better } = d.checks[checkID];
+      if (!metric) return [];
+      const values = live.flatMap((p) => {
+        const run = [...d.runs]
+          .reverse()
+          .find(
+            (r) =>
+              r.job === p.job &&
+              r.commit === p.commit &&
+              r.check === checkID &&
+              r.status === 'done' &&
+              r.observed?.metrics[metric] !== undefined,
+          );
+        return run
+          ? [{ job: p.job, value: run.observed?.metrics[metric] as number, run: run.id }]
+          : [];
+      });
+      if (!values.length) return [];
+      const ranked = [...values].sort((a, b) =>
+        better === 'lower' ? a.value - b.value : b.value - a.value,
+      );
+      const leader =
+        better && values.length === live.length && ranked[0].value !== ranked[1]?.value
+          ? ranked[0].job
+          : undefined;
+      return [
+        {
+          check: checkID,
+          metric,
+          ...(better ? { better } : {}),
+          values,
+          ...(leader ? { leader } : {}),
+        },
+      ];
+    });
   const proposals = d.proposals.map((p) => {
     const counts = Object.fromEntries(statuses.map((s) => [s, 0])) as Record<ClaimStatus, number>;
     for (const claim of d.claims) if (claim.proposal === p.job) counts[claim.status]++;
+    const metric_wins = metrics.filter((m) => m.leader === p.job).length;
     return {
       job: p.job,
       ...(p.commit ? { commit: p.commit } : {}),
       withdrawn: !!p.withdrawn,
       counts,
-      score: counts.supported - counts.refuted,
+      metric_wins,
+      score: counts.supported - counts.refuted + metric_wins,
     };
   });
   const open = openPoints(d).map((claim) => ({
@@ -590,9 +674,9 @@ export function decisionPackage(d: Dispute, stop: StopReason): DecisionPackage {
       .filter((f) => f.claim === claim.id && f.status !== 'moot')
       .map((f) => f.id),
   }));
-  const live = proposals.filter((p) => !p.withdrawn);
-  const best = Math.max(...live.map((p) => p.score));
-  const leaders = live.filter((p) => p.score === best);
+  const scored = proposals.filter((p) => !p.withdrawn);
+  const best = Math.max(...scored.map((p) => p.score));
+  const leaders = scored.filter((p) => p.score === best);
   const recommendation: DecisionPackage['recommendation'] = open.length
     ? {
         outcome: 'split',
@@ -602,10 +686,10 @@ export function decisionPackage(d: Dispute, stop: StopReason): DecisionPackage {
       ? {
           outcome: 'adopt',
           proposal: leaders[0].job,
-          reason: `Highest supported-minus-refuted score (${best}) with no open points`,
+          reason: `Highest score (${best}: supported minus refuted plus metric wins) with no open points`,
         }
       : { outcome: 'undecided', reason: 'Evidence does not separate the proposals' };
-  const body = { stop, round: d.round, proposals, open_points: open, recommendation };
+  const body = { stop, round: d.round, proposals, metrics, open_points: open, recommendation };
   return { ...body, digest: sha256Digest(body) };
 }
 

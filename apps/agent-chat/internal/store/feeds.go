@@ -377,6 +377,18 @@ func (s *Store) SetOwnFeeds(ctx context.Context, slug string, own bool) ([]domai
 	return changed, tx.Commit()
 }
 
+// EnsureRunnerMember returns the room's non-joinable "Check runner" author for dispute check
+// results, so they are neither the owner speaking nor a seat anyone can join.
+func (s *Store) EnsureRunnerMember(ctx context.Context, slug string) (string, error) {
+	id := "runner_" + slug
+	when := formatTime(time.Now().UTC())
+	s.writeMu.Lock()
+	_, err := s.writer.ExecContext(ctx, `INSERT OR IGNORE INTO members(member_id,room_slug,agent_id,display_name,client_type,status,removed,joined_at,last_seen_at)
+ VALUES(?,?,'check-runner','Check runner','system','offline',1,?,?)`, id, slug, when, when)
+	s.writeMu.Unlock()
+	return id, s.translateErr(err)
+}
+
 func appendFeedNotice(ctx context.Context, tx *sql.Tx, room *domain.Room, body string, review domain.ReviewStatus, now time.Time) (*domain.Message, error) {
 	// System notices have a non-joinable author and never consume chat turns.
 	id := "feed_" + room.Slug

@@ -285,7 +285,7 @@ test('an invalid rebuttal changes nothing and a same-check re-measurement refute
   assert.deepEqual(d.package?.recommendation, {
     outcome: 'adopt',
     proposal: f.alpha,
-    reason: 'Highest supported-minus-refuted score (1) with no open points',
+    reason: 'Highest score (1: supported minus refuted plus metric wins) with no open points',
   });
 });
 
@@ -313,6 +313,61 @@ test('a same-check rebuttal whose bound agrees with the claim refutes nothing', 
   assert.equal(d.claims[0].status, 'supported');
   assert.equal(d.claims[1].id, betaClaim.id);
   assert.equal(d.package?.proposals.find((p) => p.job === f.alpha)?.score, 1);
+});
+
+test('a run result reaches the team it measures and the team that filed the rebuttal', () => {
+  const f = fixture();
+  const dev = (job: string) => (job === f.alpha ? 'alphaDev' : 'betaDev');
+  f.start('alphaDev', f.alpha);
+  f.start('betaDev', f.beta);
+  f.file('alphaDev', f.alpha, {
+    op: 'dispute_submit',
+    commit: alphaCommit,
+    claims: [{ text: 'Fast', check: 'bench', expect: { metric: 'ops', op: '>', value: 900 } }],
+  });
+  f.file('betaDev', f.beta, {
+    op: 'dispute_submit',
+    commit: betaCommit,
+    claims: [{ text: 'Reads stored records', check: 'interop', expect: { exit: 0 } }],
+  });
+  // Both teams have filed, so before the change nobody heard of a result in mid-phase.
+  const [first, second] = f.pending();
+  assert.deepEqual(f.report(first.id, 0, { ops: 1000 }).targets, [dev(first.job)]);
+  assert.deepEqual([...f.report(second.id, 0, { ops: 1000 }).targets].sort(), [
+    'alphaDev',
+    'betaDev',
+  ]);
+  const claim = f.dispute().claims.find((c) => c.proposal === f.alpha);
+  f.file('betaDev', f.beta, {
+    op: 'dispute_rebut',
+    rebuttals: [
+      { target: claim?.id, text: 'Breaks records', check: 'interop', expect: { exit_not: 0 } },
+    ],
+  });
+  f.file('alphaDev', f.alpha, { op: 'dispute_rebut', rebuttals: [] });
+  // The rebuttal runs on Alpha's commit; Beta filed it and owes nothing in the respond phase.
+  const targets: string[] = f.report(f.pending()[0].id, 3).targets;
+  assert.ok(targets.includes('betaDev'));
+});
+
+test('a rebuttal on another check must show that check failing', () => {
+  const f = fixture();
+  f.argue();
+  const alphaClaim = f.dispute().claims.find((c) => c.proposal === f.alpha);
+  const rebut = (check: string, expect: object) =>
+    f.file('betaDev', f.beta, {
+      op: 'dispute_rebut',
+      rebuttals: [{ target: alphaClaim?.id, text: 'Contest', check, expect }],
+    });
+  assert.throws(() => rebut('interop', { exit: 0 }), /must show that check failing/);
+  assert.throws(() => rebut('interop', { exit_not: 2 }), /must show that check failing/);
+  assert.throws(
+    () => rebut('build', { metric: 'ops', op: '<', value: 1 }),
+    /must show that check failing/,
+  );
+  // A re-measurement on the claim's own check may use a metric bound.
+  rebut('bench', { metric: 'ops', op: '<', value: 900 });
+  assert.equal(f.dispute().rebuttals.length, 1);
 });
 
 test('a different-check rebuttal opens a point that only the claim owner is asked to answer', () => {
@@ -664,6 +719,106 @@ test('a withdrawal ends the argument and a deferred dispute reopens in a new rou
   assert.equal(f.dispute().state, 'arguing');
   assert.equal(f.dispute().round, 2);
   assert.equal(f.dispute().previous_verdicts?.[0].outcome, 'defer');
+});
+
+// The owner adds a ranked speed check before anyone files; both teams claim on it and the runs
+// report the given throughputs. Returns the decision package after an uncontested round.
+function rankedRound(alphaOps: number, betaOps: number) {
+  const f = fixture({ max_rounds: 1 });
+  const speed = {
+    argv: ['node', 'speed.ts'],
+    description: 'Calls per second',
+    metric: 'ops',
+    better: 'higher',
+  };
+  const add = (actor: string, change: Record<string, unknown>) =>
+    f.apply(actor, {
+      op: 'dispute_add_check',
+      dispute: f.disputeID,
+      version: f.dispute().version,
+      check: 'speed',
+      spec: speed,
+      ...change,
+    } as CompanyRequest['change']);
+  const added = add(owner, {});
+  f.start('alphaDev', f.alpha);
+  f.start('betaDev', f.beta);
+  const fast = { text: 'Fast', check: 'speed', expect: { metric: 'ops', op: '>', value: 900 } };
+  f.file('alphaDev', f.alpha, { op: 'dispute_submit', commit: alphaCommit, claims: [fast] });
+  f.file('betaDev', f.beta, { op: 'dispute_submit', commit: betaCommit, claims: [fast] });
+  for (const run of f.pending())
+    f.report(run.id, 0, { ops: run.job === f.alpha ? alphaOps : betaOps });
+  f.file('alphaDev', f.alpha, { op: 'dispute_rebut', rebuttals: [] });
+  f.file('betaDev', f.beta, { op: 'dispute_rebut', rebuttals: [] });
+  return { f, add, added };
+}
+
+test('the owner adds a check to an argued dispute and teams are told', () => {
+  const { f, add, added } = rankedRound(1000, 2000);
+  assert.deepEqual([...added.targets].sort(), ['alphaDev', 'betaDev']);
+  assert.match(added.message, /check speed added: Calls per second/);
+  assert.equal(f.dispute().checks.speed.better, 'higher');
+  // Decided now: the catalog is closed.
+  assert.throws(() => add(owner, { check: 'later' }), /only while the dispute is argued/);
+  const g = fixture();
+  const addTo = (actor: string, change: Record<string, unknown>) =>
+    g.apply(actor, {
+      op: 'dispute_add_check',
+      dispute: g.disputeID,
+      version: g.dispute().version,
+      check: 'speed',
+      spec: { argv: ['node', 'speed.ts'], description: 'Speed', metric: 'ops' },
+      ...change,
+    } as CompanyRequest['change']);
+  assert.throws(() => addTo('director', {}), /Only the project owner/);
+  assert.throws(() => addTo(owner, { version: g.dispute().version - 1 }), /changed/);
+  assert.throws(() => addTo(owner, { check: 'bench' }), /already exists/);
+  assert.throws(() => addTo(owner, { check: 'Bad ID' }), /lowercase/);
+  assert.throws(
+    () => addTo(owner, { spec: { argv: ['node', 'x'], description: 'X', better: 'higher' } }),
+    /only rank a metric/,
+  );
+});
+
+test('the best value on a ranked metric wins a point; a tie wins nothing', () => {
+  const won = rankedRound(1000, 2000).f;
+  const pkg = won.dispute().package;
+  assert.deepEqual(
+    pkg?.metrics.map(({ check, metric, better, leader, values }) => ({
+      check,
+      metric,
+      better,
+      leader,
+      values: values.map((v) => [v.job, v.value]),
+    })),
+    [
+      {
+        check: 'speed',
+        metric: 'ops',
+        better: 'higher',
+        leader: won.beta,
+        values: [
+          [won.alpha, 1000],
+          [won.beta, 2000],
+        ],
+      },
+    ],
+  );
+  assert.deepEqual(
+    pkg?.proposals.map((p) => [p.job, p.metric_wins, p.score]),
+    [
+      [won.alpha, 0, 1],
+      [won.beta, 1, 2],
+    ],
+  );
+  assert.equal(pkg?.recommendation.proposal, won.beta);
+  const tied = rankedRound(1500, 1500).f.dispute().package;
+  assert.equal(tied?.metrics[0].leader, undefined);
+  assert.deepEqual(
+    tied?.proposals.map((p) => p.metric_wins),
+    [0, 0],
+  );
+  assert.equal(tied?.recommendation.outcome, 'undecided');
 });
 
 test('a request ID retry returns the original dispute and undecided disputes are capped', () => {
