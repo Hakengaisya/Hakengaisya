@@ -179,7 +179,7 @@ Proposal jobs carry the review policy given at `dispute_open` (D33 `review_polic
 When the dispute enters `decision`, the policy produces a package on the board:
 
 - per proposal: commit, supported / refuted / contested / superseded / withdrawn claims with their evidence runs, its metric wins, and a score of supported minus refuted claims plus metric wins;
-- per catalog check that reports a metric: the latest measured value of every live proposal on its current commit, from any finished run of that check. A check the owner marked `better: higher` or `lower` gives one metric win to the strictly best proposal, only when every live proposal has a value; a tie or a missing value gives none. Unranked metrics are listed for the owner but score nothing;
+- per catalog check that reports a metric: the latest measured value of every live proposal on its current commit, from any finished run of that check. A check the owner marked `better: higher` or `lower` gives one point to the strictly best proposal only when at least two proposals remain and all have a value. A sole remaining proposal keeps its measurement but earns no comparison point. Ties, missing values and unranked metrics award no points;
 - open points with the claim, the valid rebuttal and the latest defense;
 - a recommendation: split when open points remain, adopt when one proposal leads clearly, escalate otherwise;
 - the stop reason and the round history;
