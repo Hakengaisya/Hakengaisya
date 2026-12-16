@@ -186,18 +186,44 @@ func TestCountedSessionsSplitCallsInsideAndOutsideTasks(t *testing.T) {
 		t.Fatalf("an ambiguous log was counted: %+v", got)
 	}
 
-	// Only an explicit request deletes what was collected.
+	// Only an explicit request for the session the owner sees deletes what was collected.
 	if count(owner, coderSeat, confirmed, true, true) == nil {
 		t.Fatal("figures were deleted while counting stayed on")
 	}
+	if count(owner, coderSeat, claimed, false, true) == nil {
+		t.Fatal("a request naming another session stopped or cleared this one")
+	}
+	counted := sessions(owner, domain.UsageQuery{})
+	if len(counted) != 1 || !counted[0].Counting || counted[0].OutsideTasks.Calls != 3 {
+		t.Fatalf("a request naming another session changed this one: %+v", counted)
+	}
+	consent := *counted[0].Since
 	if err := count(owner, coderSeat, confirmed, false, true); err != nil {
 		t.Fatal(err)
 	}
-	if got := sessions(owner, domain.UsageQuery{}); len(got) != 0 {
+	stored := func() bool {
+		t.Helper()
+		got, err := h.svc.UsageSessionSources(owner, "delivery")
+		if err != nil || len(got) != 1 {
+			t.Fatalf("sources: %+v %v", got, err)
+		}
+		return got[0].Collected
+	}
+	if got := sessions(owner, domain.UsageQuery{}); len(got) != 0 || stored() {
 		t.Fatalf("deleted figures are still reported: %+v", got)
 	}
-	if got, err := h.svc.UsageSessionSources(owner, "delivery"); err != nil || len(got) != 1 || got[0].Enabled || got[0].Collected {
-		t.Fatalf("sources after deleting: %+v %v", got, err)
+
+	// A collection that was still reading when the owner stopped or renewed the consent must
+	// not write its result back.
+	late := []domain.UsageCall{{ID: "late", At: time.Now(), InputTokens: 1, OutputTokens: 1}}
+	if err := h.st.SaveUsageCalls(owner, confirmed, consent, late, time.Now(), true); err != nil || stored() {
+		t.Fatalf("a finished collection restored deleted figures: %v", err)
+	}
+	if err := count(owner, coderSeat, confirmed, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.SaveUsageCalls(owner, confirmed, consent, late, time.Now(), true); err != nil || stored() {
+		t.Fatalf("a collection from an earlier consent wrote into a new one: %v", err)
 	}
 }
 

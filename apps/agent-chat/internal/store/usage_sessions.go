@@ -55,23 +55,34 @@ func (s *Store) SetUsageSession(ctx context.Context, room, member, client, sessi
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if !on {
-		const seat = "(SELECT member_id FROM members WHERE room_slug=? AND member_id=?)"
-		_, err := s.writer.ExecContext(ctx, "DELETE FROM usage_session_opt_ins WHERE member_id="+seat, room, member)
-		if err == nil && forget {
-			_, err = s.writer.ExecContext(ctx, `DELETE FROM usage_calls WHERE session IN (SELECT conversation_ref FROM cli_bindings WHERE member_id=`+seat+`)
- AND session NOT IN (SELECT b.conversation_ref`+connectedSeats+` WHERE o.member_id IS NOT NULL)`, room, member)
-		}
-		if err == nil {
-			err = pruneUsage(ctx, s.writer)
-		}
-		return err
-	}
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if !on {
+		// The seat must still be connected to the session the owner saw, so a stale request
+		// cannot stop or clear another one.
+		var linked bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1`+linkedCLI+` AND b.member_id=? AND b.client_type=? AND b.conversation_ref=?)`, room, member, client, session).Scan(&linked); err != nil {
+			return err
+		}
+		if !linked {
+			return badInput("This session or its connection changed. Refresh the list and try again.")
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM usage_session_opt_ins WHERE member_id=? AND client_type=? AND conversation_ref=?", member, client, session); err != nil {
+			return err
+		}
+		if forget {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM usage_calls WHERE session=? AND session NOT IN (SELECT b.conversation_ref`+connectedSeats+` WHERE o.member_id IS NOT NULL)`, session); err != nil {
+				return err
+			}
+		}
+		if err := pruneUsage(ctx, tx); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 	// A consent for another session of this seat is replaced and starts from now.
 	if _, err := tx.ExecContext(ctx, `INSERT INTO usage_session_opt_ins(member_id,client_type,conversation_ref,since)
  SELECT b.member_id,b.client_type,b.conversation_ref,?`+linkedCLI+` AND b.member_id=? AND b.client_type=? AND b.conversation_ref=?
@@ -93,7 +104,9 @@ func (s *Store) SetUsageSession(ctx context.Context, room, member, client, sessi
 // pruneUsage forgets the reading position of sessions that are no longer read, so that a later
 // consent starts from its own date, and deletes the stored calls of sessions no present seat is
 // connected to any more.
-func pruneUsage(ctx context.Context, db *sql.DB) error {
+func pruneUsage(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}) error {
 	const sessions = ` WHERE session NOT IN (SELECT b.conversation_ref` + connectedSeats
 	_, err := db.ExecContext(ctx, "DELETE FROM usage_call_state"+sessions+" WHERE o.member_id IS NOT NULL);DELETE FROM usage_calls"+sessions+")")
 	return err
@@ -118,8 +131,9 @@ func (s *Store) UsageCollected(ctx context.Context, session string) (until time.
 }
 
 // SaveUsageCalls stores what one collection read and where the next one continues. A call
-// read again replaces its earlier row.
-func (s *Store) SaveUsageCalls(ctx context.Context, session string, calls []domain.UsageCall, until time.Time, readable bool) error {
+// read again replaces its earlier row. since is the consent the collection started under: when
+// the owner stopped, deleted or renewed it while the log was being read, nothing is stored.
+func (s *Store) SaveUsageCalls(ctx context.Context, session string, since time.Time, calls []domain.UsageCall, until time.Time, readable bool) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	tx, err := s.writer.BeginTx(ctx, nil)
@@ -127,6 +141,13 @@ func (s *Store) SaveUsageCalls(ctx context.Context, session string, calls []doma
 		return err
 	}
 	defer tx.Rollback()
+	var current sql.NullInt64
+	if err := tx.QueryRowContext(ctx, "SELECT MIN(o.since)"+connectedSeats+" WHERE o.member_id IS NOT NULL AND b.conversation_ref=?", session).Scan(&current); err != nil {
+		return err
+	}
+	if !current.Valid || current.Int64 != since.UnixMilli() {
+		return nil
+	}
 	for _, c := range calls {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO usage_calls(session,call,at,input_tokens,cached_input_tokens,output_tokens,cost_usd) VALUES (?,?,?,?,?,?,?)
  ON CONFLICT(session,call) DO UPDATE SET at=excluded.at,input_tokens=excluded.input_tokens,cached_input_tokens=excluded.cached_input_tokens,output_tokens=excluded.output_tokens,cost_usd=excluded.cost_usd`,

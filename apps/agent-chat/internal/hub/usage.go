@@ -192,7 +192,7 @@ func (s *Service) CollectUsage(ctx context.Context) error {
 		client, _, _ := SupportsAutoResume(first.Client)
 		logged, found, readErr := sessionlog.Calls(s.sessionHome, client, first.Session, from, now)
 		if !found || readErr != nil {
-			err = s.store.SaveUsageCalls(ctx, first.Session, nil, from, false)
+			err = s.store.SaveUsageCalls(ctx, first.Session, since, nil, from, false)
 			return
 		}
 		calls := make([]domain.UsageCall, len(logged))
@@ -202,7 +202,7 @@ func (s *Service) CollectUsage(ctx context.Context) error {
 		if until := now.Add(-usageOverlap); until.After(from) {
 			from = until
 		}
-		err = s.store.SaveUsageCalls(ctx, first.Session, calls, from, true)
+		err = s.store.SaveUsageCalls(ctx, first.Session, since, calls, from, true)
 	})
 	return err
 }
