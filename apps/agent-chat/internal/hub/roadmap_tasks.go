@@ -23,6 +23,10 @@ type taskBoard struct {
 		Staff []string `json:"staff"`
 	} `json:"departments"`
 	Jobs []struct {
+		Dispute   string `json:"dispute"`
+		Workspace struct {
+			PathKey string `json:"path_key"`
+		} `json:"workspace"`
 		From          string                `json:"from"`
 		HandoffOffer  *struct{}             `json:"handoff_offer"`
 		MessageSource *domain.MessageSource `json:"message_source"`
@@ -287,22 +291,67 @@ func (s *Service) RoadmapToTask(ctx context.Context, slug, itemID string, in dom
 	return domain.RoadmapTaskResult{Room: target.Slug, ID: id, Item: item, Company: view}, nil
 }
 
-func (tb *taskBoard) blockedBy(index int) string {
-	task := tb.Jobs[index]
-	for _, other := range tb.Jobs {
-		if other.ID == task.ID || other.State == "queued" || closedTask(other.State) {
+type taskHold struct {
+	BlockedBy   string
+	DuplicateOf string
+}
+
+// Match originalTask and claimBlocker in the controller, including separate proposal worktrees.
+func (tb *taskBoard) queueStatus() map[string]taskHold {
+	first := make(map[string]string)
+	held := make(map[string]taskHold)
+	var reserved []int
+	for idx, j := range tb.Jobs {
+		switch j.State {
+		case "assigned", "working", "stopping", "review":
+			reserved = append(reserved, idx)
+		}
+	}
+	for _, j := range tb.Jobs {
+		if closedTask(j.State) {
 			continue
 		}
-		for _, a := range task.Writes {
-			for _, b := range other.Writes {
-				left, right := strings.ToLower(a), strings.ToLower(b)
-				if left == right || strings.HasPrefix(left, right+"/") || strings.HasPrefix(right, left+"/") {
-					return other.ID
-				}
+		paths := make([]string, len(j.Writes))
+		for i, w := range j.Writes {
+			paths[i] = strings.ToLower(w)
+		}
+		slices.Sort(paths)
+		key, _ := json.Marshal([]any{j.Department, j.From, j.Dispute, strings.Join(strings.Fields(j.Title), " "), strings.Join(strings.Fields(j.Acceptance), " "), paths})
+		previous := first[string(key)]
+		if previous == "" {
+			first[string(key)] = j.ID
+		}
+		if j.State != "queued" {
+			continue
+		}
+		if previous != "" {
+			held[j.ID] = taskHold{DuplicateOf: previous}
+			continue
+		}
+		for _, idx := range reserved {
+			other := tb.Jobs[idx]
+			if j.Workspace.PathKey != other.Workspace.PathKey {
+				continue
+			}
+			if writePathsOverlap(paths, other.Writes) {
+				held[j.ID] = taskHold{BlockedBy: other.ID}
+				break
 			}
 		}
 	}
-	return ""
+	return held
+}
+
+func writePathsOverlap(paths, other []string) bool {
+	for _, path := range paths {
+		for _, w := range other {
+			reserved := strings.ToLower(w)
+			if path == reserved || strings.HasPrefix(path, reserved+"/") || strings.HasPrefix(reserved, path+"/") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Tasks lists the Work tasks of a server's channels the caller may see. The owner sees every
@@ -368,7 +417,8 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 				busy = true
 			}
 		}
-		for idx, j := range tb.Jobs {
+		holds := tb.queueStatus()
+		for _, j := range tb.Jobs {
 			e := domain.TaskEntry{
 				Room: r.Slug, RoomTitle: r.Title, ID: j.ID, Version: j.Version, Title: j.Title, Acceptance: j.Acceptance,
 				Department: j.Department, State: j.State, Worker: j.Worker, WorkerName: names[j.Worker],
@@ -381,14 +431,15 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 				e.LinkCandidate = &candidate
 			}
 			if j.State == "queued" {
-				e.BlockedBy = tb.blockedBy(idx)
+				hold := holds[j.ID]
+				e.BlockedBy, e.DuplicateOf = hold.BlockedBy, hold.DuplicateOf
 				e.AwaitingLead = j.From != "" && j.HandoffOffer == nil
 			}
 			for _, d := range tb.Departments {
 				if d.ID == j.Department {
 					e.DepartmentName = d.Name
 					eligible := d.Lead == seat || !e.AwaitingLead && slices.Contains(d.Staff, seat)
-					e.CanClaim = j.State == "queued" && e.BlockedBy == "" && seat != "" && eligible && !busy && !r.Paused &&
+					e.CanClaim = j.State == "queued" && e.BlockedBy == "" && e.DuplicateOf == "" && seat != "" && eligible && !busy && !r.Paused &&
 						(r.MaxAutoTurns == 0 || r.AutoTurnsUsed < r.MaxAutoTurns) && a.Writable[r.Slug] &&
 						(!e.AwaitingLead || a.Role == "lead") &&
 						(j.ReviewPolicy == nil || !slices.Contains(j.ReviewPolicy.Reviewers, seat))

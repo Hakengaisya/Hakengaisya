@@ -1739,20 +1739,25 @@ export function changeCompany(input: CompanyRequest) {
       throw new Error('Unknown company action');
   }
   // Recheck after replacements are installed. A stop request alone releases no writes.
-  const released =
-    ['accept', 'return', 'stopped', 'revise', 'cancel'].includes(c.op) &&
-    input.board?.jobs.find((job) => job.id === c.id && job.state !== 'queued');
+  const released = ['accept', 'return', 'stopped', 'revise', 'cancel'].includes(c.op)
+    ? input.board?.jobs.find((job) => job.id === c.id && job.state !== 'queued')
+    : undefined;
+  const freed = released?.worker && !busy(board, released.worker) ? released.worker : undefined;
   let unlocked = false;
+  let nextClaim: { id: string; version: number } | undefined;
   for (const job of board.jobs) {
     if (job.state !== 'queued') continue;
-    if (job.id !== id && !(released && writesConflict(released, job))) continue;
+    const opened = job.id === id || (released && writesConflict(released, job));
+    const returning = freed && job.department === released?.department;
+    if (!opened && !returning) continue;
     if (!availableForClaim(board, job)) continue;
     const team = department(board, job.department);
-    if (job.id !== id) {
+    if (opened && job.id !== id) {
       tell(team.lead);
       unlocked = true;
     }
     for (const member of team.staff) {
+      if (!opened && member !== freed) continue;
       const s = roster.find((entry) => entry.member_id === member);
       if (
         s &&
@@ -1761,8 +1766,13 @@ export function changeCompany(input: CompanyRequest) {
         !chatOnly(s) &&
         !job.review_policy?.reviewers?.includes(member) &&
         !busy(board, member)
-      )
+      ) {
+        if (member === freed) {
+          unlocked = true;
+          if (member === actor && !input.held) nextClaim ??= { id: job.id, version: job.version };
+        }
         tell(member);
+      }
     }
   }
   if (unlocked) message += ' · More work available in company_inbox';
@@ -1779,6 +1789,7 @@ export function changeCompany(input: CompanyRequest) {
     id,
     reused: false,
     stopReceipt: c.op === 'stopped',
+    nextClaim,
     // The verdict event is the channel's decision record: the Hub posts it as a decision.
     decision: c.op === 'dispute_verdict',
     dispatch: c.op === 'start' ? board.jobs.find((j) => j.id === id)?.dispatch : undefined,

@@ -43,6 +43,8 @@ type Board = {
       worker: string;
       reviewer?: string;
       state: string;
+      blocked_by?: string;
+      duplicate_of?: string;
       reuse?: boolean;
       change_request?: { actor: string; version: number; revision: number };
       supersedes?: { id: string; version: number; revision: number };
@@ -564,6 +566,44 @@ test('two departments use the real embedded policy, room messages and separate M
   await hub.stop();
   hub = await launch(db);
   assert.deepEqual(await hub.owner(), latest);
+});
+
+test('a stopped employee receives a claim hint without taking unrelated queued work', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Lead');
+  const worker = await hub.invite('Author', 'worker');
+  await lead.act({ op: 'open', title: 'Sort records' });
+  const team = (
+    await lead.act({ op: 'department', title: 'Build', member: lead.member, capacity: 1 })
+  ).board.departments[0].id;
+  await lead.act({ op: 'staff', department: team, member: worker.member });
+  const work = {
+    op: 'create',
+    department: team,
+    acceptance: 'Rows sorted',
+    title: 'Sort records',
+    writes: ['src/sort'],
+  };
+  const current = (await lead.act({ ...work, worker: worker.member })).board.jobs[0];
+  await worker.act({ op: 'start', id: current.id, version: 1 });
+  const queued = (await lead.act({ ...work, title: 'Update help', writes: ['docs/help'] })).board
+    .jobs[1];
+  await lead.act({ op: 'cancel', id: current.id, version: 2 });
+  const ack = await worker.tool('company_action', {
+    member_id: worker.member,
+    compact: true,
+    change: { op: 'stopped', id: current.id, version: 3, evidence: 'Released writer' },
+  });
+  assert.deepEqual(ack.receipt.next_claim, { id: queued.id, version: queued.version });
+  assert.equal(ack.task.state, 'cancelled');
+  assert.equal(ack.dispatch, undefined);
+  assert.equal((await hub.owner()).board.jobs[1].state, 'queued');
+  const offer = (await worker.inbox()).items[0];
+  assert.equal(offer.action, 'claim');
+  assert.equal(offer.id, queued.id);
+  await lead.act({ op: 'assign', worker: lead.member, ...ack.receipt.next_claim });
+  await assert.rejects(worker.act({ op: 'claim', ...ack.receipt.next_claim }), /Already claimed/);
 });
 
 test('compact Work updates return the selected task without repeating the channel board', async (t) => {
@@ -2410,6 +2450,8 @@ test('two workers race for one list task, one starts it, and rework keeps its so
   assert.equal(tasks.tasks[0].roadmap, undefined);
   assert.equal(tasks.tasks[1].blocked_by, task.id);
   assert.equal(tasks.tasks[1].can_claim, false);
+  assert.equal(blocked.board.jobs[1].blocked_by, task.id);
+  assert.equal((await hub.owner()).board.jobs[1].blocked_by, task.id);
   assert.deepEqual((await remaining.inbox()).items, []);
   const event = async (seq: number) => {
     const result = await remaining.tool('wait_for_messages', {
@@ -2450,6 +2492,13 @@ test('two workers race for one list task, one starts it, and rework keeps its so
   });
   assert.ok(accepted.receipt);
   assert.ok((await event(accepted.receipt.seq)).mentions.includes(remaining.member));
+  assert.equal(accepted.board.jobs[1].blocked_by, undefined);
+  assert.equal(
+    (await remaining.tool('list_tasks', {})).tasks.find(
+      (j: { id: string }) => j.id === tasks.tasks[1].id,
+    ).can_claim,
+    true,
+  );
   assert.equal((await remaining.inbox()).items[0].action, 'claim');
   assert.equal((await remaining.inbox()).items[0].id, tasks.tasks[1].id);
   const done = await read();

@@ -413,6 +413,70 @@ test('a free employee claims a queued task once and its own supervisor reviews i
   );
 });
 
+test('a worker finishing the last write can find unrelated queued work in the stop receipt', () => {
+  const { input, apply } = fixture();
+  apply('director', { op: 'department', member: 'manager', title: 'Build', capacity: 2 });
+  apply('manager', { op: 'staff', department: 'D2', member: 'producer' });
+  const job = apply('manager', { op: 'create', department: 'D2', ...scope, worker: 'producer' });
+  apply('producer', { op: 'start', id: job.id, version: 1 });
+  const queued = apply('manager', {
+    op: 'create',
+    department: 'D2',
+    title: 'Report',
+    acceptance: 'Check ready',
+    writes: ['docs'],
+  });
+  assert.deepEqual(queued.targets, []);
+  const stop = apply('manager', { op: 'cancel', id: job.id, version: 2 });
+  assert.doesNotMatch(stop.message, /More work available/);
+  const ack = apply('producer', {
+    op: 'stopped',
+    id: job.id,
+    version: 3,
+    evidence: 'No pending writes',
+  });
+  assert.match(ack.message, /More work available/);
+  assert.ok('nextClaim' in ack);
+  assert.deepEqual(ack.nextClaim, { id: queued.id, version: 1 });
+  assert.deepEqual(ack.targets, ['manager']);
+  const items = nextCompanyWork({ ...input, actor: 'producer', workerOnly: true }).items;
+  assert.deepEqual(
+    items.map((i) => [i.id, i.action]),
+    [[queued.id, 'claim']],
+  );
+  assert.equal(ack.board.jobs[1].version, 1);
+});
+
+test('finishing one assignment does not suggest work reserved for another role', () => {
+  const { apply } = fixture();
+  apply('director', { op: 'department', member: 'manager', title: 'Build', capacity: 1 });
+  apply('manager', { op: 'staff', department: 'D2', member: 'producer' });
+  const job = apply('manager', { op: 'create', department: 'D2', ...scope, worker: 'producer' });
+  apply('producer', { op: 'start', id: job.id, version: 1 });
+  const excluded = apply('manager', {
+    op: 'create',
+    department: 'D2',
+    title: 'Read',
+    acceptance: 'Check ready',
+    writes: ['docs'],
+    review_policy: {
+      mode: 'cross_review',
+      required_count: 1,
+      pass_ratio: 100,
+      reviewers: ['producer'],
+    },
+  });
+  assert.deepEqual(excluded.targets, []);
+  apply('manager', { op: 'cancel', id: job.id, version: 2 });
+  const ack = apply('producer', {
+    op: 'stopped',
+    id: job.id,
+    version: 3,
+    evidence: 'No pending writes',
+  });
+  assert.doesNotMatch(ack.message, /More work available/);
+});
+
 test('queued work wakes free employees when the last conflicting reservation ends', () => {
   const { input, apply } = fixture();
   apply('director', { op: 'department', member: 'manager', title: 'Export', capacity: 1 });

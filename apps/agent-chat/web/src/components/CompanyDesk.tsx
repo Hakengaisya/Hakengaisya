@@ -44,6 +44,8 @@ interface Task extends ReviewData {
   state: string;
   version: number;
   worker: string;
+  blocked_by?: string;
+  duplicate_of?: string;
   constraints?: string[];
   reviewer?: string;
   department: string;
@@ -96,7 +98,7 @@ interface Board {
 interface View {
   approvals?: Record<string, Delivery>;
   revision: number;
-  receipt?: { id?: string; seq: number; reused: boolean };
+  receipt?: { id?: string; seq: number; reused: boolean; next_claim?: { id: string; version: number } };
   lead_seats: string[];
   invited_seats: string[];
   board: Board | null;
@@ -231,7 +233,8 @@ export function CompanyDesk({
     );
   const unavailableReason = (id: string) => {
     const member = employees.find((m) => m.member_id === id);
-    if (member && isChatWorker(member.client_type)) return "Chat only";
+    if (!member) return "Removed";
+    if (isChatWorker(member.client_type)) return "Chat only";
     return member?.muted ? "Muted" : "Offline";
   };
   const up = (id: string) =>
@@ -299,6 +302,8 @@ export function CompanyDesk({
       setRetry((n) => n + 1);
       if (v.receipt?.reused)
         setNotice("Already registered · " + (v.receipt.id ?? "Work") + " · See #" + v.receipt.seq);
+      else if (v.receipt?.next_claim)
+        setNotice("Work stopped. Check " + v.receipt.next_claim.id + " for the next available task.");
       exit();
       setShow(true);
     } catch (e) {
@@ -417,19 +422,21 @@ export function CompanyDesk({
         {d.staff.length > 0 && (
           <div className="company-people">
             {d.staff.map((id) => {
-              const active = jobs.find((j) => isLive(j) && j.worker === id);
+              const active = jobs.find((j) => isLive(j) && (j.worker === id || j.replacement?.worker === id));
+              const detail = active?.worker === id ? active.id : active ? "Reserved" : "";
+              const availability = up(id) ? detail || "Available" : [unavailableReason(id), detail].filter(Boolean).join(" · ");
               return (
                 <button
                   className="company-person"
-                  disabled={!manage || locked}
-                  title={manage ? "Release from department" : undefined}
+                  disabled={!manage || locked || !!active}
+                  title={active ? "Finish or transfer this assignment before release" : manage ? "Release from department" : undefined}
                   key={id}
                   onClick={() => begin({ op: "release", team: d, member: id })}
                 >
                   <span className={"company-dot " + (up(id) ? (active ? "active" : "available") : "")} />
                   {name(id)}
-                  <small>{active?.id ?? (up(id) ? "Standby" : unavailableReason(id))}</small>
-                  {manage && !locked && <X size={12} />}
+                  <small>{availability}</small>
+                  {manage && !locked && !active && <X size={12} />}
                 </button>
               );
             })}
@@ -482,6 +489,8 @@ export function CompanyDesk({
                   </div>
                 )}
               </dl>
+              {j.duplicate_of && <p className="company-note">Duplicate of {j.duplicate_of}. Use the original task or revise this one.</p>}
+              {j.blocked_by && <p className="company-note">Waiting on {j.blocked_by} to release its write scope.</p>}
               {j.message_source && (
                 <button type="button" className="task-source-link" onClick={() => openChat(room.slug, j.message_source!.seq)}>
                   Source message #{j.message_source.seq}
@@ -615,6 +624,9 @@ export function CompanyDesk({
                     actor &&
                     !locked &&
                     j.state === "queued" &&
+                    !j.blocked_by &&
+                    !j.duplicate_of &&
+                    up(actor) &&
                     !isBusy(actor) &&
                     !j.review_policy?.reviewers?.includes(actor) &&
                     (actor === d.lead || d.staff.includes(actor)) &&
@@ -626,12 +638,12 @@ export function CompanyDesk({
                         Claim
                       </button>
                     )}
-                  {manage && !locked && j.state === "queued" && j.from && !j.handoff_offer && (
+                  {manage && !locked && j.state === "queued" && !j.duplicate_of && j.from && !j.handoff_offer && (
                     <button className="btn" onClick={() => begin({ op: "offer_handoff", team: d, job: j })}>
                       Open for team claims
                     </button>
                   )}
-                  {manage && !locked && j.state === "queued" && (
+                  {manage && !locked && j.state === "queued" && !j.duplicate_of && (
                     <button className="btn" onClick={() => begin({ op: "assign", team: d, job: j })}>
                       Assign
                     </button>

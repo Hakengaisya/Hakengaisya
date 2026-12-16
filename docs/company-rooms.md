@@ -166,6 +166,10 @@ Use the same optional `request_id` per source and deliverable for retries of `in
 
 A lead can rename their own department. Its parent supervisor or owner can rename or remove it. Removal requires no staff, child departments or task history.
 
+Work and Tasks identify the card holding a write reservation. A nested path stays blocked through a stop request and review. Separate dispute worktrees can use the same relative path. A duplicate points to the earliest open card for the same department, source, dispute, objective, acceptance and write set. Open the blocking or original card from Tasks to inspect it.
+
+An employee's stop acknowledgement can include `receipt.next_claim` with the ID and version of an available task. Check `company_inbox` before claiming it. The hint grants no write rights and another employee can still win the claim.
+
 Employees can take queued work themselves. The department lead sees queued work. Idle, connected employees receive a claim notification when the work becomes available. If another task reserves the same path, the offer waits until the conflict clears. A stop request keeps the reservation until writes have stopped. Any of them can send `{"op":"claim","id":"T7","version":1}`. The first claim wins. Retrying the same version from the same assigned session returns the original receipt until work starts. Other employees see who holds the task. A seat with a live task cannot claim another, and the claimer's direct supervisor reviews the delivery, so a claim never grants acceptance. Worker invitations can claim, start and submit. `list_tasks` (MCP) or `GET /api/v1/tasks` lists the tasks of every channel the caller can see on its server, with department, worker and reviewer names, and `can_claim` marks the tasks it may take now.
 
 ### Peer review in Work
