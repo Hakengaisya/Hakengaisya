@@ -125,6 +125,7 @@ export interface ProposalJob {
   department: string;
   worker: string;
   state: string;
+  request_id?: string;
 }
 
 export const stateLabels: Record<DisputeState, string> = {
@@ -160,6 +161,40 @@ export function proposalTaskActions(disputes: Dispute[] | undefined, job: { id: 
   const d = disputes?.find((entry) => entry.id === job.dispute);
   const adopted = d?.state === "adopted" && d.verdict?.proposal === job.id;
   return { revise: false, cancel: !d || !undecided(d), submit: adopted };
+}
+
+export interface SpikeTask {
+  claim: string;
+  question: string;
+  /** The live or accepted task created for this spike. */
+  task?: { id: string; state: string };
+  /** Prefilled `create` fields when no live task exists; `previous` is the last cancelled attempt. */
+  draft?: { request_id: string; title: string; acceptance: string; previous?: string };
+}
+
+/**
+ * One row per spike of a split verdict. The owner creates each task and picks its department; the
+ * request ID names the dispute, the claim and the attempt, so a repeated click reuses the task and
+ * a cancelled attempt can be replaced by a new one.
+ */
+export function spikeTasks(d: Dispute, jobs: ProposalJob[] = []): SpikeTask[] {
+  if (d.state !== "split" || !d.verdict) return [];
+  return d.verdict.spikes.map(({ claim, question }) => {
+    const prefix = `spike:${d.id}:${claim}:`;
+    const attempts = jobs.filter((j) => j.request_id?.startsWith(prefix));
+    const current = attempts.find((j) => j.state !== "cancelled");
+    if (current) return { claim, question, task: { id: current.id, state: current.state } };
+    return {
+      claim,
+      question,
+      draft: {
+        request_id: prefix + (attempts.length + 1),
+        title: `Spike ${d.id} ${claim}: ${question}`.slice(0, 500),
+        acceptance: `Report whether ${claim} holds against its valid rebuttals, citing check runs or evidence the owner can repeat`,
+        ...(attempts.length ? { previous: attempts.at(-1)!.id } : {}),
+      },
+    };
+  });
 }
 
 export function describeExpect(e: Expect) {

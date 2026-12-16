@@ -10,6 +10,7 @@ import {
   ownerAction,
   ownerActions,
   proposalTaskActions,
+  spikeTasks,
   verdictOptions,
   type Dispute,
   type EvidenceRun,
@@ -277,6 +278,57 @@ test("a decided dispute shows the package, verdict, dissent and spikes and allow
   assert.equal(defaultDispute([decided(), arguing()]), "X10");
   assert.equal(defaultDispute([split]), "X10");
   assert.equal(defaultDispute([]), undefined);
+});
+
+test("spikes of a split verdict link their task or offer a keyed draft, replacing cancelled attempts", () => {
+  const split = decided();
+  split.state = "split";
+  split.verdict = {
+    ...split.verdict!,
+    outcome: "split",
+    proposal: undefined,
+    dissent: [],
+    spikes: [
+      { claim: "C4", question: "Resolve C4" },
+      { claim: "C9", question: "Resolve C9 ".repeat(60) },
+    ],
+  };
+  const spike = (id: string, request_id: string, state: string): ProposalJob => ({
+    id,
+    title: "Spike",
+    department: "D2",
+    worker: "",
+    state,
+    request_id,
+  });
+  // No task yet: both rows offer a first attempt; the title stays within the task limit.
+  const fresh = spikeTasks(split, jobs);
+  assert.deepEqual(
+    fresh.map((s) => [s.claim, s.task, s.draft?.request_id, s.draft?.previous]),
+    [
+      ["C4", undefined, "spike:X10:C4:1", undefined],
+      ["C9", undefined, "spike:X10:C9:1", undefined],
+    ],
+  );
+  assert.equal(fresh[0]?.draft?.title, "Spike X10 C4: Resolve C4");
+  assert.match(fresh[0]?.draft?.acceptance ?? "", /C4 holds against its valid rebuttals/);
+  assert.equal(fresh[1]?.draft?.title.length, 500);
+  // A live task links; a cancelled one is replaced by the next attempt; another dispute's spike is ignored.
+  const later = spikeTasks(split, [
+    ...jobs,
+    spike("T21", "spike:X10:C4:1", "working"),
+    spike("T22", "spike:X10:C9:1", "cancelled"),
+    spike("T23", "spike:X11:C9:1", "queued"),
+  ]);
+  assert.deepEqual(
+    later.map((s) => [s.claim, s.task, s.draft?.request_id, s.draft?.previous]),
+    [
+      ["C4", { id: "T21", state: "working" }, undefined, undefined],
+      ["C9", undefined, "spike:X10:C9:2", "T22"],
+    ],
+  );
+  // Only a split dispute has spike tasks.
+  assert.deepEqual(spikeTasks(decided(), jobs), []);
 });
 
 test("owner actions follow the dispute state and carry the reviewed version", () => {

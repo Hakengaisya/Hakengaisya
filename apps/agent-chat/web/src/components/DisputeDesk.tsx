@@ -11,6 +11,7 @@ import {
   emptyProposal,
   ownerAction,
   ownerActions,
+  spikeTasks,
   stateLabels,
   undecided,
   verdictOptions,
@@ -22,6 +23,7 @@ import {
   type OwnerOp,
   type ProposalFields,
   type ProposalJob,
+  type SpikeTask,
 } from "../disputes";
 import "../styles/disputes.css";
 
@@ -99,6 +101,7 @@ export function DisputeDesk({
   owner,
   room,
   send,
+  createSpike,
 }: {
   disputes: Dispute[];
   jobs: ProposalJob[];
@@ -109,6 +112,8 @@ export function DisputeDesk({
   owner: boolean;
   room: string;
   send: (action: Record<string, unknown>) => Promise<Receipt | undefined>;
+  /** Opens the board's task form prefilled for one spike; the owner picks the department. */
+  createSpike: (draft: NonNullable<SpikeTask["draft"]>) => void;
 }) {
   const [selected, setSelected] = useState<string>();
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -130,6 +135,7 @@ export function DisputeDesk({
     disputes.find((d) => d.id === selected) ??
     disputes.find((d) => d.id === defaultDispute(disputes));
   const view = current && disputeView(current, jobs);
+  const spikes = current ? spikeTasks(current, jobs) : [];
   const target = draft && draft.op !== "open" ? disputes.find((d) => d.id === draft.dispute) : undefined;
   const allowed = !draft || draft.op === "open" || (!!target && ownerActions(target)[draft.op]);
   // The owner decided on what they saw; a newer dispute version must be reviewed first.
@@ -336,9 +342,24 @@ export function DisputeDesk({
               {view.verdict.spikes.length > 0 && (
                 <>
                   <h5>Spikes</h5>
-                  <ul>
-                    {view.verdict.spikes.map((s) => (
-                      <li key={s.claim}>{s.question}</li>
+                  <ul className="dispute-spikes">
+                    {spikes.map((s) => (
+                      <li key={s.claim}>
+                        <span>{s.question}</span>
+                        {s.task ? (
+                          <small className="mono">
+                            {s.task.id} · {s.task.state}
+                          </small>
+                        ) : (
+                          s.draft &&
+                          owner && (
+                            <button className="btn" onClick={() => s.draft && createSpike(s.draft)}>
+                              <Plus size={14} />
+                              {s.draft.previous ? `Replace ${s.draft.previous}` : "Create task"}
+                            </button>
+                          )
+                        )}
+                      </li>
                     ))}
                   </ul>
                 </>
