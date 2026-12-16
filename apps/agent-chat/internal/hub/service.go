@@ -28,6 +28,8 @@ type Service struct {
 
 	waiterMu     sync.Mutex
 	waiterCounts map[string]int
+	// toldChannels holds, per seat, the invitation's channel seats its client last learned of.
+	toldChannels map[string]string
 
 	wakeMu                 sync.Mutex
 	wakeInFlight           map[string]bool
@@ -99,6 +101,7 @@ func NewService(st *store.Store, opts ...Option) *Service {
 		store:                  st,
 		broker:                 NewEventBroker(),
 		waiterCounts:           make(map[string]int),
+		toldChannels:           make(map[string]string),
 		wakeInFlight:           make(map[string]bool),
 		wakePendingSeq:         make(map[string]int64),
 		wakeLastRun:            make(map[string]time.Time),
@@ -1162,6 +1165,14 @@ func (s *Service) WaitForMessages(ctx context.Context, in domain.WaitForMessages
 	if in.AllChannels {
 		return s.waitChannels(ctx, in)
 	}
+	return s.waitRoom(ctx, in, true)
+}
+
+// waitRoom waits on one channel. alone marks a wait that is not part of an all-channel wait:
+// with an invitation key it ends early, with ChannelsChanged and the current channels, when the
+// invitation's channels differ from what this seat's client last learned, because a client that
+// watches one channel would otherwise never hear of a channel granted later.
+func (s *Service) waitRoom(ctx context.Context, in domain.WaitForMessagesInput, alone bool) (domain.WaitForMessagesResult, error) {
 	slug, err := domain.ValidateSlug(in.Room)
 	if err != nil {
 		return domain.WaitForMessagesResult{}, err
@@ -1192,6 +1203,13 @@ func (s *Service) WaitForMessages(ctx context.Context, in domain.WaitForMessages
 	// Race-free protocol: subscribe BEFORE initial DB query so no message committed in between is missed.
 	subID, waitCh := s.broker.SubscribeRoom(slug)
 	defer s.broker.UnsubscribeRoom(slug, subID)
+	access := domain.Scope(ctx)
+	var grants <-chan domain.WSEvent
+	if alone && access != nil {
+		evID, events := s.broker.SubscribeEvents()
+		defer s.broker.UnsubscribeEvents(evID)
+		grants = events
+	}
 
 	msgs, roomState, err := s.store.ReadMessagesForWaiter(ctx, member, in.AfterSeq, in.OnlyMentions)
 	if err != nil {
@@ -1205,6 +1223,12 @@ func (s *Service) WaitForMessages(ctx context.Context, in domain.WaitForMessages
 			LatestSeq: roomState.LatestSeq,
 			RoomState: roomState,
 		}, nil
+	}
+	if grants != nil {
+		// A channel granted while this client was not waiting is reported before it waits again.
+		if channels, changed := s.channelNews(ctx, access, member.MemberID); changed {
+			return domain.WaitForMessagesResult{Messages: []domain.Message{}, ChannelsChanged: true, Channels: channels, LatestSeq: roomState.LatestSeq, RoomState: roomState}, nil
+		}
 	}
 
 	// Only enter listening status once we know we actually have to wait.
@@ -1227,6 +1251,7 @@ func (s *Service) WaitForMessages(ctx context.Context, in domain.WaitForMessages
 
 	wokeWithMessages := false
 	timedOut := false
+	channelsChanged := false
 	suppressDeferTransition := false
 	defer func() {
 		if s.leaveWait(member.MemberID) == 0 {
@@ -1243,10 +1268,11 @@ func (s *Service) WaitForMessages(ctx context.Context, in domain.WaitForMessages
 			} else if wokeWithMessages && ctx.Err() == nil {
 				nextStatus = domain.StatusWorking
 				debounce = 250 * time.Millisecond
-			} else if timedOut && ctx.Err() == nil {
+			} else if (timedOut || channelsChanged) && ctx.Err() == nil {
 				// Foreground polling loops (e.g. MCP wait_for_messages + inbox checks) routinely
 				// have >250ms turnaround between polls. Transition to online after a 1.5s grace
 				// window instead of snapping straight to idle; the reaper handles real 3m inactivity.
+				// A wait that ended to report new channels is followed by another wait the same way.
 				nextStatus = domain.StatusOnline
 				debounce = 1500 * time.Millisecond
 			}
@@ -1295,6 +1321,28 @@ func (s *Service) WaitForMessages(ctx context.Context, in domain.WaitForMessages
 				LatestSeq: room.LatestSeq,
 				RoomState: room.State(),
 			}, nil
+
+		case ev := <-grants:
+			if ev.Type != "workspace.changed" && ev.Type != "room.created" {
+				continue
+			}
+			// A message that arrived meanwhile goes first; the next wait then opens with the news.
+			// Its latest_seq would otherwise let a client move its cursor past that message.
+			msgs, roomState, err := s.store.ReadMessagesForWaiter(ctx, member, in.AfterSeq, in.OnlyMentions)
+			if err != nil {
+				return domain.WaitForMessagesResult{}, err
+			}
+			if len(msgs) > 0 {
+				wokeWithMessages = true
+				s.advanceDeliveredOnWait(ctx, slug, &member, in.AfterSeq, msgs)
+				return domain.WaitForMessagesResult{Messages: msgs, LatestSeq: roomState.LatestSeq, RoomState: roomState}, nil
+			}
+			channels, changed := s.channelNews(ctx, access, member.MemberID)
+			if !changed {
+				continue
+			}
+			channelsChanged = true
+			return domain.WaitForMessagesResult{Messages: []domain.Message{}, ChannelsChanged: true, Channels: channels, LatestSeq: roomState.LatestSeq, RoomState: roomState}, nil
 
 		case sig := <-waitCh:
 			if sig.IsControl {

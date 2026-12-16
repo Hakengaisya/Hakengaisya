@@ -1535,6 +1535,10 @@ func runWaitStream(ctx context.Context, opts streamOptions) error {
 		if res.RoomEvent != "" && (opts.Follow || opts.Format != "json") {
 			fmt.Fprintf(opts.Stderr, "[%s] room event: %s\n", profile.Current.CLIName, res.RoomEvent)
 		}
+		if res.ChannelsChanged {
+			// This wait watches one channel; say so instead of leaving the new ones silent.
+			fmt.Fprintf(opts.Stderr, "[%s] this invitation now has %d channels and this wait watches only #%s; use wait --all-channels to watch them all\n", profile.Current.CLIName, len(res.Channels), opts.Room)
+		}
 
 		rawCount := len(res.Messages)
 		if rawCount > 0 {
