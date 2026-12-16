@@ -289,6 +289,32 @@ test('an invalid rebuttal changes nothing and a same-check re-measurement refute
   });
 });
 
+test('a same-check rebuttal whose bound agrees with the claim refutes nothing', () => {
+  const f = fixture();
+  f.argue();
+  const [alphaClaim, betaClaim] = f.dispute().claims;
+  // Found in the first live run: "ops < 2000" and the claim's "ops > 900" both hold at 1000.
+  f.file('betaDev', f.beta, {
+    op: 'dispute_rebut',
+    rebuttals: [
+      {
+        target: alphaClaim.id,
+        text: 'Not that fast',
+        check: 'bench',
+        expect: { metric: 'ops', op: '<', value: 2000 },
+      },
+    ],
+  });
+  f.file('alphaDev', f.alpha, { op: 'dispute_rebut', rebuttals: [] });
+  f.report(f.pending()[0].id, 0, { ops: 1000 });
+  const d = f.dispute();
+  assert.equal(d.runs.at(-1)?.holds, true);
+  assert.equal(d.rebuttals[0].status, 'invalid');
+  assert.equal(d.claims[0].status, 'supported');
+  assert.equal(d.claims[1].id, betaClaim.id);
+  assert.equal(d.package?.proposals.find((p) => p.job === f.alpha)?.score, 1);
+});
+
 test('a different-check rebuttal opens a point that only the claim owner is asked to answer', () => {
   const f = fixture();
   f.argue();
