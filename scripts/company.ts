@@ -195,6 +195,7 @@ if (action === 'build' || action === 'test' || action === 'package' || action ==
         'scripts/verify-roadmap-checks.ts',
         'scripts/verify-message-privacy.ts',
         'scripts/verify-disputes.ts',
+        'scripts/verify-usage.ts',
       ],
       web,
     );

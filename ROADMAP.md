@@ -51,6 +51,8 @@ A project owner should be able to change one assignment while the rest of the te
 
 #### Implementation evidence
 
+The local D18 web view separates the server overview from channel, department, member, task and client breakdowns. It uses the Hub summary, shows missing readings separately from zero and labels the denominator for cached input. The UI requires a matching server and visibility scope and clears stale results. Initial browser verification used synthetic figures. The client never opens session files.
+
 An isolated Hub test sent a review to an offline worker. A reconnect returned one reference on each read, a foreground wait advanced delivery, and an explicit read cleared the reminder. Fixtures also covered recall, repeated requests, paging, pause and revocation. An MCP recovery exercise restarted the Hub before and after delivery, verified that an unread review retained its sequence, and checked that only an explicit read removed the reference. The receiver still needs to inspect the original messages. A cursor alone cannot prove a person understood or accepted the request.
 
 The D43 [restart and artifact exercise](docs/team-handoff-checks.md#repeat-the-local-exercise) combines chat intake, claim, local redirection, a Hub restart during the stop, separate reviews and a lead-to-lead file handoff. It uses five MCP sessions and test-generated files. Real model and owner acceptance remain open.

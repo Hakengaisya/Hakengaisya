@@ -41,6 +41,12 @@ After confirmation the Hub checks the archive and each file against the manifest
 
 After success, the installed versions directory retains the current build, the previous build and the most recent other build. Any older version still in use by an MCP bridge stays intact until a later update. The owner can read local status with `GET /api/v1/updates`, check with `POST /api/v1/updates/check` and confirm with `POST /api/v1/updates/apply` using `{"build_id": "..."}`.
 
+### Exploring task usage
+
+Choose **Usage** under Tasks. Select a period starting at local midnight or choose **All time**. The page displays reported input and output tokens, a weighted cache hit rate, cost and the sum of recorded durations. Coverage is shown separately for each metric. A dash means the figure is unknown. These amounts describe submissions and include resubmissions after review. They are not a provider invoice.
+
+Use the tabs to group by channel, department, member, task or CLI client. Select a row to examine its breakdown, then use the path above the totals to return. Select a task to open its Work board. A member or department in another channel remains a separate row. Filtering by name only changes which rows are shown. Selecting a row narrows the totals. The server applies visibility limits before producing any totals. The web client reads summaries only.
+
 ### From a conversation to a task
 
 An owner or a Lead with access to Work can open an ordinary chat message and choose **Create task from message**. The draft stays in that channel. Enter an objective and an acceptance criterion, review the department and write scope, then create the task. This queues work for assignment or claim. The action never grants access or runs a worker. Open **Source message** on the Work card or in an expanded **Tasks** row to return to the conversation. To find a reference, search Tasks for its sequence number, for example `#42`, and filter by project channel.

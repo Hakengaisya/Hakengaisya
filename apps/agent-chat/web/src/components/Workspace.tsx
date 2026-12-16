@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AtSign,
   ArrowUpRight,
+  ChartNoAxesColumn,
   Check,
   ChevronDown,
   ChevronRight,
@@ -118,7 +119,9 @@ export function Navigation({
   select,
   reveal,
   tasks,
+  usage,
   onTasks,
+  onUsage,
   onAppSettings,
   startAgent,
   theme,
@@ -130,7 +133,9 @@ export function Navigation({
   select: (slug: string) => void;
   reveal: (slug: string) => void;
   tasks: boolean;
+  usage: boolean;
   onTasks: () => void;
+  onUsage: () => void;
   onAppSettings: () => void;
   startAgent: () => void;
   theme: ThemeMode;
@@ -290,6 +295,11 @@ export function Navigation({
             <ListChecks size={17} />
             Tasks
           </button>
+          <button className={"task-link usage-nav" + (usage ? " tasks-active" : "")} aria-current={usage ? "page" : undefined}
+            onClick={() => { setFilter(""); close(); onUsage(); }}>
+            <ChartNoAxesColumn size={17} />
+            Usage
+          </button>
           {owner && (
             <button className="manage-link" onClick={() => present("access")}>
               <ShieldCheck size={17} />
@@ -329,7 +339,7 @@ export function Navigation({
                       key={r.slug}
                       className="channel-link"
                       data-unread={!!activity(r).conversations || undefined}
-                      aria-current={!tasks && r.slug === room.slug}
+                      aria-current={!tasks && !usage && r.slug === room.slug}
                       title={r.title + " · " + kinds[r.channel_type].title}
                       onClick={() => choose(r.slug)}
                     >

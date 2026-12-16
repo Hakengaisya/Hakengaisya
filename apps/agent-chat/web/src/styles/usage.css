@@ -1,0 +1,345 @@
+.usage-desk {
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+.workspace .usage-nav {
+  margin-top: 3px;
+}
+.usage-body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding: 22px clamp(16px, 3.2cqw, 52px) 44px;
+}
+.usage-body > * {
+  max-width: 1450px;
+  margin-inline: auto;
+}
+.usage-top,
+.usage-tools,
+.usage-top nav,
+.usage-top nav span,
+.usage-sections,
+.usage-overview,
+.usage-tools label,
+.usage-note,
+.usage-table button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.usage-top,
+.usage-tools,
+.usage-overview {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.usage-top nav {
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.usage-top nav span {
+  gap: 7px;
+  color: var(--ink-tertiary);
+}
+.usage-top nav button {
+  color: var(--signal-accent);
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.usage-top nav button:disabled {
+  color: var(--ink-primary);
+  cursor: default;
+  opacity: 1;
+}
+.usage-top select,
+.usage-tools label {
+  border: 1px solid var(--hairline-strong);
+  background: var(--soft);
+  border-radius: 8px;
+  min-height: 35px;
+  font-size: 13px;
+  color: var(--ink-secondary);
+  padding: 0 10px;
+}
+.usage-desk option {
+  color: var(--ink-primary);
+  background: var(--room-surface);
+}
+.usage-overview {
+  margin-top: 21px;
+  color: var(--ink-tertiary);
+  font-size: 13px;
+}
+.usage-overview strong {
+  color: var(--ink-primary);
+  font-size: 17px;
+  letter-spacing: -0.25px;
+  font-weight: 620;
+}
+.usage-metrics {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border: 1px solid var(--hairline-strong);
+  border-radius: 13px;
+  overflow: hidden;
+  background: var(--room-surface);
+  margin-block: 14px;
+}
+.usage-metrics > div {
+  min-width: 0;
+  padding: 19px clamp(12px, 1.5cqw, 22px);
+}
+.usage-metrics > div + div {
+  border-inline-start: 1px solid var(--hairline);
+}
+.usage-metrics dt {
+  font-size: 13px;
+  color: var(--ink-secondary);
+  font-weight: 550;
+}
+.usage-metrics dd {
+  margin: 7px 0 5px;
+  font-size: clamp(19px, 2.3cqw, 30px);
+  line-height: 1.24;
+  font-weight: 650;
+  letter-spacing: -0.55px;
+  overflow-wrap: anywhere;
+}
+.usage-metrics small,
+.usage-table small,
+.usage-note,
+.usage-blank p {
+  font-size: 12px;
+  color: var(--ink-tertiary);
+  line-height: 1.5;
+}
+.report-track,
+.usage-bar {
+  display: block;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--hairline);
+  margin-top: 12px;
+  overflow: hidden;
+}
+.report-track i,
+.usage-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--mint);
+}
+.usage-bar {
+  height: 3px;
+  margin-top: 7px;
+  max-width: 145px;
+}
+.usage-bar i {
+  background: var(--signal-accent);
+}
+.usage-note {
+  align-items: flex-start;
+  gap: 6px;
+}
+.usage-note svg {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+.usage-note p,
+.usage-blank p {
+  margin: 0;
+}
+.usage-sections {
+  margin-top: 25px;
+  gap: 22px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--hairline);
+}
+.usage-sections button {
+  flex: none;
+  min-height: 39px;
+  color: var(--ink-secondary);
+  font-weight: 550;
+  font-size: 13px;
+  border-bottom: 2px solid transparent;
+}
+.usage-sections button[aria-pressed="true"] {
+  color: var(--signal-accent);
+  border-color: currentColor;
+}
+.usage-tools {
+  margin-block: 17px;
+  gap: 8px;
+}
+.usage-tools label:first-child {
+  width: min(330px, 100%);
+}
+.usage-tools input,
+.usage-tools select {
+  min-width: 0;
+  width: 100%;
+  background: transparent;
+  border: none;
+  color: var(--ink-primary);
+  font: inherit;
+  outline: 0;
+}
+.usage-tools svg {
+  flex: none;
+  color: var(--ink-tertiary);
+}
+.usage-tools label:focus-within,
+.usage-body :is(button, select):focus-visible {
+  outline: 2px solid var(--signal-accent);
+  outline-offset: 2px;
+}
+.usage-tools select:focus-visible {
+  outline: none;
+}
+.usage-table-wrap {
+  overflow: auto;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+}
+.usage-table {
+  border-spacing: 0;
+  text-align: right;
+  font-size: 13px;
+  width: 100%;
+  white-space: nowrap;
+}
+.usage-table th,
+.usage-table td {
+  padding: 13px 12px;
+  text-align: right;
+  vertical-align: middle;
+}
+.usage-table thead th {
+  background: var(--room-chrome);
+  color: var(--ink-secondary);
+  font-weight: 550;
+  font-size: 12px;
+}
+.usage-table :is(th, td):first-child {
+  text-align: left;
+  min-width: 170px;
+  max-width: 300px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+.usage-table tbody th {
+  background: var(--room-canvas);
+  font-weight: 550;
+}
+.usage-table tbody :is(th, td) {
+  border-top: 1px solid var(--hairline);
+}
+.usage-table tbody tr:hover :is(th, td) {
+  background: var(--room-elevated);
+}
+.usage-table button {
+  color: var(--ink-primary);
+  font-weight: 600;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.usage-table button svg {
+  flex: none;
+  color: var(--signal-accent);
+}
+.usage-table button:hover {
+  color: var(--signal-accent);
+}
+.usage-table small {
+  display: block;
+  font-weight: 400;
+  margin-top: 3px;
+}
+.usage-blank,
+.usage-loading {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 12px;
+  text-align: center;
+  min-height: 230px;
+  padding: 18px;
+  color: var(--ink-secondary);
+}
+.usage-blank h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.usage-blank > svg {
+  color: var(--signal-accent);
+}
+@container (max-width:790px) {
+  .usage-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .usage-metrics > div:nth-child(4) {
+    border-inline-start: 0;
+  }
+  .usage-metrics > div:nth-child(n + 4) {
+    border-top: 1px solid var(--hairline);
+  }
+  .usage-metrics > div:last-child {
+    grid-column: span 2;
+  }
+  .usage-metrics > div {
+    padding-block: 14px;
+  }
+}
+@container (max-width:520px) {
+  .usage-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .usage-metrics > div:nth-child(n + 3) {
+    border-top: 1px solid var(--hairline);
+  }
+  .usage-metrics > div:nth-child(odd) {
+    border-inline-start: 0;
+  }
+  .usage-metrics > div:nth-child(4) {
+    border-inline-start: 1px solid var(--hairline);
+  }
+  .usage-sections {
+    gap: 16px;
+    margin-top: 14px;
+  }
+  .usage-table :is(th, td):first-child {
+    min-width: 135px;
+    max-width: 144px;
+  }
+  .usage-tools label,
+  .usage-tools label:first-child {
+    flex: 1 1 137px;
+  }
+  .usage-tools label:last-child {
+    max-width: 152px;
+  }
+  .usage-top nav {
+    flex-basis: 100%;
+  }
+  .usage-top select {
+    flex: 1;
+  }
+  .usage-overview {
+    gap: 3px;
+  }
+  .usage-overview strong,
+  .usage-overview span {
+    width: 100%;
+  }
+  .usage-body {
+    padding-top: 15px;
+  }
+}

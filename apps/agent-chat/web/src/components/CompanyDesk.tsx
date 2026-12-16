@@ -469,7 +469,7 @@ export function CompanyDesk({
                 </p>
               )}
               {j.writes.length > 0 && <p className="company-note mono">{j.writes.join(" · ")}</p>}
-              {j.usage && (
+              {j.usage && (owner || self?.role === "lead" || (actor && actor === j.worker)) && (
                 <p className="company-note tabular">
                   Tokens · {j.usage.input_tokens ?? "Unknown"} in · {j.usage.cached_input_tokens ?? "Unknown"}{" "}
                   cached · {j.usage.output_tokens ?? "Unknown"} out
