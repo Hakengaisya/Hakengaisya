@@ -222,6 +222,17 @@ function peerContext(seat: Seat) {
   ]);
 }
 
+/** Workers, leads and staff of the other proposals of a dispute: never independent of this one. */
+function competitors(board: Board, job: Job) {
+  if (!job.dispute) return [];
+  return board.jobs
+    .filter((other) => other.dispute === job.dispute && other.id !== job.id)
+    .flatMap((other) => {
+      const d = board.departments.find((entry) => entry.id === other.department);
+      return [other.worker, ...(d ? [d.lead, ...d.staff] : [])];
+    });
+}
+
 function canVote(board: Board, job: Job, seat: Seat) {
   const member = seat.member_id;
   const projectMember =
@@ -229,6 +240,7 @@ function canVote(board: Board, job: Job, seat: Seat) {
     board.departments.some((d) => d.lead === member || d.staff.includes(member));
   return (
     !!(projectMember || job.review_policy?.reviewers?.includes(member)) &&
+    !competitors(board, job).includes(member) &&
     peerEligible(
       job,
       member,
