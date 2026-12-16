@@ -10,6 +10,7 @@ export type UsageScope = "owner" | "lead" | "self";
 export type UsageTotals = {
   submissions: number;
   rework: number;
+  from_session_log?: number;
   input_reported: number;
   output_reported: number;
   input_tokens: number;
@@ -48,6 +49,8 @@ function totals(t: UsageTotals) {
       covered,
     ) &&
     [t.input_tokens, t.output_tokens, t.cached_input_tokens, t.cache_input_tokens].every(int) &&
+    (t.from_session_log === undefined ||
+      (int(t.from_session_log) && t.from_session_log <= t.input_reported)) &&
     t.cached_input_tokens <= t.cache_input_tokens &&
     t.cache_input_tokens <= t.input_tokens &&
     (t.cache_input_tokens > 0
@@ -79,13 +82,16 @@ export function verifyUsage(
     if (
       !totals(row) ||
       typeof row.key !== "string" ||
-      !row.key ||
+      (by !== "client" && !row.key) ||
       seen.has(row.key) ||
       (row.label != null && typeof row.label !== "string")
     )
       return false;
     seen.add(row.key);
-    if (by === "client") continue;
+    if (by === "client") {
+      if (row.room) return false;
+      continue;
+    }
     if (
       !row.room ||
       typeof row.room !== "string" ||
@@ -95,7 +101,16 @@ export function verifyUsage(
     if (by === "room" ? row.key !== row.room : !row.key.startsWith(row.room + "/")) return false;
     if (scope === "self" && by === "member" && row.key !== row.room + "/" + seats?.[row.room]) return false;
   }
-  return groups.reduce((n, g) => n + g.submissions, 0) === data.total.submissions;
+  return (
+    groups.reduce((n, g) => n + g.submissions, 0) === data.total.submissions &&
+    groups.reduce((n, g) => n + (g.from_session_log ?? 0), 0) === (data.total.from_session_log ?? 0)
+  );
+}
+
+export function usageLabel(row: UsageRow) {
+  if (!row.room && (!row.key || row.key === "unknown")) return "Unknown client";
+  if (row.label) return row.label;
+  return row.room && row.key.startsWith(row.room + "/") ? row.key.slice(row.room.length + 1) : row.key;
 }
 
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });

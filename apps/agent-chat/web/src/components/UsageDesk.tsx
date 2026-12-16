@@ -21,6 +21,7 @@ import {
   narrow,
   rate,
   tokens,
+  usageLabel as label,
   usageURL,
   verifyUsage,
   type Dimension,
@@ -58,8 +59,6 @@ const orders = {
   wall_seconds: "Time",
 };
 type Order = keyof typeof orders;
-const label = (r: UsageRow) =>
-  r.label || (r.room && r.key.startsWith(r.room + "/") ? r.key.slice(r.room.length + 1) : r.key);
 function amount(r: UsageRow, order: Order) {
   if (
     (order === "cost_usd" && !r.cost_reported) ||
@@ -72,7 +71,7 @@ function amount(r: UsageRow, order: Order) {
 }
 
 function Totals({ t }: { t: UsageTotals }) {
-  const coverage = (n: number) => count(n) + " of " + count(t.submissions) + " reported";
+  const coverage = (n: number) => count(n) + " of " + count(t.submissions) + " available";
   const stats = [
     ["Input tokens", tokens(t, "input"), t.input_reported],
     ["Output tokens", tokens(t, "output"), t.output_reported],
@@ -109,8 +108,13 @@ function Totals({ t }: { t: UsageTotals }) {
               count(t.cache_input_tokens) +
               " eligible input tokens. "
             : "No paired cache reports. "}
-          Totals include reported values only. A dash means unknown. Time sums the duration of individual
-          submissions.
+          {!!t.from_session_log && (
+            <>
+              {count(t.from_session_log)} {t.from_session_log === 1 ? "submission uses" : "submissions use"}{" "}
+              token counts from local session logs.{" "}
+            </>
+          )}
+          A dash means unknown. Time sums the durations reported for individual submissions.
         </p>
       </div>
     </>
@@ -159,10 +163,12 @@ function GroupTable({
             const more = by !== "client" && (by !== "task" || canOpen);
             const sub =
               by === "client"
-                ? "CLI"
+                ? "Client"
                 : by === "room"
                   ? "#" + r.key
-                  : "#" + r.room + " · " + r.key.slice((r.room?.length ?? 0) + 1);
+                  : by === "member"
+                    ? "#" + r.room
+                    : "#" + r.room + " · " + r.key.slice((r.room?.length ?? 0) + 1);
             const metric = (text: string, n: number) => (
               <>
                 {text}
@@ -188,14 +194,17 @@ function GroupTable({
                   ) : (
                     <strong>{label(r)}</strong>
                   )}
-                  <small>{sub}</small>
+                  <small title={r.key}>{sub}</small>
                   {peak > 0 && amount(r, order) >= 0 && (
                     <span className="usage-bar" aria-hidden="true">
                       <i style={{ width: (100 * amount(r, order)) / peak + "%" }} />
                     </span>
                   )}
                 </th>
-                <td>{count(r.submissions)}</td>
+                <td>
+                  {count(r.submissions)}
+                  {!!r.from_session_log && <small>{count(r.from_session_log)} from logs</small>}
+                </td>
                 <td>{count(r.rework)}</td>
                 <td>{metric(tokens(r, "input"), r.input_reported)}</td>
                 <td>{metric(tokens(r, "output"), r.output_reported)}</td>

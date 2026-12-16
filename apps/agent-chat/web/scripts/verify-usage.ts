@@ -7,6 +7,7 @@ import {
   narrow,
   rate,
   tokens,
+  usageLabel,
   usageURL,
   verifyUsage,
   type Summary,
@@ -79,6 +80,39 @@ test("check scope, seat, group keys and weighted cache basis before rendering", 
     { ...result, total: { ...total, cost_reported: 4 } },
   ])
     assert.equal(valid(data), false);
+});
+test("a missing client name does not hide the report or relax channel keys", () => {
+  for (const key of ["", "unknown", "fixture"]) {
+    const row = { ...total, key };
+    const clients: Summary = { ...result, group_by: "client", groups: [row] };
+    assert(verifyUsage(clients, "home", "self", "client", seats));
+    assert.equal(usageLabel(row), key === "fixture" ? key : "Unknown client");
+    assert.equal(verifyUsage({ ...result, groups: [row] }, "home", "self", "member", seats), false);
+    assert.equal(
+      verifyUsage({ ...clients, groups: [{ ...row, room: "locked" }] }, "home", "self", "client", seats),
+      false,
+    );
+  }
+});
+test("readings from logs count once and remain a subset of observed inputs", () => {
+  const sourced = (from: number, rows = from) =>
+    verifyUsage(
+      {
+        ...result,
+        total: { ...total, from_session_log: from },
+        groups: result.groups?.map((row) => ({ ...row, from_session_log: rows })),
+      },
+      "home",
+      "self",
+      "member",
+      seats,
+    );
+  assert(sourced(1));
+  assert(sourced(0));
+  assert.equal(sourced(1, 0), false);
+  assert.equal(sourced(0.5), false);
+  assert.equal(sourced(-1), false);
+  assert.equal(sourced(3), false);
 });
 test("drill-down keys stay local to a channel and date windows start at local midnight", () => {
   const room = narrow("room", { ...total, key: "dev", room: "dev" }, {});

@@ -66,7 +66,7 @@ func (s *Service) Usage(ctx context.Context, q domain.UsageQuery) (domain.UsageS
 		case "task":
 			g.Key = e.Room + "/" + e.Task
 		case "client":
-			g.Key, g.Room = e.ClientType, ""
+			g.Key, g.Room = domain.NormalizeClientType(e.ClientType), ""
 		}
 		if groups[g.Key] == nil {
 			groups[g.Key] = &g

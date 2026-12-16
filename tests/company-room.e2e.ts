@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
+import type { Summary } from '../apps/agent-chat/web/src/usage.ts';
 
 type WorkDispatch = {
   run_id: string;
@@ -560,6 +561,132 @@ test('two departments use the real embedded policy, room messages and separate M
   await hub.stop();
   hub = await launch(db);
   assert.deepEqual(await hub.owner(), latest);
+});
+
+test('the usage ledger preserves partial and missing reports under each invitation across restart', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'company-usage-'));
+  const db = path.join(dir, 'usage.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const [lead, writer, checker] = await Promise.all([
+    hub.invite('Engineering'),
+    hub.invite('Writer', 'worker'),
+    hub.invite('Checker', 'worker'),
+  ]);
+  await lead.act({ op: 'open', title: 'Verify weekly totals' });
+  const department = (
+    await lead.act({
+      op: 'department',
+      title: 'Build',
+      member: lead.member,
+      capacity: 2,
+    })
+  ).board.departments[0].id;
+  for (const { member } of [writer, checker]) await lead.act({ op: 'staff', department, member });
+  const create = async (title: string) => {
+    const view = await lead.act({
+      op: 'create',
+      department,
+      title,
+      acceptance: 'Totals match',
+      writes: [],
+    });
+    const job = view.board.jobs.at(-1);
+    assert.ok(job);
+    return job;
+  };
+  const submit = async (
+    seat: typeof writer,
+    task: Board['board']['jobs'][number],
+    usage?: object,
+  ) => {
+    const { id } = task;
+    let version = task.version;
+    for (const op of ['claim', 'start']) {
+      const view = await seat.act({ op, id, version });
+      const job = view.board.jobs.find((j) => j.id === id);
+      assert.ok(job);
+      version = job.version;
+    }
+    const view = await seat.act({
+      op: 'submit',
+      id,
+      version,
+      result: 'Totals',
+      evidence: 'Fixture readback',
+      usage,
+    });
+    const job = view.board.jobs.find((j) => j.id === id);
+    assert.ok(job);
+    return job;
+  };
+  const first = await submit(writer, await create('Export totals'), {
+    input_tokens: 1000,
+    output_tokens: 100,
+    cached_input_tokens: 600,
+    cost_usd: 0.5,
+  });
+  const retry = await lead.act({
+    op: 'return',
+    id: first.id,
+    version: first.version,
+    note: 'Correct totals',
+    evidence: 'Rounding error',
+  });
+  await submit(writer, retry.board.jobs[0], {
+    input_tokens: 500,
+    output_tokens: 50,
+    cached_input_tokens: 100,
+    evidence_reference: 'private-meter',
+  });
+  const checked = await submit(checker, await create('Check totals'), {
+    input_tokens: 0,
+    output_tokens: null,
+    cost_usd: 0,
+  });
+  await lead.act({
+    op: 'accept',
+    id: checked.id,
+    version: checked.version,
+    note: 'Complete',
+    evidence: 'Checked fixture',
+  });
+  await submit(checker, await create('Compare totals'));
+  const summary = (token?: string, suffix = '') =>
+    hub.request<Summary>(`usage?room=general&group_by=member${suffix}`, 'GET', undefined, token);
+  const before = await summary();
+  assert.equal(before.total.submissions, 4);
+  assert.equal(before.total.rework, 1);
+  assert.equal(before.total.input_reported, 3);
+  assert.equal(before.total.output_reported, 2);
+  assert.equal(before.total.cache_input_tokens, 1500);
+  assert.equal(before.total.cache_hit_rate, 0.4667);
+  assert.equal(JSON.stringify(before).includes('private-meter'), false);
+  await hub.stop();
+  hub = await launch(db);
+  assert.deepEqual(await summary(), before);
+  const managed = await summary(lead.token);
+  assert.equal(managed.scope, 'lead');
+  assert.deepEqual(managed.groups, before.groups);
+  const self = await summary(checker.token);
+  assert.equal(self.scope, 'self');
+  assert.deepEqual(
+    self.groups?.map((g) => g.key),
+    [`general/${checker.member}`],
+  );
+  assert.equal(self.total.submissions, 2);
+  assert.equal(self.total.input_reported, 1);
+  assert.equal(self.total.output_reported, 0);
+  assert.equal(self.total.input_tokens, 0);
+  assert.equal(self.total.cost_usd, 0);
+  assert.equal(self.total.cost_reported, 1);
+  assert.equal(self.total.cache_hit_rate, null);
+  const tool = await hub.session(checker.token);
+  assert.deepEqual(await tool('usage_summary', { group_by: 'member' }), self);
+  assert.equal((await summary(checker.token, `&member=${writer.member}`)).total.submissions, 0);
+  const board = await hub.request<Board>('rooms/general/company', 'GET', undefined, checker.token);
+  assert.equal(Object.hasOwn(board.board.jobs[0], 'usage'), false);
+  assert.equal(JSON.stringify(board).includes('private-meter'), false);
 });
 
 test('invited MCP members retain board roles until the owner revokes channel access', async (t) => {
