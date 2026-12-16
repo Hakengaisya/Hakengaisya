@@ -2,6 +2,7 @@
 /*! 4da36cb5b10a77d06dbbf8d98a4d4e39 */
 import { sha256Digest } from './canonical.ts';
 import {
+  addCheck,
   advance,
   applyVerdict,
   type Dispute,
@@ -127,6 +128,8 @@ interface Action {
   outcome?: string;
   rationale?: string;
   proposal?: string;
+  check?: string;
+  spec?: unknown;
 }
 export interface CompanyRequest {
   room: string;
@@ -1619,6 +1622,19 @@ export function changeCompany(input: CompanyRequest) {
         message = disputeMessage(d, 'cancelled', []);
       }
       d.version++;
+      break;
+    }
+    case 'dispute_add_check': {
+      owner();
+      const d = disputeOf();
+      check(c.version === d.version, 'This dispute changed. Refresh before adding a check.');
+      const added = addCheck(d, c.check, c.spec);
+      d.version++;
+      for (const p of d.proposals) {
+        const j = !p.withdrawn && board.jobs.find((job) => job.id === p.job);
+        if (j && live(j)) tell(j.worker || department(board, j.department).lead);
+      }
+      message = disputeMessage(d, `check ${c.check} added: ${added.description}`, []);
       break;
     }
     case 'dispute_verdict':

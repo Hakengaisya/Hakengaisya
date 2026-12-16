@@ -46,6 +46,7 @@
 .dispute-badge.contested { color: var(--signal-decision); }
 .dispute-badge.pending { color: var(--signal-accent); }
 .dispute-badge:is(.superseded, .withdrawn, .unverified, .invalid, .moot) { color: var(--ink-tertiary); }
+.dispute-badge.leader { color: var(--signal-listening); }
 .dispute-block { display: grid; gap: 4px; padding: 8px 10px; border-left: 2px solid var(--signal-decision); background: var(--room-canvas); border-radius: var(--radius-sm); }
 .dispute-verdict { border-left-color: var(--signal-listening); }
 .dispute-block h4, .dispute-block h5 { margin: 0; font-size: 13px; }
@@ -77,6 +78,11 @@
 .dispute-filing { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; font-size: 12px; }
 .dispute-filing small { flex-basis: 100%; }
 .dispute-checks code { font-size: 11px; }
+.dispute-metrics { width: 100%; border-collapse: collapse; font-size: 12px; }
+.dispute-metrics :is(th, td) { padding: 3px 8px 3px 0; text-align: left; vertical-align: baseline; border-top: 1px solid var(--hairline); }
+.dispute-metrics thead th { border-top: 0; color: var(--ink-secondary); font-weight: 600; }
+.dispute-metrics td > * + * { margin-left: 6px; }
+.dispute-metrics td[data-leader] > .mono:first-child { font-weight: 600; color: var(--ink-primary); }
 .dispute-spikes li { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; justify-content: space-between; }
 .dispute-spikes li > span { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 .dispute-form { width: min(640px, calc(100vw - 24px)); }
@@ -90,4 +96,10 @@
 @media (max-width: 660px) {
   .dispute-detail { padding: 8px; }
   .dispute-proposals { grid-template-columns: minmax(0, 1fr); }
+  /* One row per check; each cell names its column. */
+  .dispute-metrics thead { display: none; }
+  .dispute-metrics, .dispute-metrics tbody { display: block; }
+  .dispute-metrics tr { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 4px 0; border-top: 1px solid var(--hairline); }
+  .dispute-metrics :is(th, td) { display: block; padding: 0; border: 0; min-width: 0; }
+  .dispute-metrics td::before { content: attr(data-label) " · "; color: var(--ink-tertiary); }
 }

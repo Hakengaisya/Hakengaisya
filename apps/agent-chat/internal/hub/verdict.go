@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -35,12 +36,23 @@ type verdictDispute struct {
 		Stop      string `json:"stop"`
 		Round     int    `json:"round"`
 		Proposals []struct {
-			Job       string         `json:"job"`
-			Commit    string         `json:"commit"`
-			Withdrawn bool           `json:"withdrawn"`
-			Counts    map[string]int `json:"counts"`
-			Score     int            `json:"score"`
+			Job        string         `json:"job"`
+			Commit     string         `json:"commit"`
+			Withdrawn  bool           `json:"withdrawn"`
+			Counts     map[string]int `json:"counts"`
+			MetricWins int            `json:"metric_wins"`
+			Score      int            `json:"score"`
 		} `json:"proposals"`
+		Metrics []struct {
+			Check  string `json:"check"`
+			Metric string `json:"metric"`
+			Better string `json:"better"`
+			Values []struct {
+				Job   string  `json:"job"`
+				Value float64 `json:"value"`
+			} `json:"values"`
+			Leader string `json:"leader"`
+		} `json:"metrics"`
 		OpenPoints []struct {
 			Claim     string   `json:"claim"`
 			Proposal  string   `json:"proposal"`
@@ -103,12 +115,33 @@ func verdictQuestion(slug, owner string, board verdictBoard, d verdictDispute) d
 		if len(counts) == 0 {
 			counts = append(counts, "no claims")
 		}
+		if pr.MetricWins > 0 {
+			counts = append(counts, fmt.Sprintf("%d metric win(s)", pr.MetricWins))
+		}
 		fmt.Fprintf(&b, ": score %d; %s\n", pr.Score, strings.Join(counts, ", "))
 		if pr.Commit != "" {
 			options = append(options, domain.QuestionOption{
 				ID: "adopt:" + pr.Job, Label: strings.TrimSpace("Adopt " + pr.Job + " " + titles[pr.Job]),
 				Recommended: rec.Outcome == "adopt" && rec.Proposal == pr.Job,
 			})
+		}
+	}
+	if len(p.Metrics) > 0 {
+		b.WriteString("Metrics:\n")
+		for _, m := range p.Metrics {
+			fmt.Fprintf(&b, "- %s %s", m.Check, m.Metric)
+			if m.Better != "" {
+				fmt.Fprintf(&b, " (%s is better)", m.Better)
+			}
+			values := make([]string, 0, len(m.Values))
+			for _, v := range m.Values {
+				values = append(values, v.Job+" "+strconv.FormatFloat(v.Value, 'f', -1, 64))
+			}
+			fmt.Fprintf(&b, ": %s", strings.Join(values, ", "))
+			if m.Leader != "" {
+				fmt.Fprintf(&b, "; point to %s", m.Leader)
+			}
+			b.WriteString("\n")
 		}
 	}
 	checks := map[string]bool{}
