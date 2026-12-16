@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS usage_events (
 CREATE INDEX IF NOT EXISTS usage_events_at ON usage_events(at);
 CREATE TABLE IF NOT EXISTS cli_bindings (
  member_id TEXT PRIMARY KEY REFERENCES members(member_id) ON DELETE CASCADE,
+ client_type TEXT NOT NULL,
  conversation_ref TEXT NOT NULL
 );`
 
@@ -100,13 +101,14 @@ func recordUsage(ctx context.Context, tx *sql.Tx, slug string, c *domain.Company
 // submission reported no tokens and the owner connected the worker's seat to its current CLI
 // session. A conversation reference a client reported about itself never qualifies. ok is also
 // false when another seat of the same session worked during the window, because the session's
-// tokens could then not be told apart.
+// tokens could then not be told apart. A task of such a seat that began before the window and
+// was cancelled in it without that seat acting leaves no trace here.
 func (s *Store) UsageGap(ctx context.Context, room string, revision int64) (gap UsageGap, ok bool, err error) {
 	const posted = " JOIN messages msg ON msg.room_slug=e.room_slug AND msg.seq=e.seq"
 	var task, member, start, end string
 	err = s.reader.QueryRowContext(ctx, `SELECT u.task,u.member_id,m.client_type,b.conversation_ref,msg.created_at FROM usage_events u
  JOIN members m ON m.member_id=u.member_id
- JOIN cli_bindings b ON b.member_id=m.member_id AND b.conversation_ref=lower(m.conversation_ref)
+ JOIN cli_bindings b ON b.member_id=m.member_id AND b.client_type=m.client_type AND b.conversation_ref=lower(m.conversation_ref)
  JOIN company_events e ON e.room_slug=u.room_slug AND e.revision=u.revision`+posted+`
  WHERE u.room_slug=? AND u.revision=? AND u.source=? AND u.input_tokens IS NULL AND u.output_tokens IS NULL`,
 		room, revision, domain.UsageSubmitted).Scan(&task, &member, &gap.Client, &gap.Session, &end)
@@ -122,11 +124,12 @@ func (s *Store) UsageGap(ctx context.Context, room string, revision int64) (gap 
 		return gap, false, err
 	}
 	gap.Start, gap.End = parseTime(start), parseTime(end)
-	// Another seat of this session that is working now, or started or submitted inside the window.
+	// Another seat of this session that is working now, or that started, stopped or submitted
+	// inside the window, even if the seat has since been removed.
 	rows, err := s.reader.QueryContext(ctx, `SELECT '' FROM members o JOIN company_rooms c ON c.room_slug=o.room_slug, json_each(c.board,'$.jobs') j
  WHERE o.removed=0 AND lower(o.conversation_ref)=? AND o.member_id<>? AND json_extract(j.value,'$.worker')=o.member_id AND json_extract(j.value,'$.state') IN ('working','stopping')
  UNION ALL SELECT msg.created_at FROM members o JOIN company_events e ON e.room_slug=o.room_slug AND e.actor=o.member_id`+posted+`
- WHERE o.removed=0 AND lower(o.conversation_ref)=? AND o.member_id<>? AND json_extract(e.action,'$.op') IN ('start','submit')`,
+ WHERE lower(o.conversation_ref)=? AND o.member_id<>? AND json_extract(e.action,'$.op') IN ('start','stopped','submit')`,
 		gap.Session, member, gap.Session, member)
 	if err != nil {
 		return gap, false, err
@@ -145,10 +148,11 @@ func (s *Store) UsageGap(ctx context.Context, room string, revision int64) (gap 
 }
 
 // FillUsage stores what the worker's session log shows for a submission that reported no tokens.
-func (s *Store) FillUsage(ctx context.Context, room string, revision int64, input, cached, output int64, cost *float64) error {
+// A cost the worker did state is kept.
+func (s *Store) FillUsage(ctx context.Context, room string, revision, input, output int64, cached *int64, cost *float64) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	_, err := s.writer.ExecContext(ctx, `UPDATE usage_events SET source=?,input_tokens=?,cached_input_tokens=?,output_tokens=?,cost_usd=?
+	_, err := s.writer.ExecContext(ctx, `UPDATE usage_events SET source=?,input_tokens=?,cached_input_tokens=?,output_tokens=?,cost_usd=COALESCE(cost_usd,?)
  WHERE room_slug=? AND revision=? AND source=? AND input_tokens IS NULL AND output_tokens IS NULL`,
 		domain.UsageSessionLog, input, cached, output, cost, room, revision, domain.UsageSubmitted)
 	return err

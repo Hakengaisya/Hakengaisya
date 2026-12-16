@@ -138,7 +138,7 @@ func (s *Service) fillUsage(ctx context.Context, room string, revision int64) {
 	if err != nil || !found {
 		return
 	}
-	_ = s.store.FillUsage(ctx, room, revision, u.Input, u.Cached, u.Output, u.Cost)
+	_ = s.store.FillUsage(ctx, room, revision, u.Input, u.Output, u.Cached, u.Cost)
 }
 
 func finishUsage(t *domain.UsageTotals) {

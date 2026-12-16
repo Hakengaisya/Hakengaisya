@@ -41,8 +41,8 @@ func (s *Store) ConnectCLI(ctx context.Context, a *domain.Access, before, next d
 		return domain.Member{}, domain.NewError(domain.ErrSeatInUse, "The seat changed or this session is already in use.", "Refresh the channel and check the session ID.")
 	}
 	// The owner chose this session for the seat; usage may be read from its log.
-	if _, err := tx.ExecContext(ctx, `INSERT INTO cli_bindings(member_id,conversation_ref) VALUES (?,lower(?))
-		ON CONFLICT(member_id) DO UPDATE SET conversation_ref=excluded.conversation_ref`, before.MemberID, next.ConversationRef); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO cli_bindings(member_id,client_type,conversation_ref) VALUES (?,?,lower(?))
+		ON CONFLICT(member_id) DO UPDATE SET client_type=excluded.client_type,conversation_ref=excluded.conversation_ref`, before.MemberID, next.ClientType, next.ConversationRef); err != nil {
 		return domain.Member{}, err
 	}
 	m, err := scanMember(tx.QueryRowContext(ctx, "SELECT "+memberSelectCols+" FROM members WHERE room_slug=? AND member_id=?", before.RoomSlug, before.MemberID))

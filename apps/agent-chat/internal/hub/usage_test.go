@@ -133,6 +133,11 @@ func TestUnreportedUsageIsReadOnlyFromOwnerConfirmedSessionLogs(t *testing.T) {
 	logged(confirmed, time.Now())
 	accept("delivery", stated, submit(coderCtx, "delivery", coderSeat, "s-coder", stated, view, map[string]any{"input_tokens": 10, "output_tokens": 1}))
 
+	priced, view := create("delivery", "priced")
+	view = begin(coderCtx, "delivery", coderSeat, "s-coder", priced, view)
+	logged(confirmed, time.Now())
+	accept("delivery", priced, submit(coderCtx, "delivery", coderSeat, "s-coder", priced, view, map[string]any{"input_tokens": nil, "output_tokens": nil, "cost_usd": 0}))
+
 	selfReported, view := create("delivery", "self-reported")
 	view = begin(testerCtx, "delivery", testerSeat, "s-tester", selfReported, view)
 	logged(claimed, time.Now())
@@ -144,8 +149,18 @@ func TestUnreportedUsageIsReadOnlyFromOwnerConfirmedSessionLogs(t *testing.T) {
 	shared, view := create("delivery", "shared")
 	view = begin(coderCtx, "delivery", coderSeat, "s-coder", shared, view)
 	logged(confirmed, time.Now())
-	submit(coderCtx, "delivery", coderSeat, "s-coder", shared, view, nil)
-	submit(coderCtx, "ops", coder.Seats["ops"], "s-coder", elsewhere, opsView, nil)
+	accept("delivery", shared, submit(coderCtx, "delivery", coderSeat, "s-coder", shared, view, nil))
+	accept("ops", elsewhere, submit(coderCtx, "ops", coder.Seats["ops"], "s-coder", elsewhere, opsView, nil))
+
+	// The other channel's task is stopped inside the window, so that seat is idle at the submission.
+	halted, opsView := create("ops", "halted")
+	opsView = begin(coderCtx, "ops", coder.Seats["ops"], "s-coder", halted, opsView)
+	interrupted, view := create("delivery", "interrupted")
+	view = begin(coderCtx, "delivery", coderSeat, "s-coder", interrupted, view)
+	logged(confirmed, time.Now())
+	opsView = act(leadCtx, "ops", lead.Seats["ops"], "s-lead", false, map[string]any{"op": "cancel", "id": halted, "version": taskVersion(t, opsView, halted)})
+	act(coderCtx, "ops", coder.Seats["ops"], "s-coder", false, map[string]any{"op": "stopped", "id": halted, "version": taskVersion(t, opsView, halted), "evidence": "no writes left"})
+	submit(coderCtx, "delivery", coderSeat, "s-coder", interrupted, view, nil)
 
 	got, err := h.svc.Usage(owner, domain.UsageQuery{GroupBy: "task"})
 	if err != nil {
@@ -161,12 +176,15 @@ func TestUnreportedUsageIsReadOnlyFromOwnerConfirmedSessionLogs(t *testing.T) {
 	if g := byTask["stated"]; g.FromSessionLog != 0 || g.InputTokens != 10 || g.OutputTokens != 1 || g.CostReported != 0 {
 		t.Fatalf("a stated figure was replaced from the log: %+v", g)
 	}
-	for _, label := range []string{"self-reported", "shared", "elsewhere"} {
+	if g := byTask["priced"]; g.FromSessionLog != 1 || g.InputTokens != 5302 || g.CostReported != 1 || g.CostUSD != 0 {
+		t.Fatalf("a stated cost was replaced from the log: %+v", g)
+	}
+	for _, label := range []string{"self-reported", "shared", "elsewhere", "interrupted"} {
 		if g := byTask[label]; g.Submissions != 1 || g.FromSessionLog != 0 || g.InputReported != 0 || g.OutputReported != 0 {
 			t.Fatalf("%s was filled from a log: %+v", label, g)
 		}
 	}
-	if got.Total.Submissions != 5 || got.Total.FromSessionLog != 1 {
+	if got.Total.Submissions != 7 || got.Total.FromSessionLog != 2 {
 		t.Fatalf("totals: %+v", got.Total)
 	}
 }
