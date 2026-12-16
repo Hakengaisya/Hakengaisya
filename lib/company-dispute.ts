@@ -634,13 +634,13 @@ export function decisionPackage(d: Dispute, stop: StopReason): DecisionPackage {
           : [];
       });
       if (!values.length) return [];
-      const ranked = [...values].sort((a, b) =>
-        better === 'lower' ? a.value - b.value : b.value - a.value,
-      );
-      const leader =
-        better && values.length === live.length && ranked[0].value !== ranked[1]?.value
-          ? ranked[0].job
-          : undefined;
+      let leader: string | undefined;
+      if (better && values.length >= 2 && values.length === live.length) {
+        const [first, second] = [...values].sort((a, b) =>
+          better === 'lower' ? a.value - b.value : b.value - a.value,
+        );
+        if (first.value !== second.value) leader = first.job;
+      }
       return [
         {
           check: checkID,

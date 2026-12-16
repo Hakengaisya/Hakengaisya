@@ -721,9 +721,12 @@ test('a withdrawal ends the argument and a deferred dispute reopens in a new rou
   assert.equal(f.dispute().previous_verdicts?.[0].outcome, 'defer');
 });
 
-// The owner adds a ranked speed check before anyone files; both teams claim on it and the runs
-// report the given throughputs. Returns the decision package after an uncontested round.
-function rankedRound(alphaOps: number, betaOps: number) {
+// Both teams file against the same ranked speed check before either can withdraw.
+function rankedRound(
+  alphaOps: number,
+  betaOps: number | undefined,
+  betaAction: 'pass' | 'withdraw' = 'pass',
+) {
   const f = fixture({ max_rounds: 1 });
   const speed = {
     argv: ['node', 'speed.ts'],
@@ -746,10 +749,13 @@ function rankedRound(alphaOps: number, betaOps: number) {
   const fast = { text: 'Fast', check: 'speed', expect: { metric: 'ops', op: '>', value: 900 } };
   f.file('alphaDev', f.alpha, { op: 'dispute_submit', commit: alphaCommit, claims: [fast] });
   f.file('betaDev', f.beta, { op: 'dispute_submit', commit: betaCommit, claims: [fast] });
-  for (const run of f.pending())
-    f.report(run.id, 0, { ops: run.job === f.alpha ? alphaOps : betaOps });
+  for (const run of f.pending()) {
+    const ops = run.job === f.alpha ? alphaOps : betaOps;
+    f.report(run.id, 0, ops === undefined ? {} : { ops });
+  }
   f.file('alphaDev', f.alpha, { op: 'dispute_rebut', rebuttals: [] });
-  f.file('betaDev', f.beta, { op: 'dispute_rebut', rebuttals: [] });
+  if (betaAction === 'withdraw') f.file('betaDev', f.beta, { op: 'dispute_withdraw' });
+  else f.file('betaDev', f.beta, { op: 'dispute_rebut', rebuttals: [] });
   return { f, add, added };
 }
 
@@ -819,6 +825,36 @@ test('the best value on a ranked metric wins a point; a tie wins nothing', () =>
     [0, 0],
   );
   assert.equal(tied?.recommendation.outcome, 'undecided');
+});
+
+test('withdrawal keeps the remaining measurement but awards no solo metric win', () => {
+  const { f } = rankedRound(1000, 2000, 'withdraw');
+  const pkg = f.dispute().package;
+  assert.ok(pkg);
+  assert.equal(pkg.stop, 'withdrawn');
+  assert.deepEqual(
+    pkg.metrics[0].values.map(({ job, value }) => [job, value]),
+    [[f.alpha, 1000]],
+  );
+  assert.equal(pkg.metrics[0].leader, undefined);
+  assert.deepEqual(
+    pkg.proposals.map((p) => [p.job, p.metric_wins]),
+    [
+      [f.alpha, 0],
+      [f.beta, 0],
+    ],
+  );
+  assert.equal(pkg.proposals.find((p) => p.job === f.alpha)?.score, 1);
+  assert.equal(pkg.recommendation.proposal, f.alpha);
+});
+
+test('a missing measurement from a live rival earns no comparison point', () => {
+  const { f } = rankedRound(1000, undefined);
+  const pkg = f.dispute().package;
+  assert.ok(pkg);
+  assert.equal(pkg.stop, 'converged');
+  assert.equal(pkg.metrics[0].leader, undefined);
+  assert.equal(pkg.proposals.find((p) => p.job === f.alpha)?.metric_wins, 0);
 });
 
 test('a request ID retry returns the original dispute and undecided disputes are capped', () => {
