@@ -243,6 +243,39 @@ func (h *Handlers) Usage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, summary)
 }
 
+// SessionUsageSources lists, for the owner on this machine only, a channel's seats connected to a
+// CLI session and whether everything that session logs is counted. PATCH {member_id, enabled}
+// changes one seat and returns the list.
+func (h *Handlers) SessionUsageSources(w http.ResponseWriter, r *http.Request) {
+	if h.meta.AllowNonLoopback || !localBoardRequest(r, false) {
+		denied(w)
+		return
+	}
+	slug := r.PathValue("slug")
+	if r.Method == http.MethodPatch {
+		var in struct {
+			MemberID string `json:"member_id"`
+			Enabled  *bool  `json:"enabled"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&in) != nil || in.MemberID == "" || in.Enabled == nil {
+			writeAPIError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Send member_id and enabled.", "")
+			return
+		}
+		if err := h.svc.SetUsageSession(r.Context(), slug, in.MemberID, *in.Enabled); err != nil {
+			writeDomainError(w, err)
+			return
+		}
+	}
+	sources, err := h.svc.UsageSessionSources(r.Context(), slug)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sources": sources})
+}
+
 // Tasks lists the Work tasks of a server's channels the caller may see.
 func (h *Handlers) Tasks(w http.ResponseWriter, r *http.Request) {
 	tasks, err := h.svc.Tasks(r.Context(), r.URL.Query().Get("server_id"))
