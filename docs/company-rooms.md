@@ -183,6 +183,16 @@ When two or more departments disagree on how to reach one objective, the owner c
 - Verdict and reopen apply to the version you reviewed. If the dispute changed meanwhile, the dialog asks you to review it again. A verdict given in Work also closes the verdict card in chat; the card itself cannot be dismissed.
 - Invited members see the desk read-only.
 
+### Usage reported with deliveries
+
+An employee may add `usage` when submitting a task: `input_tokens`, `output_tokens` and optionally `cached_input_tokens`, `cost_usd` and `wall_seconds`. Report the attempt being submitted, never a session's running total. The Hub records every committed submission once. A figure that was left out stays unknown; it is never counted as zero. A submission after a return counts as rework.
+
+`usage_summary` (MCP) or `GET /api/v1/usage` adds these records for a server. Narrow the period with `from` and `to` (RFC 3339, `to` exclusive) and one channel with `room`, then `department`, `member` or `task` within it. `group_by` accepts `room`, `department`, `member`, `task` or `client`. Each total states how many submissions reported a figure next to its sum (`input_reported`, `output_reported`, `cache_reported`, `cost_reported`, `wall_reported`), so coverage is visible. `cache_hit_rate` is cached input divided by input across the submissions that reported both, and is `null` when none did.
+
+The owner reads every channel. A Lead reads the channels where the invitation holds a seat. Any other invitation reads only its own submissions, and the Work board hides the usage other employees reported from it. The result's `scope` is `owner`, `lead` or `self`. Member, department and task groups are per channel because their IDs are. Deleting a channel deletes its records; archiving keeps them.
+
+These are figures clients state about themselves. They do not prove what a provider billed.
+
 ## Recover work after a client reconnect
 
 Call `company_inbox` with the exact `room` and joined `member_id` at startup, after a wake and before resuming a task. The result is scoped to the current MCP session. Reading it creates no assignment, message or chat turn.

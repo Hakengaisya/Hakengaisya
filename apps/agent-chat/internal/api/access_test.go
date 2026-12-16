@@ -447,6 +447,18 @@ func TestWorkspaceInvitationEnforcedAcrossTransports(t *testing.T) {
 	call(worker, "PATCH", rooms+"/general", `{"paused":true}`, 403)
 	call(worker, "POST", "/api/v1/join", `{"room":"managers","agent_name":"Someone","force":true}`, 400)
 	call(worker, "POST", "/api/v1/join", `{"room":"general","join_code":"000000"}`, 400)
+	call(worker, "GET", "/api/v1/usage?room=managers", "", 403)
+	for _, reply := range []string{
+		call(worker, "GET", "/api/v1/usage?group_by=room", "", 200),
+		call(worker, "POST", "/mcp", `{"id":3,"method":"tools/call","params":{"name":"usage_summary","arguments":{"group_by":"room"}}}`, 200),
+	} {
+		if !strings.Contains(reply, "self") || strings.Contains(reply, "owner") {
+			t.Fatalf("a worker invitation did not read usage in its own scope: %s", reply)
+		}
+	}
+	if !strings.Contains(call(owner, "GET", "/api/v1/usage", "", 200), `"scope":"owner"`) {
+		t.Fatal("the owner did not read usage as owner")
+	}
 	secret, err := svc.UploadAttachment(context.Background(), "managers", "note.txt", "text/plain", strings.NewReader("confidential"))
 	if err != nil {
 		t.Fatal(err)

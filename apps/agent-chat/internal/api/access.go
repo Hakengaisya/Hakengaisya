@@ -114,7 +114,7 @@ func granted(r *http.Request, a *domain.Access) bool {
 		return false
 	}
 	switch r.Method + " " + r.URL.Path {
-	case "GET /ws", "GET /api/v1/meta", "GET /api/v1/directory", "GET /api/v1/rooms", "GET /api/v1/wait", "GET /api/v1/tasks", "POST /api/v1/channels", "POST /api/v1/join", "POST /mcp", "GET /mcp", "DELETE /mcp":
+	case "GET /ws", "GET /api/v1/meta", "GET /api/v1/directory", "GET /api/v1/rooms", "GET /api/v1/wait", "GET /api/v1/tasks", "GET /api/v1/usage", "POST /api/v1/channels", "POST /api/v1/join", "POST /mcp", "GET /mcp", "DELETE /mcp":
 		return true
 	}
 	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/attachments/") {
