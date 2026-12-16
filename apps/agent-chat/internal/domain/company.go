@@ -16,9 +16,11 @@ type CompanyCommit struct {
 	Roster            []Member
 	Session           string
 	MemberBoard       bool
-	LeadSeats         []string
-	InvitedSeats      []string
-	Action            json.RawMessage
+	// Runner marks a Hub check-runner commit; its post is authored by the room's system runner member.
+	Runner       bool
+	LeadSeats    []string
+	InvitedSeats []string
+	Action       json.RawMessage
 }
 
 type CompanyReceipt struct {

@@ -315,6 +315,61 @@ test('a same-check rebuttal whose bound agrees with the claim refutes nothing', 
   assert.equal(d.package?.proposals.find((p) => p.job === f.alpha)?.score, 1);
 });
 
+test('a run result reaches the team it measures and the team that filed the rebuttal', () => {
+  const f = fixture();
+  const dev = (job: string) => (job === f.alpha ? 'alphaDev' : 'betaDev');
+  f.start('alphaDev', f.alpha);
+  f.start('betaDev', f.beta);
+  f.file('alphaDev', f.alpha, {
+    op: 'dispute_submit',
+    commit: alphaCommit,
+    claims: [{ text: 'Fast', check: 'bench', expect: { metric: 'ops', op: '>', value: 900 } }],
+  });
+  f.file('betaDev', f.beta, {
+    op: 'dispute_submit',
+    commit: betaCommit,
+    claims: [{ text: 'Reads stored records', check: 'interop', expect: { exit: 0 } }],
+  });
+  // Both teams have filed, so before the change nobody heard of a result in mid-phase.
+  const [first, second] = f.pending();
+  assert.deepEqual(f.report(first.id, 0, { ops: 1000 }).targets, [dev(first.job)]);
+  assert.deepEqual([...f.report(second.id, 0, { ops: 1000 }).targets].sort(), [
+    'alphaDev',
+    'betaDev',
+  ]);
+  const claim = f.dispute().claims.find((c) => c.proposal === f.alpha);
+  f.file('betaDev', f.beta, {
+    op: 'dispute_rebut',
+    rebuttals: [
+      { target: claim?.id, text: 'Breaks records', check: 'interop', expect: { exit_not: 0 } },
+    ],
+  });
+  f.file('alphaDev', f.alpha, { op: 'dispute_rebut', rebuttals: [] });
+  // The rebuttal runs on Alpha's commit; Beta filed it and owes nothing in the respond phase.
+  const targets: string[] = f.report(f.pending()[0].id, 3).targets;
+  assert.ok(targets.includes('betaDev'));
+});
+
+test('a rebuttal on another check must show that check failing', () => {
+  const f = fixture();
+  f.argue();
+  const alphaClaim = f.dispute().claims.find((c) => c.proposal === f.alpha);
+  const rebut = (check: string, expect: object) =>
+    f.file('betaDev', f.beta, {
+      op: 'dispute_rebut',
+      rebuttals: [{ target: alphaClaim?.id, text: 'Contest', check, expect }],
+    });
+  assert.throws(() => rebut('interop', { exit: 0 }), /must show that check failing/);
+  assert.throws(() => rebut('interop', { exit_not: 2 }), /must show that check failing/);
+  assert.throws(
+    () => rebut('build', { metric: 'ops', op: '<', value: 1 }),
+    /must show that check failing/,
+  );
+  // A re-measurement on the claim's own check may use a metric bound.
+  rebut('bench', { metric: 'ops', op: '<', value: 900 });
+  assert.equal(f.dispute().rebuttals.length, 1);
+});
+
 test('a different-check rebuttal opens a point that only the claim owner is asked to answer', () => {
   const f = fixture();
   f.argue();
