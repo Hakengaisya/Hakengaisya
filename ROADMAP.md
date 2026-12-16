@@ -53,7 +53,7 @@ A project owner should be able to change one assignment while the rest of the te
 
 #### Implementation evidence
 
-A local D07 exercise checked separate task rules across a stop, a restart, a replacement and a cross-team handoff. The accepted artifact reached the receiving team without copying the producing task's constraints. The project board remains available for explicit inspection. Existing runs retain their stored dispatch.
+A local D07 exercise checked separate task rules across a stop, a restart, a replacement and a cross-team handoff. The accepted artifact reached the receiving team without copying the producing task's constraints. The project board remains available for explicit inspection. Existing runs retain their stored dispatch. The optional compact MCP response carries the original receipt, task state and start dispatch without repeating the board. Check provider usage separately.
 
 The local D18 web view separates the server overview from channel, department, member, task and client breakdowns. It uses the Hub summary, shows missing readings separately from zero and labels the denominator for cached input. The UI requires a matching server and visibility scope and clears stale results. A temporary Hub with synthetic submissions verified the three visibility levels, the return to a task in Work and a weighted cache hit rate of 700 out of 1,500 tokens. A separate restart exercise compares HTTP and MCP results, keeps an explicit zero distinct from missing readings and checks that a worker cannot read another worker's figures. The web client never opens session files. It labels unknown clients and can display the count of submissions supplemented from logs when the Hub supplies it.
 

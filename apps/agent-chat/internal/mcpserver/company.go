@@ -48,6 +48,7 @@ func companyTool(write bool) ToolDefinition {
 			"Eligible peers use vote(id,version,decision,evidence,note,vote_revision?). Send your previous vote revision to change or withdraw it. The designated supervisor uses accept/return(id,version,evidence,note,review_revision?) after checking the current votes. Merge permission is separate. " +
 			"In a dispute, the proposal worker or its lead works only in the worktree path from company_inbox and files with id = the proposal task: dispute_submit(dispute,id,commit,claims[{text,check,expect}]), dispute_rebut(dispute,id,rebuttals[{target,text,check,expect}]), dispute_respond(dispute,id,responses[{claim,action:defend|revise|withdraw,...}]) or dispute_withdraw(dispute,id). " +
 			"expect is exactly one of {exit}, {exit_not} or {metric,op,value}. The Hub runs every check itself; never report results. Ordinary submit is allowed only after the owner adopts the proposal."
+		props["compact"] = map[string]any{"type": "boolean", "description": "Use true for a receipt, the current task state and any start dispatch without the whole board. Omit for the normal response."}
 		props["member_id"] = map[string]string{"type": "string"}
 		fields := map[string]any{"op": map[string]any{"type": "string", "enum": []string{"open", "intake", "rename_department", "remove_department", "department", "capacity", "staff", "release", "create", "assign", "claim", "offer_handoff", "revise", "cancel", "start", "submit", "stopped", "accept", "return", "vote", "handoff", "dispute_submit", "dispute_rebut", "dispute_respond", "dispute_withdraw"}}}
 		for _, k := range []string{"request_id", "id", "title", "department", "parent", "member", "worker", "acceptance", "result", "evidence", "note", "dispute", "commit"} {
@@ -73,14 +74,57 @@ func companyTool(write bool) ToolDefinition {
 	}
 	return ToolDefinition{Name: name, Description: description, InputSchema: map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}}
 }
+
+// Keep receipts useful after a replay without returning unrelated tasks or roster entries.
+type taskState struct {
+	ID             string `json:"id"`
+	Department     string `json:"department"`
+	State          string `json:"state"`
+	Version        int    `json:"version"`
+	Worker         string `json:"worker,omitempty"`
+	Reviewer       string `json:"reviewer,omitempty"`
+	ReviewRevision *int64 `json:"review_revision,omitempty"`
+}
+
+type actionReceipt struct {
+	Revision int64                  `json:"revision"`
+	Receipt  *domain.CompanyReceipt `json:"receipt"`
+	Task     *taskState             `json:"task,omitempty"`
+	Dispatch json.RawMessage        `json:"dispatch,omitempty"`
+}
+
+func compactAction(view domain.CompanyView) actionReceipt {
+	out := actionReceipt{Revision: view.Revision, Receipt: view.Receipt, Dispatch: view.Dispatch}
+	if view.Receipt == nil || view.Receipt.ID == "" {
+		return out
+	}
+	var board struct {
+		Jobs []taskState `json:"jobs"`
+	}
+	// Preserve the committed receipt even if the optional projection cannot be read.
+	if json.Unmarshal(view.Board, &board) == nil {
+		for _, j := range board.Jobs {
+			if j.ID == view.Receipt.ID {
+				out.Task = &j
+				break
+			}
+		}
+	}
+	return out
+}
+
 func (s *Server) companyToolCall(ctx context.Context, sessionID, name string, args json.RawMessage) (any, error) {
 	var input struct {
-		Room   string          `json:"room"`
-		Member string          `json:"member_id"`
-		Change json.RawMessage `json:"change"`
+		Room    string          `json:"room"`
+		Member  string          `json:"member_id"`
+		Change  json.RawMessage `json:"change"`
+		Compact *bool           `json:"compact"`
 	}
 	if err := decodeStrict(args, &input); err != nil {
 		return domain.CompanyView{}, err
+	}
+	if input.Compact != nil && name != "company_action" {
+		return nil, domain.NewError(domain.ErrInvalidArgument, "Use compact only with company_action.", "")
 	}
 	if name == "company_board" {
 		return s.svc.CompanyBoard(ctx, input.Room)
@@ -95,5 +139,9 @@ func (s *Server) companyToolCall(ctx context.Context, sessionID, name string, ar
 	if name == "company_inbox" {
 		return s.svc.CompanyInbox(ctx, slug, input.Member, sessionID)
 	}
-	return s.svc.CompanyAction(ctx, slug, input.Member, sessionID, false, input.Change)
+	view, err := s.svc.CompanyAction(ctx, slug, input.Member, sessionID, false, input.Change)
+	if err != nil || input.Compact == nil || !*input.Compact {
+		return view, err
+	}
+	return compactAction(view), nil
 }

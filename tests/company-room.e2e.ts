@@ -566,6 +566,99 @@ test('two departments use the real embedded policy, room messages and separate M
   assert.deepEqual(await hub.owner(), latest);
 });
 
+test('compact Work updates return the selected task without repeating the channel board', async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-compact-')), 'room.db');
+  const hub = await launch(db);
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Coordinator');
+  const staff = await hub.invite('Contributor', 'worker');
+  const compact = (actor: typeof lead, change: object) =>
+    actor.tool('company_action', {
+      member_id: actor.member,
+      compact: true,
+      change,
+    });
+  const project = await compact(lead, { op: 'open', title: 'Manager overview' });
+  assert.equal(project.receipt.id, 'project');
+  assert.equal(project.task, undefined);
+  assert.equal(project.board, undefined);
+  const department = (
+    await compact(lead, { op: 'department', title: 'Delivery', member: lead.member, capacity: 1 })
+  ).receipt.id;
+  await compact(lead, { op: 'staff', member: staff.member, department });
+  for (let i = 0; i < 5; i++)
+    await lead.act({
+      op: 'create',
+      department,
+      title: `Unrelated ${i}`,
+      acceptance: 'Check baseline',
+      writes: [],
+    });
+  const create = {
+    op: 'create',
+    department,
+    title: 'Check row',
+    constraints: ['Only integer amounts'],
+    acceptance: 'No decimals',
+    writes: [],
+    request_id: 'scope-1',
+  };
+  const normal = await lead.act(create);
+  const item = await compact(lead, create);
+  assert.equal(item.receipt.reused, true);
+  assert.equal(item.receipt.seq, normal.receipt?.seq);
+  assert.equal(item.task.id, normal.receipt?.id);
+  assert.equal(item.task.state, 'queued');
+  const claim = { op: 'claim', id: item.task.id, version: item.task.version };
+  const won = await compact(staff, claim);
+  assert.equal(won.task.state, 'assigned');
+  assert.equal(won.task.worker, staff.member);
+  assert.equal(won.task.reviewer, lead.member);
+  assert.equal(won.dispatch, undefined);
+  const replay = await compact(staff, claim);
+  assert.deepEqual(replay.receipt, { ...won.receipt, reused: true });
+  assert.deepEqual(replay.task, won.task);
+  await assert.rejects(
+    staff.tool('company_inbox', { compact: true, member_id: staff.member }),
+    /only with company_action/,
+  );
+  await assert.rejects(staff.tool('company_board', { compact: true }), /only with company_action/);
+  await assert.rejects(
+    staff.tool('company_action', { compact: true, member_id: lead.member, change: claim }),
+    /outside this invitation/,
+  );
+  const active = await compact(staff, { op: 'start', id: won.task.id, version: won.task.version });
+  assert.equal(active.task.state, 'working');
+  assert.equal(active.dispatch.task_objective, create.title);
+  assert.deepEqual(active.dispatch.constraints, create.constraints);
+  assert.deepEqual((await staff.inbox()).items[0].dispatch, active.dispatch);
+  const submitted = await compact(staff, {
+    op: 'submit',
+    id: active.task.id,
+    version: active.task.version,
+    result: 'Verified row',
+    evidence: 'Fixture check',
+  });
+  assert.equal(submitted.task.state, 'review');
+  assert.equal(submitted.dispatch, undefined);
+  const accepted = await compact(lead, {
+    op: 'accept',
+    id: submitted.task.id,
+    version: submitted.task.version,
+    note: 'Pass',
+    evidence: 'Replayed',
+  });
+  assert.equal(accepted.task.state, 'accepted');
+  for (const response of [project, item, won, replay, active, submitted, accepted]) {
+    assert.ok(response.receipt.seq);
+    for (const field of ['board', 'lead_seats', 'invited_seats', 'approvals', 'roadmap_sync_hint'])
+      assert.equal(Object.hasOwn(response, field), false);
+    assert.doesNotMatch(JSON.stringify(response), /Unrelated|Manager overview/);
+  }
+  assert.equal((await staff.tool('company_board', {})).board.jobs.length, 6);
+  assert.ok(Buffer.byteLength(JSON.stringify(item)) < Buffer.byteLength(JSON.stringify(normal)));
+});
+
 test('the usage ledger preserves partial and missing reports under each invitation across restart', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'company-usage-'));
   const db = path.join(dir, 'usage.db');

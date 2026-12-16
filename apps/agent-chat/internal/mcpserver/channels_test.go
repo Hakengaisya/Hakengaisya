@@ -21,6 +21,26 @@ func TestCompanyActionSchemaOffersClaim(t *testing.T) {
 	}
 }
 
+func TestCompactActionUsesOnlyTheReceiptedTask(t *testing.T) {
+	props := companyTool(true).InputSchema["properties"].(map[string]any)
+	if props["compact"] == nil || companyTool(false).InputSchema["properties"].(map[string]any)["compact"] != nil {
+		t.Fatal("compact belongs to the action tool")
+	}
+	view := domain.CompanyView{Revision: 42, Receipt: &domain.CompanyReceipt{ID: "T3", Revision: 3, Reused: true}, Board: json.RawMessage(`{"jobs":[{"id":"T4","version":8,"title":"Other"},{"id":"T3","version":5,"state":"review","review_revision":2,"reviewer":"lead","evidence":"detail"}]}`)}
+	got := compactAction(view)
+	if got.Revision != 42 || got.Receipt.Revision != 3 || !got.Receipt.Reused || got.Task == nil || got.Task.ID != "T3" || got.Task.Version != 5 || got.Task.ReviewRevision == nil || *got.Task.ReviewRevision != 2 || got.Task.Reviewer != "lead" || got.Dispatch != nil {
+		t.Fatalf("missing current state or original receipt: %+v", got)
+	}
+	view.Receipt.ID = "D8"
+	if got := compactAction(view); got.Task != nil || got.Receipt.ID != "D8" {
+		t.Fatal("invented task for department")
+	}
+	view.Board = nil
+	if compactAction(view).Receipt != view.Receipt {
+		t.Fatal("lost committed receipt")
+	}
+}
+
 // Work actions check the session's join bindings: a join covers every channel it brought
 // online, while an all-channel wait only binds the channels as waits.
 func TestInvitationChannelsBindToTheSession(t *testing.T) {

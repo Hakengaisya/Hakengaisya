@@ -41,7 +41,7 @@ func InitializeResult(requestedVersion string) map[string]any {
 			"Join the correct workspace. Read company_inbox for your own dispatch, stops and reviews, and follow the task constraints. Use company_board for supervision or additional context when needed. Reuse matching work. " +
 			"Before edits or tests, invited Leads register missing work via company_action intake (own task) or open, department and create (team). " +
 			"Use a stable request_id per source and deliverable. An idle employee may claim an eligible queued task in company_inbox using company_action claim(id, version), then start its assigned version. If taken, refresh the inbox. " +
-			"Check your task version, start only assigned work and wait for working. Submit evidence for independent review. Discussions need no task. " +
+			"Use company_action with compact=true for routine task updates. Check task.version, start only assigned work and wait for working and your dispatch. Submit evidence for independent review. Discussions need no task. " +
 			"Acknowledge a stop only after writes have ceased, even during pause or turn limits. Chat, presence and wakes never sign off work. Respect host permissions and the human owner. " +
 			"For questions to the human, post ask_user in the current channel. Use kind='open' without options for free-text prompts, 'choice' for selections and 'approval' for consent. Read the response on the card. " +
 			"Check GitHub operations with check_github_access. For an existing PR verify its base repository, target branch and number. A PR grant never authorizes a branch push. " +
