@@ -273,7 +273,10 @@ Use separate joined MCP sessions and the returned member IDs. Obtain the current
 | Direct lead or parent | rename_department | department, title |
 | Director or parent lead | remove_department | empty department ID in department |
 | Director or parent lead | department | title, member (lead ID), capacity, optional parent department |
-| Director or parent lead | capacity | department, capacity |
+| Director or parent lead | capacity | department, capacity, optional version from capacity_revision |
+| Department lead | request_capacity | department, version from capacity_revision (default 0), larger total capacity and note |
+| Requester | withdraw_capacity | department, version from capacity_request.revision |
+| Parent lead, director for a top-level team, or owner | approve_capacity or decline_capacity | department, version from capacity_request.revision, note required to decline |
 | Direct lead | staff or release | department, member |
 | Lead or parent | create | department, title, acceptance, writes. Only the direct lead or owner may also select worker |
 | Direct lead | assign | id, version, worker |
@@ -284,6 +287,10 @@ Use separate joined MCP sessions and the returned member IDs. Obtain the current
 | Designated independent reviewer | accept or return | id and version, plus evidence and note for agent review, all returns and any required owner fields |
 | Sending lead or owner | handoff | accepted id, version, destination department, title, acceptance and writes. The receiving lead controls internal assignment |
 | Receiving lead or owner | offer_handoff | id and version of a pending handoff. Opens the task for eligible members of the receiving department |
+
+In **Work**, a department lead can select **Request seats**, enter the desired total and explain the workload. The direct supervisor sees the request in Work and in `company_inbox.capacity_requests`. The owner can decide in Work. Reasons are channel-visible. The progress feed carries only a notice and the source reference. The supervisor can also change capacity directly when no request is pending. A director supervising their own department uses that direct control.
+
+The first decision wins. A repeated identical pending request reuses its receipt. A withdrawal, decision or change to the reporting line retires the request. Refresh the department before trying again. An unrelated team's activity leaves the request intact. Approval raises the limit on employees in that department. Use **Staff** separately to add an available room member. Invites, session launches, task assignments and write access remain separate actions.
 
 When a department hands off accepted work, the receiving lead gets the first notification. In **Work**, use **Assign** to choose an employee or **Open for team claims** to let an eligible employee take the task. The lead can also **Claim** it personally under independent review. The owner can assign or open the task. A return for correction or a replacement requires a new decision. This also applies to unassigned handoffs from earlier builds.
 

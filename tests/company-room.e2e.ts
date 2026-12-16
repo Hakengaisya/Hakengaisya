@@ -35,7 +35,15 @@ type Board = {
   board: {
     director: string;
     objective: string;
-    departments: { id: string; name: string; lead: string; staff: string[]; capacity: number }[];
+    departments: {
+      id: string;
+      name: string;
+      lead: string;
+      staff: string[];
+      capacity: number;
+      capacity_request?: { revision: number };
+      capacity_decision?: { decision: string; note?: string };
+    }[];
     jobs: {
       id: string;
       version: number;
@@ -362,6 +370,95 @@ test('a missed review remains actionable across two restarts without reissuing i
     back.tool('company_inbox', { member_id: reviewer.member }),
     /outside this invitation/,
   );
+});
+
+test('seat approvals survive a restart and concurrent decisions keep the worker running', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-seats-')), 'room.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const [director, manager, worker, other] = await Promise.all([
+    hub.invite('Director'),
+    hub.invite('Manager'),
+    hub.invite('Sam', 'worker'),
+    hub.invite('Other'),
+  ]);
+  await director.act({ op: 'open', title: 'Quarterly close' });
+  const department = (
+    await director.act({
+      op: 'department',
+      member: manager.member,
+      title: 'Reporting',
+      capacity: 1,
+    })
+  ).board.departments[0].id;
+  await manager.act({ op: 'staff', department, member: worker.member });
+  const job = (
+    await manager.act({
+      op: 'create',
+      department,
+      worker: worker.member,
+      title: 'Reconcile sales',
+      acceptance: 'Match totals',
+      writes: ['src/report'],
+    })
+  ).board.jobs[0];
+  await worker.act({ op: 'start', id: job.id, version: job.version });
+  const before = (await worker.inbox()).items;
+  assert.equal(before[0].action, 'submit');
+  const ask = {
+    op: 'request_capacity',
+    department,
+    capacity: 2,
+    note: 'Separate receipts check',
+    version: 0,
+  };
+  await assert.rejects(worker.web(ask), /Only a Lead/);
+  const created = await manager.web(ask);
+  const pending = created.board.departments[0].capacity_request;
+  assert.ok(pending);
+  const again = await manager.act(ask);
+  assert.equal(again.receipt?.seq, created.receipt?.seq);
+  assert.equal(again.receipt?.reused, true);
+  assert.equal((await worker.inbox()).capacity_requests, undefined);
+  const review = { op: 'approve_capacity', department, version: pending.revision };
+  await assert.rejects(other.act(review), /direct supervisor/);
+  await assert.rejects(manager.web(review), /direct supervisor/);
+  await assert.rejects(director.web({ ...review, op: 'withdraw_capacity' }), /Only the requester/);
+  const declined = await director.act({
+    ...review,
+    op: 'decline_capacity',
+    note: 'Narrow the scope first',
+  });
+  assert.equal(declined.board.departments[0].capacity, 1);
+  assert.equal(declined.board.departments[0].capacity_decision?.note, 'Narrow the scope first');
+  const request = await manager.act({
+    ...ask,
+    version: declined.revision,
+    note: 'Only invoice receipts',
+  });
+  await assert.rejects(director.act(review), /request changed/);
+  await hub.stop();
+  hub = await launch(db);
+  const parent = await hub.join('Director', director.token);
+  const resumed = await hub.join('Sam', worker.token);
+  const [item] = (await parent.inbox()).capacity_requests;
+  assert.equal(item.revision, request.revision);
+  assert.equal(item.requested_by, manager.member);
+  assert.equal(item.reason, 'Only invoice receipts');
+  const decision = { ...review, version: item.revision };
+  const results = await Promise.allSettled([parent.act(decision), hub.owner(decision)]);
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+  const lost = results.find((r) => r.status === 'rejected');
+  assert.match(String(lost?.reason), /request changed|changed.*retry/i);
+  const board = await hub.owner();
+  assert.equal(board.revision, request.revision + 1);
+  assert.equal(board.board.departments[0].capacity, 2);
+  assert.deepEqual(board.board.departments[0].staff, [worker.member]);
+  assert.equal(board.board.departments[0].capacity_decision?.decision, 'approved');
+  assert.equal((await parent.inbox()).capacity_requests, undefined);
+  assert.deepEqual((await resumed.inbox()).items, before);
 });
 
 test('two departments use the real embedded policy, room messages and separate MCP sessions', {

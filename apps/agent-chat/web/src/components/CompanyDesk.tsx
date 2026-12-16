@@ -29,12 +29,28 @@ import { DeliveryRequest, DeliveryStatus, type Delivery } from "./DeliveryApprov
 import { DisputeDesk } from "./DisputeDesk";
 import { proposalTaskActions, type Dispute, type SpikeTask } from "../disputes";
 
+interface SeatRequest {
+  revision: number;
+  requested_by: string;
+  supervisor: string;
+  current: number;
+  requested: number;
+  reason: string;
+}
 interface Team {
   id: string;
   name: string;
   lead: string;
   parent: string;
   capacity: number;
+  capacity_revision?: number;
+  capacity_request?: SeatRequest;
+  capacity_decision?: SeatRequest & {
+    decision: "approved" | "declined" | "withdrawn" | "superseded";
+    by: string;
+    decided_revision: number;
+    note?: string;
+  };
   staff: string[];
 }
 interface Task extends ReviewData {
@@ -127,6 +143,10 @@ const labels: Record<string, string> = {
   open: "Open project",
   department: "Create department",
   capacity: "Change capacity",
+  request_capacity: "Request seats",
+  approve_capacity: "Approve seats",
+  decline_capacity: "Decline request",
+  withdraw_capacity: "Withdraw request",
   staff: "Add employee",
   release: "Release employee",
   create: "Add task",
@@ -284,6 +304,10 @@ export function CompanyDesk({
       action.version = draft.job.version;
     }
     if (data.capacity) action.capacity = Number(data.capacity);
+    if (op === "request_capacity" || op === "capacity")
+      action.version = draft.team?.capacity_revision ?? 0;
+    if (op === "approve_capacity" || op === "decline_capacity" || op === "withdraw_capacity")
+      action.version = draft.team?.capacity_request?.revision;
     if (typeof data.constraints === "string")
       action.constraints = data.constraints.split("\n").map((line) => line.trim()).filter(Boolean);
     if (typeof data.writes === "string")
@@ -363,6 +387,13 @@ export function CompanyDesk({
       (owner ||
         (lead && actor === (d.parent ? teams.find((t) => t.id === d.parent)?.lead : board?.director)));
     const work = jobs.filter((j) => j.department === d.id);
+    const waiting = work.filter((j) => j.state === "queued");
+    const blocked = waiting.filter((j) => j.blocked_by || j.duplicate_of || (j.from && !j.handoff_offer));
+    const openCount = waiting.length - blocked.length;
+    const activeCount = work.filter((j) => isLive(j) && j.state !== "queued").length;
+    const freeSeats = d.capacity - d.staff.length;
+    const pending = d.capacity_request;
+    const decision = d.capacity_decision;
     return (
       <section className="dept" key={d.id}>
         <header className="company-row">
@@ -381,8 +412,8 @@ export function CompanyDesk({
           </div>
           <button
             className="btn"
-            disabled={!supervise || locked}
-            title={supervise ? "Change employee capacity" : "Employee seats"}
+            disabled={!supervise || locked || !!pending}
+            title={pending ? "Seat request pending" : supervise ? "Change employee capacity" : "Employee seats"}
             onClick={() => begin({ op: "capacity", team: d })}
           >
             <Users size={14} />
@@ -396,12 +427,19 @@ export function CompanyDesk({
           {supervise &&
             !locked &&
             !work.length &&
+            !pending &&
             !d.staff.length &&
             !teams.some((t) => t.parent === d.id) && (
               <button className="btn" onClick={() => begin({ op: "remove_department", team: d })}>
                 Remove
               </button>
             )}
+          {manage && !supervise && !locked && !pending && d.capacity < 1000 && (
+            <button className="btn" onClick={() => begin({ op: "request_capacity", team: d })}>
+              <Users size={14} />
+              Request seats
+            </button>
+          )}
           {manage && !locked && (
             <button
               className="btn"
@@ -419,6 +457,39 @@ export function CompanyDesk({
             </button>
           )}
         </header>
+        {(manage || supervise) && (
+          <div className="company-load company-note">
+            <span>{activeCount} active</span>
+            <span>{openCount} open {openCount === 1 ? "task" : "tasks"}</span>
+            {!!blocked.length && <span>{blocked.length} on hold</span>}
+            <span>{freeSeats} free {freeSeats === 1 ? "seat" : "seats"}</span>
+          </div>
+        )}
+        {(manage || supervise) && pending && (
+          <div className="company-seats company-row">
+            <div className="company-title">
+              <strong>{pending.current} → {pending.requested} seats requested</strong>
+              <small>{name(pending.requested_by)} · Waiting for {name(pending.supervisor)} or the owner</small>
+              <p>{pending.reason}</p>
+            </div>
+            {supervise && !locked && (
+              <div className="company-row">
+                <button className="btn" onClick={() => begin({ op: "decline_capacity", team: d })}>Decline</button>
+                <button className="btn btn-primary" onClick={() => begin({ op: "approve_capacity", team: d })}>Approve</button>
+              </div>
+            )}
+            {actor === pending.requested_by && !locked && (
+              <button className="btn" onClick={() => begin({ op: "withdraw_capacity", team: d })}>Withdraw</button>
+            )}
+          </div>
+        )}
+        {(manage || supervise) && !pending && decision && (
+          <details className="company-note company-seat-result">
+            <summary>Seat request {decision.decision} · {decision.current} → {decision.requested} requested</summary>
+            <p>{name(decision.requested_by)} · {decision.reason}</p>
+            <p>{name(decision.by)} · {decision.note ?? decision.decision}</p>
+          </details>
+        )}
         {d.staff.length > 0 && (
           <div className="company-people">
             {d.staff.map((id) => {
@@ -986,18 +1057,34 @@ export function CompanyDesk({
                 )}
               </label>
             )}
-            {(op === "department" || op === "capacity") && (
+            {(op === "department" || op === "capacity" || op === "request_capacity") && (
               <label>
-                Employee seats
+                {op === "request_capacity" ? "Requested total seats" : "Employee seats"}
                 <input
                   name="capacity"
                   className="input"
                   type="number"
-                  min={Math.max(selectedTeam?.staff.length ?? 0, 1)}
+                  min={op === "request_capacity" ? (draft.team?.capacity ?? 0) + 1 : Math.max(selectedTeam?.staff.length ?? 0, 1)}
                   max={1000}
-                  defaultValue={selectedTeam?.capacity ?? 2}
+                  defaultValue={op === "request_capacity" ? (draft.team?.capacity ?? 0) + 1 : draft.team?.capacity ?? 2}
                   required
                 />
+              </label>
+            )}
+            {op === "request_capacity" && (
+              <p className="company-note">Your supervisor or the owner can approve more seats. Reasons are visible in this channel.</p>
+            )}
+            {(op === "approve_capacity" || op === "decline_capacity" || op === "withdraw_capacity") && draft.team?.capacity_request && (
+              <div className="company-request-review">
+                <strong>{draft.team.capacity_request.current} → {draft.team.capacity_request.requested} seats</strong>
+                <p>{name(draft.team.capacity_request.requested_by)} · {draft.team.capacity_request.reason}</p>
+                {op === "approve_capacity" && <p className="company-note">This raises the seat limit. The lead still chooses employees. No invitations or sessions will start.</p>}
+              </div>
+            )}
+            {(op === "request_capacity" || op === "decline_capacity") && (
+              <label>
+                {op === "request_capacity" ? "Why are more seats needed?" : "Reason for declining"}
+                <textarea className="input" name="note" rows={3} maxLength={500} required />
               </label>
             )}
             {op === "release" && (
