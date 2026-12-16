@@ -34,6 +34,141 @@ function fixture() {
 
 const scope = { title: 'Export', acceptance: 'Consistent totals', writes: ['src/export'] };
 
+test('seat requests are local to the reporting line, versioned, and do not add staff', () => {
+  const { input, apply } = fixture();
+  const department = apply('director', {
+    op: 'department',
+    member: 'manager',
+    title: 'Sales',
+    capacity: 1,
+  }).id;
+  const request = {
+    op: 'request_capacity',
+    department,
+    capacity: 3,
+    version: 0,
+    note: 'Two more exports',
+  };
+  for (const actor of ['director', 'producer'])
+    assert.throws(() => apply(actor, request), /department lead/);
+  for (const capacity of [1, 2.2, 1001])
+    assert.throws(() => apply('manager', { ...request, capacity }));
+  assert.throws(() => apply('manager', { ...request, note: ' ' }), /a reason/);
+  const pending = apply('manager', request);
+  assert.deepEqual(pending.targets, ['director']);
+  assert.equal(pending.board.departments[0].capacity, 1);
+  const again = apply('manager', request);
+  assert.equal(again.reused, true);
+  assert.equal(again.revision, pending.revision);
+  assert.throws(() => apply('manager', { ...request, capacity: 4 }), /already pending/);
+  const approve = { op: 'approve_capacity', department, version: pending.revision };
+  assert.throws(() => apply('manager', approve), /direct supervisor/);
+  assert.throws(() => apply('director', { ...approve, capacity: 4 }), /requested total/);
+  assert.throws(() => apply('director', { op: 'capacity', department, capacity: 2 }), /pending/);
+  assert.throws(() => apply('director', { op: 'remove_department', department }), /pending/);
+  assert.throws(() => apply('director', { ...approve, op: 'decline_capacity' }), /a reason/);
+  for (const overrides of [
+    { held: true },
+    { workerOnly: true },
+    { actor: 'producer' },
+    { actor: 'manager' },
+  ]) {
+    assert.equal(nextCompanyWork({ ...input, ...overrides }).capacity_requests, undefined);
+  }
+  assert.deepEqual(nextCompanyWork(input).capacity_requests, [
+    {
+      department,
+      name: 'Sales',
+      revision: pending.revision,
+      requested_by: 'manager',
+      supervisor: 'director',
+      current: 1,
+      requested: 3,
+      reason: request.note,
+    },
+  ]);
+  apply('director', { op: 'department', title: 'Other', member: 'director', capacity: 3 });
+  const approved = apply('director', approve);
+  assert.deepEqual(approved.targets, ['manager']);
+  const d = approved.board.departments[0];
+  assert.equal(d.capacity_request, undefined);
+  assert.equal(d.capacity_decision?.decision, 'approved');
+  assert.equal(d.capacity, 3);
+  assert.deepEqual(d.staff, []);
+  assert.throws(() => apply('director', approve), /request changed/);
+  assert.throws(() => apply('manager', request), /Capacity changed/);
+  assert.throws(
+    () => apply('director', { op: 'capacity', department, version: 0, capacity: 1 }),
+    /Capacity changed/,
+  );
+});
+
+test('changing supervisors retires the exact request and leaves other teams alone', () => {
+  const { input, apply } = fixture();
+  for (const member_id of ['parent', 'incoming']) {
+    input.leadSeats?.push(member_id);
+    input.roster.push({ ...input.roster[0], member_id, conversation_ref: member_id });
+  }
+  const parent = apply('director', {
+    op: 'department',
+    member: 'parent',
+    title: 'Sales',
+    capacity: 1,
+  }).id;
+  const department = apply('parent', {
+    op: 'department',
+    member: 'manager',
+    parent,
+    title: 'Reporting',
+    capacity: 1,
+  }).id;
+  const ask = {
+    op: 'request_capacity',
+    department,
+    version: 0,
+    capacity: 2,
+    note: 'Two independent checks',
+  };
+  const top = apply('parent', { ...ask, department: parent });
+  const sub = apply('manager', ask);
+  assert.deepEqual(sub.targets, ['parent']);
+  assert.deepEqual(
+    nextCompanyWork(input).capacity_requests?.map((x) => x.department),
+    [parent],
+  );
+  const approve = { op: 'approve_capacity', department, version: sub.revision };
+  assert.throws(() => apply('director', approve), /direct supervisor/);
+  const moved = changeCompany({
+    ...input,
+    actor: 'human_work',
+    human: true,
+    change: { op: 'director', previous: 'director', member: 'incoming' },
+  });
+  input.board = moved.board;
+  assert.equal(moved.board.departments[0].capacity_decision?.decision, 'superseded');
+  assert.equal(moved.board.departments[0].capacity_decision?.revision, top.revision);
+  assert.equal(moved.board.departments[1].capacity_request?.revision, sub.revision);
+  const replaced = changeCompany({
+    ...input,
+    actor: 'human_work',
+    human: true,
+    change: { op: 'lead', department: parent, previous: 'parent', member: 'director' },
+  });
+  input.board = replaced.board;
+  assert.equal(replaced.board.departments[1].capacity_decision?.decision, 'superseded');
+  assert.throws(() => apply('director', approve), /request changed/);
+  assert.throws(() => apply('manager', ask), /Capacity changed/);
+  const updated = apply('manager', { ...ask, version: replaced.revision });
+  assert.deepEqual(updated.targets, ['director']);
+  const withdrawn = apply('manager', {
+    op: 'withdraw_capacity',
+    department,
+    version: updated.revision,
+  });
+  assert.equal(withdrawn.board.departments[1].capacity_decision?.decision, 'withdrawn');
+  assert.throws(() => apply('manager', { ...ask, version: replaced.revision }), /Capacity changed/);
+});
+
 test('dedicated chat sessions stay out of work, including assignment and review', () => {
   for (const client of ['codex-worker', 'omp-worker', 'claude-worker']) {
     const { input, apply } = fixture();
@@ -411,6 +546,70 @@ test('a free employee claims a queued task once and its own supervisor reviews i
     () => apply('director', { op: 'claim', id: queued.id, version: queued.version }),
     /own department/,
   );
+});
+
+test('a worker finishing the last write can find unrelated queued work in the stop receipt', () => {
+  const { input, apply } = fixture();
+  apply('director', { op: 'department', member: 'manager', title: 'Build', capacity: 2 });
+  apply('manager', { op: 'staff', department: 'D2', member: 'producer' });
+  const job = apply('manager', { op: 'create', department: 'D2', ...scope, worker: 'producer' });
+  apply('producer', { op: 'start', id: job.id, version: 1 });
+  const queued = apply('manager', {
+    op: 'create',
+    department: 'D2',
+    title: 'Report',
+    acceptance: 'Check ready',
+    writes: ['docs'],
+  });
+  assert.deepEqual(queued.targets, []);
+  const stop = apply('manager', { op: 'cancel', id: job.id, version: 2 });
+  assert.doesNotMatch(stop.message, /More work available/);
+  const ack = apply('producer', {
+    op: 'stopped',
+    id: job.id,
+    version: 3,
+    evidence: 'No pending writes',
+  });
+  assert.match(ack.message, /More work available/);
+  assert.ok('nextClaim' in ack);
+  assert.deepEqual(ack.nextClaim, { id: queued.id, version: 1 });
+  assert.deepEqual(ack.targets, ['manager']);
+  const items = nextCompanyWork({ ...input, actor: 'producer', workerOnly: true }).items;
+  assert.deepEqual(
+    items.map((i) => [i.id, i.action]),
+    [[queued.id, 'claim']],
+  );
+  assert.equal(ack.board.jobs[1].version, 1);
+});
+
+test('finishing one assignment does not suggest work reserved for another role', () => {
+  const { apply } = fixture();
+  apply('director', { op: 'department', member: 'manager', title: 'Build', capacity: 1 });
+  apply('manager', { op: 'staff', department: 'D2', member: 'producer' });
+  const job = apply('manager', { op: 'create', department: 'D2', ...scope, worker: 'producer' });
+  apply('producer', { op: 'start', id: job.id, version: 1 });
+  const excluded = apply('manager', {
+    op: 'create',
+    department: 'D2',
+    title: 'Read',
+    acceptance: 'Check ready',
+    writes: ['docs'],
+    review_policy: {
+      mode: 'cross_review',
+      required_count: 1,
+      pass_ratio: 100,
+      reviewers: ['producer'],
+    },
+  });
+  assert.deepEqual(excluded.targets, []);
+  apply('manager', { op: 'cancel', id: job.id, version: 2 });
+  const ack = apply('producer', {
+    op: 'stopped',
+    id: job.id,
+    version: 3,
+    evidence: 'No pending writes',
+  });
+  assert.doesNotMatch(ack.message, /More work available/);
 });
 
 test('queued work wakes free employees when the last conflicting reservation ends', () => {

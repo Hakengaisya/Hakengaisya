@@ -21,17 +21,18 @@ import (
 var roomPolicy embed.FS
 
 type companyChange struct {
-	Inbox       json.RawMessage `json:"inbox"`
-	Dispatch    json.RawMessage `json:"dispatch"`
-	ID          string          `json:"id"`
-	Reused      bool            `json:"reused"`
-	StopReceipt bool            `json:"stopReceipt"`
-	Decision    bool            `json:"decision"`
-	Board       json.RawMessage `json:"board"`
-	Revision    int64           `json:"revision"`
-	Message     string          `json:"message"`
-	Targets     []string        `json:"targets"`
-	Error       string          `json:"error"`
+	NextClaim   *domain.ClaimHint `json:"nextClaim,omitempty"`
+	Inbox       json.RawMessage   `json:"inbox"`
+	Dispatch    json.RawMessage   `json:"dispatch"`
+	ID          string            `json:"id"`
+	Reused      bool              `json:"reused"`
+	StopReceipt bool              `json:"stopReceipt"`
+	Decision    bool              `json:"decision"`
+	Board       json.RawMessage   `json:"board"`
+	Revision    int64             `json:"revision"`
+	Message     string            `json:"message"`
+	Targets     []string          `json:"targets"`
+	Error       string            `json:"error"`
 }
 
 // Run only the controller bundled at build time. Room data travels as encoded JSON.
@@ -97,7 +98,21 @@ func publicCompany(ctx context.Context, slug string, view domain.CompanyView) (d
 	if err := json.Unmarshal(board["jobs"], &jobs); err != nil {
 		return domain.CompanyView{}, err
 	}
-	for _, job := range jobs {
+	var tasks taskBoard
+	if err := json.Unmarshal(board["jobs"], &tasks.Jobs); err != nil {
+		return domain.CompanyView{}, err
+	}
+	holds := tasks.queueStatus()
+	for i, job := range jobs {
+		delete(job, "blocked_by")
+		delete(job, "duplicate_of")
+		hold := holds[tasks.Jobs[i].ID]
+		if hold.BlockedBy != "" {
+			job["blocked_by"], _ = json.Marshal(hold.BlockedBy)
+		}
+		if hold.DuplicateOf != "" {
+			job["duplicate_of"], _ = json.Marshal(hold.DuplicateOf)
+		}
 		delete(job, "run")
 		delete(job, "dispatch")
 		delete(job, "binding")
@@ -362,12 +377,13 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 		result, err := applyCompanyPolicy(ctx, map[string]any{
 			"room": room.Slug, "actor": memberID, "human": owner, "runner": owner && runner,
 			"lead": access != nil && access.Role == "lead", "workerOnly": access != nil && access.Role != "lead",
+			"held":  room.Paused || room.MaxAutoTurns > 0 && room.AutoTurnsUsed >= room.MaxAutoTurns,
 			"board": view.Board, "change": change, "messageSource": origin.Source, "roster": members, "leadSeats": view.LeadSeats, "invitedSeats": view.InvitedSeats,
 		})
 		if err != nil {
 			return empty, err
 		}
-		receipt := &domain.CompanyReceipt{ID: result.ID, Revision: result.Revision, Reused: result.Reused}
+		receipt := &domain.CompanyReceipt{ID: result.ID, Revision: result.Revision, Reused: result.Reused, NextClaim: result.NextClaim}
 		if result.Reused {
 			if err = s.store.CheckMessageSource(ctx, room.Slug, origin.Source); err != nil {
 				return empty, err

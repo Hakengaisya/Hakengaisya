@@ -93,6 +93,26 @@
 .dept { border-top: 1px solid var(--hairline); padding-bottom: 8px; }
 .dept .dept { margin: 10px 0 0 12px; border-left: 2px solid var(--hairline); padding-left: 12px; }
 .company-people { margin: 0 0 8px; }
+.company-desk .company-load {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-bottom: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.company-seats {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-inline-start: 3px solid var(--signal-accent);
+  background: var(--room-surface);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+}
+.company-seats .company-title { flex-basis: 220px; gap: 3px; }
+.company-desk .company-seat-result { margin-bottom: 10px; overflow-wrap: anywhere; }
+.company-request-review { overflow-wrap: anywhere; }
+.company-seats p, .company-seat-result p, .company-request-review p { margin: 4px 0 0; line-height: 1.5; }
 .company-person {
   gap: 6px;
   padding: 6px 8px;

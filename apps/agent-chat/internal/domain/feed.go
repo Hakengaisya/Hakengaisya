@@ -41,6 +41,14 @@ func (c *CompanyCommit) Notice() WorkNotice {
 	switch c.operation() {
 	case "open":
 		return WorkNotice{"progress", "Project opened"}
+	case "request_capacity":
+		return WorkNotice{"progress", "More seats requested"}
+	case "approve_capacity":
+		return WorkNotice{"progress", "Seat request approved"}
+	case "decline_capacity":
+		return WorkNotice{"progress", "Seat request declined"}
+	case "withdraw_capacity":
+		return WorkNotice{"progress", "Seat request withdrawn"}
 	case "intake", "create":
 		return WorkNotice{"progress", "Task registered"}
 	case "assign":

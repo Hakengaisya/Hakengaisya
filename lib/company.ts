@@ -42,12 +42,29 @@ interface Seat {
   muted: boolean;
   is_human: boolean;
 }
+interface CapacityRequest {
+  revision: number;
+  requested_by: string;
+  supervisor: string;
+  current: number;
+  requested: number;
+  reason: string;
+}
+type CapacityOutcome = 'approved' | 'declined' | 'withdrawn' | 'superseded';
 interface Department {
   id: string;
   name: string;
   lead: string;
   parent: string;
   capacity: number;
+  capacity_revision?: number;
+  capacity_request?: CapacityRequest;
+  capacity_decision?: CapacityRequest & {
+    decision: CapacityOutcome;
+    by: string;
+    decided_revision: number;
+    note?: string;
+  };
   staff: string[];
 }
 interface Scope {
@@ -287,6 +304,10 @@ function availableForClaim(board: Board, job: Job) {
   );
 }
 
+function supervisor(board: Board, team: Department) {
+  return team.parent ? department(board, team.parent).lead : board.director;
+}
+
 export function nextCompanyWork(input: CompanyRequest) {
   const { room, actor, roster, board, held, workerOnly } = input;
   const seat = roster.find((m) => m.member_id === actor && !m.is_human);
@@ -294,7 +315,16 @@ export function nextCompanyWork(input: CompanyRequest) {
     seat && !seat.muted && seat.status !== 'offline' && !chatOnly(seat),
     'Use a connected work seat',
   );
+  const requests =
+    held || workerOnly
+      ? []
+      : board?.departments.flatMap((d) =>
+          d.capacity_request?.supervisor === actor && supervisor(board, d) === actor
+            ? [{ department: d.id, name: d.name, ...d.capacity_request }]
+            : [],
+        );
   const view = {
+    ...(requests?.length ? { capacity_requests: requests } : {}),
     room,
     member_id: actor,
     revision: board?.revision ?? 0,
@@ -538,6 +568,15 @@ export function changeCompany(input: CompanyRequest) {
       'Choose a capacity between 1 and 1000',
     );
     return n;
+  };
+  const resolveCapacity = (team: Department, decision: CapacityOutcome, note?: string) => {
+    const request = team.capacity_request;
+    check(request, 'No pending capacity request. Refresh the board.');
+    team.capacity_decision = { ...request, decision, by: actor, decided_revision: revision, note };
+    team.capacity_revision = revision;
+    delete team.capacity_request;
+    tell(request.requested_by);
+    tell(request.supervisor);
   };
   const addSeat = (id: string) => {
     const chosen = seat(id);
@@ -895,6 +934,11 @@ export function changeCompany(input: CompanyRequest) {
       } else {
         board.director = next;
       }
+      for (const team of board.departments) {
+        if (d ? team !== d && team.parent !== d.id : team.parent) continue;
+        team.capacity_revision = revision;
+        if (team.capacity_request) resolveCapacity(team, 'superseded', 'Leadership changed');
+      }
       tell(next);
       tell(previous);
       message = `Leadership changed · ${d?.name ?? board.objective} · ${seat(next).display_name}`;
@@ -927,13 +971,14 @@ export function changeCompany(input: CompanyRequest) {
     case 'rename_department':
     case 'remove_department': {
       const d = department(board, c.department);
-      const parent = d.parent ? department(board, d.parent).lead : board.director;
+      const parent = supervisor(board, d);
       check(
         human || actor === parent || (actor === d.lead && c.op === 'rename_department'),
         'Only the supervising lead or owner can change this department',
       );
       id = d.id;
       if (c.op === 'remove_department') {
+        check(!d.capacity_request, 'Resolve the pending capacity request first');
         check(
           !d.staff.length &&
             !board.departments.some((child) => child.parent === d.id) &&
@@ -956,19 +1001,87 @@ export function changeCompany(input: CompanyRequest) {
       tell(d.lead);
       break;
     }
+    case 'request_capacity': {
+      const d = department(board, c.department);
+      const parent = supervisor(board, d);
+      check(
+        !human && actor === d.lead && actor !== parent,
+        'Only the department lead can request seats from their supervisor',
+      );
+      check(c.version === (d.capacity_revision ?? 0), 'Capacity changed. Refresh the board.');
+      const requested = capacity(c.capacity);
+      check(requested > d.capacity, 'Request a higher total number of seats');
+      const reason = label(c.note, 'a reason for more seats');
+      const pending = d.capacity_request;
+      if (pending) {
+        check(
+          requested === pending.requested && reason === pending.reason,
+          'A capacity request is already pending',
+        );
+        return reuse(d.id, pending.revision);
+      }
+      id = d.id;
+      d.capacity_request = {
+        revision,
+        requested_by: actor,
+        supervisor: parent,
+        current: d.capacity,
+        requested,
+        reason,
+      };
+      tell(parent);
+      message = `Seats requested · ${d.name} · ${d.capacity} to ${requested} · Review in Work`;
+      break;
+    }
+    case 'approve_capacity':
+    case 'decline_capacity':
+    case 'withdraw_capacity': {
+      const d = department(board, c.department);
+      const request = d.capacity_request;
+      check(
+        request &&
+          c.version === request.revision &&
+          d.capacity === request.current &&
+          d.lead === request.requested_by &&
+          supervisor(board, d) === request.supervisor,
+        'Capacity request changed. Refresh the board.',
+      );
+      check(c.capacity === undefined, 'Decide the requested total without changing it');
+      id = d.id;
+      if (c.op === 'withdraw_capacity') {
+        check(!human && actor === request.requested_by, 'Only the requester can withdraw');
+        resolveCapacity(d, 'withdrawn');
+      } else {
+        check(
+          human || (actor === request.supervisor && actor !== request.requested_by),
+          'Only the direct supervisor or owner can decide this request',
+        );
+        if (c.op === 'approve_capacity') {
+          d.capacity = request.requested;
+          resolveCapacity(d, 'approved');
+        } else {
+          resolveCapacity(d, 'declined', label(c.note, 'a reason for declining'));
+        }
+      }
+      message = `Seat request #${request.revision} ${d.capacity_decision?.decision} · ${d.name} · ${d.capacity} seats · See Work`;
+      break;
+    }
     case 'capacity':
     case 'staff':
     case 'release': {
       const d = department(board, c.department);
       id = d.id;
       if (c.op === 'capacity') {
+        check(human || actor === supervisor(board, d), 'Capacity belongs to the parent supervisor');
+        check(!d.capacity_request, 'Resolve the pending capacity request first');
         check(
-          human || actor === (d.parent ? department(board, d.parent).lead : board.director),
-          'Capacity belongs to the parent supervisor',
+          c.version === undefined || c.version === (d.capacity_revision ?? 0),
+          'Capacity changed. Refresh the board.',
         );
         const next = capacity(c.capacity);
         check(next >= d.staff.length, 'Release employees before reducing capacity');
         d.capacity = next;
+        d.capacity_revision = revision;
         tell(d.lead);
         message =
           d.name +
@@ -1739,20 +1852,25 @@ export function changeCompany(input: CompanyRequest) {
       throw new Error('Unknown company action');
   }
   // Recheck after replacements are installed. A stop request alone releases no writes.
-  const released =
-    ['accept', 'return', 'stopped', 'revise', 'cancel'].includes(c.op) &&
-    input.board?.jobs.find((job) => job.id === c.id && job.state !== 'queued');
+  const released = ['accept', 'return', 'stopped', 'revise', 'cancel'].includes(c.op)
+    ? input.board?.jobs.find((job) => job.id === c.id && job.state !== 'queued')
+    : undefined;
+  const freed = released?.worker && !busy(board, released.worker) ? released.worker : undefined;
   let unlocked = false;
+  let nextClaim: { id: string; version: number } | undefined;
   for (const job of board.jobs) {
     if (job.state !== 'queued') continue;
-    if (job.id !== id && !(released && writesConflict(released, job))) continue;
+    const opened = job.id === id || (released && writesConflict(released, job));
+    const returning = freed && job.department === released?.department;
+    if (!opened && !returning) continue;
     if (!availableForClaim(board, job)) continue;
     const team = department(board, job.department);
-    if (job.id !== id) {
+    if (opened && job.id !== id) {
       tell(team.lead);
       unlocked = true;
     }
     for (const member of team.staff) {
+      if (!opened && member !== freed) continue;
       const s = roster.find((entry) => entry.member_id === member);
       if (
         s &&
@@ -1761,8 +1879,13 @@ export function changeCompany(input: CompanyRequest) {
         !chatOnly(s) &&
         !job.review_policy?.reviewers?.includes(member) &&
         !busy(board, member)
-      )
+      ) {
+        if (member === freed) {
+          unlocked = true;
+          if (member === actor && !input.held) nextClaim ??= { id: job.id, version: job.version };
+        }
         tell(member);
+      }
     }
   }
   if (unlocked) message += ' · More work available in company_inbox';
@@ -1779,6 +1902,7 @@ export function changeCompany(input: CompanyRequest) {
     id,
     reused: false,
     stopReceipt: c.op === 'stopped',
+    nextClaim,
     // The verdict event is the channel's decision record: the Hub posts it as a decision.
     decision: c.op === 'dispute_verdict',
     dispatch: c.op === 'start' ? board.jobs.find((j) => j.id === id)?.dispatch : undefined,

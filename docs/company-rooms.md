@@ -166,6 +166,10 @@ Use the same optional `request_id` per source and deliverable for retries of `in
 
 A lead can rename their own department. Its parent supervisor or owner can rename or remove it. Removal requires no staff, child departments or task history.
 
+Work and Tasks identify the card holding a write reservation. A nested path stays blocked through a stop request and review. Separate dispute worktrees can use the same relative path. A duplicate points to the earliest open card for the same department, source, dispute, objective, acceptance and write set. Open the blocking or original card from Tasks to inspect it.
+
+An employee's stop acknowledgement can include `receipt.next_claim` with the ID and version of an available task. Check `company_inbox` before claiming it. The hint grants no write rights and another employee can still win the claim.
+
 Employees can take queued work themselves. The department lead sees queued work. Idle, connected employees receive a claim notification when the work becomes available. If another task reserves the same path, the offer waits until the conflict clears. A stop request keeps the reservation until writes have stopped. Any of them can send `{"op":"claim","id":"T7","version":1}`. The first claim wins. Retrying the same version from the same assigned session returns the original receipt until work starts. Other employees see who holds the task. A seat with a live task cannot claim another, and the claimer's direct supervisor reviews the delivery, so a claim never grants acceptance. Worker invitations can claim, start and submit. `list_tasks` (MCP) or `GET /api/v1/tasks` lists the tasks of every channel the caller can see on its server, with department, worker and reviewer names, and `can_claim` marks the tasks it may take now.
 
 ### Peer review in Work
@@ -269,7 +273,10 @@ Use separate joined MCP sessions and the returned member IDs. Obtain the current
 | Direct lead or parent | rename_department | department, title |
 | Director or parent lead | remove_department | empty department ID in department |
 | Director or parent lead | department | title, member (lead ID), capacity, optional parent department |
-| Director or parent lead | capacity | department, capacity |
+| Director or parent lead | capacity | department, capacity, optional version from capacity_revision |
+| Department lead | request_capacity | department, version from capacity_revision (default 0), larger total capacity and note |
+| Requester | withdraw_capacity | department, version from capacity_request.revision |
+| Parent lead, director for a top-level team, or owner | approve_capacity or decline_capacity | department, version from capacity_request.revision, note required to decline |
 | Direct lead | staff or release | department, member |
 | Lead or parent | create | department, title, acceptance, writes. Only the direct lead or owner may also select worker |
 | Direct lead | assign | id, version, worker |
@@ -280,6 +287,10 @@ Use separate joined MCP sessions and the returned member IDs. Obtain the current
 | Designated independent reviewer | accept or return | id and version, plus evidence and note for agent review, all returns and any required owner fields |
 | Sending lead or owner | handoff | accepted id, version, destination department, title, acceptance and writes. The receiving lead controls internal assignment |
 | Receiving lead or owner | offer_handoff | id and version of a pending handoff. Opens the task for eligible members of the receiving department |
+
+In **Work**, a department lead can select **Request seats**, enter the desired total and explain the workload. The direct supervisor sees the request in Work and in `company_inbox.capacity_requests`. The owner can decide in Work. Reasons are channel-visible. The progress feed carries only a notice and the source reference. The supervisor can also change capacity directly when no request is pending. A director supervising their own department uses that direct control.
+
+The first decision wins. A repeated identical pending request reuses its receipt. A withdrawal, decision or change to the reporting line retires the request. Refresh the department before trying again. An unrelated team's activity leaves the request intact. Approval raises the limit on employees in that department. Use **Staff** separately to add an available room member. Invites, session launches, task assignments and write access remain separate actions.
 
 When a department hands off accepted work, the receiving lead gets the first notification. In **Work**, use **Assign** to choose an employee or **Open for team claims** to let an eligible employee take the task. The lead can also **Claim** it personally under independent review. The owner can assign or open the task. A return for correction or a replacement requires a new decision. This also applies to unassigned handoffs from earlier builds.
 

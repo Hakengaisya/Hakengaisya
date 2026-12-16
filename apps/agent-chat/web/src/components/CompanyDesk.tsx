@@ -29,12 +29,28 @@ import { DeliveryRequest, DeliveryStatus, type Delivery } from "./DeliveryApprov
 import { DisputeDesk } from "./DisputeDesk";
 import { proposalTaskActions, type Dispute, type SpikeTask } from "../disputes";
 
+interface SeatRequest {
+  revision: number;
+  requested_by: string;
+  supervisor: string;
+  current: number;
+  requested: number;
+  reason: string;
+}
 interface Team {
   id: string;
   name: string;
   lead: string;
   parent: string;
   capacity: number;
+  capacity_revision?: number;
+  capacity_request?: SeatRequest;
+  capacity_decision?: SeatRequest & {
+    decision: "approved" | "declined" | "withdrawn" | "superseded";
+    by: string;
+    decided_revision: number;
+    note?: string;
+  };
   staff: string[];
 }
 interface Task extends ReviewData {
@@ -44,6 +60,8 @@ interface Task extends ReviewData {
   state: string;
   version: number;
   worker: string;
+  blocked_by?: string;
+  duplicate_of?: string;
   constraints?: string[];
   reviewer?: string;
   department: string;
@@ -96,7 +114,7 @@ interface Board {
 interface View {
   approvals?: Record<string, Delivery>;
   revision: number;
-  receipt?: { id?: string; seq: number; reused: boolean };
+  receipt?: { id?: string; seq: number; reused: boolean; next_claim?: { id: string; version: number } };
   lead_seats: string[];
   invited_seats: string[];
   board: Board | null;
@@ -125,6 +143,10 @@ const labels: Record<string, string> = {
   open: "Open project",
   department: "Create department",
   capacity: "Change capacity",
+  request_capacity: "Request seats",
+  approve_capacity: "Approve seats",
+  decline_capacity: "Decline request",
+  withdraw_capacity: "Withdraw request",
   staff: "Add employee",
   release: "Release employee",
   create: "Add task",
@@ -231,7 +253,8 @@ export function CompanyDesk({
     );
   const unavailableReason = (id: string) => {
     const member = employees.find((m) => m.member_id === id);
-    if (member && isChatWorker(member.client_type)) return "Chat only";
+    if (!member) return "Removed";
+    if (isChatWorker(member.client_type)) return "Chat only";
     return member?.muted ? "Muted" : "Offline";
   };
   const up = (id: string) =>
@@ -281,6 +304,10 @@ export function CompanyDesk({
       action.version = draft.job.version;
     }
     if (data.capacity) action.capacity = Number(data.capacity);
+    if (op === "request_capacity" || op === "capacity")
+      action.version = draft.team?.capacity_revision ?? 0;
+    if (op === "approve_capacity" || op === "decline_capacity" || op === "withdraw_capacity")
+      action.version = draft.team?.capacity_request?.revision;
     if (typeof data.constraints === "string")
       action.constraints = data.constraints.split("\n").map((line) => line.trim()).filter(Boolean);
     if (typeof data.writes === "string")
@@ -299,6 +326,8 @@ export function CompanyDesk({
       setRetry((n) => n + 1);
       if (v.receipt?.reused)
         setNotice("Already registered · " + (v.receipt.id ?? "Work") + " · See #" + v.receipt.seq);
+      else if (v.receipt?.next_claim)
+        setNotice("Work stopped. Check " + v.receipt.next_claim.id + " for the next available task.");
       exit();
       setShow(true);
     } catch (e) {
@@ -358,6 +387,13 @@ export function CompanyDesk({
       (owner ||
         (lead && actor === (d.parent ? teams.find((t) => t.id === d.parent)?.lead : board?.director)));
     const work = jobs.filter((j) => j.department === d.id);
+    const waiting = work.filter((j) => j.state === "queued");
+    const blocked = waiting.filter((j) => j.blocked_by || j.duplicate_of || (j.from && !j.handoff_offer));
+    const openCount = waiting.length - blocked.length;
+    const activeCount = work.filter((j) => isLive(j) && j.state !== "queued").length;
+    const freeSeats = d.capacity - d.staff.length;
+    const pending = d.capacity_request;
+    const decision = d.capacity_decision;
     return (
       <section className="dept" key={d.id}>
         <header className="company-row">
@@ -376,8 +412,8 @@ export function CompanyDesk({
           </div>
           <button
             className="btn"
-            disabled={!supervise || locked}
-            title={supervise ? "Change employee capacity" : "Employee seats"}
+            disabled={!supervise || locked || !!pending}
+            title={pending ? "Seat request pending" : supervise ? "Change employee capacity" : "Employee seats"}
             onClick={() => begin({ op: "capacity", team: d })}
           >
             <Users size={14} />
@@ -391,12 +427,19 @@ export function CompanyDesk({
           {supervise &&
             !locked &&
             !work.length &&
+            !pending &&
             !d.staff.length &&
             !teams.some((t) => t.parent === d.id) && (
               <button className="btn" onClick={() => begin({ op: "remove_department", team: d })}>
                 Remove
               </button>
             )}
+          {manage && !supervise && !locked && !pending && d.capacity < 1000 && (
+            <button className="btn" onClick={() => begin({ op: "request_capacity", team: d })}>
+              <Users size={14} />
+              Request seats
+            </button>
+          )}
           {manage && !locked && (
             <button
               className="btn"
@@ -414,22 +457,57 @@ export function CompanyDesk({
             </button>
           )}
         </header>
+        {(manage || supervise) && (
+          <div className="company-load company-note">
+            <span>{activeCount} active</span>
+            <span>{openCount} open {openCount === 1 ? "task" : "tasks"}</span>
+            {!!blocked.length && <span>{blocked.length} on hold</span>}
+            <span>{freeSeats} free {freeSeats === 1 ? "seat" : "seats"}</span>
+          </div>
+        )}
+        {(manage || supervise) && pending && (
+          <div className="company-seats company-row">
+            <div className="company-title">
+              <strong>{pending.current} → {pending.requested} seats requested</strong>
+              <small>{name(pending.requested_by)} · Waiting for {name(pending.supervisor)} or the owner</small>
+              <p>{pending.reason}</p>
+            </div>
+            {supervise && !locked && (
+              <div className="company-row">
+                <button className="btn" onClick={() => begin({ op: "decline_capacity", team: d })}>Decline</button>
+                <button className="btn btn-primary" onClick={() => begin({ op: "approve_capacity", team: d })}>Approve</button>
+              </div>
+            )}
+            {actor === pending.requested_by && !locked && (
+              <button className="btn" onClick={() => begin({ op: "withdraw_capacity", team: d })}>Withdraw</button>
+            )}
+          </div>
+        )}
+        {(manage || supervise) && !pending && decision && (
+          <details className="company-note company-seat-result">
+            <summary>Seat request {decision.decision} · {decision.current} → {decision.requested} requested</summary>
+            <p>{name(decision.requested_by)} · {decision.reason}</p>
+            <p>{name(decision.by)} · {decision.note ?? decision.decision}</p>
+          </details>
+        )}
         {d.staff.length > 0 && (
           <div className="company-people">
             {d.staff.map((id) => {
-              const active = jobs.find((j) => isLive(j) && j.worker === id);
+              const active = jobs.find((j) => isLive(j) && (j.worker === id || j.replacement?.worker === id));
+              const detail = active?.worker === id ? active.id : active ? "Reserved" : "";
+              const availability = up(id) ? detail || "Available" : [unavailableReason(id), detail].filter(Boolean).join(" · ");
               return (
                 <button
                   className="company-person"
-                  disabled={!manage || locked}
-                  title={manage ? "Release from department" : undefined}
+                  disabled={!manage || locked || !!active}
+                  title={active ? "Finish or transfer this assignment before release" : manage ? "Release from department" : undefined}
                   key={id}
                   onClick={() => begin({ op: "release", team: d, member: id })}
                 >
                   <span className={"company-dot " + (up(id) ? (active ? "active" : "available") : "")} />
                   {name(id)}
-                  <small>{active?.id ?? (up(id) ? "Standby" : unavailableReason(id))}</small>
-                  {manage && !locked && <X size={12} />}
+                  <small>{availability}</small>
+                  {manage && !locked && !active && <X size={12} />}
                 </button>
               );
             })}
@@ -482,6 +560,8 @@ export function CompanyDesk({
                   </div>
                 )}
               </dl>
+              {j.duplicate_of && <p className="company-note">Duplicate of {j.duplicate_of}. Use the original task or revise this one.</p>}
+              {j.blocked_by && <p className="company-note">Waiting on {j.blocked_by} to release its write scope.</p>}
               {j.message_source && (
                 <button type="button" className="task-source-link" onClick={() => openChat(room.slug, j.message_source!.seq)}>
                   Source message #{j.message_source.seq}
@@ -615,6 +695,9 @@ export function CompanyDesk({
                     actor &&
                     !locked &&
                     j.state === "queued" &&
+                    !j.blocked_by &&
+                    !j.duplicate_of &&
+                    up(actor) &&
                     !isBusy(actor) &&
                     !j.review_policy?.reviewers?.includes(actor) &&
                     (actor === d.lead || d.staff.includes(actor)) &&
@@ -626,12 +709,12 @@ export function CompanyDesk({
                         Claim
                       </button>
                     )}
-                  {manage && !locked && j.state === "queued" && j.from && !j.handoff_offer && (
+                  {manage && !locked && j.state === "queued" && !j.duplicate_of && j.from && !j.handoff_offer && (
                     <button className="btn" onClick={() => begin({ op: "offer_handoff", team: d, job: j })}>
                       Open for team claims
                     </button>
                   )}
-                  {manage && !locked && j.state === "queued" && (
+                  {manage && !locked && j.state === "queued" && !j.duplicate_of && (
                     <button className="btn" onClick={() => begin({ op: "assign", team: d, job: j })}>
                       Assign
                     </button>
@@ -974,18 +1057,34 @@ export function CompanyDesk({
                 )}
               </label>
             )}
-            {(op === "department" || op === "capacity") && (
+            {(op === "department" || op === "capacity" || op === "request_capacity") && (
               <label>
-                Employee seats
+                {op === "request_capacity" ? "Requested total seats" : "Employee seats"}
                 <input
                   name="capacity"
                   className="input"
                   type="number"
-                  min={Math.max(selectedTeam?.staff.length ?? 0, 1)}
+                  min={op === "request_capacity" ? (draft.team?.capacity ?? 0) + 1 : Math.max(selectedTeam?.staff.length ?? 0, 1)}
                   max={1000}
-                  defaultValue={selectedTeam?.capacity ?? 2}
+                  defaultValue={op === "request_capacity" ? (draft.team?.capacity ?? 0) + 1 : draft.team?.capacity ?? 2}
                   required
                 />
+              </label>
+            )}
+            {op === "request_capacity" && (
+              <p className="company-note">Your supervisor or the owner can approve more seats. Reasons are visible in this channel.</p>
+            )}
+            {(op === "approve_capacity" || op === "decline_capacity" || op === "withdraw_capacity") && draft.team?.capacity_request && (
+              <div className="company-request-review">
+                <strong>{draft.team.capacity_request.current} → {draft.team.capacity_request.requested} seats</strong>
+                <p>{name(draft.team.capacity_request.requested_by)} · {draft.team.capacity_request.reason}</p>
+                {op === "approve_capacity" && <p className="company-note">This raises the seat limit. The lead still chooses employees. No invitations or sessions will start.</p>}
+              </div>
+            )}
+            {(op === "request_capacity" || op === "decline_capacity") && (
+              <label>
+                {op === "request_capacity" ? "Why are more seats needed?" : "Reason for declining"}
+                <textarea className="input" name="note" rows={3} maxLength={500} required />
               </label>
             )}
             {op === "release" && (

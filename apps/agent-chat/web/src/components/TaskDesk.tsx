@@ -39,6 +39,7 @@ type Task = {
   can_claim?: boolean;
   awaiting_lead?: boolean;
   blocked_by?: string;
+  duplicate_of?: string;
   message_seq?: number;
   link_candidate?: { id: string; version: number; project_opening: number };
   roadmap?: { room: string; id?: string; item?: string; title?: string };
@@ -312,13 +313,15 @@ export function TaskDesk({
                     <span className="task-id">{t.id}</span> <strong>{t.title}</strong>
                     <small>
                       {names.get(t.room)} · {t.department_name || t.department} ·{" "}
-                      {t.worker_name || t.worker || (t.awaiting_lead ? "Awaiting receiving lead" : "Unassigned")}
+                      {t.worker_name || t.worker || "Unassigned"}
                     </small>
                   </span>
                 </button>
                 <div className="task-end">
                   <span className={"task-state " + t.state}>
-                    {t.blocked_by ? "Waiting on " + t.blocked_by : (status[t.state] ?? t.state)}
+                    {t.duplicate_of ? "Duplicate of " + t.duplicate_of
+                      : t.blocked_by ? "Waiting on " + t.blocked_by
+                      : t.awaiting_lead ? "Awaiting lead" : (status[t.state] ?? t.state)}
                   </span>
                   {claimable ? (
                     <button className="primary" disabled={!!busy} onClick={() => void claim(t)}>
@@ -343,6 +346,11 @@ export function TaskDesk({
                     <span>{t.acceptance}</span>
                   </p>
                   {t.reviewer && <small>Reviewer · {t.reviewer_name || t.reviewer}</small>}
+                  {(t.duplicate_of || t.blocked_by) && (
+                    <button className="secondary" onClick={()=>openWork(t.room,t.duplicate_of || t.blocked_by)}>
+                      {t.duplicate_of ? "Open original " + t.duplicate_of : "Open blocking task " + t.blocked_by}
+                    </button>
+                  )}
                   <div>
                     <button className="secondary" onClick={() => openWork(t.room, t.id)}>
                       Open in Work

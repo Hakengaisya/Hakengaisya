@@ -33,11 +33,17 @@ type CompanyCommit struct {
 	Action          json.RawMessage
 }
 
+type ClaimHint struct {
+	ID      string `json:"id"`
+	Version int    `json:"version"`
+}
+
 type CompanyReceipt struct {
-	ID       string `json:"id,omitempty"`
-	Seq      int64  `json:"seq"`
-	Revision int64  `json:"revision"`
-	Reused   bool   `json:"reused"`
+	NextClaim *ClaimHint `json:"next_claim,omitempty"`
+	ID        string     `json:"id,omitempty"`
+	Seq       int64      `json:"seq"`
+	Revision  int64      `json:"revision"`
+	Reused    bool       `json:"reused"`
 }
 
 // ChecklistSource is set by a validated conversion, never by a client action field.
@@ -67,6 +73,7 @@ type TaskEntry struct {
 	// CanClaim tells the caller it may claim the task now; the claim itself decides.
 	CanClaim     bool   `json:"can_claim"`
 	BlockedBy    string `json:"blocked_by,omitempty"`
+	DuplicateOf  string `json:"duplicate_of,omitempty"`
 	AwaitingLead bool   `json:"awaiting_lead,omitempty"`
 	// Roadmap is the checklist item the task came from, when the caller may see that channel.
 	Roadmap *TaskSource `json:"roadmap,omitempty"`

@@ -35,7 +35,15 @@ type Board = {
   board: {
     director: string;
     objective: string;
-    departments: { id: string; name: string; lead: string; staff: string[]; capacity: number }[];
+    departments: {
+      id: string;
+      name: string;
+      lead: string;
+      staff: string[];
+      capacity: number;
+      capacity_request?: { revision: number };
+      capacity_decision?: { decision: string; note?: string };
+    }[];
     jobs: {
       id: string;
       version: number;
@@ -43,6 +51,8 @@ type Board = {
       worker: string;
       reviewer?: string;
       state: string;
+      blocked_by?: string;
+      duplicate_of?: string;
       reuse?: boolean;
       change_request?: { actor: string; version: number; revision: number };
       supersedes?: { id: string; version: number; revision: number };
@@ -362,6 +372,95 @@ test('a missed review remains actionable across two restarts without reissuing i
   );
 });
 
+test('seat approvals survive a restart and concurrent decisions keep the worker running', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-seats-')), 'room.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const [director, manager, worker, other] = await Promise.all([
+    hub.invite('Director'),
+    hub.invite('Manager'),
+    hub.invite('Sam', 'worker'),
+    hub.invite('Other'),
+  ]);
+  await director.act({ op: 'open', title: 'Quarterly close' });
+  const department = (
+    await director.act({
+      op: 'department',
+      member: manager.member,
+      title: 'Reporting',
+      capacity: 1,
+    })
+  ).board.departments[0].id;
+  await manager.act({ op: 'staff', department, member: worker.member });
+  const job = (
+    await manager.act({
+      op: 'create',
+      department,
+      worker: worker.member,
+      title: 'Reconcile sales',
+      acceptance: 'Match totals',
+      writes: ['src/report'],
+    })
+  ).board.jobs[0];
+  await worker.act({ op: 'start', id: job.id, version: job.version });
+  const before = (await worker.inbox()).items;
+  assert.equal(before[0].action, 'submit');
+  const ask = {
+    op: 'request_capacity',
+    department,
+    capacity: 2,
+    note: 'Separate receipts check',
+    version: 0,
+  };
+  await assert.rejects(worker.web(ask), /Only a Lead/);
+  const created = await manager.web(ask);
+  const pending = created.board.departments[0].capacity_request;
+  assert.ok(pending);
+  const again = await manager.act(ask);
+  assert.equal(again.receipt?.seq, created.receipt?.seq);
+  assert.equal(again.receipt?.reused, true);
+  assert.equal((await worker.inbox()).capacity_requests, undefined);
+  const review = { op: 'approve_capacity', department, version: pending.revision };
+  await assert.rejects(other.act(review), /direct supervisor/);
+  await assert.rejects(manager.web(review), /direct supervisor/);
+  await assert.rejects(director.web({ ...review, op: 'withdraw_capacity' }), /Only the requester/);
+  const declined = await director.act({
+    ...review,
+    op: 'decline_capacity',
+    note: 'Narrow the scope first',
+  });
+  assert.equal(declined.board.departments[0].capacity, 1);
+  assert.equal(declined.board.departments[0].capacity_decision?.note, 'Narrow the scope first');
+  const request = await manager.act({
+    ...ask,
+    version: declined.revision,
+    note: 'Only invoice receipts',
+  });
+  await assert.rejects(director.act(review), /request changed/);
+  await hub.stop();
+  hub = await launch(db);
+  const parent = await hub.join('Director', director.token);
+  const resumed = await hub.join('Sam', worker.token);
+  const [item] = (await parent.inbox()).capacity_requests;
+  assert.equal(item.revision, request.revision);
+  assert.equal(item.requested_by, manager.member);
+  assert.equal(item.reason, 'Only invoice receipts');
+  const decision = { ...review, version: item.revision };
+  const results = await Promise.allSettled([parent.act(decision), hub.owner(decision)]);
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+  const lost = results.find((r) => r.status === 'rejected');
+  assert.match(String(lost?.reason), /request changed|changed.*retry/i);
+  const board = await hub.owner();
+  assert.equal(board.revision, request.revision + 1);
+  assert.equal(board.board.departments[0].capacity, 2);
+  assert.deepEqual(board.board.departments[0].staff, [worker.member]);
+  assert.equal(board.board.departments[0].capacity_decision?.decision, 'approved');
+  assert.equal((await parent.inbox()).capacity_requests, undefined);
+  assert.deepEqual((await resumed.inbox()).items, before);
+});
+
 test('two departments use the real embedded policy, room messages and separate MCP sessions', {
   timeout: 40000,
 }, async (t) => {
@@ -564,6 +663,44 @@ test('two departments use the real embedded policy, room messages and separate M
   await hub.stop();
   hub = await launch(db);
   assert.deepEqual(await hub.owner(), latest);
+});
+
+test('a stopped employee receives a claim hint without taking unrelated queued work', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Lead');
+  const worker = await hub.invite('Author', 'worker');
+  await lead.act({ op: 'open', title: 'Sort records' });
+  const team = (
+    await lead.act({ op: 'department', title: 'Build', member: lead.member, capacity: 1 })
+  ).board.departments[0].id;
+  await lead.act({ op: 'staff', department: team, member: worker.member });
+  const work = {
+    op: 'create',
+    department: team,
+    acceptance: 'Rows sorted',
+    title: 'Sort records',
+    writes: ['src/sort'],
+  };
+  const current = (await lead.act({ ...work, worker: worker.member })).board.jobs[0];
+  await worker.act({ op: 'start', id: current.id, version: 1 });
+  const queued = (await lead.act({ ...work, title: 'Update help', writes: ['docs/help'] })).board
+    .jobs[1];
+  await lead.act({ op: 'cancel', id: current.id, version: 2 });
+  const ack = await worker.tool('company_action', {
+    member_id: worker.member,
+    compact: true,
+    change: { op: 'stopped', id: current.id, version: 3, evidence: 'Released writer' },
+  });
+  assert.deepEqual(ack.receipt.next_claim, { id: queued.id, version: queued.version });
+  assert.equal(ack.task.state, 'cancelled');
+  assert.equal(ack.dispatch, undefined);
+  assert.equal((await hub.owner()).board.jobs[1].state, 'queued');
+  const offer = (await worker.inbox()).items[0];
+  assert.equal(offer.action, 'claim');
+  assert.equal(offer.id, queued.id);
+  await lead.act({ op: 'assign', worker: lead.member, ...ack.receipt.next_claim });
+  await assert.rejects(worker.act({ op: 'claim', ...ack.receipt.next_claim }), /Already claimed/);
 });
 
 test('compact Work updates return the selected task without repeating the channel board', async (t) => {
@@ -2410,6 +2547,8 @@ test('two workers race for one list task, one starts it, and rework keeps its so
   assert.equal(tasks.tasks[0].roadmap, undefined);
   assert.equal(tasks.tasks[1].blocked_by, task.id);
   assert.equal(tasks.tasks[1].can_claim, false);
+  assert.equal(blocked.board.jobs[1].blocked_by, task.id);
+  assert.equal((await hub.owner()).board.jobs[1].blocked_by, task.id);
   assert.deepEqual((await remaining.inbox()).items, []);
   const event = async (seq: number) => {
     const result = await remaining.tool('wait_for_messages', {
@@ -2450,6 +2589,13 @@ test('two workers race for one list task, one starts it, and rework keeps its so
   });
   assert.ok(accepted.receipt);
   assert.ok((await event(accepted.receipt.seq)).mentions.includes(remaining.member));
+  assert.equal(accepted.board.jobs[1].blocked_by, undefined);
+  assert.equal(
+    (await remaining.tool('list_tasks', {})).tasks.find(
+      (j: { id: string }) => j.id === tasks.tasks[1].id,
+    ).can_claim,
+    true,
+  );
   assert.equal((await remaining.inbox()).items[0].action, 'claim');
   assert.equal((await remaining.inbox()).items[0].id, tasks.tasks[1].id);
   const done = await read();
