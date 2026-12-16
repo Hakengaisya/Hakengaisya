@@ -92,16 +92,19 @@ func TestCountedSessionsSplitCallsInsideAndOutsideTasks(t *testing.T) {
 	if got := sessions(owner, domain.UsageQuery{}); len(got) != 0 {
 		t.Fatalf("a session was counted without the owner's choice: %+v", got)
 	}
-	if err := h.svc.SetUsageSession(coderCtx, "delivery", coderSeat, "omp", confirmed, true); err == nil {
+	count := func(ctx context.Context, member, session string, on, forget bool) error {
+		return h.svc.SetUsageSession(ctx, "delivery", domain.UsageSessionSetting{MemberID: member, Client: "omp", Session: session, Enabled: &on, Forget: forget})
+	}
+	if count(coderCtx, coderSeat, confirmed, true, false) == nil {
 		t.Fatal("an invitation chose a session to count")
 	}
-	if err := h.svc.SetUsageSession(owner, "delivery", testerSeat, "omp", claimed, true); err == nil {
+	if count(owner, testerSeat, claimed, true, false) == nil {
 		t.Fatal("a session only its client reported was accepted for counting")
 	}
-	if err := h.svc.SetUsageSession(owner, "delivery", coderSeat, "omp", claimed, true); err == nil {
+	if count(owner, coderSeat, claimed, true, false) == nil {
 		t.Fatal("a session other than the connected one was accepted for counting")
 	}
-	if err := h.svc.SetUsageSession(owner, "delivery", coderSeat, "omp", confirmed, true); err != nil {
+	if err := count(owner, coderSeat, confirmed, true, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -132,7 +135,7 @@ func TestCountedSessionsSplitCallsInsideAndOutsideTasks(t *testing.T) {
 		t.Fatalf("counted sessions: %+v", got)
 	}
 	s := got[0]
-	if s.Name != "Coder" || s.Client != "omp" || len(s.Rooms) != 1 || s.Rooms[0] != "delivery" || !s.Readable || s.CollectedUntil == nil {
+	if s.Name != "Coder" || s.Client != "omp" || len(s.Rooms) != 1 || s.Rooms[0] != "delivery" || !s.Counting || s.Since == nil || !s.Readable || s.CollectedUntil == nil {
 		t.Fatalf("session: %+v", s)
 	}
 	for name, f := range map[string]domain.UsageFigures{"in tasks": s.InTasks, "outside tasks": s.OutsideTasks} {
@@ -156,31 +159,45 @@ func TestCountedSessionsSplitCallsInsideAndOutsideTasks(t *testing.T) {
 	if _, err := h.svc.UsageSessionSources(coderCtx, "delivery"); err == nil {
 		t.Fatal("an invitation listed the counted sessions")
 	}
-	if got, err := h.svc.UsageSessionSources(owner, "delivery"); err != nil || len(got) != 1 || got[0].MemberID != coderSeat || !got[0].Enabled || got[0].CollectedUntil == nil || !got[0].Readable {
+	if got, err := h.svc.UsageSessionSources(owner, "delivery"); err != nil || len(got) != 1 || got[0].MemberID != coderSeat || !got[0].Enabled || got[0].CollectedUntil == nil || !got[0].Readable || !got[0].Collected {
 		t.Fatalf("sources: %+v %v", got, err)
 	}
 
-	// Withdrawing forgets what was collected, and nothing logged while withdrawn is read later.
-	if err := h.svc.SetUsageSession(owner, "delivery", coderSeat, "omp", confirmed, false); err != nil {
+	// Turning counting off keeps the figures, and nothing logged while it is off is read later.
+	if err := count(owner, coderSeat, confirmed, false, false); err != nil {
 		t.Fatal(err)
 	}
-	if got := sessions(owner, domain.UsageQuery{}); len(got) != 0 {
-		t.Fatalf("a session stayed counted after the owner withdrew: %+v", got)
+	ompCall(t, home, "-work", confirmed, "while-off", tick())
+	if got := sessions(owner, domain.UsageQuery{}); len(got) != 1 || got[0].Counting || got[0].Since != nil || got[0].InTasks.Calls != 2 || got[0].OutsideTasks.Calls != 2 {
+		t.Fatalf("stopping lost the figures or kept reading: %+v", got)
 	}
-	ompCall(t, home, "-work", confirmed, "while-withdrawn", tick())
-	if err := h.svc.SetUsageSession(owner, "delivery", coderSeat, "omp", confirmed, true); err != nil {
+	if err := count(owner, coderSeat, confirmed, true, false); err != nil {
 		t.Fatal(err)
 	}
 	ompCall(t, home, "-work", confirmed, "after-second-consent", tick())
-	if got := sessions(owner, domain.UsageQuery{}); len(got) != 1 || got[0].InTasks.Calls != 0 || got[0].OutsideTasks.Calls != 1 || !got[0].Readable {
-		t.Fatalf("a second consent counted more than what followed it: %+v", got)
+	if got := sessions(owner, domain.UsageQuery{}); len(got) != 1 || !got[0].Counting || got[0].InTasks.Calls != 2 || got[0].OutsideTasks.Calls != 3 || !got[0].Readable {
+		t.Fatalf("a second consent did not count exactly what followed it: %+v", got)
 	}
 
 	// A second file for the session makes the log ambiguous: reading stops, the figures stay.
 	ompCall(t, home, "-copy", confirmed, "copy", tick())
 	ompCall(t, home, "-work", confirmed, "after-copy", tick())
-	if got := sessions(owner, domain.UsageQuery{}); len(got) != 1 || got[0].Readable || got[0].OutsideTasks.Calls != 1 {
+	if got := sessions(owner, domain.UsageQuery{}); len(got) != 1 || got[0].Readable || got[0].OutsideTasks.Calls != 3 {
 		t.Fatalf("an ambiguous log was counted: %+v", got)
+	}
+
+	// Only an explicit request deletes what was collected.
+	if count(owner, coderSeat, confirmed, true, true) == nil {
+		t.Fatal("figures were deleted while counting stayed on")
+	}
+	if err := count(owner, coderSeat, confirmed, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := sessions(owner, domain.UsageQuery{}); len(got) != 0 {
+		t.Fatalf("deleted figures are still reported: %+v", got)
+	}
+	if got, err := h.svc.UsageSessionSources(owner, "delivery"); err != nil || len(got) != 1 || got[0].Enabled || got[0].Collected {
+		t.Fatalf("sources after deleting: %+v %v", got, err)
 	}
 }
 

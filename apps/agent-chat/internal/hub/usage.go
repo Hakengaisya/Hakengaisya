@@ -129,8 +129,11 @@ func addUsage(t *domain.UsageTotals, e domain.UsageEvent) {
 
 // SetUsageSession lets the owner choose whether everything a seat's connected CLI session logs
 // from now on is counted.
-func (s *Service) SetUsageSession(ctx context.Context, room, member, client, session string, on bool) error {
-	return s.store.SetUsageSession(ctx, room, member, client, session, on)
+func (s *Service) SetUsageSession(ctx context.Context, room string, in domain.UsageSessionSetting) error {
+	if in.MemberID == "" || in.Enabled == nil {
+		return domain.NewError(domain.ErrInvalidArgument, "Send member_id, client_type, conversation_ref and enabled.", "")
+	}
+	return s.store.SetUsageSession(ctx, room, in.MemberID, in.Client, in.Session, *in.Enabled, in.Forget)
 }
 
 // UsageSessionSources lists, for the owner, a channel's seats that can be counted in full.
@@ -145,14 +148,14 @@ func (s *Service) UsageSessionSources(ctx context.Context, room string) ([]domai
 // read twice replaces itself.
 const usageOverlap = time.Minute
 
-// countedSessions groups seats, which arrive ordered by session, and yields each session once
-// with its earliest consent.
-func countedSessions(seats []domain.UsageSessionSeat, yield func(first domain.UsageSessionSeat, since time.Time, of []domain.UsageSessionSeat)) {
+// eachSession groups seats, which arrive ordered by session, and yields each session once with
+// the earliest consent among its seats, zero when none of them allows counting.
+func eachSession(seats []domain.UsageSessionSeat, yield func(first domain.UsageSessionSeat, since time.Time, of []domain.UsageSessionSeat)) {
 	for i := 0; i < len(seats); {
-		j, since := i, seats[i].Since
+		j, since := i, time.Time{}
 		for ; j < len(seats) && seats[j].Session == seats[i].Session; j++ {
-			if seats[j].Since.Before(since) {
-				since = seats[j].Since
+			if t := seats[j].Since; !t.IsZero() && (since.IsZero() || t.Before(since)) {
+				since = t
 			}
 		}
 		yield(seats[i], since, seats[i:j])
@@ -173,8 +176,8 @@ func (s *Service) CollectUsage(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	countedSessions(seats, func(first domain.UsageSessionSeat, since time.Time, _ []domain.UsageSessionSeat) {
-		if err != nil {
+	eachSession(seats, func(first domain.UsageSessionSeat, since time.Time, _ []domain.UsageSessionSeat) {
+		if err != nil || since.IsZero() {
 			return
 		}
 		from, _, _, stateErr := s.store.UsageCollected(ctx, first.Session)
@@ -228,8 +231,11 @@ func (s *Service) sessionUsage(ctx context.Context, a *domain.Access, serverID s
 		return nil, err
 	}
 	var out []domain.UsageSession
-	countedSessions(seats, func(first domain.UsageSessionSeat, since time.Time, of []domain.UsageSessionSeat) {
-		u, own := domain.UsageSession{Name: first.Name, Since: since}, a == nil
+	eachSession(seats, func(first domain.UsageSessionSeat, since time.Time, of []domain.UsageSessionSeat) {
+		u, own := domain.UsageSession{Name: first.Name, Counting: !since.IsZero()}, a == nil
+		if u.Counting {
+			u.Since = &since
+		}
 		u.Client, _, _ = SupportsAutoResume(first.Client)
 		for _, seat := range of {
 			u.Rooms = append(u.Rooms, seat.Room)

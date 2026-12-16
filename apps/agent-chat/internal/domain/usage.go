@@ -97,7 +97,8 @@ type UsageGroup struct {
 	UsageTotals
 }
 
-// UsageSessionSeat is a seat whose connected CLI session the owner allowed to be counted.
+// UsageSessionSeat is a seat connected to a CLI session that is counted in full or has stored
+// figures. Since is when the owner allowed counting through this seat, zero when not allowed.
 type UsageSessionSeat struct {
 	Since    time.Time
 	Room     string
@@ -131,6 +132,18 @@ type UsageSessionSource struct {
 	Enabled         bool       `json:"enabled"`
 	// Readable is false when the log could not be read at the last collection.
 	Readable bool `json:"readable"`
+	// Collected is true while figures of this session are stored, also after counting stopped.
+	Collected bool `json:"collected"`
+}
+
+// UsageSessionSetting turns counting on or off for a seat's session. Forget, with Enabled
+// false, also deletes the figures collected so far.
+type UsageSessionSetting struct {
+	Enabled  *bool  `json:"enabled"`
+	MemberID string `json:"member_id"`
+	Client   string `json:"client_type"`
+	Session  string `json:"conversation_ref"`
+	Forget   bool   `json:"forget"`
 }
 
 // UsageWindow is a span in which a session worked on a task. A zero End is still open.
@@ -152,11 +165,14 @@ type UsageFigures struct {
 // UsageSession is everything one connected CLI session logged in the period, as collected from
 // its own log. It overlaps the task submissions of its seats and must not be added to them.
 type UsageSession struct {
-	// Since is when the owner allowed counting; nothing logged earlier was read.
-	Since time.Time `json:"since"`
-	// CollectedUntil is how far the figures reach. Absent before the first collection.
+	// Since is when the owner last allowed counting. Absent while counting is off; the figures
+	// are then what earlier consents collected.
+	Since *time.Time `json:"since,omitempty"`
+	// CollectedUntil is how far the figures reach while counting is on.
 	CollectedUntil *time.Time `json:"collected_until,omitempty"`
-	Name           string     `json:"name"`
+	// Counting is true while the session's log is being read.
+	Counting bool   `json:"counting"`
+	Name     string `json:"name"`
 	// Client is the CLI whose log is read.
 	Client string `json:"client"`
 	// Rooms are the channels where a seat of this session is counted.

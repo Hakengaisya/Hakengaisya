@@ -35,25 +35,33 @@ CREATE TABLE IF NOT EXISTS usage_call_state (
  readable INTEGER NOT NULL
 );`
 
-// A session counts as long as an opt-in, the owner's connection and the seat's current binding
-// all name it.
-const countedSeats = ` FROM usage_session_opt_ins o
- JOIN members m ON m.member_id=o.member_id AND m.removed=0 AND m.client_type=o.client_type AND lower(m.conversation_ref)=o.conversation_ref
- JOIN cli_bindings b ON b.member_id=o.member_id AND b.client_type=o.client_type AND b.conversation_ref=o.conversation_ref
- JOIN rooms r ON r.slug=m.room_slug`
+// connectedSeats are present seats the owner connected to their current session. o is that
+// seat's consent to count the session in full, when given: the session is then being read.
+const connectedSeats = ` FROM cli_bindings b
+ JOIN members m ON m.member_id=b.member_id AND m.removed=0 AND m.client_type=b.client_type AND lower(m.conversation_ref)=b.conversation_ref
+ JOIN rooms r ON r.slug=m.room_slug
+ LEFT JOIN usage_session_opt_ins o ON o.member_id=b.member_id AND o.client_type=b.client_type AND o.conversation_ref=b.conversation_ref`
 
 // SetUsageSession records or withdraws that consent. Enabling names the client and session the
 // owner saw, and only a seat the owner connected to exactly that session qualifies; enabling it
-// again keeps the first date.
-func (s *Store) SetUsageSession(ctx context.Context, room, member, client, session string, on bool) error {
+// again keeps the first date. Withdrawing stops the reading and keeps what was collected, unless
+// forget is set and no other seat still counts the session.
+func (s *Store) SetUsageSession(ctx context.Context, room, member, client, session string, on, forget bool) error {
 	if domain.Scope(ctx) != nil {
 		return domain.NewError(domain.ErrPermissionDenied, "Only the owner can choose which sessions are counted.", "")
+	}
+	if on && forget {
+		return badInput("Collected figures can only be deleted when counting is turned off.")
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if !on {
-		// Reading stops and, unless another seat still counts the session, what was collected goes.
-		_, err := s.writer.ExecContext(ctx, "DELETE FROM usage_session_opt_ins WHERE member_id=(SELECT member_id FROM members WHERE room_slug=? AND member_id=?)", room, member)
+		const seat = "(SELECT member_id FROM members WHERE room_slug=? AND member_id=?)"
+		_, err := s.writer.ExecContext(ctx, "DELETE FROM usage_session_opt_ins WHERE member_id="+seat, room, member)
+		if err == nil && forget {
+			_, err = s.writer.ExecContext(ctx, `DELETE FROM usage_calls WHERE session IN (SELECT conversation_ref FROM cli_bindings WHERE member_id=`+seat+`)
+ AND session NOT IN (SELECT b.conversation_ref`+connectedSeats+` WHERE o.member_id IS NOT NULL)`, room, member)
+		}
 		if err == nil {
 			err = pruneUsage(ctx, s.writer)
 		}
@@ -82,11 +90,12 @@ func (s *Store) SetUsageSession(ctx context.Context, room, member, client, sessi
 	return tx.Commit()
 }
 
-// pruneUsage deletes the stored calls and reading position of every session that is no longer
-// counted: the owner withdrew, or the seat was removed or bound to another session.
+// pruneUsage forgets the reading position of sessions that are no longer read, so that a later
+// consent starts from its own date, and deletes the stored calls of sessions no present seat is
+// connected to any more.
 func pruneUsage(ctx context.Context, db *sql.DB) error {
-	const gone = ` WHERE session NOT IN (SELECT o.conversation_ref` + countedSeats + `)`
-	_, err := db.ExecContext(ctx, "DELETE FROM usage_call_state"+gone+";DELETE FROM usage_calls"+gone)
+	const sessions = ` WHERE session NOT IN (SELECT b.conversation_ref` + connectedSeats
+	_, err := db.ExecContext(ctx, "DELETE FROM usage_call_state"+sessions+" WHERE o.member_id IS NOT NULL);DELETE FROM usage_calls"+sessions+")")
 	return err
 }
 
@@ -167,12 +176,13 @@ func (s *Store) UsageCalls(ctx context.Context, session string, from, to time.Ti
 	return out, rows.Err()
 }
 
-// UsageSessionSources lists a channel's seats the owner connected to a CLI session, and whether
-// the session is counted in full.
+// UsageSessionSources lists a channel's seats the owner connected to a CLI session, whether the
+// session is being counted in full and whether figures of it are stored.
 func (s *Store) UsageSessionSources(ctx context.Context, room string) ([]domain.UsageSessionSource, error) {
 	const counted = "FROM usage_session_opt_ins o WHERE o.member_id=b.member_id AND o.client_type=b.client_type AND o.conversation_ref=b.conversation_ref"
 	rows, err := s.reader.QueryContext(ctx, `SELECT m.member_id,m.display_name,b.client_type,b.conversation_ref,(SELECT o.since `+counted+`),
- (SELECT st.until FROM usage_call_state st WHERE st.session=b.conversation_ref),(SELECT st.readable FROM usage_call_state st WHERE st.session=b.conversation_ref)`+linkedCLI+`
+ (SELECT st.until FROM usage_call_state st WHERE st.session=b.conversation_ref),(SELECT st.readable FROM usage_call_state st WHERE st.session=b.conversation_ref),
+ EXISTS(SELECT 1 FROM usage_calls c WHERE c.session=b.conversation_ref)`+linkedCLI+`
  ORDER BY m.display_name,m.member_id`, room)
 	if err != nil {
 		return nil, err
@@ -183,7 +193,7 @@ func (s *Store) UsageSessionSources(ctx context.Context, room string) ([]domain.
 		var src domain.UsageSessionSource
 		var since, until sql.NullInt64
 		var readable sql.NullBool
-		if err := rows.Scan(&src.MemberID, &src.Name, &src.ClientType, &src.ConversationRef, &since, &until, &readable); err != nil {
+		if err := rows.Scan(&src.MemberID, &src.Name, &src.ClientType, &src.ConversationRef, &since, &until, &readable, &src.Collected); err != nil {
 			return nil, err
 		}
 		if src.Enabled = since.Valid; src.Enabled {
@@ -199,12 +209,13 @@ func (s *Store) UsageSessionSources(ctx context.Context, room string) ([]domain.
 	return out, rows.Err()
 }
 
-// UsageSessions lists the seats whose session the owner connected and allowed to be counted,
-// ordered by session, for one server or, with an empty ID, all. A seat that was removed or
-// bound elsewhere since is left out.
+// UsageSessions lists the connected seats of every session that is being counted or has stored
+// figures, ordered by session, for one server or, with an empty ID, all. Since is zero for a
+// seat without consent. A seat that was removed or bound elsewhere since is left out.
 func (s *Store) UsageSessions(ctx context.Context, serverID string) ([]domain.UsageSessionSeat, error) {
-	rows, err := s.reader.QueryContext(ctx, `SELECT m.room_slug,m.member_id,m.display_name,o.client_type,o.conversation_ref,o.since`+countedSeats+`
- WHERE ?='' OR r.server_id=? ORDER BY o.conversation_ref,m.room_slug`, serverID, serverID)
+	rows, err := s.reader.QueryContext(ctx, `SELECT m.room_slug,m.member_id,m.display_name,b.client_type,b.conversation_ref,o.since`+connectedSeats+`
+ WHERE (?='' OR r.server_id=?) AND (o.member_id IS NOT NULL OR EXISTS(SELECT 1 FROM usage_calls c WHERE c.session=b.conversation_ref))
+ ORDER BY b.conversation_ref,m.room_slug`, serverID, serverID)
 	if err != nil {
 		return nil, err
 	}
@@ -212,11 +223,13 @@ func (s *Store) UsageSessions(ctx context.Context, serverID string) ([]domain.Us
 	var out []domain.UsageSessionSeat
 	for rows.Next() {
 		var seat domain.UsageSessionSeat
-		var since int64
+		var since sql.NullInt64
 		if err := rows.Scan(&seat.Room, &seat.MemberID, &seat.Name, &seat.Client, &seat.Session, &since); err != nil {
 			return nil, err
 		}
-		seat.Since = time.UnixMilli(since).UTC()
+		if since.Valid {
+			seat.Since = time.UnixMilli(since.Int64).UTC()
+		}
 		out = append(out, seat)
 	}
 	return out, rows.Err()
