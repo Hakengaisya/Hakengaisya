@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -256,7 +257,7 @@ func (h *Handlers) SessionUsageSources(w http.ResponseWriter, r *http.Request) {
 		var in domain.UsageSessionSetting
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
 		dec.DisallowUnknownFields()
-		if dec.Decode(&in) != nil {
+		if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF {
 			writeAPIError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Send member_id, client_type, conversation_ref and enabled.", "")
 			return
 		}

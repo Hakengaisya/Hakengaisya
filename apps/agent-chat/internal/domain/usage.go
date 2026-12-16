@@ -97,9 +97,11 @@ type UsageGroup struct {
 	UsageTotals
 }
 
-// UsageSessionSeat is a seat connected to a CLI session that is counted in full or has stored
-// figures. Since is when the owner allowed counting through this seat, zero when not allowed.
+// UsageSessionSeat is a seat whose consent covers its connected CLI session. First is when the
+// owner first allowed counting through it; Since is when the current reading began, zero once
+// the owner stopped it.
 type UsageSessionSeat struct {
+	First    time.Time
 	Since    time.Time
 	Room     string
 	MemberID string

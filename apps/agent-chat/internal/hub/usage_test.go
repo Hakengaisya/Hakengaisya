@@ -33,8 +33,11 @@ func TestCountedSessionsSplitCallsInsideAndOutsideTasks(t *testing.T) {
 	home := t.TempDir()
 	h := newChannelHub(t, hub.WithSessionLogs(home))
 	owner := context.Background()
+	if _, err := h.svc.CreateRoom(owner, domain.CreateRoomInput{Slug: "ops", Title: "Ops"}); err != nil {
+		t.Fatal(err)
+	}
 	_, lead := h.grant("", "Lead", "lead", "general", "delivery")
-	_, coder := h.grant("", "Coder", "worker", "delivery")
+	_, coder := h.grant("", "Coder", "worker", "delivery", "ops")
 	_, tester := h.grant("", "Tester", "worker", "delivery")
 	scoped := func(a *domain.Access) context.Context {
 		fresh, err := h.svc.ResolveAccess(owner, a.Digest)
@@ -46,14 +49,22 @@ func TestCountedSessionsSplitCallsInsideAndOutsideTasks(t *testing.T) {
 	}
 	leadCtx, coderCtx, testerCtx := scoped(lead), scoped(coder), scoped(tester)
 	leadSeat, coderSeat, testerSeat := lead.Seats["delivery"], coder.Seats["delivery"], tester.Seats["delivery"]
-	before, err := h.st.GetMember(owner, "delivery", coderSeat)
-	if err != nil {
-		t.Fatal(err)
+	// The owner connects both of the coder's seats to one session; only the delivery seat will
+	// be counted.
+	for _, slug := range []string{"delivery", "ops"} {
+		before, err := h.st.GetMember(owner, slug, coder.Seats[slug])
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := before
+		next.ClientType, next.ConversationRef = "omp", confirmed
+		if _, err := h.st.ConnectCLI(owner, domain.Scope(coderCtx), before, next); err != nil {
+			t.Fatal(err)
+		}
 	}
-	next := before
-	next.ClientType, next.ConversationRef = "omp", confirmed
-	if _, err := h.st.ConnectCLI(owner, domain.Scope(coderCtx), before, next); err != nil {
-		t.Fatal(err)
+	on := true
+	if err := newChannelHub(t).svc.SetUsageSession(owner, "delivery", domain.UsageSessionSetting{MemberID: coderSeat, Client: "omp", Session: confirmed, Enabled: &on}); err == nil {
+		t.Fatal("a Hub without a session folder accepted a session to count")
 	}
 	for _, j := range []domain.JoinRoomInput{
 		{AgentName: "Lead", MCPSessionID: "s-lead"}, {AgentName: "Coder", MCPSessionID: "s-coder"},
@@ -224,6 +235,51 @@ func TestCountedSessionsSplitCallsInsideAndOutsideTasks(t *testing.T) {
 	}
 	if err := h.st.SaveUsageCalls(owner, confirmed, consent, late, time.Now(), true); err != nil || stored() {
 		t.Fatalf("a collection from an earlier consent wrote into a new one: %v", err)
+	}
+
+	// Removing the counted seat deletes its figures in the same step, although another seat of
+	// the session, never counted, is still connected.
+	renewed := sessions(owner, domain.UsageQuery{})
+	if len(renewed) != 1 || !renewed[0].Counting {
+		t.Fatalf("renewed consent: %+v", renewed)
+	}
+	if err := h.st.SaveUsageCalls(owner, confirmed, *renewed[0].Since, late, time.Now(), true); err != nil || !stored() {
+		t.Fatalf("a collection under the current consent was not stored: %v", err)
+	}
+	board, err := h.svc.CompanyBoard(owner, "delivery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	act(leadCtx, leadSeat, "s-lead", false, map[string]any{"op": "accept", "id": task, "version": taskVersion(t, board, task), "evidence": "checked", "note": "good"})
+	act(owner, "", "", true, map[string]any{"op": "release", "department": "D2", "member": coderSeat})
+	if _, err := h.svc.RemoveMember(owner, "delivery", coderSeat); err != nil {
+		t.Fatal(err)
+	}
+	if calls, err := h.st.UsageCalls(owner, confirmed, time.Time{}, time.Time{}); err != nil || len(calls) != 0 {
+		t.Fatalf("a removed seat left %d collected calls: %v", len(calls), err)
+	}
+	if got := sessions(owner, domain.UsageQuery{}); len(got) != 0 {
+		t.Fatalf("a removed seat's session is still reported: %+v", got)
+	}
+
+	// Deleting the channel of a counted seat deletes its figures in the same step too.
+	if err := h.svc.SetUsageSession(owner, "ops", domain.UsageSessionSetting{MemberID: coder.Seats["ops"], Client: "omp", Session: confirmed, Enabled: &on}); err != nil {
+		t.Fatal(err)
+	}
+	if counted = sessions(owner, domain.UsageQuery{}); len(counted) != 1 || len(counted[0].Rooms) != 1 || counted[0].Rooms[0] != "ops" {
+		t.Fatalf("the other seat's consent: %+v", counted)
+	}
+	if err := h.st.SaveUsageCalls(owner, confirmed, *counted[0].Since, late, time.Now(), true); err != nil {
+		t.Fatal(err)
+	}
+	if calls, err := h.st.UsageCalls(owner, confirmed, time.Time{}, time.Time{}); err != nil || len(calls) != 1 {
+		t.Fatalf("stored calls before deleting the channel: %d %v", len(calls), err)
+	}
+	if err := h.svc.DeleteRoom(owner, "ops"); err != nil {
+		t.Fatal(err)
+	}
+	if calls, err := h.st.UsageCalls(owner, confirmed, time.Time{}, time.Time{}); err != nil || len(calls) != 0 {
+		t.Fatalf("a deleted channel left %d collected calls: %v", len(calls), err)
 	}
 }
 
