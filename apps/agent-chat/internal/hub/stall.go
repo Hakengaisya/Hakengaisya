@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 	"github.com/agent-chat/agent-chat/internal/store"
@@ -185,7 +186,12 @@ func seatWait(step string, st seatState, n taskNotice) *domain.TaskWait {
 	if recent := !n.known || st.wake.At.After(n.at); recent && st.wake.State == wakeFailed {
 		detail := st.wake.Err
 		if len(detail) > 200 {
-			detail = detail[:200]
+			// Cut at a character boundary: wake errors are often Chinese text.
+			cut := 200
+			for cut > 0 && !utf8.RuneStart(detail[cut]) {
+				cut--
+			}
+			detail = detail[:cut]
 		}
 		return say(waitWakeFailed, detail)
 	} else if recent && st.wake.State == wakeFinished {

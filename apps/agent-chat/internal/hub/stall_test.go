@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 	"github.com/agent-chat/agent-chat/internal/hub"
@@ -40,7 +41,8 @@ func newStallHub(t *testing.T, debounce time.Duration) *stallHub {
 			return 1, func() error {
 				switch reply {
 				case "fail":
-					return errors.New("exit status 1")
+					// Longer than the 200 bytes a wait keeps, in three-byte characters.
+					return errors.New("exit status 1: " + strings.Repeat("会话无法恢复", 20))
 				case "read":
 					r, err := s.svc.GetRoom(context.Background(), room.Slug)
 					if err == nil {
@@ -302,7 +304,7 @@ func TestBusyConversationIsResumedOnceAndASilentResumeIsReported(t *testing.T) {
 	wake("fail")
 	eventually(t, func() bool {
 		w := s.wait(id)
-		return w != nil && w.Reason == "wake_failed" && strings.Contains(w.Detail, "exit status 1")
+		return w != nil && w.Reason == "wake_failed" && strings.HasPrefix(w.Detail, "exit status 1") && utf8.ValidString(w.Detail)
 	})
 
 	wake("read")
