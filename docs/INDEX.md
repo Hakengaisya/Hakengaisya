@@ -96,6 +96,7 @@ Status: **ACTIVE** documents are linked from the README, ROADMAP or developer gu
 | `apps/agent-chat/internal/installer/`, `internal/updater/`, `scripts/windows/`, `scripts/release-retention.ts`, `.github/workflows/release.yml` | [company-rooms.md](company-rooms.md) (installation, update, release and recovery) |
 | `apps/agent-chat/internal/sessionlog/`, usage code in `internal/hub/` and `internal/store/` | [company-rooms.md](company-rooms.md) (usage reported with deliveries, exploring task usage) |
 | `apps/agent-chat/internal/hub/arena*.go`, `lib/company-dispute.ts`, `scripts/arena-runner.ts` | [adversarial-mode.md](adversarial-mode.md) |
+| `apps/agent-chat/internal/domain/groups.go`, `internal/store/groups.go`, `internal/store/floor.go`, `internal/hub/floor.go`, `web/src/workRoles.ts`, `web/src/speech.ts`, the work-role gates in `lib/company.ts` | [group-roles.md](group-roles.md) |
 | `lib/company.ts`, `lib/company-review.ts`, `scripts/company-policy.ts` | [company-rooms.md](company-rooms.md), [team-handoff-checks.md](team-handoff-checks.md) |
 | `lib/workflow.ts`, `lib/store.ts`, `lib/dispatch.ts`, `lib/commands.ts`, `plugins/hakengaisya/mcp.ts` | [workflow-architecture.md](workflow-architecture.md), skill `references/run-commands.md` |
 | `lib/planning.ts`, `lib/triage.ts`, `lib/replan.ts` | [task-first-planning.md](task-first-planning.md), skill `references/intake-triage.md` |

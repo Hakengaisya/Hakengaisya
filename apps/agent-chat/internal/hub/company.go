@@ -240,6 +240,7 @@ func (s *Service) readCompanyInbox(ctx context.Context, slug, id, session string
 	request := map[string]any{
 		"inbox": true, "board": view.Board, "actor": id, "room": room.Slug,
 		"workerOnly": access != nil && access.Role != "lead", "held": held, "roster": []domain.Member{actor},
+		"workRoles": view.WorkRoles, "invitedSeats": view.InvitedSeats, "reviewSeats": view.ReviewSeats,
 	}
 	if _, root, ok := arenaRoot(room); ok {
 		request["worktreeRoot"] = filepath.ToSlash(root)
@@ -306,7 +307,7 @@ func (s *Service) readCompanyInbox(ctx context.Context, slug, id, session string
 			inbox, err = json.Marshal(body)
 		}
 	}
-	if err != nil || held || access == nil || access.Role != "lead" {
+	if err != nil || held || access == nil || !access.May(domain.WorkPlan) {
 		return inbox, err
 	}
 	hints, err := s.store.LinkableTasks(ctx, room.Slug)
@@ -382,8 +383,8 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 		return empty, domain.NewError(domain.ErrInvalidArgument, "Invalid action or chat reference.", "")
 	}
 	if origin.Source != nil {
-		if origin.Op != "create" || runner || source != nil || delivery != nil || !owner && (access == nil || access.Role != "lead") {
-			return empty, domain.NewError(domain.ErrPermissionDenied, "Only the owner or an invited Lead may create a task from chat.", "")
+		if origin.Op != "create" || runner || source != nil || delivery != nil || !owner && (access == nil || !access.May(domain.WorkPlan)) {
+			return empty, domain.NewError(domain.ErrPermissionDenied, "Only the owner or a member whose access groups allow planning may create a task from chat.", "")
 		}
 		if err = s.store.CheckMessageSource(ctx, room.Slug, origin.Source); err != nil {
 			return empty, err
@@ -426,6 +427,7 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 			"lead": access != nil && access.Role == "lead", "workerOnly": access != nil && access.Role != "lead",
 			"held":  room.Paused || room.MaxAutoTurns > 0 && room.AutoTurnsUsed >= room.MaxAutoTurns,
 			"board": view.Board, "change": change, "messageSource": origin.Source, "roster": members, "leadSeats": view.LeadSeats, "invitedSeats": view.InvitedSeats,
+			"workRoles": view.WorkRoles, "reviewSeats": view.ReviewSeats,
 		})
 		if err != nil {
 			return empty, err
@@ -457,7 +459,7 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 		commit := &domain.CompanyCommit{
 			Delivery: delivery, Source: source, MessageSource: origin.Source, ID: result.ID, Revision: result.Revision, Board: result.Board, Targets: result.Targets,
 			Roster: members, Session: session, MemberBoard: memberBoard, Action: change, LeadSeats: view.LeadSeats,
-			InvitedSeats: view.InvitedSeats,
+			InvitedSeats: view.InvitedSeats, WorkRoles: view.WorkRoles,
 		}
 		// Only a successful policy transition may yield a stop receipt.
 		control := &domain.PostControlOptions{
@@ -516,7 +518,7 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 			_ = s.ensureVerdictCards(room.Slug, result.Board)
 			s.kickArena(room.Slug)
 		}
-		return s.actionView(ctx, room.Slug, domain.CompanyView{Revision: result.Revision, Board: result.Board, Receipt: receipt, Dispatch: result.Dispatch, LeadSeats: view.LeadSeats, InvitedSeats: view.InvitedSeats})
+		return s.actionView(ctx, room.Slug, domain.CompanyView{Revision: result.Revision, Board: result.Board, Receipt: receipt, Dispatch: result.Dispatch, LeadSeats: view.LeadSeats, InvitedSeats: view.InvitedSeats, WorkRoles: view.WorkRoles, ReviewSeats: view.ReviewSeats})
 	}
 	return empty, domain.NewError(domain.ErrRoomMismatch, "Concurrent change, refresh the project.", "")
 }

@@ -289,7 +289,7 @@ test('chat intake queues a same-room task with an exact source version and no co
     request_id: 'chat-1-totals',
     message_source: { room: 'general', ...ref },
   };
-  await assert.rejects(worker.act(change), /owner or an invited Lead/);
+  await assert.rejects(worker.act(change), /owner or a member whose access groups allow planning/);
   await assert.rejects(
     lead.act({ ...change, message_source: { ...change.message_source, room: 'delivery' } }),
     /from this channel/,
@@ -446,7 +446,7 @@ test('seat approvals survive a restart and concurrent decisions keep the worker 
     note: 'Separate receipts check',
     version: 0,
   };
-  await assert.rejects(worker.web(ask), /Only a Lead/);
+  await assert.rejects(worker.web(ask), /do not allow dispatching work/);
   const created = await manager.web(ask);
   const pending = created.board.departments[0].capacity_request;
   assert.ok(pending);
@@ -1196,12 +1196,12 @@ test('invited MCP members retain board roles until the owner revokes channel acc
   const staff = await invite('Builder', 'worker');
   await assert.rejects(
     hub.owner({ op: 'open', title: 'Unauthorized appointment', member: staff.member }),
-    /Lead access/,
+    /allow planning or dispatching work/,
   );
   await hub.owner({ op: 'open', title: 'Test assigned work', member: director.member });
   await assert.rejects(
     director.act({ op: 'department', title: 'Test', member: staff.member, capacity: 1 }),
-    /Lead access/,
+    /allow planning or dispatching work/,
   );
   const department = (
     await director.act({ op: 'department', title: 'Build', member: lead.member, capacity: 1 })
@@ -1990,8 +1990,8 @@ test('two invited Leads converge on a single project and intake with a durable e
     hub.invite('Worker', 'worker'),
   ]);
   const open = { op: 'open', title: 'Invoices' };
-  await assert.rejects(w.act({ ...open, lead: true }), /Only a Lead/);
-  await assert.rejects(w.web({ ...open, human: true }), /Only a Lead/);
+  await assert.rejects(w.act({ ...open, lead: true }), /do not allow planning work/);
+  await assert.rejects(w.web({ ...open, human: true }), /do not allow planning work/);
   await assert.rejects(
     hub.request('rooms/general/company', 'POST', open, a.token, 'X-Hakengaisya-Owner'),
     /FORBIDDEN/,
@@ -2519,7 +2519,7 @@ test('the receiving team can open a handoff for claims after a restart', async (
   assert.deepEqual(mention.mentions, [receiver.member]);
   const offer = { op: 'offer_handoff', id: received.id, version: received.version };
   await assert.rejects(sender.act(offer), /department lead/);
-  await assert.rejects(worker.act(offer), /Lead/);
+  await assert.rejects(worker.act(offer), /do not allow dispatching work/);
   await assert.rejects(worker.web({ ...offer, op: 'claim' }), /receiving lead/);
   await hub.stop();
   hub = await launch(db);

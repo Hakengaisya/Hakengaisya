@@ -276,8 +276,9 @@ func completeDelivery(ctx context.Context, c, live domain.DeliveryCard, actor, s
 	if c.Stale && c.Merge != nil && c.Merge.Decision == "allow" {
 		c.Merge.Decision = "expired"
 	}
-	owner := domain.Scope(ctx) == nil
-	c.CanReview = !c.Closed && !c.Stale && live.State == "review" && actor == c.Reviewer && actor != c.Worker && (owner || domain.Scope(ctx).Role == "lead")
+	scope := domain.Scope(ctx)
+	owner := scope == nil
+	c.CanReview = !c.Closed && !c.Stale && live.State == "review" && actor == c.Reviewer && actor != c.Worker && (owner || scope.Role == "lead" && scope.May(domain.WorkReview))
 	c.CanMerge = !c.Closed && !c.Stale && owner && (c.Merge == nil || c.Merge.Decision == "defer")
 	return c, actor, nil
 }

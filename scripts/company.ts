@@ -199,6 +199,10 @@ if (action === 'build' || action === 'test' || action === 'package' || action ==
         'scripts/verify-message-privacy.ts',
         'scripts/verify-disputes.ts',
         'scripts/verify-usage.ts',
+        'scripts/verify-reply-mode.ts',
+        'scripts/verify-mention-delivery.ts',
+        'scripts/verify-speech.ts',
+        'scripts/verify-work-roles.ts',
       ],
       web,
     );

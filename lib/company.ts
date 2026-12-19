@@ -249,9 +249,82 @@ export interface CompanyRequest {
   leadSeats?: string[];
   /** Every invitation seat in the room; its client binding does not decide authority. */
   invitedSeats?: string[];
+  /** D50: the resolved work roles of every invitation seat, sent by the Hub. */
+  workRoles?: Record<string, WorkRole[]>;
   roster: Seat[];
   board: Board | null;
   change: Action;
+}
+export type WorkRole = 'plan' | 'execute' | 'review' | 'dispatch';
+// The work role an AI seat needs for each operation (D50); positions still bound where it may act.
+// Submitting or stopping work already started, the owner's operations and dispute participation
+// need no role. Who may close a review beyond this is D52's review policy.
+const WORK_OF_OP: Partial<Record<string, WorkRole>> = {
+  open: 'plan',
+  intake: 'plan',
+  department: 'plan',
+  rename_department: 'plan',
+  remove_department: 'plan',
+  create: 'plan',
+  revise: 'plan',
+  cancel: 'plan',
+  claim: 'execute',
+  start: 'execute',
+  vote: 'review',
+  accept: 'review',
+  return: 'review',
+  assign: 'dispatch',
+  handoff: 'dispatch',
+  offer_handoff: 'dispatch',
+  staff: 'dispatch',
+  release: 'dispatch',
+  capacity: 'dispatch',
+  request_capacity: 'dispatch',
+  approve_capacity: 'dispatch',
+  decline_capacity: 'dispatch',
+  withdraw_capacity: 'dispatch',
+};
+const WORK_REFUSAL: Record<WorkRole, string> = {
+  plan: 'Your access groups do not allow planning work. Send the brief to a member who may plan.',
+  execute: 'Your access groups do not allow taking work. Ask the lead to assign another employee.',
+  review: 'Your access groups do not allow reviewing work. Ask the owner or another reviewer.',
+  dispatch:
+    'Your access groups do not allow dispatching work. Send the brief to a member who may dispatch.',
+};
+// Operations open to worker-level invitations when the Hub sends no work roles.
+const WORKER_OPS = [
+  'claim',
+  'start',
+  'submit',
+  'stopped',
+  'vote',
+  'dispute_submit',
+  'dispute_rebut',
+  'dispute_respond',
+  'dispute_withdraw',
+];
+function invitedSeat(input: CompanyRequest, id: string) {
+  return input.invitedSeats
+    ? input.invitedSeats.includes(id)
+    : input.roster.find((s) => s.member_id === id)?.client_type === 'invited';
+}
+/**
+ * D50: whether a seat holds a work role. The Hub sends the resolved roles of every invitation
+ * seat; seats outside an invitation are not limited by roles. Without workRoles the invitation
+ * role decides as before D50: the actor's lead and workerOnly flags, and leadSeats for others.
+ */
+function holdsWork(input: CompanyRequest, id: string, role: WorkRole) {
+  if (input.workRoles) return !invitedSeat(input, id) || !!input.workRoles[id]?.includes(role);
+  if (id === input.actor)
+    return role === 'plan'
+      ? input.lead === true && !input.workerOnly
+      : role !== 'dispatch' || !input.workerOnly;
+  return (
+    !invitedSeat(input, id) ||
+    !!input.leadSeats?.includes(id) ||
+    role === 'execute' ||
+    role === 'review'
+  );
 }
 const label = (s: unknown, field: string, limit = 500) => {
   check(isText(s) && s.trim().length <= limit, `Supply ${field} (up to ${limit} characters)`);
@@ -520,8 +593,11 @@ export function nextCompanyWork(input: CompanyRequest) {
     seat && !seat.muted && seat.status !== 'offline' && !chatOnly(seat),
     'Use a connected work seat',
   );
+  const dispatches = holdsWork(input, actor, 'dispatch');
+  const executes = holdsWork(input, actor, 'execute');
+  const reviews = holdsWork(input, actor, 'review');
   const requests =
-    held || workerOnly
+    held || !dispatches
       ? []
       : board?.departments.flatMap((d) =>
           d.capacity_request?.supervisor === actor && supervisor(board, d) === actor
@@ -530,7 +606,7 @@ export function nextCompanyWork(input: CompanyRequest) {
         );
   const goal =
     board &&
-    !workerOnly &&
+    (dispatches || holdsWork(input, actor, 'plan')) &&
     (actor === board.director || board.departments.some((d) => d.lead === actor))
       ? goalAtHead(board)
       : undefined;
@@ -641,6 +717,7 @@ export function nextCompanyWork(input: CompanyRequest) {
       }
     } else if (
       !workerOnly &&
+      reviews &&
       j.state === 'review' &&
       actor === (j.reviewer ?? d.lead) &&
       actor !== j.worker
@@ -664,6 +741,7 @@ export function nextCompanyWork(input: CompanyRequest) {
           (j.review_votes?.length ?? 0) < (j.review_policy?.required_count ?? 0),
       });
     } else if (
+      reviews &&
       j.state === 'review' &&
       canVote(board, j, seat) &&
       !j.review_votes?.some((v) => v.member === actor) &&
@@ -679,7 +757,7 @@ export function nextCompanyWork(input: CompanyRequest) {
         review_policy: j.review_policy,
         review_revision: j.review_revision,
       });
-    } else if (!workerOnly && j.state === 'queued' && actor === d.lead) {
+    } else if (dispatches && j.state === 'queued' && actor === d.lead) {
       const pending = waitingFor(board, j);
       const retired = held ? [] : retiredInputs(board, j, pending);
       items.push({
@@ -696,6 +774,7 @@ export function nextCompanyWork(input: CompanyRequest) {
     } else if (
       j.state === 'queued' &&
       d.staff.includes(actor) &&
+      executes &&
       !j.review_policy?.reviewers?.includes(actor) &&
       !busy(board, actor) &&
       availableForClaim(board, j)
@@ -746,29 +825,45 @@ export function changeCompany(input: CompanyRequest) {
     const invited = input.invitedSeats
       ? input.invitedSeats.includes(s.member_id)
       : s.client_type === 'invited';
+    // A management position needs planning or dispatching; what the holder may do there follows
+    // its own roles.
     check(
-      !invited || input.leadSeats?.includes(s.member_id),
-      'Choose an employee with Lead access',
+      !invited ||
+        (input.workRoles
+          ? holdsWork(input, s.member_id, 'plan') || holdsWork(input, s.member_id, 'dispatch')
+          : input.leadSeats?.includes(s.member_id)),
+      input.workRoles
+        ? 'Choose an employee whose access groups allow planning or dispatching work'
+        : 'Choose an employee with Lead access',
     );
     return s.member_id;
   };
   if (!human) seat(actor);
-  const canOpen = !human && input.lead === true;
-  if (input.workerOnly)
+  const canOpen =
+    !human &&
+    (input.workRoles
+      ? invitedSeat(input, actor) && holdsWork(input, actor, 'plan')
+      : input.lead === true);
+  if (!human && input.workRoles) {
+    const need = WORK_OF_OP[c.op];
+    if (need) check(holdsWork(input, actor, need), WORK_REFUSAL[need]);
+    // Registering one's own work also takes it on; naming a worker dispatches the task.
+    if (c.op === 'intake') check(holdsWork(input, actor, 'execute'), WORK_REFUSAL.execute);
+    if ((c.op === 'create' || c.op === 'revise') && c.worker)
+      check(holdsWork(input, actor, 'dispatch'), WORK_REFUSAL.dispatch);
+  }
+  // Work goes only to a seat that may start it.
+  if (input.workRoles && c.worker && ['assign', 'create', 'revise'].includes(c.op))
     check(
-      [
-        'claim',
-        'start',
-        'submit',
-        'stopped',
-        'vote',
-        'dispute_submit',
-        'dispute_rebut',
-        'dispute_respond',
-        'dispute_withdraw',
-      ].includes(c.op),
-      'Only a Lead can manage the board. Send the prepared brief to a Lead or owner.',
+      holdsWork(input, c.worker, 'execute'),
+      'Choose an employee whose access groups allow taking work',
     );
+  // Signoff by worker-level invitations waits for the review policy (D52).
+  if (
+    input.workerOnly &&
+    (input.workRoles ? c.op === 'accept' || c.op === 'return' : !WORKER_OPS.includes(c.op))
+  )
+    check(false, 'Only a Lead can manage the board. Send the prepared brief to a Lead or owner.');
   const ownerID = `human_${room}`;
   const reviewerFor = (worker: string, policy?: ReviewPolicy) => {
     if (policy?.mode === 'human_only') return ownerID;
@@ -992,7 +1087,7 @@ export function changeCompany(input: CompanyRequest) {
     check(
       c.op === 'create' &&
         src.room === room &&
-        (human || input.lead) &&
+        (human || holdsWork(input, actor, 'plan')) &&
         !!c.request_id &&
         !c.worker,
       'Queue a chat request with a stable request ID before assignment',
@@ -1590,7 +1685,7 @@ export function changeCompany(input: CompanyRequest) {
         'Claim tasks in your own department. Ask its lead to add you.',
       );
       check(
-        !pendingHandoff(j) || (actor === d.lead && !input.workerOnly),
+        !pendingHandoff(j) || (actor === d.lead && holdsWork(input, actor, 'dispatch')),
         'Wait for the receiving lead to assign this handoff or open it for team claims',
       );
       const original = originalTask(board, j);

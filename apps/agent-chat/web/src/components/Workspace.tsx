@@ -36,7 +36,7 @@ import {
 } from "lucide-react";
 import { ServerButton } from "./ServerButton";
 import { activity, activityLabels, compactCount } from "../serverActivity";
-import { AccessGroups, Badges, GroupDetails, GroupPicker, type GroupEdit } from "./AccessGroups";
+import { AccessGroups, Badges, GroupDetails, GroupPicker, WorkRoles, type GroupEdit } from "./AccessGroups";
 import { api, request, setStoredToken } from "../api/client";
 import { DEFAULT_TURN_LIMIT } from "../types/domain";
 import { dutyGroupName, replyMode, replyModeText, replyModes } from "../replyMode";
@@ -1216,6 +1216,7 @@ export function Editor({
                     {p.role} · {p.channels.length} {p.channels.length === 1 ? "channel" : "channels"}
                   </small>
                   <Badges tags={groups.filter((g) => g.access_ids?.includes(p.id))} />
+                  <WorkRoles work={p.work} />
                 </span>
                 {list?.notice && list.id === p.id ? (
                   <span className="access-saved" role="status"><Check size={14} />Saved</span>
@@ -1250,6 +1251,7 @@ export function Editor({
           {panel === "profile" && self && (
             <>
               <GroupDetails groups={groups} />
+              <WorkRoles work={self.work} />
               <label>
                 Position
                 <input
@@ -1542,6 +1544,7 @@ export function Editor({
                   </button>
                 ))}
               </div>
+              <WorkRoles work={person?.work} />
               <GroupPicker groups={groups} member={person} edits={groupEdits} setEdits={setGroupEdits} />
               <section className="channel-picker">
                 <strong>Channel access</strong>

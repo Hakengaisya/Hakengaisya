@@ -39,7 +39,7 @@ func (s *Store) LinkExistingTask(ctx context.Context, source domain.ChecklistSou
 		return false, badInput("Task changed or no longer available. Refresh Tasks.")
 	}
 	if a := domain.Scope(ctx); a != nil {
-		if a.Role != "lead" || a.Seats[project] != lead {
+		if !a.May(domain.WorkPlan) || a.Seats[project] != lead {
 			return false, badInput("Only the department lead or owner can link this task.")
 		}
 		for _, slug := range []string{project, source.Room} {
@@ -80,7 +80,7 @@ func (s *Store) LinkExistingTask(ctx context.Context, source domain.ChecklistSou
 // Only offer a link when the viewer can edit a checklist in this server.
 func (s *Store) LinkableTasks(ctx context.Context, project string) ([]domain.RoadmapSyncHint, error) {
 	a := domain.Scope(ctx)
-	if a != nil && (a.Role != "lead" || !a.Writable[project]) {
+	if a != nil && (!a.May(domain.WorkPlan) || !a.Writable[project]) {
 		return nil, nil
 	}
 	owner := a == nil

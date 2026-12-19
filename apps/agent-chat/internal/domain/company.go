@@ -31,6 +31,7 @@ type CompanyCommit struct {
 	Runner          bool
 	LeadSeats       []string
 	InvitedSeats    []string
+	WorkRoles       map[string][]string
 	Action          json.RawMessage
 }
 
@@ -166,7 +167,12 @@ type CompanyView struct {
 	Dispatch        json.RawMessage         `json:"dispatch,omitempty"`
 	LeadSeats       []string                `json:"lead_seats"`
 	InvitedSeats    []string                `json:"invited_seats"`
-	Receipt         *CompanyReceipt         `json:"receipt,omitempty"`
-	Revision        int64                   `json:"revision"`
-	Board           json.RawMessage         `json:"board"`
+	// WorkRoles maps every invitation seat to its resolved work roles (D50).
+	WorkRoles map[string][]string `json:"work_roles"`
+	// ReviewSeats lists the room's members who may review: the owner, seats outside an
+	// invitation and invitation seats holding the review role.
+	ReviewSeats []string        `json:"review_seats"`
+	Receipt     *CompanyReceipt `json:"receipt,omitempty"`
+	Revision    int64           `json:"revision"`
+	Board       json.RawMessage `json:"board"`
 }

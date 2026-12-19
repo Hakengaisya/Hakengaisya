@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 )
 
@@ -76,6 +77,18 @@ type Access struct {
 	Channels     []string          `json:"channels"`
 	Seats        map[string]string `json:"seats"`
 	Writable     map[string]bool   `json:"writable"`
+	// Work is the invitation's resolved work roles (D50); nil before resolution.
+	Work []string `json:"work"`
+}
+
+// May reports whether the invitation holds a work role. An invitation not resolved from the
+// store keeps the defaults of its role.
+func (a *Access) May(role string) bool {
+	work := a.Work
+	if work == nil {
+		work = ResolveWork(a.Role, nil)
+	}
+	return slices.Contains(work, role)
 }
 
 type Directory struct {
@@ -109,7 +122,16 @@ func (a *Access) Allows(r Room) bool {
 }
 
 // CanWrite reports whether the invitation may publish in the channel: post in a chat channel,
-// or edit a roadmap. Announcements and roadmaps are for Leads; Workers read them.
+// publish an announcement (Leads) or edit a roadmap (the plan work role).
 func (a *Access) CanWrite(r Room) bool {
-	return a.Allows(r) && (r.ChannelType != "announcement" && r.ChannelType != "roadmap" || Rank(a.Role) >= 2)
+	if !a.Allows(r) {
+		return false
+	}
+	switch r.ChannelType {
+	case "announcement":
+		return Rank(a.Role) >= 2
+	case "roadmap":
+		return a.May(WorkPlan)
+	}
+	return true
 }

@@ -1,9 +1,30 @@
 import { useState } from "react";
-import { BellRing, Check, ChevronLeft, ChevronRight, MessageSquare, Plus, ShieldCheck, Tags, Trash2 } from "lucide-react";
+import {
+  BellRing,
+  Briefcase,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  MessageSquare,
+  Plus,
+  ShieldCheck,
+  Tags,
+  Trash2,
+} from "lucide-react";
 import { request } from "../api/client";
 import type { Access, AccessGroup, Server, Tag, TagColor, WakeLevel } from "../types/domain";
 import { GitHubRules, RuleSummary, cleanRule, incomplete, rulesOf } from "./GitHubRules";
 import { speechLevel, speechLevels } from "../speech";
+import {
+  chooseWork,
+  normalizeWork,
+  toggleWork,
+  workChosenHint,
+  workNotSetHint,
+  workRoles,
+  workRolesText,
+  workSummary,
+} from "../workRoles";
 import "../styles/access-groups.css";
 
 const colors: TagColor[] = ["violet", "blue", "green", "amber", "rose"];
@@ -36,7 +57,8 @@ function Scope({ group }: { group: AccessGroup }) {
   const rules = rulesOf(group);
   const wake = group.wake && wakeLevels.find((w) => w.level === group.wake);
   const speech = speechLevel(group.speech);
-  if (!rules.length && !wake && !speech) return <small>Label only</small>;
+  const work = workSummary(group.work);
+  if (!rules.length && !wake && !speech && !work) return <small>Label only</small>;
   return (
     <>
       {rules.map((rule, i) => (
@@ -52,8 +74,23 @@ function Scope({ group }: { group: AccessGroup }) {
           <MessageSquare size={13} /> Speech · {speech.label}
         </small>
       )}
+      {work && (
+        <small className="group-scope">
+          <Briefcase size={13} /> {work}
+        </small>
+      )}
     </>
   );
+}
+
+// An invitation's resolved work roles; nothing when the Hub did not send them.
+export function WorkRoles({ work }: { work?: string[] }) {
+  const text = workRolesText(work);
+  return text ? (
+    <small className="group-scope">
+      <Briefcase size={13} /> {text}
+    </small>
+  ) : null;
 }
 
 export function GroupDetails({ groups }: { groups: AccessGroup[] }) {
@@ -212,6 +249,7 @@ export function AccessGroups({
             name: draft.name.trim(),
             wake: draft.wake ?? "",
             speech: draft.speech ?? "",
+            work: normalizeWork(draft.work),
             git_push: undefined,
             github: rules.map(cleanRule),
           };
@@ -327,6 +365,47 @@ export function AccessGroups({
             </label>
           ))}
         </div>
+      </section>
+      <section className="group-stack" role="radiogroup" aria-label="Work roles">
+        <strong>Work roles</strong>
+        <div className="group-choices">
+          <label className="group-line">
+            <input type="radio" name="work" checked={!draft.work} onChange={() => update({ work: undefined })} />
+            <span>
+              <strong>Not set</strong>
+              <small>{workNotSetHint}</small>
+            </span>
+          </label>
+          <label className="group-line">
+            <input
+              type="radio"
+              name="work"
+              checked={!!draft.work}
+              onChange={() => update({ work: chooseWork(draft.work) })}
+            />
+            <span>
+              <strong>Choose roles</strong>
+              <small>{workChosenHint}</small>
+            </span>
+          </label>
+        </div>
+        {draft.work && (
+          <div className="group-choices" role="group" aria-label="Chosen work roles">
+            {workRoles.map(({ role, label, hint }) => (
+              <label className="group-line" key={role}>
+                <input
+                  type="checkbox"
+                  checked={draft.work!.includes(role)}
+                  onChange={(e) => update({ work: toggleWork(draft.work, role, e.target.checked) })}
+                />
+                <span>
+                  <strong>{label}</strong>
+                  <small>{hint}</small>
+                </span>
+              </label>
+            ))}
+          </div>
+        )}
       </section>
       <section className="group-stack">
         <div className="group-heading">

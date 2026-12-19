@@ -469,7 +469,7 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 					eligible := d.Lead == seat || !e.AwaitingLead && slices.Contains(d.Staff, seat)
 					e.CanClaim = j.State == "queued" && len(e.WaitingFor) == 0 && e.BlockedBy == "" && e.DuplicateOf == "" && seat != "" && eligible && !busy && !r.Paused &&
 						(r.MaxAutoTurns == 0 || r.AutoTurnsUsed < r.MaxAutoTurns) && a.Writable[r.Slug] &&
-						(!e.AwaitingLead || a.Role == "lead") &&
+						a.May(domain.WorkExecute) && (!e.AwaitingLead || a.May(domain.WorkDispatch)) &&
 						(j.ReviewPolicy == nil || !slices.Contains(j.ReviewPolicy.Reviewers, seat))
 				}
 			}

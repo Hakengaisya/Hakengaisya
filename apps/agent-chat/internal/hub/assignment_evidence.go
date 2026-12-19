@@ -25,7 +25,7 @@ func (s *Service) CompareAssignments(ctx context.Context, slug, task string) (do
 	}
 	a := domain.Scope(ctx)
 	denied := domain.NewError(domain.ErrPermissionDenied, "Only the department lead or owner can compare assignments.", "")
-	if room.Archived || a != nil && (a.Role != "lead" || !a.CanWrite(room)) {
+	if room.Archived || a != nil && (!a.May(domain.WorkDispatch) || !a.CanWrite(room)) {
 		return empty, denied
 	}
 	view, err := s.store.Company(ctx, room.Slug)
@@ -89,7 +89,7 @@ func (s *Service) CompareAssignments(ctx context.Context, slug, task string) (do
 	}
 	if a != nil {
 		fresh, err := s.ResolveAccess(ctx, a.Digest)
-		if err != nil || fresh.Seats[room.Slug] != a.Seats[room.Slug] || fresh.Role != "lead" || !fresh.Writable[room.Slug] {
+		if err != nil || fresh.Seats[room.Slug] != a.Seats[room.Slug] || !fresh.May(domain.WorkDispatch) || !fresh.Writable[room.Slug] {
 			return empty, denied
 		}
 	}

@@ -24,7 +24,11 @@ export interface Access {
   channels: string[];
   seats: Record<string, string>;
   writable: Record<string, boolean>;
+  /** Resolved work roles of this invitation: its groups' union when any group sets work, else its role's defaults. */
+  work?: WorkRole[];
 }
+// Contract order: plan, execute, review, dispatch.
+export type WorkRole = "plan" | "execute" | "review" | "dispatch";
 export type TagColor = "violet" | "blue" | "green" | "amber" | "rose";
 export interface Tag {
   id: string;
@@ -51,6 +55,8 @@ export interface AccessGroup extends Tag {
   wake?: WakeLevel;
   /** Missing or empty: the group does not limit posting. A member takes the most permissive level its groups set. */
   speech?: SpeechLevel;
+  /** Missing or null: the group does not change work roles. A set (even empty) replaces the invitation role's defaults; sets from several groups add up. */
+  work?: WorkRole[] | null;
 }
 // Most permissive first: priority, normal, mentions; "" means not set.
 export type WakeLevel = "" | "normal" | "mentions" | "priority";

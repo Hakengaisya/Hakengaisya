@@ -19,18 +19,20 @@ Each setting is optional on a group. A member gets the most permissive value amo
 
 ## Work roles
 
-`work`: a set of `plan`, `execute`, `review` and `dispatch`. When any of a seat's groups sets `work`, the union of those sets replaces the role defaults, so a group can both widen and narrow (DEC-046). Role defaults without such a group: Lead has all four, worker has `execute` and `review`.
+`work`: a set of `plan`, `execute`, `review` and `dispatch`. When any of a seat's groups sets `work`, the union of those sets replaces the role defaults, so a group can both widen and narrow (DEC-046). Role defaults without such a group: Lead has all four, worker has `execute` and `review`. An empty set is a choice, not "unset": it removes every role its members do not get from another group. Seats outside an invitation are not limited by work roles.
 
 | Role | Allows |
 | --- | --- |
-| `plan` | Open a project (`open`, the registration half of `intake`), organize departments, `create`, `roadmap_to_task`, existing-task links, chat intake, Work feed channels and roadmap checklist edits |
-| `execute` | `claim`, `start`, `submit`; `intake` needs `plan` and `execute` because the seat registers and does the work |
-| `review` | `vote`, and accept or return as reviewer; who closes a review stays D52's, which reads the seats holding this role (`reviewSeats`, Dev #294) as its eligibility test |
-| `dispatch` | Being appointed director or department lead (`manager`), and `assign`, `handoff`, handoff offers and capacity requests in the departments the seat leads |
+| `plan` | Open a project (`open`, the first `create` that opens one, the registration half of `intake`), organize departments (`department`, `rename_department`, `remove_department`), `create`, `revise` and `cancel`, `roadmap_to_task`, existing-task links, chat intake, Work feed channels and roadmap checklist edits |
+| `execute` | `claim`, `start`, and receiving work (`assign`, or `create`/`revise` naming a worker); `intake` needs `plan` and `execute` because the seat registers and does the work |
+| `review` | `vote`, and `accept` or `return` as reviewer, with the matching inbox items and delivery-card buttons; who closes a review stays D52's, which reads the seats holding this role (`reviewSeats`, Dev #294) as its eligibility test |
+| `dispatch` | `assign`, naming a worker in `create` or `revise`, `handoff`, `offer_handoff`, `staff`, `release`, and capacity requests, decisions and settings, in the departments the seat leads or supervises |
+
+Positions: a director or department lead (`manager`) must hold `plan` or `dispatch`, the way it needed Lead access before; what the holder may do there follows its own roles, so a planning-only director writes briefs for a dispatch-only lead, who staffs the team and assigns them.
 
 A reviewer need not rank above the producer; an independent peer is enough (DEC-028). Review scope by level (a worker reviews worker-level work, only a project lead reviews the whole project) is a later refinement the owner has not asked for yet. Positions still bound the scope: a seat with `dispatch` dispatches only in departments it leads. Not covered by work roles: a stop acknowledgement is always allowed, so a stop can never be blocked; announcements, channel creation, usage visibility (DEC-042) and channel archiving keep their current rules. A seat that loses a role keeps finishing what it already started (submit, stop) but cannot claim, start, vote or dispatch anew.
 
-Enforcement: the store resolves each seat's roles from its invitation role and groups. The policy receives the actor's roles and the seats eligible for management positions instead of `lead`, `workerOnly` and `leadSeats`; the Hub-side gates listed above test the role they stand for. The review eligibility and the policy input are coordinated with D52 because both change `lib/company.ts`.
+Enforcement: the store resolves each seat's roles from its invitation role and groups (`domain.ResolveWork`, called from `store/access.go` and `store/company.go`). The board view and the policy request carry `workRoles` (the roles of every invitation seat) and `reviewSeats` (the owner, seats outside an invitation and invitation seats holding `review`) beside `leadSeats` and `invitedSeats`, which D52 keeps using (Dev #298). With `workRoles` the policy gates each operation by its role (`WORK_OF_OP` in `lib/company.ts`); a request without it keeps the invitation-role rules. Signoff by worker-level invitations stays refused until D52 changes it. A commit rechecks the roles with the seats, so a group edited between evaluation and commit refuses the change (`commitCompany`). The Hub-side gates listed above test the role they stand for, as do the roadmap claim flag (`hub/roadmap_tasks.go`) and the delivery card's review buttons (`store/delivery.go`).
 
 ## Speech
 

@@ -74,6 +74,10 @@ func (s *Store) permissions(ctx context.Context, digest string) ([]domain.Access
 		query += "WHERE a.digest=? "
 		args = append(args, digest)
 	}
+	work, err := groupWork(ctx, s.reader, digest)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.reader.QueryContext(ctx, query+"ORDER BY a.rowid, r.slug", args...)
 	if err != nil {
 		return nil, err
@@ -91,6 +95,7 @@ func (s *Store) permissions(ctx context.Context, digest string) ([]domain.Access
 			a.Seats = map[string]string{}
 			a.Writable = map[string]bool{}
 			a.Channels = []string{}
+			a.Work = domain.ResolveWork(a.Role, work[a.ID])
 			out = append(out, a)
 		}
 		if !member.Valid {

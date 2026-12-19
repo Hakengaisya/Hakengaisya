@@ -435,7 +435,7 @@ func routeWork(ctx context.Context, tx *sql.Tx, c *domain.CompanyCommit, origin 
 		return nil, nil
 	}
 	a := domain.Scope(ctx)
-	canCreate := origin.AuthorIsHuman || a != nil && a.Role == "lead"
+	canCreate := origin.AuthorIsHuman || a != nil && a.May(domain.WorkPlan)
 	var updates []domain.FeedUpdate
 	for _, purpose := range []string{"progress", "review"} {
 		// A channel's own live feed takes its updates; otherwise they go to the pair its server

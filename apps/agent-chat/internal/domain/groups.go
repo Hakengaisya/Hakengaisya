@@ -2,6 +2,7 @@ package domain
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -40,6 +41,38 @@ type AccessGroup struct {
 	Wake string `json:"wake,omitempty"`
 	// Speech is when the group's members may post chat; empty leaves it unset.
 	Speech string `json:"speech,omitempty"`
+	// Work is the work roles the group's members hold; nil leaves them unset.
+	Work *[]string `json:"work,omitempty"`
+}
+
+// Work roles of an access group (D50).
+const (
+	WorkPlan     = "plan"     // open projects, organize departments, create and revise tasks, edit roadmaps
+	WorkExecute  = "execute"  // claim and start tasks
+	WorkReview   = "review"   // cross-review votes; signoff follows the task's review policy
+	WorkDispatch = "dispatch" // hold a management position, assign, hand off, manage capacity
+)
+
+// WorkRoles lists every work role in display order.
+var WorkRoles = []string{WorkPlan, WorkExecute, WorkReview, WorkDispatch}
+
+// ResolveWork returns an invitation's work roles: the union of the roles its groups set, or the
+// defaults of its invitation role when none of its groups sets any (a Lead holds every role, a
+// worker executes and reviews).
+func ResolveWork(role string, sets [][]string) []string {
+	if len(sets) == 0 {
+		if role == "lead" {
+			return slices.Clone(WorkRoles)
+		}
+		return []string{WorkExecute, WorkReview}
+	}
+	out := []string{}
+	for _, r := range WorkRoles {
+		if slices.ContainsFunc(sets, func(set []string) bool { return slices.Contains(set, r) }) {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // Wake levels of an access group (D50). A member takes the most permissive level among its groups
@@ -132,6 +165,17 @@ func (g *AccessGroup) Validate() error {
 	}
 	if _, ok := speechRank[g.Speech]; g.Speech != "" && !ok {
 		return NewError(ErrInvalidArgument, "Choose a speech level: free, queue, addressed or silent.", "")
+	}
+	if g.Work != nil {
+		set := *g.Work
+		for i, r := range set {
+			if !slices.Contains(WorkRoles, r) || slices.Contains(set[:i], r) {
+				return NewError(ErrInvalidArgument, "Choose each work role once: plan, execute, review or dispatch.", "")
+			}
+		}
+		// Store the roles in display order so equal sets compare equal.
+		ordered := ResolveWork("", [][]string{set})
+		g.Work = &ordered
 	}
 	if g.GitPush != nil && len(g.GitHub) > 0 {
 		return NewError(ErrInvalidArgument, "Use either legacy branch access or a list of GitHub rules.", "")
