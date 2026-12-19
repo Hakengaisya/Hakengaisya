@@ -231,6 +231,42 @@ func TestAssignedWorkWithoutAListenerIsExplainedToItsLead(t *testing.T) {
 	}
 }
 
+func TestAStopRequestWaitsForItsReceiptAndIsNotResumedOnceAnswered(t *testing.T) {
+	s := newStallHub(t, 20*time.Millisecond)
+	if _, err := s.svc.UpdateMember(context.Background(), "delivery", s.secondSeat, domain.UpdateMemberInput{AutoWake: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.reply = "read"
+	s.mu.Unlock()
+	id, _ := s.assign("exports", s.secondSeat)
+	s.act(s.secondCtx, s.secondSeat, "s-second", map[string]any{"op": "start", "id": id, "version": s.version(id)})
+	if w := s.wait(id); w != nil {
+		t.Fatalf("a started task reported as waiting: %+v", w)
+	}
+
+	// The Lead changes the task. Until the worker confirms it stopped, that receipt is the step.
+	before := s.launched()
+	s.act(s.leadCtx, s.leadSeat, "s-lead", map[string]any{
+		"op": "revise", "id": id, "version": s.version(id), "department": "D2", "title": "exports v2", "acceptance": "Checked twice", "writes": []string{"web/exports"},
+	})
+	w := s.wait(id)
+	if w == nil || w.For != "stop" || w.On != s.secondSeat || w.Notice != "pending" {
+		t.Fatalf("a stop request: %+v", w)
+	}
+	s.act(s.secondCtx, s.secondSeat, "s-second", map[string]any{"op": "stopped", "id": id, "version": s.version(id), "evidence": "no writes in progress"})
+	if w = s.wait(id); w != nil && w.For == "stop" {
+		t.Fatalf("a confirmed stop is still awaited: %+v", w)
+	}
+	// Its turn ends. The stop notice was answered by the receipt, so nothing is left to resume it for.
+	s.status(s.secondCtx, "general", s.secondElsewhere, domain.StatusIdle)
+	s.status(s.secondCtx, "delivery", s.secondSeat, domain.StatusIdle)
+	time.Sleep(150 * time.Millisecond)
+	if s.launched() != before {
+		t.Fatalf("a worker that confirmed its stop was resumed %d times", s.launched()-before)
+	}
+}
+
 func TestBusyConversationIsResumedOnceAndASilentResumeIsReported(t *testing.T) {
 	s := newStallHub(t, 20*time.Millisecond)
 	owner := context.Background()
