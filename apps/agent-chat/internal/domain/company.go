@@ -13,6 +13,7 @@ type MessageSource struct {
 
 // CompanyCommit is built by the Hub after the policy engine validates a room action.
 type CompanyCommit struct {
+	PeerSigner        string
 	MessageSource     *MessageSource
 	ChangedDeliveries []string
 	ChangedVerdicts   []string

@@ -33,12 +33,15 @@ type ReviewRecord = CheckResult & {
   submitted_evidence: string;
   note?: string;
   votes?: Vote[];
+  excluded_votes?: Vote[];
+  peer_signoff?: boolean;
 };
 export type ReviewData = {
   review_history?: ReviewRecord[];
   correction?: CheckResult;
   review_policy?: ReviewPolicy;
   review_votes?: Vote[];
+  excluded_votes?: Vote[];
   review_revision?: number;
   review_outcome?: "pending" | "passed" | "failed";
   signed_by?: string;
@@ -64,13 +67,16 @@ export function ReviewHistory({ item, name }: {
           <summary>Review history · {previous.length}</summary>
           {[...previous].reverse().map(record => (
             <article key={record.revision}>
-              <strong>v{record.version} · {record.decision === "accepted" ? "Accepted" : "Returned"} by {name(record.reviewer)}</strong>
+              <strong>v{record.version} · {record.decision === "accepted" ? "Accepted" : "Returned"} by {record.peer_signoff && (record.votes?.length ?? 0) > 1 ? "independent peers" : name(record.reviewer)}</strong>
               <small>Goal v{record.goal_version} · Board revision {record.revision}</small>
               <p>Check · {record.criterion}</p>
               <p>Submitted by {name(record.worker)} · {record.result}</p>
               <p>Submission evidence · {record.submitted_evidence}</p>
               {record.note && <p>Decision · {record.note}</p>}
               {record.evidence && <p>Reviewer evidence · {record.evidence}</p>}
+              {record.excluded_votes?.map(v => (
+                <small key={v.revision}>Excluded after a reviewer change · {name(v.member)} · {v.decision === "approve" ? "Approved" : "Requested changes"} · {v.note} · {v.evidence}</small>
+              ))}
               {record.votes?.map(v => (
                 <small key={v.revision}>{name(v.member)} · {v.decision === "approve" ? "Approved" : "Requested changes"} · {v.note} · {v.evidence}</small>
               ))}
@@ -207,12 +213,12 @@ export function PolicyForm({
           )}
           <small>
             {count === 1 && !selected.length
-              ? "An independent project member can review. The assigned supervisor can also review directly."
+              ? "An independent lead signs a director's work. Other deliveries go to the direct supervisor."
               : "All " +
                 count +
                 " must vote. At least " +
                 Math.ceil((count * percent) / 100) +
-                " must approve before supervisor acceptance."}{" "}
+                " must approve. The ballot decides a director's delivery. Other work also needs supervisor sign-off."}{" "}
             Authors cannot review their own work.
           </small>
         </>
@@ -250,7 +256,7 @@ export function peersPending(item: ReviewData) {
   );
 }
 
-export function ReviewMeter({ item }: { item: ReviewData }) {
+export function ReviewMeter({ item, panel = false }: { item: ReviewData; panel?: boolean }) {
   const p = item.review_policy;
   if (!p) return null;
   if (p.mode === "human_only")
@@ -261,7 +267,7 @@ export function ReviewMeter({ item }: { item: ReviewData }) {
       </div>
     );
   const votes = item.review_votes ?? [];
-  if (!votes.length && p.required_count === 1 && !p.reviewers) return null;
+  if (!panel && !votes.length && p.required_count === 1 && !p.reviewers) return null;
   const yes = votes.filter((v) => v.decision === "approve").length;
   return (
     <div className="peer-meter" data-result={item.review_outcome}>
@@ -299,8 +305,10 @@ export function Reviewers({
   members,
   name,
   signer,
+  panel = false,
   previous = false,
 }: {
+  panel?: boolean;
   previous?: boolean;
   item: ReviewData;
   members: Member[];
@@ -374,10 +382,14 @@ export function Reviewers({
           <small>{v.evidence}</small>
         </div>
       ))}
-      <small>
-        {item.signed_by ? "Signed by " : "Final review by "}
-        {name(signer)}
-      </small>
+      {panel && votes.length > 1 && item.signed_by ? (
+        <small>Decided by {votes.length} independent reviewers</small>
+      ) : signer && (
+        <small>
+          {item.signed_by ? "Signed by " : "Final review by "}
+          {name(signer)}
+        </small>
+      )}
     </details>
   );
 }

@@ -127,6 +127,7 @@ interface View {
   revision: number;
   receipt?: { id?: string; seq: number; reused: boolean; next_claim?: { id: string; version: number } };
   lead_seats: string[];
+  review_seats?: string[];
   invited_seats: string[];
   board: Board | null;
 }
@@ -392,6 +393,37 @@ export function CompanyDesk({
     ? changeImpact(jobs, draft.job.id) : [];
   const requiredReview = reviewRequirements(owner, op, draft?.job?.review_policy);
   const myVote = (job?: Task) => job?.review_votes?.find((v) => v.member === actor);
+  const peerSignoff = (j: Task) =>
+    j.review_policy?.mode === "cross_review" && board?.director === j.worker;
+  const canReview = (id: string) => up(id) && (view?.review_seats?.includes(id) ?? true);
+  const reviewerKey = (id: string) => {
+    const seat = employees.find((m) => m.member_id === id);
+    return JSON.stringify([seat?.client_type.trim().toLowerCase(), seat?.conversation_ref?.trim().toLowerCase() || id]);
+  };
+  const peerAccess = (j: Task, id: string) => {
+    const seat = employees.find(m => m.member_id === id);
+    if (!seat || seat.muted || isChatWorker(seat.client_type) || id === j.worker ||
+        (view?.review_seats && !view.review_seats.includes(id)) || competingReviewer(j, id, jobs, teams)) return false;
+    if (reviewerKey(id) === reviewerKey(j.worker)) return false;
+    const named = j.review_policy?.reviewers;
+    return named ? named.includes(id) : peerSignoff(j) ? !!view?.lead_seats?.includes(id) : reserved.has(id);
+  };
+  const ballot = (j: Task) => {
+    if (!peerSignoff(j) || j.state !== "review") return j;
+    const votes = j.review_votes?.filter(v => peerAccess(j, v.member));
+    if (votes?.length === j.review_votes?.length) return j;
+    return { ...j, review_outcome: "pending" as const, review_votes: votes };
+  };
+  const eligiblePeer = (j: Task, id: string) => {
+    if (!up(id) || !peerAccess(j, id)) return false;
+    return !ballot(j).review_votes?.some(v => v.member !== id && reviewerKey(v.member) === reviewerKey(id));
+  };
+  const missingPeers = (j: Task) => {
+    if (j.state !== "review" || !peerSignoff(j)) return 0;
+    const available = new Set(ballot(j).review_votes?.map(v => reviewerKey(v.member)));
+    for (const m of employees) if (eligiblePeer(j, m.member_id)) available.add(reviewerKey(m.member_id));
+    return Math.max(0, (j.review_policy?.required_count ?? 1) - available.size);
+  };
   const mayVote = (j: Task) => {
     const p = j.review_policy;
     return !!(
@@ -401,10 +433,8 @@ export function CompanyDesk({
       !locked &&
       j.state === "review" &&
       p?.mode === "cross_review" &&
-      j.worker !== actor &&
-      !competingReviewer(j, actor, jobs, teams) &&
-      (p.reviewers ? p.reviewers.includes(actor) : reserved.has(actor)) &&
-      (myVote(j) || (j.review_votes?.length ?? 0) < p.required_count)
+      eligiblePeer(j, actor) &&
+      (myVote(j) || (ballot(j).review_votes?.length ?? 0) < p.required_count)
     );
   };
   const needsWorker = op === "assign" || op === "create" || op === "revise";
@@ -677,14 +707,26 @@ export function CompanyDesk({
                 </div>
               )}
               {view?.approvals?.[j.id] && <DeliveryStatus card={view.approvals[j.id]!} />}
-              {(j.state !== "queued" || !j.signed_by) && <ReviewMeter item={j} />}
+              {(j.state !== "queued" || !j.signed_by) && <ReviewMeter item={ballot(j)} panel={peerSignoff(j)} />}
+              {j.state === "review" && (j.excluded_votes?.length || ballot(j) !== j) ? (
+                <p className="company-note">A previous reviewer changed. Only eligible votes count toward this decision.</p>
+              ) : null}
+              {missingPeers(j) > 0 && (
+                <p className="company-note" role="status">
+                  {missingPeers(j)} more independent {missingPeers(j) === 1 ? "reviewer needed" : "reviewers needed"}.
+                  {j.review_policy?.reviewers
+                    ? " Reconnect the selected reviewers and check their review access."
+                    : " Invite a lead with review access to this channel."}
+                </p>
+              )}
               <div className="review-actions">
                 <Reviewers
                   previous={j.state === "queued"}
-                  item={j}
+                  panel={peerSignoff(j)}
+                  item={ballot(j)}
                   members={members}
                   name={name}
-                  signer={j.signed_by ?? j.reviewer ?? ""}
+                  signer={j.signed_by ?? (peerSignoff(j) ? "" : j.reviewer ?? "")}
                 />
                 <div className="company-row company-actions">
                   {mayVote(j) && (
@@ -724,7 +766,7 @@ export function CompanyDesk({
                         className="btn"
                         onClick={() => setDelivery(view.approvals![j.id])}
                       >
-                        Request decisions
+                        {peerSignoff(j) ? "Request merge permission" : "Request decisions"}
                       </button>
                     )
                   )}
@@ -750,7 +792,8 @@ export function CompanyDesk({
                     )}
                   {!readonly &&
                     !locked &&
-                    (owner || lead) &&
+                    !peerSignoff(j) &&
+                    (owner || (actor && canReview(actor))) &&
                     actor !== j.worker &&
                     actor === (j.reviewer ?? d.lead) &&
                     j.state === "review" && (
@@ -1054,7 +1097,7 @@ export function CompanyDesk({
             )}
             {op === "intake" && (
               <p className="company-note">
-                Register your task for independent review. Your supervisor signs off.
+                Register your task and choose who reviews the delivery.
               </p>
             )}
             {op === "remove_department" && (
@@ -1328,7 +1371,7 @@ export function CompanyDesk({
                 name={name}
                 original={op === "revise" ? draft.job?.review_policy : undefined}
                 employees={employees.filter(
-                  (m) => up(m.member_id) && (op !== "intake" || m.member_id !== actor),
+                  (m) => canReview(m.member_id) && (op !== "intake" || m.member_id !== actor),
                 )}
               />
             )}

@@ -17,6 +17,7 @@ type Receipt = {
   request_id: string;
   expired_at?: string;
   actor: string;
+  actor_name?: string;
   at: string;
   decision: string;
   seq?: number;
@@ -96,7 +97,7 @@ export function DeliveryRequest({
   }
   return (
     <Dialog
-      title="Request delivery decisions"
+      title={peerSignoff(task) ? "Request merge permission" : "Request delivery decisions"}
       close={() => {
         if (!busy) close();
       }}
@@ -133,8 +134,9 @@ export function DeliveryRequest({
           </select>
         </label>
         <p>
-          Only people with access to both channels can see the delivery details. The assigned reviewer decides
-          acceptance. The owner decides local merge permission.
+          Only people with access to both channels can see the delivery details.{" "}
+          {peerSignoff(task) ? "Independent peers vote in Work." : "The assigned reviewer decides acceptance."}{" "}
+          The owner decides local merge permission.
         </p>
         {error && <p role="alert">{error}</p>}
         <footer>
@@ -149,6 +151,10 @@ export function DeliveryRequest({
     </Dialog>
   );
 }
+
+const peerSignoff = (card: Delivery) =>
+  card.review_policy?.mode === "cross_review" &&
+  (card.reviewer === "peer_review" || card.reviewer === "human_" + card.project);
 
 const label: Record<string, string> = {
   allow: "Local merge allowed",
@@ -374,8 +380,18 @@ export function DeliveryApproval({ question }: { question: Question }) {
           {(card.review?.evidence || card.review?.note) && (
             <details>
               <summary>Review details</summary>
-              {card.review.evidence && <p>Evidence · {card.review.evidence}</p>}
-              {card.review.note && <p>Note · {card.review.note}</p>}
+              {peerSignoff(card) && (card.review_votes?.length ?? 0) > 1 ? (
+                card.review_votes?.map((vote, i) => (
+                  <div key={vote.revision}>
+                    <b>{vote.member === card.review?.actor && card.review.actor_name ? card.review.actor_name : "Reviewer " + (i + 1)} · {vote.decision === "approve" ? "Approved" : "Changes requested"}</b>
+                    <p>{vote.note}</p>
+                    <p>Evidence · {vote.evidence}</p>
+                  </div>
+                ))
+              ) : (<>
+                {card.review.evidence && <p>Evidence · {card.review.evidence}</p>}
+                {card.review.note && <p>Note · {card.review.note}</p>}
+              </>)}
             </details>
           )}
           <p className="delivery-meta" role="status">
@@ -384,7 +400,10 @@ export function DeliveryApproval({ question }: { question: Question }) {
             {card.state === "review" && " · Review by " + card.reviewer_name}
             {card.closed && !card.review && " · Card closed"}
           </p>
-          <ReviewMeter item={card} />
+          <ReviewMeter item={card} panel={peerSignoff(card)} />
+          {card.state === "review" && peerSignoff(card) && !card.stale && (
+            <p className="delivery-meta">Independent reviewers vote in Work. Only merge permission needs the owner.</p>
+          )}
           {staleVote && <p role="alert">Peer votes changed. Check the current evidence and choose again.</p>}
           {card.can_review && peersPending(card) && (
             <p className="delivery-meta">Peer approval required. Open Work to see votes and evidence.</p>

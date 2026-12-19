@@ -899,12 +899,14 @@ function handedOff() {
     result: 'totals.csv',
     evidence: 'Checked sums',
   });
-  input.board = changeCompany({
-    ...input,
-    human: true,
-    actor: 'human_work',
-    change: { op: 'accept', id, version: 3 },
-  }).board;
+  apply('manager', {
+    op: 'vote',
+    id,
+    version: 3,
+    decision: 'approve',
+    note: 'Verified',
+    evidence: 'Checked output',
+  });
   const handoff = apply('director', {
     op: 'handoff',
     id,
@@ -1272,7 +1274,252 @@ test('an intake retry remains bound to its original department as more teams joi
   assert.equal(input.board?.revision, 3);
 });
 
-test('ten independent peers need ten decisions and eight approvals before supervisor acceptance', () => {
+test('a director delivery can be signed by an independent channel lead without an owner card', () => {
+  const { input, apply } = fixture();
+  const id = apply('director', { ...scope, op: 'intake' }).id;
+  const started = apply('director', { op: 'start', id, version: 1 });
+  assert.ok('dispatch' in started);
+  assert.equal(started.dispatch?.supervision?.acceptance_authority, 'peer_review');
+  const posted = apply('director', {
+    op: 'submit',
+    id,
+    version: 2,
+    result: 'rows.csv',
+    evidence: 'Test output',
+  });
+  assert.deepEqual(posted.targets, ['manager']);
+  const vote = {
+    op: 'vote',
+    id,
+    version: 3,
+    decision: 'approve' as const,
+    note: 'Looks good',
+    evidence: 'Recounted rows',
+  };
+  assert.equal(nextCompanyWork({ ...input, actor: 'manager' }).items[0].action, 'vote');
+  assert.deepEqual(nextCompanyWork({ ...input, actor: 'producer' }).items, []);
+  assert.deepEqual(nextCompanyWork({ ...input, actor: 'manager', reviewSeats: [] }).items, []);
+  assert.throws(
+    () => changeCompany({ ...input, actor: 'manager', change: vote, reviewSeats: [] }),
+    /eligible independent/,
+  );
+  assert.throws(() => apply('director', vote), /eligible independent/);
+  assert.throws(() => apply('producer', vote), /eligible independent/);
+  assert.throws(() => apply('manager', { ...vote, note: '' }), /review note/);
+  assert.throws(() => apply('manager', { ...vote, evidence: '' }), /review evidence/);
+  assert.throws(
+    () =>
+      changeCompany({
+        ...input,
+        actor: 'human_work',
+        human: true,
+        change: { op: 'accept', id, version: 3 },
+      }),
+    /direct lead/,
+  );
+  const cloned = structuredClone(input.roster);
+  cloned[1].conversation_ref = cloned[0].conversation_ref;
+  assert.throws(
+    () => changeCompany({ ...input, roster: cloned, actor: 'manager', change: vote }),
+    /eligible independent/,
+  );
+  const drift = structuredClone(posted.board);
+  drift.jobs[0].result = 'another.csv';
+  assert.throws(
+    () => changeCompany({ ...input, board: drift, actor: 'manager', change: vote }),
+    /differs/,
+  );
+  const closed = apply('manager', vote).board.jobs[0];
+  assert.equal(closed.state, 'accepted');
+  assert.equal(closed.signed_by, 'manager');
+  assert.equal(closed.review_history?.[0].reviewer, 'manager');
+  assert.equal(closed.run?.packets.work_delivery.review?.reviewer_context, 'peer_review');
+  assert.throws(() => apply('manager', vote), /task changed/);
+});
+
+test('an already submitted director review can finish after upgrade without changing its original journal', () => {
+  const { apply } = fixture();
+  const id = apply('director', {
+    op: 'intake',
+    ...scope,
+    review_policy: { mode: 'human_only', required_count: 1, pass_ratio: 100 },
+  }).id;
+  apply('director', { op: 'start', id, version: 1 });
+  const { board } = apply('director', {
+    op: 'submit',
+    id,
+    version: 2,
+    result: 'old.csv',
+    evidence: 'before upgrade',
+  });
+  const job = board.jobs[0];
+  assert.equal(job.reviewer, 'human_work');
+  job.review_policy = { mode: 'cross_review', required_count: 1, pass_ratio: 100 };
+  job.review_votes = [];
+  job.review_outcome = 'pending';
+  const oldJournal = structuredClone(job.run?.journal);
+  const vote = {
+    op: 'vote',
+    id,
+    version: 3,
+    decision: 'approve' as const,
+    evidence: 'verified old file',
+    note: 'Recounted',
+  };
+  const final = apply('manager', vote).board.jobs[0];
+  assert.equal(final.state, 'accepted');
+  assert.equal(final.signed_by, 'manager');
+  assert.equal(final.previous_review_authority, 'human_work');
+  assert.deepEqual(final.run?.journal.slice(0, -1), oldJournal);
+  assert.equal(final.run?.journal.at(-1)?.event.actor_context, 'peer_review');
+});
+
+test('a pre-upgrade full ballot asks an existing peer to confirm once without counting a second vote', () => {
+  const { input, apply } = fixture();
+  const policy = {
+    mode: 'cross_review' as const,
+    required_count: 2,
+    pass_ratio: 100,
+    reviewers: ['manager', 'producer'],
+  };
+  const id = apply('director', { op: 'intake', ...scope, review_policy: policy }).id;
+  apply('director', { op: 'start', id, version: 1 });
+  apply('director', {
+    op: 'submit',
+    id,
+    version: 2,
+    result: 'records.csv',
+    evidence: 'Sample matches',
+  });
+  const vote = {
+    op: 'vote',
+    id,
+    version: 3,
+    decision: 'approve' as const,
+    note: 'Balanced',
+    evidence: 'Checked sum',
+  };
+  const first = apply('manager', vote);
+  const job = first.board.jobs[0];
+  job.review_policy = { mode: 'cross_review', required_count: 1, pass_ratio: 100 };
+  job.review_outcome = 'passed';
+  const before = structuredClone(first.board);
+  const [check] = nextCompanyWork({ ...input, actor: 'manager' }).items;
+  assert.deepEqual(first.board, before);
+  assert.ok('vote_revision' in check);
+  assert.equal(check.vote_revision, first.revision);
+  assert.equal(check.action, 'vote');
+  assert.throws(() => apply('manager', vote), /vote changed/);
+  const closed = apply('manager', { ...vote, vote_revision: check.vote_revision }).board.jobs[0];
+  assert.equal(closed.state, 'accepted');
+  assert.equal(closed.review_votes?.length, 1);
+  assert.equal(closed.signed_by, 'manager');
+});
+
+for (const change of ['muted', 'removed', 'lost review', 'demoted', 'rebound', 'offline']) {
+  test(`peer ballot after a first voter change: ${change}`, () => {
+    const { input, apply } = fixture();
+    const first = input.roster.find((s) => s.member_id === 'manager');
+    assert.ok(first);
+    const alternate = {
+      ...first,
+      member_id: 'alternate',
+      display_name: 'New reviewer',
+      conversation_ref: 'alternate',
+    };
+    input.roster.push(alternate);
+    input.leadSeats = input.roster.map((s) => s.member_id);
+    input.reviewSeats = [...input.leadSeats];
+    const id = apply('director', {
+      op: 'intake',
+      ...scope,
+      review_policy: { mode: 'cross_review', required_count: 2, pass_ratio: 100 },
+    }).id;
+    apply('director', { op: 'start', id, version: 1 });
+    apply('director', { op: 'submit', id, version: 2, result: 'proof', evidence: '1+2=3' });
+    const vote = {
+      op: 'vote',
+      id,
+      version: 3,
+      decision: 'approve' as const,
+      evidence: 'Recounted',
+      note: 'OK',
+    };
+    const initial = apply('manager', vote);
+    if (change === 'muted') first.muted = true;
+    if (change === 'removed') input.roster = input.roster.filter((s) => s !== first);
+    if (change === 'lost review')
+      input.reviewSeats = input.reviewSeats.filter((id) => id !== 'manager');
+    if (change === 'demoted') input.leadSeats = input.leadSeats.filter((id) => id !== 'manager');
+    if (change === 'rebound') first.conversation_ref = 'new-identity';
+    if (change === 'offline') first.status = 'offline';
+    const before = structuredClone(input.board);
+    const [offer] = nextCompanyWork({ ...input, actor: 'producer' }).items;
+    assert.equal(offer.action, 'vote');
+    assert.deepEqual(input.board, before);
+    const second = apply('producer', vote);
+    const pending = second.board.jobs[0];
+    if (change === 'offline') {
+      assert.equal(pending.state, 'accepted');
+      assert.equal(pending.review_votes?.length, 2);
+      assert.equal(pending.excluded_votes, undefined);
+      return;
+    }
+    assert.equal(pending.state, 'review');
+    assert.equal(pending.review_outcome, 'pending');
+    assert.deepEqual(
+      pending.review_votes?.map((v) => v.member),
+      ['producer'],
+    );
+    assert.equal(pending.review_bindings?.manager, undefined);
+    assert.equal(pending.excluded_votes?.[0].revision, initial.revision);
+    assert.equal(pending.excluded_votes?.[0].excluded_at, second.revision);
+    assert.ok(second.targets.some((id) => id === 'alternate'));
+    assert.equal(nextCompanyWork({ ...input, actor: 'alternate' }).items[0].action, 'vote');
+    const closed = apply('alternate', vote).board.jobs[0];
+    assert.equal(closed.state, 'accepted');
+    assert.deepEqual(
+      closed.review_history?.at(-1)?.votes?.map((v) => v.member),
+      ['producer', 'alternate'],
+    );
+    assert.deepEqual(closed.review_history?.at(-1)?.excluded_votes, pending.excluded_votes);
+    assert.equal(closed.review_history?.at(-1)?.peer_signoff, true);
+  });
+}
+
+test('an old full ballot with a revoked vote makes space for an eligible replacement', () => {
+  const { input, apply } = fixture();
+  input.leadSeats?.push('producer');
+  const id = apply('director', {
+    op: 'intake',
+    ...scope,
+    review_policy: { mode: 'cross_review', required_count: 2, pass_ratio: 100 },
+  }).id;
+  apply('director', { op: 'start', id, version: 1 });
+  apply('director', { op: 'submit', id, version: 2, result: 'file', evidence: 'test' });
+  const vote = {
+    op: 'vote',
+    id,
+    version: 3,
+    decision: 'approve' as const,
+    note: 'OK',
+    evidence: 'rechecked',
+  };
+  const first = apply('manager', vote);
+  const job = first.board.jobs[0];
+  job.review_policy = { mode: 'cross_review', required_count: 1, pass_ratio: 100 };
+  job.review_outcome = 'passed';
+  const manager = input.roster.find((s) => s.member_id === 'manager');
+  assert.ok(manager);
+  manager.muted = true;
+  assert.equal(nextCompanyWork({ ...input, actor: 'producer' }).items[0].action, 'vote');
+  const closed = apply('producer', { ...vote, decision: 'changes' }).board.jobs[0];
+  assert.equal(closed.state, 'queued');
+  assert.equal(closed.review_history?.at(-1)?.decision, 'returned');
+  assert.equal(closed.review_history?.at(-1)?.excluded_votes?.[0].member, 'manager');
+});
+
+test('ten independent peers need ten decisions and eight approvals to close director work', () => {
   const { input, apply } = fixture();
   const peers = Array.from({ length: 11 }, (_, i) => `reviewer-${i}`);
   for (const member_id of peers)
@@ -1327,18 +1574,29 @@ test('ten independent peers need ten decisions and eight approvals before superv
   for (let i = 0; i < 9; i++) cast(peers[i], i < 8 ? 'approve' : 'changes');
   const incomplete = input.board?.jobs[0];
   assert.equal(incomplete?.review_outcome, 'pending');
-  assert.throws(() => sign(incomplete?.review_revision), /requires all votes/);
+  assert.throws(() => sign(incomplete?.review_revision), /direct lead/);
+  const beforeFinal = structuredClone(input.board);
+  assert.ok(beforeFinal);
   const complete = cast('reviewer-9', 'changes').board.jobs[0];
   assert.equal(complete.review_outcome, 'passed');
   assert.equal(complete.review_votes?.length, 10);
-  assert.equal(complete.state, 'review');
-  assert.throws(() => sign(incomplete?.review_revision), /votes changed/);
-  const firstVote = complete.review_votes?.find((v) => v.member === peers[0]);
-  const failed = cast(peers[0], 'changes', firstVote?.revision);
-  assert.equal(failed.board.jobs[0].review_outcome, 'failed');
-  assert.throws(() => sign(failed.revision), /requires all votes/);
-  const passed = cast(peers[0], 'approve', failed.revision);
-  assert.equal(sign(passed.revision).board.jobs[0].state, 'accepted');
+  assert.equal(complete.state, 'accepted');
+  assert.ok(
+    complete.review_votes?.some((v) => v.member === complete.signed_by && v.decision === 'approve'),
+  );
+  assert.equal(complete.review_history?.[0].votes?.length, 10);
+  assert.throws(() => sign(incomplete?.review_revision), /task changed/);
+  input.board = beforeFinal;
+  cast(
+    'reviewer-0',
+    'changes',
+    beforeFinal.jobs[0].review_votes?.find((v) => v.member === 'reviewer-0')?.revision,
+  );
+  const failed = cast('reviewer-9', 'changes').board.jobs[0];
+  assert.equal(failed.review_outcome, 'failed');
+  assert.equal(failed.state, 'queued');
+  assert.equal(failed.review_history?.[0].decision, 'returned');
+  assert.equal(failed.worker, '');
 });
 
 test('human-only tasks bypass peer review and keep the owner as the sole signatory', () => {
@@ -1425,7 +1683,11 @@ test('an unchanged review policy survives a reviewer disconnect during owner rev
 
 test('legacy owner acceptance without extra fields preserves the actual decision and clears earlier feedback', () => {
   const { input, apply } = fixture();
-  const id = apply('director', { ...scope, op: 'intake' }).id;
+  const id = apply('director', {
+    ...scope,
+    op: 'intake',
+    review_policy: { mode: 'human_only', required_count: 1, pass_ratio: 100 },
+  }).id;
   apply('director', { op: 'start', id, version: 1 });
   apply('director', { op: 'submit', id, version: 2, result: 'report', evidence: 'worker check' });
   const job = input.board?.jobs[0];

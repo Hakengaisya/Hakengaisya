@@ -23,6 +23,7 @@ type DecisionReceipt struct {
 	ExpiredAt string `json:"expired_at,omitempty"`
 	Decision  string `json:"decision"`
 	Actor     string `json:"actor"`
+	ActorName string `json:"actor_name,omitempty"`
 	At        string `json:"at"`
 	RequestID string `json:"request_id"`
 	Version   int    `json:"version"`
@@ -39,6 +40,13 @@ type ReviewPolicy struct {
 	Reviewers            []string `json:"reviewers,omitempty"`
 	RequireOwnerNote     bool     `json:"require_owner_note,omitempty"`
 	RequireOwnerEvidence bool     `json:"require_owner_evidence,omitempty"`
+}
+
+const PeerPanel = "peer_review"
+
+// Old director submissions named the owner even when peers were requested.
+func (p *ReviewPolicy) PeerSignoff(reviewer, room string) bool {
+	return p != nil && p.Mode == "cross_review" && (reviewer == PeerPanel || reviewer == "human_"+room)
 }
 
 type PeerVote struct {

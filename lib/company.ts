@@ -20,6 +20,7 @@ import {
 import {
   needsPeerVotes,
   normalizePolicy,
+  type PeerVote,
   peerEligible,
   type ReviewPolicy,
   type ReviewState,
@@ -133,6 +134,9 @@ interface Scope {
   writes: string[];
   worker: string;
 }
+interface ExcludedVote extends PeerVote {
+  excluded_at: number;
+}
 interface ReviewRecord {
   revision: number;
   version: number;
@@ -146,9 +150,13 @@ interface ReviewRecord {
   note?: string;
   evidence?: string;
   votes?: ReviewState['review_votes'];
+  excluded_votes?: ExcludedVote[];
+  peer_signoff?: boolean;
 }
 interface Job extends Scope, ReviewState {
+  previous_review_authority?: string;
   review_history?: ReviewRecord[];
+  excluded_votes?: ExcludedVote[];
   review_bindings?: Record<string, string>;
   id: string;
   version: number;
@@ -247,6 +255,8 @@ export interface CompanyRequest {
   workerOnly?: boolean;
   held?: boolean;
   leadSeats?: string[];
+  /** Effective review grants when group responsibilities are enabled. */
+  reviewSeats?: string[];
   /** Every invitation seat in the room; its client binding does not decide authority. */
   invitedSeats?: string[];
   /** D50: the resolved work roles of every invitation seat, sent by the Hub. */
@@ -369,13 +379,28 @@ function competitors(board: Board, job: Job) {
     });
 }
 
-function canVote(board: Board, job: Job, seat: Seat) {
+const panel = 'peer_review';
+
+function panelReview(board: Board, job: Job) {
+  return job.worker === board.director && job.review_policy?.mode === 'cross_review';
+}
+
+function canVote(board: Board, job: Job, seat: Seat, access: CompanyRequest) {
   const member = seat.member_id;
-  const projectMember =
-    member === board.director ||
-    board.departments.some((d) => d.lead === member || d.staff.includes(member));
+  if (
+    !holdsWork(access, member, 'review') ||
+    (access.reviewSeats && !access.reviewSeats.includes(member))
+  )
+    return false;
+  const eligible = panelReview(board, job)
+    ? access.leadSeats?.includes(member) || job.review_policy?.reviewers?.includes(member)
+    : member === board.director ||
+      board.departments.some((d) => d.lead === member || d.staff.includes(member)) ||
+      job.review_policy?.reviewers?.includes(member);
   return (
-    !!(projectMember || job.review_policy?.reviewers?.includes(member)) &&
+    !!eligible &&
+    !seat.is_human &&
+    !chatOnly(seat) &&
     !competitors(board, job).includes(member) &&
     peerEligible(
       job,
@@ -383,6 +408,58 @@ function canVote(board: Board, job: Job, seat: Seat) {
       job.binding === context(seat) || job.review_bindings?.[job.worker] === peerContext(seat),
     )
   );
+}
+
+// A recorded vote can outlive its connection. A changed identity or lost authority
+// makes it ineligible. Do not change stored votes as a side effect of reading.
+function ineligibleVotes(board: Board, job: Job, access: CompanyRequest) {
+  if (!panelReview(board, job)) return [];
+  return (job.review_votes ?? []).filter((v) => {
+    const peer = access.roster.find((s) => s.member_id === v.member);
+    return (
+      !peer ||
+      peer.muted ||
+      !canVote(board, job, peer, access) ||
+      job.review_bindings?.[v.member] !== peerContext(peer)
+    );
+  });
+}
+
+function excludeVotes(job: Job, excluded: PeerVote[], revision: number) {
+  if (!excluded.length) return;
+  job.excluded_votes = [
+    ...(job.excluded_votes ?? []),
+    ...excluded.map((v) => ({ ...v, excluded_at: revision })),
+  ];
+  job.review_votes = job.review_votes?.filter((v) => !excluded.includes(v));
+  for (const v of excluded) delete job.review_bindings?.[v.member];
+}
+
+// Existing in-flight runs named the owner before director deliveries had a peer gate.
+// Preserve the original assignment journal and record the transition on this review.
+function bindPanel(job: Job, run: Run, owner: string) {
+  const packet = run.packets.work_delivery;
+  if (packet?.supervisor_context === panel) return;
+  const prior = prepareReview(run, 'work_delivery');
+  check(
+    prior.actor_context === owner &&
+      job.reviewer === owner &&
+      packet.assignment?.owner_context === job.worker &&
+      packet.result &&
+      run.supervision,
+    'Cannot resolve the original review assignment',
+  );
+  job.previous_review_authority = owner;
+  job.reviewer = panel;
+  run.supervision = createSupervision(owner, [
+    { supervisor_context: owner, subordinate_context: panel },
+    ...run.supervision.reporting_lines.map((line) =>
+      line.subordinate_context === job.worker ? { ...line, supervisor_context: panel } : line,
+    ),
+  ]);
+  packet.supervisor_context = panel;
+  packet.assignment.supervisor_context = panel;
+  packet.assignment.reviewer_context = panel;
 }
 
 function reporting(board: Board) {
@@ -659,6 +736,13 @@ export function nextCompanyWork(input: CompanyRequest) {
       ...(j.supersedes ? { supersedes: j.supersedes } : {}),
       ...(j.message_source ? { message_source: j.message_source } : {}),
     };
+    const excluded = j.state === 'review' ? ineligibleVotes(board, j, input) : [];
+    const ballot = (j.review_votes ?? []).filter((v) => !excluded.includes(v));
+    const previousVote = ballot.find((v) => v.member === actor);
+    const previousRevision = excluded.find((v) => v.member === actor)?.revision;
+    const full = ballot.length >= (j.review_policy?.required_count ?? 0);
+    // A pre-upgrade ballot can be full while its owner signature is still pending.
+    const reconfirm = panelReview(board, j) && full && previousVote;
     if (j.worker === actor && j.state !== 'review') {
       check(j.binding === context(seat), 'Use the assigned conversation');
       if (j.state === 'stopping') {
@@ -716,8 +800,9 @@ export function nextCompanyWork(input: CompanyRequest) {
         });
       }
     } else if (
-      !workerOnly &&
+      (!workerOnly || !!input.workRoles) &&
       reviews &&
+      (!input.reviewSeats || input.reviewSeats.includes(actor)) &&
       j.state === 'review' &&
       actor === (j.reviewer ?? d.lead) &&
       actor !== j.worker
@@ -735,21 +820,23 @@ export function nextCompanyWork(input: CompanyRequest) {
         review_outcome: j.review_outcome,
         review_votes: j.review_votes,
         review_revision: j.review_revision,
-        can_vote:
-          canVote(board, j, seat) &&
-          !j.review_votes?.some((v) => v.member === actor) &&
-          (j.review_votes?.length ?? 0) < (j.review_policy?.required_count ?? 0),
+        can_vote: canVote(board, j, seat, input) && !previousVote && !full,
       });
     } else if (
       reviews &&
       j.state === 'review' &&
-      canVote(board, j, seat) &&
-      !j.review_votes?.some((v) => v.member === actor) &&
-      (j.review_votes?.length ?? 0) < (j.review_policy?.required_count ?? 0)
+      canVote(board, j, seat, input) &&
+      (reconfirm || (!previousVote && !full)) &&
+      !ballot.some((v) => v.member !== actor && j.review_bindings?.[v.member] === peerContext(seat))
     ) {
       items.push({
         ...identity,
         action: held ? 'wait' : 'vote',
+        ...(panelReview(board, j) ? { peer_signoff: true } : {}),
+        ...(reconfirm && !held
+          ? { vote_revision: reconfirm.revision, previous_vote: reconfirm }
+          : {}),
+        ...(previousRevision && !held ? { vote_revision: previousRevision, recheck: true } : {}),
         writes: [],
         worker: j.worker,
         result: held ? undefined : j.result,
@@ -858,18 +945,14 @@ export function changeCompany(input: CompanyRequest) {
       holdsWork(input, c.worker, 'execute'),
       'Choose an employee whose access groups allow taking work',
     );
-  // Signoff by worker-level invitations waits for the review policy (D52).
-  if (
-    input.workerOnly &&
-    (input.workRoles ? c.op === 'accept' || c.op === 'return' : !WORKER_OPS.includes(c.op))
-  )
+  if (input.workerOnly && !input.workRoles && !WORKER_OPS.includes(c.op))
     check(false, 'Only a Lead can manage the board. Send the prepared brief to a Lead or owner.');
   const ownerID = `human_${room}`;
   const reviewerFor = (worker: string, policy?: ReviewPolicy) => {
     if (policy?.mode === 'human_only') return ownerID;
     const id = directSupervisor(reporting(board), worker);
     check(id || worker === board.director, 'Missing direct supervisor');
-    return id ?? ownerID;
+    return id ?? (policy?.mode === 'cross_review' ? panel : ownerID);
   };
   let id = '';
   const reuse = (id: string, revision: number) => ({
@@ -886,6 +969,7 @@ export function changeCompany(input: CompanyRequest) {
     if (id && id !== actor) targets.add(id);
   };
   let message = '';
+  let peerResult: 'accept' | 'return' | undefined;
   const owner = () => check(human, 'Only the project owner can do this');
   const saveGoal = (affected?: Job) => {
     owner();
@@ -993,6 +1077,14 @@ export function changeCompany(input: CompanyRequest) {
     if (policy.reviewers && !samePolicy) {
       const recipients = policy.reviewers.map((id) => seat(id));
       check(
+        policy.reviewers.every(
+          (id) =>
+            holdsWork(input, id, 'review') &&
+            (!input.reviewSeats || input.reviewSeats.includes(id)),
+        ),
+        'Choose members whose access groups allow reviewing work',
+      );
+      check(
         new Set(recipients.map(peerContext)).size === recipients.length,
         'Each reviewer must use a distinct conversation',
       );
@@ -1051,9 +1143,11 @@ export function changeCompany(input: CompanyRequest) {
     );
     job.reviewer = reviewerFor(job.worker, job.review_policy);
     delete job.review_votes;
+    delete job.excluded_votes;
     delete job.review_outcome;
     delete job.review_revision;
     delete job.signed_by;
+    delete job.previous_review_authority;
     job.review_bindings = { [job.worker]: peerContext(s) };
     job.binding = binding;
     job.reuse = board.sessions.includes(binding) && !!s.conversation_ref;
@@ -1285,6 +1379,161 @@ export function changeCompany(input: CompanyRequest) {
     check(c.op === 'return', 'Only a return may identify a failed constraint');
   if (c.worker !== undefined) check(typeof c.worker === 'string', 'Employee ID must be text');
   if (c.parent !== undefined) check(typeof c.parent === 'string', 'Parent department must be text');
+  function finishReview(decision: 'accept' | 'return') {
+    const j = current();
+    const d = department(board, j.department);
+    check(
+      actor !== j.worker &&
+        (peerResult
+          ? !human && panelReview(board, j)
+          : actor === (j.reviewer ?? d.lead) && !panelReview(board, j)) &&
+        human === (actor === ownerID) &&
+        j.run &&
+        j.state === 'review',
+      'Only the direct lead or designated independent reviewer can review this submission',
+    );
+    const accepted = decision === 'accept';
+    if (!peerResult && j.review_revision !== undefined)
+      check(c.review_revision === j.review_revision, 'Peer votes changed. Refresh this review.');
+    if (j.review_policy?.mode === 'human_only')
+      check(human, 'Only the owner can sign a human-only review');
+    if (!human)
+      check(
+        j.review_bindings?.[j.worker] !== peerContext(seat(actor)),
+        'Use a reviewer conversation independent of the producer',
+      );
+    if (!human && input.reviewSeats)
+      check(input.reviewSeats.includes(actor), 'This seat cannot review work');
+    if (peerResult || (accepted && needsPeerVotes(j))) {
+      check(
+        reviewResult(j) === (accepted ? 'passed' : 'failed'),
+        'Peer review requires all votes and the specified approval percentage',
+      );
+      for (const vote of j.review_votes ?? []) {
+        const peer = roster.find((s) => s.member_id === vote.member && !s.is_human && !s.muted);
+        check(
+          peer &&
+            canVote(board, j, peer, input) &&
+            j.review_bindings?.[vote.member] === peerContext(peer),
+          'A reviewer has changed. Recheck this submission.',
+        );
+      }
+    }
+    const decidingVote = peerResult
+      ? j.review_votes?.find((v) => v.decision === (accepted ? 'approve' : 'changes'))
+      : undefined;
+    if (peerResult) {
+      check(decidingVote, 'The ballot has no supporting decision');
+      bindPanel(j, j.run, ownerID);
+    }
+    const signer = decidingVote?.member ?? actor;
+    j.signed_by = signer;
+    if (j.review_policy?.mode === 'cross_review' && !needsPeerVotes(j))
+      j.review_outcome = accepted ? 'passed' : 'failed';
+    const ownerAccept = human && accepted;
+    const evidence = reviewField(
+      decidingVote?.evidence ?? c.evidence,
+      'review evidence',
+      !ownerAccept || !!j.review_policy?.require_owner_evidence,
+    );
+    const feedback = reviewField(
+      decidingVote?.note ?? c.note,
+      'review note',
+      !ownerAccept || !!j.review_policy?.require_owner_note,
+    );
+    const packet = j.run.packets.work_delivery;
+    const expected = j.requirements ? taskProfile(j.requirements) : undefined;
+    check(
+      packet &&
+        packet.checks.length === 1 &&
+        packet.checks[0] === j.acceptance &&
+        packet.objective === j.title &&
+        (!expected ||
+          (packet.task_type === expected.task_type &&
+            packet.difficulty === expected.difficulty &&
+            j.run.domain === expected.domain &&
+            sha256Digest(packet.skills ?? []) === sha256Digest(expected.skills))) &&
+        sha256Digest(j.run.constraints) === sha256Digest(j.constraints ?? []) &&
+        sha256Digest(packet.declared_writes ?? []) === sha256Digest(j.writes) &&
+        (j.run.external_inputs.goal_version ?? 1) === (j.goal_version ?? 1),
+      'The submitted brief differs from the dispatch. Check the task revision before review.',
+    );
+    check(
+      packet.result &&
+        packet.result.outputs[0]?.reference === j.result &&
+        packet.result.evidence[0]?.reference === j.evidence &&
+        j.result &&
+        j.evidence,
+      'The submitted result differs from the recorded evidence. Recheck the submission.',
+    );
+    const failed = c.failed_constraint;
+    check(
+      failed === undefined ||
+        (Number.isSafeInteger(failed) && failed >= 0 && failed < j.run.constraints.length),
+      'Select a failed constraint from the current task.',
+    );
+    const criterion = failed === undefined ? j.acceptance : j.run.constraints[failed];
+    const record: ReviewRecord = {
+      revision,
+      version: j.version,
+      goal_version: j.goal_version ?? 1,
+      reviewer: signer,
+      worker: j.worker,
+      decision: accepted ? 'accepted' : 'returned',
+      criterion,
+      result: j.result,
+      submitted_evidence: j.evidence,
+      ...(feedback ? { note: feedback } : {}),
+      ...(evidence ? { evidence } : {}),
+      ...(j.review_votes?.length ? { votes: structuredClone(j.review_votes) } : {}),
+      ...(j.excluded_votes?.length ? { excluded_votes: structuredClone(j.excluded_votes) } : {}),
+      ...(peerResult ? { peer_signoff: true } : {}),
+    };
+    j.review_history = [...(j.review_history ?? []), record];
+    if (feedback) j.feedback = feedback;
+    else delete j.feedback;
+    j.run = applyEvents(j.run, [
+      {
+        type: 'review',
+        id: 'review',
+        expected_revision: j.run.revision,
+        packet_id: 'work_delivery',
+        attempt: 1,
+        actor_context: peerResult ? panel : actor,
+        decision: accepted ? 'accepted' : 'rejected',
+        checks: [
+          {
+            index: 0,
+            result: accepted ? 'pass' : 'fail',
+            // Reference the recorded decision without attributing generated text to the owner.
+            evidence_reference: evidence || `company-event:${room}/${revision}`,
+            note: feedback || 'Owner accepted without a separate note.',
+          },
+        ],
+      },
+    ]);
+    j.state = accepted ? 'accepted' : 'queued';
+    j.version++;
+    tell(j.worker);
+    if (accepted) tell(directSupervisor(reporting(board), d.lead) ?? '');
+    else {
+      j.worker = '';
+      delete j.reviewer;
+      delete j.handoff_offer;
+      delete j.usage;
+      delete j.reuse;
+      delete j.binding;
+      delete j.result;
+      delete j.evidence;
+      tell(d.lead);
+    }
+    message =
+      (peerResult ? 'Peer ballot · ' : '') +
+      (accepted ? 'Department accepted · ' : 'Returned for correction · ') +
+      [describe(j), accepted ? '' : `Failed check · ${criterion}`, feedback, evidence]
+        .filter(Boolean)
+        .join(' · ');
+  }
   switch (c.op) {
     case 'open': {
       check(human || canOpen, 'Only the owner or an invited Lead can open a project');
@@ -1832,9 +2081,9 @@ export function changeCompany(input: CompanyRequest) {
           ? createSupervision(ownerID, [
               { supervisor_context: ownerID, subordinate_context: j.worker },
             ])
-          : reviewer === ownerID
-            ? createSupervision(ownerID, [
-                { supervisor_context: ownerID, subordinate_context: board.director },
+          : reviewer === ownerID || reviewer === panel
+            ? createSupervision(reviewer, [
+                { supervisor_context: reviewer, subordinate_context: board.director },
                 ...tree.reporting_lines,
               ])
             : tree;
@@ -1979,35 +2228,45 @@ export function changeCompany(input: CompanyRequest) {
       j.usage = j.run.packets.work_delivery.result?.usage;
       j.state = 'review';
       j.version++;
-      tell(j.reviewer ?? department(board, j.department).lead);
+      if (!panelReview(board, j)) tell(j.reviewer ?? department(board, j.department).lead);
       if (j.review_policy?.mode === 'cross_review') {
         j.review_outcome = 'pending';
         j.review_votes = [];
+        const conversations = new Set<string>();
         for (const m of roster) {
           if (
             m.is_human ||
             m.muted ||
             m.status === 'offline' ||
             chatOnly(m) ||
-            !canVote(board, j, m)
+            !canVote(board, j, m, input) ||
+            conversations.has(peerContext(m))
           )
             continue;
-          if (needsPeerVotes(j) || j.reviewer === ownerID) tell(m.member_id);
+          conversations.add(peerContext(m));
+          if (needsPeerVotes(j) || panelReview(board, j)) tell(m.member_id);
         }
       }
       message = `Review needed · ${describe(j)} · ${j.result} · ${j.evidence}`;
+      if (panelReview(board, j) && targets.size < (j.review_policy?.required_count ?? 1))
+        message += ' · Waiting for independent reviewers. Add eligible peers in this channel.';
       break;
     }
     case 'vote': {
       const j = current();
       check(
-        !human && j.state === 'review' && j.run && canVote(board, j, seat(actor)),
+        !human && j.state === 'review' && j.run && canVote(board, j, seat(actor), input),
         'Only an eligible independent employee may cast a peer vote',
       );
       check(
         c.decision === 'withdraw' || c.decision === 'approve' || c.decision === 'changes',
         'Choose approve, changes or withdraw',
       );
+      const excluded = ineligibleVotes(board, j, input);
+      const previous = excluded.find((v) => v.member === actor);
+      if (previous)
+        check(c.vote_revision === previous.revision, 'This vote changed. Refresh before acting.');
+      excludeVotes(j, excluded, revision);
       const binding = peerContext(seat(actor));
       const bindings = j.review_bindings ?? {};
       check(
@@ -2026,157 +2285,40 @@ export function changeCompany(input: CompanyRequest) {
               evidence: label(c.evidence, 'review evidence'),
               note: label(c.note, 'review note'),
             };
-      recordPeerVote(j, actor, revision, c.vote_revision, vote);
+      recordPeerVote(j, actor, revision, previous ? undefined : c.vote_revision, vote);
       if (vote) bindings[actor] = binding;
       else delete bindings[actor];
       j.review_bindings = bindings;
       const count = j.review_votes?.length ?? 0;
-      if (j.review_outcome !== 'pending') tell(j.reviewer ?? department(board, j.department).lead);
+      if (j.review_outcome !== 'pending' && !panelReview(board, j))
+        tell(j.reviewer ?? department(board, j.department).lead);
       message = `Peer review · ${describe(j)} · ${count}/${j.review_policy?.required_count} · ${j.review_outcome}`;
+      if (excluded.length && j.review_outcome === 'pending') {
+        message += ` · ${excluded.length} prior vote(s) excluded after a reviewer change. Independent reviews still needed.`;
+        const seen = new Set(Object.values(bindings));
+        for (const candidate of roster) {
+          const key = peerContext(candidate);
+          if (
+            candidate.muted ||
+            candidate.status === 'offline' ||
+            seen.has(key) ||
+            !canVote(board, j, candidate, input)
+          )
+            continue;
+          seen.add(key);
+          tell(candidate.member_id);
+        }
+      }
+      if (panelReview(board, j) && j.review_outcome !== 'pending') {
+        peerResult = j.review_outcome === 'passed' ? 'accept' : 'return';
+        finishReview(peerResult);
+      }
       break;
     }
     case 'accept':
-    case 'return': {
-      const j = current();
-      const d = department(board, j.department);
-      check(
-        actor !== j.worker &&
-          actor === (j.reviewer ?? d.lead) &&
-          human === (actor === ownerID) &&
-          j.run &&
-          j.state === 'review',
-        'Only the direct lead or designated independent reviewer can review this submission',
-      );
-      const accepted = c.op === 'accept';
-      if (j.review_revision !== undefined)
-        check(c.review_revision === j.review_revision, 'Peer votes changed. Refresh this review.');
-      if (j.review_policy?.mode === 'human_only')
-        check(human, 'Only the owner can sign a human-only review');
-      if (!human)
-        check(
-          j.review_bindings?.[j.worker] !== peerContext(seat(actor)),
-          'Use a reviewer conversation independent of the producer',
-        );
-      if (accepted && needsPeerVotes(j)) {
-        check(
-          reviewResult(j) === 'passed',
-          'Peer review requires all votes and the specified approval percentage',
-        );
-        for (const vote of j.review_votes ?? []) {
-          const peer = roster.find((s) => s.member_id === vote.member && !s.is_human && !s.muted);
-          check(
-            peer &&
-              canVote(board, j, peer) &&
-              j.review_bindings?.[vote.member] === peerContext(peer),
-            'A reviewer has changed. Recheck this submission.',
-          );
-        }
-      }
-      j.signed_by = actor;
-      if (j.review_policy?.mode === 'cross_review' && !needsPeerVotes(j))
-        j.review_outcome = accepted ? 'passed' : 'failed';
-      const ownerAccept = human && accepted;
-      const evidence = reviewField(
-        c.evidence,
-        'review evidence',
-        !ownerAccept || !!j.review_policy?.require_owner_evidence,
-      );
-      const feedback = reviewField(
-        c.note,
-        'review note',
-        !ownerAccept || !!j.review_policy?.require_owner_note,
-      );
-      const packet = j.run.packets.work_delivery;
-      const expected = j.requirements ? taskProfile(j.requirements) : undefined;
-      check(
-        packet &&
-          packet.checks.length === 1 &&
-          packet.checks[0] === j.acceptance &&
-          packet.objective === j.title &&
-          (!expected ||
-            (packet.task_type === expected.task_type &&
-              packet.difficulty === expected.difficulty &&
-              j.run.domain === expected.domain &&
-              sha256Digest(packet.skills ?? []) === sha256Digest(expected.skills))) &&
-          sha256Digest(j.run.constraints) === sha256Digest(j.constraints ?? []) &&
-          sha256Digest(packet.declared_writes ?? []) === sha256Digest(j.writes) &&
-          (j.run.external_inputs.goal_version ?? 1) === (j.goal_version ?? 1),
-        'The submitted brief differs from the dispatch. Check the task revision before review.',
-      );
-      check(
-        packet.result &&
-          packet.result.outputs[0]?.reference === j.result &&
-          packet.result.evidence[0]?.reference === j.evidence &&
-          j.result &&
-          j.evidence,
-        'The submitted result differs from the recorded evidence. Recheck the submission.',
-      );
-      const failed = c.failed_constraint;
-      check(
-        failed === undefined ||
-          (Number.isSafeInteger(failed) && failed >= 0 && failed < j.run.constraints.length),
-        'Select a failed constraint from the current task.',
-      );
-      const criterion = failed === undefined ? j.acceptance : j.run.constraints[failed];
-      const record: ReviewRecord = {
-        revision,
-        version: j.version,
-        goal_version: j.goal_version ?? 1,
-        reviewer: actor,
-        worker: j.worker,
-        decision: accepted ? 'accepted' : 'returned',
-        criterion,
-        result: j.result,
-        submitted_evidence: j.evidence,
-        ...(feedback ? { note: feedback } : {}),
-        ...(evidence ? { evidence } : {}),
-        ...(j.review_votes?.length ? { votes: structuredClone(j.review_votes) } : {}),
-      };
-      j.review_history = [...(j.review_history ?? []), record];
-      if (feedback) j.feedback = feedback;
-      else delete j.feedback;
-      j.run = applyEvents(j.run, [
-        {
-          type: 'review',
-          id: 'review',
-          expected_revision: j.run.revision,
-          packet_id: 'work_delivery',
-          attempt: 1,
-          actor_context: actor,
-          decision: accepted ? 'accepted' : 'rejected',
-          checks: [
-            {
-              index: 0,
-              result: accepted ? 'pass' : 'fail',
-              // Reference the recorded decision without attributing generated text to the owner.
-              evidence_reference: evidence || `company-event:${room}/${revision}`,
-              note: feedback || 'Owner accepted without a separate note.',
-            },
-          ],
-        },
-      ]);
-      j.state = accepted ? 'accepted' : 'queued';
-      j.version++;
-      tell(j.worker);
-      if (accepted) tell(directSupervisor(reporting(board), d.lead) ?? '');
-      else {
-        j.worker = '';
-        delete j.reviewer;
-        delete j.handoff_offer;
-        delete j.usage;
-        delete j.reuse;
-        delete j.binding;
-        delete j.result;
-        delete j.evidence;
-        tell(d.lead);
-      }
-      message =
-        (accepted ? 'Department accepted · ' : 'Returned for correction · ') +
-        [describe(j), accepted ? '' : `Failed check · ${criterion}`, feedback, evidence]
-          .filter(Boolean)
-          .join(' · ');
+    case 'return':
+      finishReview(c.op);
       break;
-    }
     case 'dispute_open': {
       // Checks run as commands under the owner's account, so only the owner defines them.
       owner();
@@ -2401,7 +2543,7 @@ export function changeCompany(input: CompanyRequest) {
   }
   if (!input.board && !board.goals) board.goals = [{ ...goalAtHead(board), actor, revision }];
   // Recheck after replacements are installed. A stop request alone releases no writes.
-  const released = ['accept', 'return', 'stopped', 'revise', 'cancel'].includes(c.op)
+  const released = ['accept', 'return', 'stopped', 'revise', 'cancel'].includes(peerResult ?? c.op)
     ? input.board?.jobs.find((job) => job.id === c.id && job.state !== 'queued')
     : undefined;
   const freed = released?.worker && !busy(board, released.worker) ? released.worker : undefined;
@@ -2423,7 +2565,7 @@ export function changeCompany(input: CompanyRequest) {
     if (job.state !== 'queued') continue;
     const opened =
       job.id === id ||
-      (depends && c.op === 'accept') ||
+      (depends && (peerResult ?? c.op) === 'accept') ||
       (released && writesConflict(released, job));
     const returning = freed && job.department === released?.department;
     if (!opened && !returning) continue;
@@ -2470,6 +2612,9 @@ export function changeCompany(input: CompanyRequest) {
     revision,
     id,
     reused: false,
+    ...(peerResult
+      ? { peerDecision: board.jobs.find((j) => j.id === id)?.review_history?.at(-1) }
+      : {}),
     stopReceipt: c.op === 'stopped',
     nextClaim,
     // The verdict event is the channel's decision record: the Hub posts it as a decision.

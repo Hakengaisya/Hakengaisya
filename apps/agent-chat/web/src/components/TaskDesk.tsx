@@ -351,7 +351,7 @@ export function TaskDesk({
                     <span>{t.acceptance}</span>
                   </p>
                   {t.requirements && <small>{requirementsLabel(t.requirements)}</small>}
-                  {t.reviewer && <small>Reviewer · {t.reviewer_name || t.reviewer}</small>}
+                  {(t.reviewer_name || t.reviewer) && <small>Reviewer · {t.reviewer_name || t.reviewer}</small>}
                   {t.waiting_for?.map(id => (
                     <button key={id} className="secondary" onClick={() => openWork(t.room, id)}>
                       Open prerequisite {id}

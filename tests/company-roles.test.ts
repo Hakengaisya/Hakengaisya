@@ -65,7 +65,7 @@ const scope = { acceptance: 'Totals match', writes: ['src/export'] };
 const ledger = { acceptance: 'Balanced', writes: ['src/ledger'] };
 
 test('work roles widen a worker-level invitation and narrow a Lead', () => {
-  const { act } = fixture();
+  const { act, workRoles, inbox } = fixture();
   act('director', { op: 'open', title: 'Finance' });
 
   // Planner is a worker-level invitation whose group lets it lead a team; narrowed is a Lead
@@ -98,11 +98,29 @@ test('work roles widen a worker-level invitation and narrow a Lead', () => {
   assert.throws(() => act('auditor', { op: 'claim', id: second, version: 1 }), /allow taking work/);
   act('narrowed', { op: 'claim', id: second, version: 1 });
 
-  // Signoff by a worker-level invitation still waits for the review policy, even with roles.
-  assert.throws(
-    () => act('planner', { op: 'accept', id: task, version: 2 }),
-    /Only a Lead can manage the board/,
-  );
+  const accept = {
+    op: 'accept',
+    id: task,
+    version: 4,
+    note: 'Balanced',
+    evidence: 'Replayed the export',
+  };
+  assert.throws(() => act('planner', { ...accept, version: 2 }), /direct lead/);
+  act('producer', { op: 'start', id: task, version: 2 });
+  act('producer', {
+    op: 'submit',
+    id: task,
+    version: 3,
+    result: 'rows.csv',
+    evidence: 'Checks pass',
+  });
+  assert.throws(() => act('auditor', accept), /direct lead/);
+  workRoles.planner = ['plan', 'dispatch'];
+  assert.equal(inbox('planner').includes('review'), false);
+  assert.throws(() => act('planner', accept), /allow reviewing work/);
+  workRoles.planner = every;
+  assert.ok(inbox('planner').includes('review'));
+  assert.equal(act('planner', accept).board.jobs[0].signed_by, 'planner');
 });
 
 test('the inbox offers only the work a seat may do', () => {

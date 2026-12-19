@@ -42,6 +42,7 @@ const (
 	waitUnreachable   = "nobody_reachable"
 	waitUnclaimed     = "unclaimed"
 	waitOwner         = "owner"
+	waitPeerReview    = "peer_review"
 	waitSeatRemoved   = "seat_removed"
 	waitSeatMuted     = "seat_muted"
 	waitSeatOffline   = "seat_offline"
@@ -70,6 +71,7 @@ var waitNext = map[string]string{
 	waitUnreachable:   "Have an employee reconnect, or wake one that can be resumed. Do not start a second session for a busy one.",
 	waitUnclaimed:     "Assign the task, or wait for a claim.",
 	waitOwner:         "The owner decides.",
+	waitPeerReview:    "Check peer votes in Work. Invite an independent lead or reconnect the selected reviewers.",
 	waitSeatRemoved:   "Reassign the task.",
 	waitSeatMuted:     "Unmute the member or reassign the task.",
 	waitSeatOffline:   "Have the member rejoin, or reassign the task. An offline seat is not woken.",
@@ -298,7 +300,11 @@ func (s *Service) taskWaits(ctx context.Context, room domain.Room, tb *taskBoard
 		case "stopping":
 			w = seatWait("stop", state(j.Worker), n)
 		case "review":
-			w = seatWait("review", state(j.Reviewer), n)
+			if j.ReviewPolicy.PeerSignoff(j.Reviewer, room.Slug) {
+				w = newWait("review", waitPeerReview, "", n)
+			} else {
+				w = seatWait("review", state(j.Reviewer), n)
+			}
 		case "queued":
 			w = queueWait(i, tb, holds[j.ID], occupied, state, n)
 		}

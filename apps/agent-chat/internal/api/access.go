@@ -139,7 +139,7 @@ func granted(r *http.Request, a *domain.Access) bool {
 		}
 	}
 	if card, ok := strings.CutPrefix(action, "delivery/"); ok && card != "" && !strings.Contains(card, "/") {
-		return r.Method == "GET" || r.Method == "POST" && a.Writable[slug] && a.Role == "lead"
+		return r.Method == "GET" || r.Method == "POST" && a.Writable[slug] && a.May(domain.WorkReview)
 	}
 	if item, ok := strings.CutSuffix(strings.TrimPrefix(action, "roadmap/"), "/tasks"); r.Method == "POST" && ok && strings.HasPrefix(action, "roadmap/") && item != "" && !strings.Contains(item, "/") {
 		return a.Writable[slug]

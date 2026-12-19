@@ -1366,6 +1366,7 @@ test('Windows install survives moving the source and rejects broken updates with
   }
 });
 
+const humanReview = { mode: 'human_only', required_count: 1, pass_ratio: 100 };
 const intake = {
   op: 'intake',
   title: 'Invoice export',
@@ -1384,6 +1385,7 @@ type DecisionCard = {
   current_version: number;
   worker: string;
   reviewer: string;
+  reviewer_name: string;
   question_id?: string;
   stale: boolean;
   closed: boolean;
@@ -1427,7 +1429,7 @@ async function submittedDelivery(
     id = (await lead.act({ ...intake, op: 'create', department: team, worker: lead.member })).board
       .jobs[0].id;
   } else {
-    id = (await director.act({ ...intake, review_policy: policy })).board.jobs[0].id;
+    id = (await director.act({ ...intake, review_policy: policy ?? humanReview })).board.jobs[0].id;
   }
   await producer.act({ op: 'start', id, version: 1 });
   await producer.act({
@@ -1497,7 +1499,7 @@ test('peer votes survive restart, cannot double count, and gate Work and linked 
   assert.deepEqual((await outsider.inbox()).items, []);
   await assert.rejects(writer.act(vote), /eligible independent/);
   await assert.rejects(outsider.act(vote), /eligible independent/);
-  await assert.rejects(hub.owner(sign), /requires all votes/);
+  await assert.rejects(hub.owner(sign), /direct lead/);
   const board = await hub.request<{ approvals: Record<string, DecisionCard> }>(
     'rooms/general/company',
   );
@@ -1524,33 +1526,156 @@ test('peer votes survive restart, cannot double count, and gate Work and linked 
   assert.equal(one.stale, false);
   assert.equal(one.review_votes?.length, 1);
   assert.equal(one.review_outcome, 'pending');
-  await assert.rejects(approve(one.review_revision), /requires all votes/);
+  assert.equal(one.can_review, false);
+  await assert.rejects(approve(one.review_revision), /PERMISSION_DENIED/);
   assert.deepEqual((await alice.inbox()).items, []);
   await hub.stop();
   hub = await launch(db);
   const again = await hub.join('Second peer', bob.token);
   assert.equal((await get()).review_votes?.length, 1);
-  await again.act({ ...vote, decision: 'changes', note: 'Incorrect total' });
-  const two = await get();
-  assert.equal(two.review_outcome, 'failed');
-  await assert.rejects(approve(two.review_revision), /requires all votes/);
-  await again.act({ ...vote, decision: 'withdraw', vote_revision: two.review_revision });
-  assert.equal((await get()).review_votes?.length, 1);
-  await again.act(vote);
-  const ready = await get();
-  assert.equal(ready.review_outcome, 'passed');
-  assert.equal(ready.review_votes?.length, 2);
-  assert.equal(ready.state, 'review');
-  await assert.rejects(approve(two.review_revision), /votes changed/);
+  const closing = await again.act(vote);
+  assert.equal(closing.receipt?.state, 'accepted');
+  const accepted = await get();
+  assert.equal(accepted.review_outcome, 'passed');
+  assert.equal(accepted.can_review, false);
+  assert.equal(accepted.review?.actor, alice.member);
+  assert.equal(accepted.reviewer_name, 'Independent peers');
+  assert.equal(accepted.can_merge, true);
+  await assert.rejects(approve(one.review_revision), /PERMISSION_DENIED/);
   await assert.rejects(
     hub.owner({ ...sign, review_revision: one.review_revision }),
-    /votes changed/,
+    /task changed/,
   );
-  const accepted = await approve(ready.review_revision);
   assert.equal(accepted.state, 'accepted');
   assert.equal(accepted.review_votes?.length, 2);
   assert.equal(accepted.merge, undefined);
   await assert.rejects(again.act(vote), /task changed|closed/);
+});
+
+test('a failed peer ballot corrects the task and expires an earlier merge grant', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const { lead, director, id, read, decide } = await submittedDelivery(hub, false, {
+    mode: 'cross_review',
+    required_count: 2,
+    pass_ratio: 80,
+  });
+  const second = await hub.invite('Second reviewer');
+  assert.equal((await read()).reviewer_name, 'Independent peers');
+  assert.equal((await read()).can_review, false);
+  assert.equal(
+    (await decide({ merge: 'allow', request_id: 'merge-before-review' })).merge?.decision,
+    'allow',
+  );
+  const check = { op: 'vote', id, version: 3, note: 'Missing tax', evidence: 'Line 4 is empty' };
+  await lead.act({ ...check, decision: 'changes' });
+  const end = await second.web({
+    ...check,
+    decision: 'approve',
+    note: 'OK',
+    evidence: 'Totals only',
+  });
+  assert.equal(end.board.jobs[0].state, 'queued');
+  assert.equal(end.board.jobs[0].review_history?.at(-1)?.reviewer, lead.member);
+  const failed = await read();
+  assert.equal(failed.review?.actor, lead.member);
+  assert.equal(failed.review?.evidence, check.evidence);
+  assert.equal(failed.review?.note, check.note);
+  assert.equal(failed.review?.decision, 'return');
+  assert.equal(failed.merge?.decision, 'expired');
+  assert.equal(failed.stale, true);
+  assert.equal(failed.can_merge, false);
+  assert.equal((await director.inbox()).items[0].action, 'assign');
+});
+
+test('the Hub removes peer eligibility when an access group takes review away', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const { lead, id, read } = await submittedDelivery(hub, false, {
+    mode: 'cross_review',
+    required_count: 1,
+    pass_ratio: 100,
+  });
+  const dir = await hub.request<{ self: { id: string } }>(
+    'directory',
+    'GET',
+    undefined,
+    lead.token,
+  );
+  assert.equal((await lead.inbox()).items[0].action, 'vote');
+  await hub.request('groups', 'POST', {
+    server_id: 'home',
+    name: 'No review',
+    color: 'green',
+    access_ids: [dir.self.id],
+    work: ['execute'],
+  });
+  const vote = { op: 'vote', id, version: 3, decision: 'approve', evidence: 'Checked', note: 'OK' };
+  assert.deepEqual((await lead.inbox()).items, []);
+  await assert.rejects(lead.act(vote), /allow reviewing work/);
+  await assert.rejects(lead.web(vote), /allow reviewing work/);
+  assert.equal((await read()).state, 'review');
+  const other = await hub.invite('Independent lead');
+  assert.equal((await other.act(vote)).receipt?.state, 'accepted');
+  assert.equal((await read()).reviewer_name, 'Independent lead');
+});
+
+test('a group change after a vote lets replacement peers finish a linked director ballot', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const { id, lead, read } = await submittedDelivery(hub, false, {
+    mode: 'cross_review',
+    required_count: 2,
+    pass_ratio: 100,
+  });
+  const second = await hub.invite('Second');
+  const alternate = await hub.invite('Alternate');
+  const vote = {
+    op: 'vote',
+    id,
+    version: 3,
+    decision: 'approve',
+    note: 'Looks good',
+    evidence: 'recounted',
+  };
+  await lead.act(vote);
+  const dir = await hub.request<{ self: { id: string } }>(
+    'directory',
+    'GET',
+    undefined,
+    lead.token,
+  );
+  await hub.request('groups', 'POST', {
+    server_id: 'home',
+    name: 'No reviews',
+    color: 'green',
+    access_ids: [dir.self.id],
+    work: ['execute'],
+  });
+  assert.equal((await second.inbox()).items[0].action, 'vote');
+  await assert.rejects(lead.act(vote), /allow reviewing work/);
+  const pending = await second.act(vote);
+  assert.equal(pending.receipt?.state, 'review');
+  assert.equal((await read()).review, undefined);
+  assert.equal((await alternate.inbox()).items[0].action, 'vote');
+  const closed = await alternate.web(vote);
+  assert.equal(closed.receipt?.state, 'accepted');
+  const card = await read();
+  assert.equal(card.reviewer_name, 'Independent peers');
+  assert.equal(card.review?.actor, second.member);
+  assert.equal(card.merge, undefined);
+  const last = closed.board.jobs[0].review_history?.at(-1) as {
+    votes?: { member: string }[];
+    excluded_votes?: { member: string }[];
+  };
+  assert.deepEqual(
+    last.votes?.map((v) => v.member),
+    [second.member, alternate.member],
+  );
+  assert.deepEqual(
+    last.excluded_votes?.map((v) => v.member),
+    [lead.member],
+  );
 });
 
 test('a linked delivery records separate decisions and safely replays after restart', async (t) => {
@@ -1927,7 +2052,7 @@ test('a cross-channel approval requires both grants and matches one exact submis
     h.request<T>(path, 'POST', body, undefined, 'X-Hakengaisya-Owner');
   const sender = await create('Delivery director', ['general', 'delivery']);
   const director = await h.join('Delivery director', sender);
-  const task = (await director.act(intake)).board.jobs[0];
+  const task = (await director.act({ ...intake, review_policy: humanReview })).board.jobs[0];
   await director.act({ op: 'start', id: task.id, version: 1 });
   await director.act({
     op: 'submit',
@@ -2019,7 +2144,7 @@ test('two invited Leads converge on a single project and intake with a durable e
   const other = lead === a ? b : a;
   const task = first.board.jobs[0];
   assert.equal(task.worker, lead.member);
-  assert.equal(task.reviewer, 'human_general');
+  assert.equal(task.reviewer, 'peer_review');
   const again = await other.act(open);
   assert.equal(again.receipt?.reused, true);
   assert.equal(again.board.objective, intake.title);
@@ -2045,9 +2170,29 @@ test('two invited Leads converge on a single project and intake with a durable e
   const review = { op: 'accept', id: task.id, version: 3, evidence: 'Checked CSV', note: 'Pass' };
   await assert.rejects(lead.act(review), /direct lead/);
   await assert.rejects(other.web(review), /direct lead/);
-  const accepted = await hub.owner(review);
+  await assert.rejects(hub.owner(review), /direct lead/);
+  const check = (await other.inbox()).items[0];
+  assert.equal(check.action, 'vote');
+  assert.equal(check.peer_signoff, true);
+  const pending = (await other.tool('list_tasks', {})).tasks.find(
+    (j: { id: string }) => j.id === task.id,
+  );
+  assert.equal(pending.wait?.reason, 'peer_review');
+  assert.equal(pending.wait?.on, undefined);
+  assert.equal(pending.reviewer_name, 'Independent peers');
+  await assert.rejects(
+    w.act({ ...review, op: 'vote', decision: 'approve' }),
+    /eligible independent/,
+  );
+  const accepted = await other.web({ ...review, op: 'vote', decision: 'approve' });
+  assert.equal(accepted.board.jobs[0].review_history?.[0].reviewer, other.member);
   assert.equal(accepted.board.jobs[0].state, 'accepted');
   assert.equal(accepted.revision, 4);
+  const signed = (await other.tool('list_tasks', {})).tasks.find(
+    (j: { id: string }) => j.id === task.id,
+  );
+  assert.equal(signed.reviewer, other.member);
+  assert.equal(signed.wait, undefined);
   const events = await hub.request<{
     messages: { seq: number; mentions: string[]; no_broadcast_wake?: boolean }[];
   }>('rooms/general/messages');
@@ -2510,7 +2655,14 @@ test('the receiving team can open a handoff for claims after a restart', async (
     result: 'report.json',
     evidence: 'Read the report',
   });
-  await hub.owner({ op: 'accept', id, version: 3 });
+  await receiver.act({
+    op: 'vote',
+    decision: 'approve',
+    id,
+    version: 3,
+    evidence: 'Checked list',
+    note: 'Ready for handoff',
+  });
   const sent = await sender.act({
     op: 'handoff',
     id,
@@ -2814,7 +2966,14 @@ test('direct Work tasks link in place with structured hints and no extra chat re
     /only one/,
   );
   await lead.act({ op: 'submit', id, version: 2, result: 'output.csv', evidence: 'verified' });
-  await hub.owner({ op: 'accept', id, version: 3, evidence: 'verified', note: 'Accepted' });
+  await other.act({
+    op: 'vote',
+    decision: 'approve',
+    id,
+    version: 3,
+    evidence: 'verified',
+    note: 'Accepted',
+  });
   assert.equal(read()[0].status, 'done');
   const later = await lead.act({
     ...intake,
@@ -2824,14 +2983,16 @@ test('direct Work tasks link in place with structured hints and no extra chat re
   const next = later.board.jobs.at(-1)?.id;
   await lead.act({ op: 'start', id: next, version: 1 });
   await lead.act({ op: 'submit', id: next, version: 2, result: 'later.csv', evidence: 'verified' });
-  const accepted = await hub.owner({
-    op: 'accept',
+  const accepted = await other.act({
+    op: 'vote',
+    decision: 'approve',
     id: next,
     version: 3,
     evidence: 'fixture',
     note: 'Accepted',
   });
-  const acceptedRef = hint(accepted)?.task;
+  assert.equal(accepted.receipt?.state, 'accepted');
+  const acceptedRef = hint(await lead.inbox())?.task;
   assert.ok(acceptedRef);
   assert.deepEqual((await lead.inbox()).roadmap_sync_hint[0].task, acceptedRef);
   const endpoint = `rooms/${room}/roadmap/${second.id}/tasks`;
@@ -3469,8 +3630,10 @@ test('Work shares one progress and review pair per server, a project may take it
   assert.ok(
     reviewItems.every((m) => m.no_broadcast_wake && m.kind === 'system' && m.mentions.length === 0),
   );
-  await hub.owner({
-    op: 'accept',
+  const checker = await hub.invite('Peer checker');
+  await checker.act({
+    op: 'vote',
+    decision: 'approve',
     id: task.id,
     version: 3,
     evidence: 'Detailed review',

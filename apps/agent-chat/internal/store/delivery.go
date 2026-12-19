@@ -93,6 +93,10 @@ func lookupJob(raw []byte, task string) (workDelivery, error) {
 	return workDelivery{}, staleDelivery()
 }
 
+func peerSignoff(c domain.DeliveryCard) bool {
+	return c.ReviewPolicy.PeerSignoff(c.Reviewer, c.Project)
+}
+
 func bindJob(c domain.DeliveryCard, slug string, opened int64, j workDelivery) domain.DeliveryCard {
 	c.ProjectOpening = opened
 	c.Task, c.Project, c.Title, c.Version, c.CurrentVersion, c.State = j.ID, slug, j.Title, j.Version, j.Version, j.State
@@ -125,6 +129,9 @@ func deliverySnapshot(ctx context.Context, db historyReader, slug, task string) 
 	}
 	c = bindJob(c, slug, opened, j)
 	for id, dest := range map[string]*string{j.Worker: &c.WorkerName, j.Reviewer: &c.ReviewerName} {
+		if id == domain.PeerPanel {
+			continue
+		}
 		if id == "human_"+slug {
 			*dest = "Workspace owner"
 			continue
@@ -135,6 +142,9 @@ func deliverySnapshot(ctx context.Context, db historyReader, slug, task string) 
 		if err := db.QueryRowContext(ctx, "SELECT display_name FROM members WHERE member_id=? AND room_slug=? AND removed=0", id, slug).Scan(dest); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return c, err
 		}
+	}
+	if peerSignoff(c) {
+		c.ReviewerName = "Independent peers"
 	}
 	return c, nil
 }
@@ -270,6 +280,12 @@ func completeDelivery(ctx context.Context, c, live domain.DeliveryCard, actor, s
 	if c.Review != nil && c.Review.Decision == "accept" && live.State == "accepted" && live.Version == c.Version+1 && live.Worker == c.Worker && live.Result == c.Result && live.Evidence == c.Evidence {
 		c.Stale = false
 	}
+	if c.Review != nil && c.Review.Actor != c.Reviewer && peerSignoff(c) && c.ReviewPolicy.Required == 1 {
+		c.ReviewerName = c.Review.ActorName
+		if c.ReviewerName == "" {
+			c.ReviewerName = "Independent peers"
+		}
+	}
 	if c.Closed && status == "cancelled" {
 		c.Stale = true
 	}
@@ -278,7 +294,10 @@ func completeDelivery(ctx context.Context, c, live domain.DeliveryCard, actor, s
 	}
 	scope := domain.Scope(ctx)
 	owner := scope == nil
-	c.CanReview = !c.Closed && !c.Stale && live.State == "review" && actor == c.Reviewer && actor != c.Worker && (owner || scope.Role == "lead" && scope.May(domain.WorkReview))
+	if peerSignoff(c) && (c.Review == nil || c.ReviewPolicy.Required > 1) {
+		c.ReviewerName = "Independent peers"
+	}
+	c.CanReview = !peerSignoff(c) && !c.Closed && !c.Stale && live.State == "review" && actor == c.Reviewer && actor != c.Worker && (owner || scope.May(domain.WorkReview))
 	c.CanMerge = !c.Closed && !c.Stale && owner && (c.Merge == nil || c.Merge.Decision == "defer")
 	return c, actor, nil
 }
@@ -487,10 +506,24 @@ func syncDeliveryCommit(ctx context.Context, tx *sql.Tx, slug, actor string, com
 		if current.ProjectOpening != snapshot.ProjectOpening {
 			return nil
 		}
-		if current.DeliveryRef != snapshot.DeliveryRef || actor != snapshot.Reviewer || actor == snapshot.Worker {
+		if commit.PeerSigner != "" {
+			if !peerSignoff(current) || actor == snapshot.Worker {
+				return staleDelivery()
+			}
+			actor = commit.PeerSigner
+		}
+		if current.DeliveryRef != snapshot.DeliveryRef || (commit.PeerSigner == "" && actor != snapshot.Reviewer) || actor == snapshot.Worker {
 			return staleDelivery()
 		}
 		receipt := domain.DecisionReceipt{Decision: action.Op, Actor: actor, At: formatTime(time.Now().UTC()), RequestID: fmt.Sprintf("board-%d", commit.Revision), Version: action.Version + 1, Revision: commit.Revision, Seq: seq, Evidence: strings.TrimSpace(action.Evidence), Note: strings.TrimSpace(action.Note)}
+		if commit.PeerSigner != "" {
+			for _, member := range commit.Roster {
+				if member.MemberID == actor {
+					receipt.ActorName = member.DisplayName
+					break
+				}
+			}
+		}
 		if err := saveDecision(ctx, tx, id, &receipt, nil); err != nil {
 			return err
 		}
@@ -604,6 +637,9 @@ func (s *Store) DeliveryBoard(ctx context.Context, slug string, raw json.RawMess
 		}
 		if j.State == "review" {
 			live.WorkerName, live.ReviewerName = names[j.Worker], names[j.Reviewer]
+			if peerSignoff(live) {
+				live.ReviewerName = "Independent peers"
+			}
 			cards[j.ID] = live
 		}
 	}

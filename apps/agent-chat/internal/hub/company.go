@@ -21,6 +21,11 @@ import (
 var roomPolicy embed.FS
 
 type companyChange struct {
+	PeerDecision *struct {
+		Revision                           int64
+		Version                            int
+		Decision, Reviewer, Evidence, Note string
+	} `json:"peerDecision,omitempty"`
 	NextClaim   *domain.ClaimHint `json:"nextClaim,omitempty"`
 	Inbox       json.RawMessage   `json:"inbox"`
 	Dispatch    json.RawMessage   `json:"dispatch"`
@@ -237,9 +242,14 @@ func (s *Service) readCompanyInbox(ctx context.Context, slug, id, session string
 		return nil, domain.NewError(domain.ErrInvalidArgument, "Rejoin the room from the current work session.", "")
 	}
 	held := room.Paused || room.MaxAutoTurns > 0 && room.AutoTurnsUsed >= room.MaxAutoTurns
+	// Evaluate previous votes against the current seats, including offline voters.
+	roster, err := s.store.ListMembers(ctx, room.Slug, false)
+	if err != nil {
+		return nil, err
+	}
 	request := map[string]any{
-		"inbox": true, "board": view.Board, "actor": id, "room": room.Slug,
-		"workerOnly": access != nil && access.Role != "lead", "held": held, "roster": []domain.Member{actor},
+		"inbox": true, "board": view.Board, "actor": id, "room": room.Slug, "leadSeats": view.LeadSeats,
+		"workerOnly": access != nil && access.Role != "lead", "held": held, "roster": roster,
 		"workRoles": view.WorkRoles, "invitedSeats": view.InvitedSeats, "reviewSeats": view.ReviewSeats,
 	}
 	if _, root, ok := arenaRoot(room); ok {
@@ -474,6 +484,25 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 			Delivery: delivery, Source: source, MessageSource: origin.Source, ID: result.ID, Revision: result.Revision, Board: result.Board, Targets: result.Targets,
 			Roster: members, Session: session, MemberBoard: memberBoard, Action: change, LeadSeats: view.LeadSeats,
 			InvitedSeats: view.InvitedSeats, WorkRoles: view.WorkRoles,
+		}
+		if review := result.PeerDecision; review != nil {
+			if origin.Op != "vote" || owner || review.Revision != result.Revision ||
+				(review.Decision != "accepted" && review.Decision != "returned") || review.Reviewer == "" {
+				return empty, fmt.Errorf("invalid peer review result")
+			}
+			op := "accept"
+			if review.Decision == "returned" {
+				op = "return"
+			}
+			// Downstream consumers use the actual outcome. Preserve the closing ballot separately.
+			commit.PeerSigner = review.Reviewer
+			commit.Action, err = json.Marshal(map[string]any{
+				"op": op, "id": result.ID, "version": review.Version, "signer": review.Reviewer,
+				"note": review.Note, "evidence": review.Evidence, "vote": change,
+			})
+			if err != nil {
+				return empty, err
+			}
 		}
 		// Only a successful policy transition may yield a stop receipt.
 		control := &domain.PostControlOptions{

@@ -45,6 +45,7 @@ type taskBoard struct {
 		State         string                `json:"state"`
 		Worker        string                `json:"worker"`
 		Reviewer      string                `json:"reviewer"`
+		SignedBy      string                `json:"signed_by"`
 		ReviewPolicy  *domain.ReviewPolicy  `json:"review_policy"`
 		Replacement   *struct {
 			Worker string `json:"worker"`
@@ -458,6 +459,12 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 				Room: r.Slug, RoomTitle: r.Title, ID: j.ID, Version: j.Version, GoalVersion: max(1, j.GoalVersion), Title: j.Title, Acceptance: j.Acceptance,
 				Department: j.Department, Requirements: j.Requirements, State: j.State, Worker: j.Worker, WorkerName: names[j.Worker],
 				Reviewer: j.Reviewer, ReviewerName: names[j.Reviewer], Wait: waits[j.ID],
+			}
+			if j.State == "accepted" && j.SignedBy != "" &&
+				(!j.ReviewPolicy.PeerSignoff(j.Reviewer, r.Slug) || j.ReviewPolicy.Required == 1) {
+				e.Reviewer, e.ReviewerName = j.SignedBy, names[j.SignedBy]
+			} else if j.ReviewPolicy.PeerSignoff(j.Reviewer, r.Slug) {
+				e.ReviewerName = "Independent peers"
 			}
 			if j.MessageSource != nil {
 				e.MessageSeq = j.MessageSource.Seq
