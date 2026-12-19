@@ -130,7 +130,8 @@ func takeFloor(ctx context.Context, tx *sql.Tx, slug, member string, roster []do
 	}
 	free := f.holder == "" || now.Sub(f.since) >= domain.FloorIdle
 	switch {
-	case f.holder == member:
+	case f.holder == member && (!free || len(f.line) == 0):
+		// A holder silent for FloorIdle yields to the first in line even before the keeper runs.
 	case free && (len(f.line) == 0 || f.line[0] == member):
 		f.holder = member
 		f.line = slices.DeleteFunc(f.line, func(id string) bool { return id == member })
@@ -216,19 +217,22 @@ func (s *Store) ExpireFloors(ctx context.Context, now time.Time) ([]domain.Floor
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, `SELECT f.room_slug FROM speech_floor f JOIN rooms r ON r.slug = f.room_slug
-        WHERE f.holder != '' AND f.since <= ? AND r.paused = 0 AND r.archived = 0`, formatTime(now.Add(-domain.FloorIdle)))
+	// Compare as times: formatTime drops trailing zeros, so the stored text does not sort as time.
+	rows, err := tx.QueryContext(ctx, `SELECT f.room_slug, f.since FROM speech_floor f JOIN rooms r ON r.slug = f.room_slug
+        WHERE f.holder != '' AND r.paused = 0 AND r.archived = 0`)
 	if err != nil {
-		return nil, fmt.Errorf("list idle floors: %w", err)
+		return nil, fmt.Errorf("list held floors: %w", err)
 	}
 	var slugs []string
 	for rows.Next() {
-		var slug string
-		if err := rows.Scan(&slug); err != nil {
+		var slug, since string
+		if err := rows.Scan(&slug, &since); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		slugs = append(slugs, slug)
+		if now.Sub(parseTime(since)) >= domain.FloorIdle {
+			slugs = append(slugs, slug)
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {

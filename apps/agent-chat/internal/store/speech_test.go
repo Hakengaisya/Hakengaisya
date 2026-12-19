@@ -159,11 +159,13 @@ func TestSpeechLevelsAndFloor(t *testing.T) {
 	refused("Ann waits behind Bob", post("Ann", "Next", "", nil), domain.ErrFloorTaken)
 	idle()
 	refused("Cid cannot jump the line", post("Cid", "Me", "", nil), domain.ErrFloorTaken)
+	// The idle holder speaking before the keeper runs does not take the floor back from the line.
+	refused("idle holder yields", post("Bob", "Still here", "", nil), domain.ErrFloorTaken)
 	handoffs, err := st.ExpireFloors(ctx, time.Now().UTC())
 	if err != nil || len(handoffs) != 1 || handoffs[0].Member != seat["Ann"] {
 		t.Fatalf("expire handoffs %+v %v, want Ann", handoffs, err)
 	}
-	floor("expired to Ann", "Ann", "Cid")
+	floor("expired to Ann", "Ann", "Cid", "Bob")
 	if more, err := st.ExpireFloors(ctx, time.Now().UTC()); err != nil || len(more) != 0 {
 		t.Fatalf("fresh floor expired again: %+v %v", more, err)
 	}
@@ -179,6 +181,22 @@ func TestSpeechLevelsAndFloor(t *testing.T) {
 	accepted("Ann takes the floor again", post("Ann", "Back", "", nil))
 	refused("Cid waits again", post("Cid", "Me", "", nil), domain.ErrFloorTaken)
 	floor("Ann holds again", "Ann", "Cid")
+
+	// A floor taken exactly on a whole second expires as a time, not by comparing stored text.
+	whole := time.Now().UTC().Truncate(time.Second).Add(-domain.FloorIdle - time.Minute)
+	if _, err := st.writer.ExecContext(ctx, `UPDATE speech_floor SET since = ?, line_json = '[]' WHERE room_slug = 'general'`, formatTime(whole)); err != nil {
+		t.Fatal(err)
+	}
+	if early, err := st.ExpireFloors(ctx, whole.Add(domain.FloorIdle-time.Millisecond)); err != nil || len(early) != 0 {
+		t.Fatalf("floor expired before FloorIdle: %+v %v", early, err)
+	}
+	if due, err := st.ExpireFloors(ctx, whole.Add(domain.FloorIdle+500*time.Millisecond)); err != nil || len(due) != 1 {
+		t.Fatalf("whole-second floor not expired half a second after FloorIdle: %+v %v", due, err)
+	}
+	floor("whole-second floor freed", "")
+	accepted("Ann takes the floor once more", post("Ann", "Again", "", nil))
+	refused("Cid in line once more", post("Cid", "Me", "", nil), domain.ErrFloorTaken)
+	floor("Ann holds once more", "Ann", "Cid")
 
 	// The next in line is skipped when it can no longer speak.
 	if _, _, err := st.SetMemberStatus(ctx, "general", seat["Cid"], domain.StatusOffline); err != nil {
