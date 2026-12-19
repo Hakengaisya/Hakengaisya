@@ -29,7 +29,7 @@ Tracked content only. Local data, run files, staff imports, databases and build 
 │   ├── internal/api/                  REST and WebSocket handlers; route gate for scoped invitations
 │   ├── internal/mcpserver/            MCP tools for rooms, Work, roadmaps and access
 │   ├── internal/hub/                  service layer: rooms, Work (company policy), wake and resume,
-│   │                                  Work feeds, roadmap tasks, usage, disputes
+│   │                                  Work feeds, roadmap tasks, usage, disputes, why open work waits
 │   ├── internal/hub/policy/           generated company.cjs / arena-runner.cjs bundles (ignored)
 │   ├── internal/store/                SQLite (WAL) persistence and migrations
 │   ├── internal/domain/               shared types and error codes
