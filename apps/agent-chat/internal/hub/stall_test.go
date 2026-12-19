@@ -41,8 +41,8 @@ func newStallHub(t *testing.T, debounce time.Duration) *stallHub {
 			return 1, func() error {
 				switch reply {
 				case "fail":
-					// Longer than the 200 bytes a wait keeps, in three-byte characters.
-					return errors.New("exit status 1: " + strings.Repeat("会话无法恢复", 20))
+					// Longer than the 200 bytes a wait keeps, in three-byte characters (the euro sign).
+					return errors.New("exit status 1: " + strings.Repeat("\u20ac", 120))
 				case "read":
 					r, err := s.svc.GetRoom(context.Background(), room.Slug)
 					if err == nil {
