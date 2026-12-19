@@ -3,6 +3,7 @@ package domain
 import (
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -37,6 +38,8 @@ type AccessGroup struct {
 	ArchiveChannels bool `json:"archive_channels,omitempty"`
 	// Wake is how an unaddressed human message reaches the group's members; empty leaves it unset.
 	Wake string `json:"wake,omitempty"`
+	// Speech is when the group's members may post chat; empty leaves it unset.
+	Speech string `json:"speech,omitempty"`
 }
 
 // Wake levels of an access group (D50). A member takes the most permissive level among its groups
@@ -55,6 +58,35 @@ func StrongerWake(a, b string) string {
 		return b
 	}
 	return a
+}
+
+// Speech levels of an access group (D50), from the most to the least permissive. A member takes
+// the most permissive level among its groups that set one and speaks freely when none does.
+const (
+	SpeechFree      = "free"      // post at any time
+	SpeechQueue     = "queue"     // one queue member holds the channel floor at a time
+	SpeechAddressed = "addressed" // only reply to a message addressed to the member
+	SpeechSilent    = "silent"    // no chat; Work actions, questions and passes only
+)
+
+var speechRank = map[string]int{SpeechSilent: 1, SpeechAddressed: 2, SpeechQueue: 3, SpeechFree: 4}
+
+// StrongerSpeech returns the more permissive of two speech levels; an empty level is unset.
+func StrongerSpeech(a, b string) string {
+	if speechRank[b] > speechRank[a] {
+		return b
+	}
+	return a
+}
+
+// FloorIdle is how long a queue member may hold the channel floor without posting (Dev #296).
+const FloorIdle = 2 * time.Minute
+
+// FloorHandoff names the queue member that has just been given a channel's floor; an empty
+// Member means the floor was freed with nobody able to take it.
+type FloorHandoff struct {
+	Room   string
+	Member string
 }
 
 type PushPolicy struct {
@@ -97,6 +129,9 @@ func (g *AccessGroup) Validate() error {
 	}
 	if _, ok := wakeRank[g.Wake]; g.Wake != "" && !ok {
 		return NewError(ErrInvalidArgument, "Choose a wake level: normal, mentions or priority.", "")
+	}
+	if _, ok := speechRank[g.Speech]; g.Speech != "" && !ok {
+		return NewError(ErrInvalidArgument, "Choose a speech level: free, queue, addressed or silent.", "")
 	}
 	if g.GitPush != nil && len(g.GitHub) > 0 {
 		return NewError(ErrInvalidArgument, "Use either legacy branch access or a list of GitHub rules.", "")

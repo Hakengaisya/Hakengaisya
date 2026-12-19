@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -23,6 +24,7 @@ func scanRoom(sc scanner) (domain.Room, error) {
 		pausedInt   int
 		archivedInt int
 		feed        domain.WorkFeed
+		floorLine   string
 		createdAt   string
 		updatedAt   string
 	)
@@ -42,10 +44,13 @@ func scanRoom(sc scanner) (domain.Room, error) {
 		&updatedAt,
 		&r.OnlineCount,
 		&r.MemberCount,
-		&r.OpenQuestionCount, &r.ServerID, &r.Category, &r.ChannelType, &r.MinRole, &r.FollowServer, &r.CommentsEnabled, &r.HistoryRevision, &r.ReplyMode, &r.DutyGroup, &r.DutyGroupName, &feed.Source, &feed.Purpose, &feed.Shared,
+		&r.OpenQuestionCount, &r.ServerID, &r.Category, &r.ChannelType, &r.MinRole, &r.FollowServer, &r.CommentsEnabled, &r.HistoryRevision, &r.ReplyMode, &r.DutyGroup, &r.DutyGroupName, &r.FloorHolder, &floorLine, &feed.Source, &feed.Purpose, &feed.Shared,
 	)
 	if err != nil {
 		return domain.Room{}, err
+	}
+	if err := json.Unmarshal([]byte(floorLine), &r.FloorLine); err != nil {
+		return domain.Room{}, fmt.Errorf("decode floor line: %w", err)
 	}
 	if r.ReplyMode == "" {
 		r.ReplyMode = domain.ReplyModeDuty
@@ -70,6 +75,8 @@ const roomSelectCols = `
 	COALESCE((SELECT COUNT(*) FROM members m WHERE m.room_slug = r.slug AND m.removed = 0 AND m.is_human = 0), 0) AS member_count,
 	COALESCE((SELECT COUNT(*) FROM questions q WHERE q.room_slug = r.slug AND q.status = 'open'), 0) AS open_question_count, r.server_id, r.category, r.channel_type, r.min_role,r.follow_server,r.comments_enabled,r.history_revision,r.reply_mode,r.duty_group,
     COALESCE((SELECT name FROM workspace_groups WHERE id=r.duty_group),''),
+    COALESCE((SELECT holder FROM speech_floor WHERE room_slug=r.slug),''),
+    COALESCE((SELECT line_json FROM speech_floor WHERE room_slug=r.slug),'[]'),
     COALESCE((SELECT source FROM company_feeds WHERE destination=r.slug),''),
     COALESCE((SELECT purpose FROM company_feeds WHERE destination=r.slug),''),
     COALESCE((SELECT server_id IS NOT NULL FROM company_feeds WHERE destination=r.slug),0)

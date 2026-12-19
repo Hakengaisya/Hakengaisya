@@ -594,7 +594,7 @@ func openStore(ctx context.Context, dbPath string, starter bool, opts ...OpenOpt
 		_ = writer.Close()
 		return nil, err
 	}
-	if _, err := writer.ExecContext(ctx, wakeSchema+companySchema+workspaceSchema+groupSchema+roadmapSchema+roadmapTaskSchema+deliverySchema+verdictSchema+agentSchema+usageSchema+usageSessionSchema); err != nil {
+	if _, err := writer.ExecContext(ctx, wakeSchema+companySchema+workspaceSchema+groupSchema+floorSchema+roadmapSchema+roadmapTaskSchema+deliverySchema+verdictSchema+agentSchema+usageSchema+usageSessionSchema); err != nil {
 		_ = writer.Close()
 		return nil, fmt.Errorf("migrate wake state: %w", err)
 	}
@@ -606,7 +606,7 @@ func openStore(ctx context.Context, dbPath string, starter bool, opts ...OpenOpt
 		_ = writer.Close()
 		return nil, err
 	}
-	if err := migrateGroupArchive(ctx, writer); err != nil {
+	if err := migrateGroupSettings(ctx, writer); err != nil {
 		_ = writer.Close()
 		return nil, err
 	}

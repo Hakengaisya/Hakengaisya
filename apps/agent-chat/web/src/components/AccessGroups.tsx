@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { BellRing, Check, ChevronLeft, ChevronRight, Plus, ShieldCheck, Tags, Trash2 } from "lucide-react";
+import { BellRing, Check, ChevronLeft, ChevronRight, MessageSquare, Plus, ShieldCheck, Tags, Trash2 } from "lucide-react";
 import { request } from "../api/client";
 import type { Access, AccessGroup, Server, Tag, TagColor, WakeLevel } from "../types/domain";
 import { GitHubRules, RuleSummary, cleanRule, incomplete, rulesOf } from "./GitHubRules";
+import { speechLevel, speechLevels } from "../speech";
 import "../styles/access-groups.css";
 
 const colors: TagColor[] = ["violet", "blue", "green", "amber", "rose"];
@@ -34,7 +35,8 @@ export function Badges({ tags }: { tags?: Tag[] }) {
 function Scope({ group }: { group: AccessGroup }) {
   const rules = rulesOf(group);
   const wake = group.wake && wakeLevels.find((w) => w.level === group.wake);
-  if (!rules.length && !wake) return <small>Label only</small>;
+  const speech = speechLevel(group.speech);
+  if (!rules.length && !wake && !speech) return <small>Label only</small>;
   return (
     <>
       {rules.map((rule, i) => (
@@ -43,6 +45,11 @@ function Scope({ group }: { group: AccessGroup }) {
       {wake && (
         <small className="group-scope" title={wake.hint}>
           <BellRing size={13} /> Wake · {wake.label}
+        </small>
+      )}
+      {speech && (
+        <small className="group-scope" title={speech.hint}>
+          <MessageSquare size={13} /> Speech · {speech.label}
         </small>
       )}
     </>
@@ -204,6 +211,7 @@ export function AccessGroups({
             ...draft,
             name: draft.name.trim(),
             wake: draft.wake ?? "",
+            speech: draft.speech ?? "",
             git_push: undefined,
             github: rules.map(cleanRule),
           };
@@ -292,6 +300,25 @@ export function AccessGroups({
                 name="wake"
                 checked={(draft.wake ?? "") === level}
                 onChange={() => update({ wake: level })}
+              />
+              <span>
+                <strong>{label}</strong>
+                <small>{hint}</small>
+              </span>
+            </label>
+          ))}
+        </div>
+      </section>
+      <section className="group-stack" role="radiogroup" aria-label="Speech">
+        <strong>Speech</strong>
+        <div className="group-choices">
+          {speechLevels.map(({ level, label, hint }) => (
+            <label className="group-line" key={level || "unset"}>
+              <input
+                type="radio"
+                name="speech"
+                checked={(draft.speech ?? "") === level}
+                onChange={() => update({ speech: level })}
               />
               <span>
                 <strong>{label}</strong>

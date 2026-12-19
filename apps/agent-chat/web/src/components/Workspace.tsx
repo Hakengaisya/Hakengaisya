@@ -669,6 +669,7 @@ export function Header({
           </button>
           {!room.feed && (
             <ReplyModeControl
+              key={room.slug}
               room={room}
               groups={(directory.groups ?? []).filter((g) => g.server_id === room.server_id)}
               owner={owner}

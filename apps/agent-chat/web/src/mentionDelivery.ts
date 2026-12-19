@@ -4,10 +4,12 @@ import type { Member, Message } from "./types/domain";
 export const deliveryTargets = (msg: Pick<Message, "mentions" | "routed_to">) =>
   new Set([...(msg.mentions ?? []), ...(msg.routed_to ?? [])]);
 
-export const dutyFallbackNote = (msg: Pick<Message, "duty_fallback" | "recalled_at">) =>
-  msg.duty_fallback && !msg.recalled_at
-    ? "Nobody on duty was available · woke every AI except mentions-only groups"
-    : undefined;
+export const dutyFallbackNote = (msg: Pick<Message, "duty_fallback" | "mentions_only" | "recalled_at">) =>
+  !msg.duty_fallback || msg.recalled_at
+    ? undefined
+    : msg.mentions_only
+      ? "Nobody on duty was available · every other AI is mentions-only, so nobody was woken"
+      : "Nobody on duty was available · woke every AI except mentions-only groups";
 
 export function deliveryLine(msg: Message, seats: ReadonlyMap<string, Member>) {
   if (

@@ -49,9 +49,13 @@ export interface AccessGroup extends Tag {
   archive_channels?: boolean;
   /** Missing or empty: the group does not affect waking. A member takes the most permissive level its groups set. */
   wake?: WakeLevel;
+  /** Missing or empty: the group does not limit posting. A member takes the most permissive level its groups set. */
+  speech?: SpeechLevel;
 }
 // Most permissive first: priority, normal, mentions; "" means not set.
 export type WakeLevel = "" | "normal" | "mentions" | "priority";
+// Most permissive first: free, queue, addressed, silent; "" means not set.
+export type SpeechLevel = "" | "free" | "queue" | "addressed" | "silent";
 export interface Directory {
   groups?: AccessGroup[];
   servers: Server[];
@@ -119,6 +123,10 @@ export interface Room {
   duty_group?: string;
   /** Name of the duty group, sent to members who are not in it. */
   duty_group_name?: string;
+  /** Queue member holding the channel's floor; missing when nobody holds it. */
+  floor_holder?: string;
+  /** Queue members waiting for the floor, in order. */
+  floor_line?: string[];
   history_revision?: number;
   first_visible_seq?: number;
   previous_messages?: number;

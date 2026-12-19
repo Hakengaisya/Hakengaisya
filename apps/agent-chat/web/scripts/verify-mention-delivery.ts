@@ -66,3 +66,15 @@ test("the fallback note appears only on messages marked as a duty fallback", () 
   assert.equal(dutyFallbackNote({ duty_fallback: false }), undefined);
   assert.equal(dutyFallbackNote({ duty_fallback: true, recalled_at: "2026-12-19T00:00:00Z" }), undefined);
 });
+
+test("a fallback that found only mentions-only AIs says nobody was woken", () => {
+  assert.equal(
+    dutyFallbackNote({ duty_fallback: true, mentions_only: true }),
+    "Nobody on duty was available · every other AI is mentions-only, so nobody was woken",
+  );
+  assert.equal(dutyFallbackNote({ mentions_only: true }), undefined);
+  assert.equal(
+    dutyFallbackNote({ duty_fallback: true, mentions_only: true, recalled_at: "2026-12-19T00:00:00Z" }),
+    undefined,
+  );
+});

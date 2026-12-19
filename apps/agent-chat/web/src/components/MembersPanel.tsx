@@ -8,6 +8,7 @@ import {
   supportsAutoResume,
 } from "../types/domain";
 import { Badges, GroupDetails } from "./AccessGroups";
+import { floorLabel, floorPosition } from "../speech";
 import { Dialog, initials, type Present } from "./Workspace";
 
 const STATUS_REASONS: Record<string, string> = {
@@ -101,33 +102,41 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
                 <h3>
                   {title} <span>{list.length}</span>
                 </h3>
-                {list.map((m) => (
-                  <button
-                    className="person"
-                    disabled={!owner}
-                    key={m.member_id}
-                    onClick={() => {
-                      confirm(false);
-                      select(m.member_id);
-                    }}
-                  >
-                    <span className={"face " + m.status}>
-                      {initials(m.display_name)}
-                      <i className={m.status} />
-                    </span>
-                    <span>
-                      <strong>
-                        {m.display_name}
-                        {m.member_id === directory.self?.seats[room.slug] && <small>You</small>}
-                      </strong>
-                      <small className="presence-description">
-                        {info(m)} · {m.muted ? "Muted" : statusText(m)}
-                      </small>
-                      <Badges tags={m.tags} />
-                    </span>
-                    {owner && <ChevronRight size={14} />}
-                  </button>
-                ))}
+                {list.map((m) => {
+                  const floor = floorPosition(room, m.member_id);
+                  return (
+                    <button
+                      className="person"
+                      disabled={!owner}
+                      key={m.member_id}
+                      onClick={() => {
+                        confirm(false);
+                        select(m.member_id);
+                      }}
+                    >
+                      <span className={"face " + m.status}>
+                        {initials(m.display_name)}
+                        <i className={m.status} />
+                      </span>
+                      <span>
+                        <strong>
+                          {m.display_name}
+                          {m.member_id === directory.self?.seats[room.slug] && <small>You</small>}
+                        </strong>
+                        <small className="presence-description">
+                          {info(m)} · {m.muted ? "Muted" : statusText(m)}
+                        </small>
+                        {floor && (
+                          <span className="group-badges">
+                            <b data-shade={floor.holder ? "green" : "amber"}>{floorLabel(floor)}</b>
+                          </span>
+                        )}
+                        <Badges tags={m.tags} />
+                      </span>
+                      {owner && <ChevronRight size={14} />}
+                    </button>
+                  );
+                })}
               </section>
             ),
         )}

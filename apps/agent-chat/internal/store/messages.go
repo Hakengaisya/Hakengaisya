@@ -707,6 +707,39 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 		}
 		rosterRows.Close()
 
+		// 7. Apply group speech levels (D50) to chat; Work actions, questions, verified receipts and
+		// announcement channels are not chat turns.
+		var floorHandoff *domain.FloorHandoff
+		if announcement == "" && in.Company == nil && !bypassGuards && !systemAuthor {
+			now := time.Now().UTC()
+			switch {
+			case member.IsHuman && kind != domain.KindPass:
+				if err := clearFloor(ctx, tx, slug); err != nil {
+					return err
+				}
+			case !member.IsHuman && kind == domain.KindPass:
+				next, err := leaveFloor(ctx, tx, slug, member.MemberID, roster, now)
+				if err != nil {
+					return err
+				}
+				if next != "" {
+					floorHandoff = &domain.FloorHandoff{Room: slug, Member: next}
+				}
+			case !member.IsHuman:
+				if err := checkSpeech(ctx, tx, slug, member, in.ReplyToSeq, roster, now); err != nil {
+					var taken errFloorTaken
+					if errors.As(err, &taken) {
+						// Keep the member's place in line although the post is refused.
+						if cerr := tx.Commit(); cerr != nil {
+							return fmt.Errorf("commit floor line: %w", cerr)
+						}
+						return taken.err
+					}
+					return err
+				}
+			}
+		}
+
 		mentions := domain.ResolveMentions(content, in.Mentions, roster)
 		if in.Company != nil {
 			if err := commitCompany(ctx, tx, slug, member, roster, in.Company, currentSeq+1); err != nil {
@@ -753,7 +786,7 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 			}
 		}
 
-		// 7. Atomically allocate next seq and insert message.
+		// 8. Atomically allocate next seq and insert message.
 		newSeq = currentSeq + 1
 		nowTime := time.Now().UTC()
 		nowStr := formatTime(nowTime)
@@ -871,6 +904,7 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 			Posted:               true,
 			DeliveryWarnings:     offlineTargets(postedMsg, roster),
 			FeedUpdates:          feeds,
+			FloorHandoff:         floorHandoff,
 			Stale:                stale,
 			CurrentSeq:           newSeq,
 			Message:              postedMsg,

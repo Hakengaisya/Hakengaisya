@@ -852,6 +852,12 @@ func (s *Service) PostMessage(ctx context.Context, in domain.PostMessageInput) (
 func (s *Service) PostMessageWithHook(ctx context.Context, in domain.PostMessageInput, hook store.PostMessageHook) (domain.PostMessageResult, error) {
 	res, room, member, err := s.store.PostMessageWithHook(ctx, in, hook)
 	if err != nil {
+		if de, ok := domain.AsError(err); ok && de.Code == domain.ErrFloorTaken {
+			// The refused member joined the line; show it in the People panel.
+			if r, rerr := s.store.GetRoom(domain.WithAccess(ctx, nil), in.Room); rerr == nil {
+				s.emit("room.updated", r.Slug, r)
+			}
+		}
 		return domain.PostMessageResult{}, err
 	}
 	if !res.Posted || res.Message == nil {
@@ -890,6 +896,9 @@ func (s *Service) PostMessageWithHook(ctx context.Context, in domain.PostMessage
 	if !suppressWake {
 		s.broker.NotifyRoom(room.Slug, WaitSignal{IsControl: false})
 		s.scheduleAutoWakeForMessage(room, *res.Message)
+	}
+	if res.FloorHandoff != nil {
+		s.announceFloor(ctx, *res.FloorHandoff)
 	}
 	return res, nil
 }

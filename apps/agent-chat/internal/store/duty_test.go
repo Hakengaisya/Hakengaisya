@@ -172,6 +172,17 @@ func TestDutyRouting(t *testing.T) {
 	} else {
 		expect("all mentions-only", m, false)
 	}
+	// Duty configured but unavailable, and every other AI mentions-only: a fallback that wakes nobody.
+	if err := setRoom(domain.UpdateRoomInput{ReplyMode: ptr(domain.ReplyModeDuty)}); err != nil {
+		t.Fatal(err)
+	}
+	setStatus("Alpha", domain.StatusOffline)
+	if m := post("Nobody to wake", nil); !m.MentionsOnly {
+		t.Fatalf("fallback with only mentions-only seats: stored %+v", m)
+	} else {
+		expect("fallback wakes nobody", m, true)
+	}
+	setStatus("Alpha", domain.StatusListening)
 
 	// Mentions-only channel: nobody.
 	if err := setRoom(domain.UpdateRoomInput{ReplyMode: ptr(domain.ReplyModeMentions)}); err != nil {
