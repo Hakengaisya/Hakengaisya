@@ -36,7 +36,7 @@ import { DeliveryContext } from "./components/DeliveryApproval";
 import { TaskDesk, TaskForm, type TaskOrigin } from "./components/TaskDesk";
 import { Navigation, Header, Editor, type MemberListPosition, type Panel, type View, type Present } from "./components/Workspace";
 import { RoadmapView } from "./components/RoadmapView";
-import { replyMode, replyModeText } from "./replyMode";
+import { dutyGroupName, replyMode, replyModeText } from "./replyMode";
 import { CaptureRequest } from "./components/CaptureRequest";
 import { AppSettings } from "./components/AppSettings";
 import { StartAgent } from "./components/StartAgent";
@@ -1247,6 +1247,16 @@ export const App: React.FC = () => {
     }
   }, [activeRoom.slug, notify]);
 
+  const handleDutyGroup = useCallback(async (duty_group: string) => {
+    try {
+      const updated = await api.updateRoom(activeRoom.slug, { duty_group });
+      setRooms((prev) => upsertRoom(prev, updated));
+      notify(`Duty group in #${updated.slug}: ${dutyGroupName(updated, directory?.groups ?? []) ?? "None"}`);
+    } catch (err: unknown) {
+      notify(err instanceof Error ? err.message : "Failed to change the duty group");
+    }
+  }, [activeRoom.slug, directory?.groups, notify]);
+
   const handleResetTurns = useCallback(async () => {
     try {
       const updated = await api.updateRoom(activeRoom.slug, { reset_auto_turns: true });
@@ -1651,6 +1661,7 @@ export const App: React.FC = () => {
           download={handleExportMarkdown}
           pause={handleTogglePause}
           setReplyMode={handleReplyMode}
+          setDutyGroup={handleDutyGroup}
           startAgent={() => setShowStartAgent(true)}
         />
         <TurnNotice

@@ -42,7 +42,7 @@ func scanRoom(sc scanner) (domain.Room, error) {
 		&updatedAt,
 		&r.OnlineCount,
 		&r.MemberCount,
-		&r.OpenQuestionCount, &r.ServerID, &r.Category, &r.ChannelType, &r.MinRole, &r.FollowServer, &r.CommentsEnabled, &r.HistoryRevision, &r.ReplyMode, &feed.Source, &feed.Purpose, &feed.Shared,
+		&r.OpenQuestionCount, &r.ServerID, &r.Category, &r.ChannelType, &r.MinRole, &r.FollowServer, &r.CommentsEnabled, &r.HistoryRevision, &r.ReplyMode, &r.DutyGroup, &r.DutyGroupName, &feed.Source, &feed.Purpose, &feed.Shared,
 	)
 	if err != nil {
 		return domain.Room{}, err
@@ -68,7 +68,8 @@ const roomSelectCols = `
 	r.latest_seq, r.human_last_read_seq, r.created_at, r.updated_at,
 	COALESCE((SELECT COUNT(*) FROM members m WHERE m.room_slug = r.slug AND m.removed = 0 AND m.is_human = 0 AND m.status IN ('online', 'listening', 'thinking', 'working')), 0) AS online_count,
 	COALESCE((SELECT COUNT(*) FROM members m WHERE m.room_slug = r.slug AND m.removed = 0 AND m.is_human = 0), 0) AS member_count,
-	COALESCE((SELECT COUNT(*) FROM questions q WHERE q.room_slug = r.slug AND q.status = 'open'), 0) AS open_question_count, r.server_id, r.category, r.channel_type, r.min_role,r.follow_server,r.comments_enabled,r.history_revision,r.reply_mode,
+	COALESCE((SELECT COUNT(*) FROM questions q WHERE q.room_slug = r.slug AND q.status = 'open'), 0) AS open_question_count, r.server_id, r.category, r.channel_type, r.min_role,r.follow_server,r.comments_enabled,r.history_revision,r.reply_mode,r.duty_group,
+    COALESCE((SELECT name FROM workspace_groups WHERE id=r.duty_group),''),
     COALESCE((SELECT source FROM company_feeds WHERE destination=r.slug),''),
     COALESCE((SELECT purpose FROM company_feeds WHERE destination=r.slug),''),
     COALESCE((SELECT server_id IS NOT NULL FROM company_feeds WHERE destination=r.slug),0)
@@ -404,12 +405,13 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 		channelType      string
 		comments         bool
 		replyMode        string
+		dutyGroup        string
 		feed             bool
 	)
 	err = tx.QueryRowContext(ctx, `
-		SELECT title, topic, workspace, join_code, paused, archived, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq,server_id,follow_server,channel_type,comments_enabled,reply_mode,EXISTS(SELECT 1 FROM company_feeds f WHERE f.destination=rooms.slug)
+		SELECT title, topic, workspace, join_code, paused, archived, max_auto_turns, auto_turns_used, latest_seq, human_last_read_seq,server_id,follow_server,channel_type,comments_enabled,reply_mode,duty_group,EXISTS(SELECT 1 FROM company_feeds f WHERE f.destination=rooms.slug)
 		FROM rooms WHERE slug = ?
-	`, norm).Scan(&title, &topic, &workspace, &joinCode, &pausedInt, &archivedInt, &maxAutoTurns, &autoTurnsUsed, &latestSeq, &humanLastReadSeq, &serverID, &followServer, &channelType, &comments, &replyMode, &feed)
+	`, norm).Scan(&title, &topic, &workspace, &joinCode, &pausedInt, &archivedInt, &maxAutoTurns, &autoTurnsUsed, &latestSeq, &humanLastReadSeq, &serverID, &followServer, &channelType, &comments, &replyMode, &dutyGroup, &feed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Room{}, "", domain.NewError(domain.ErrRoomNotFound, "room not found: "+norm, "")
 	}
@@ -557,6 +559,18 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 		}
 		replyMode = mode
 	}
+	if in.DutyGroup != nil {
+		dutyGroup = strings.TrimSpace(*in.DutyGroup)
+		if dutyGroup != "" {
+			var known bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM workspace_groups WHERE id=? AND server_id=?)`, dutyGroup, serverID).Scan(&known); err != nil {
+				return domain.Room{}, "", fmt.Errorf("check duty group: %w", err)
+			}
+			if !known {
+				return domain.Room{}, "", domain.NewError(domain.ErrInvalidArgument, "Choose a duty group from this channel's server.", "")
+			}
+		}
+	}
 	if in.HumanLastReadSeq != nil && *in.HumanLastReadSeq >= 0 {
 		v := *in.HumanLastReadSeq
 		if v > latestSeq {
@@ -570,9 +584,9 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 	now := formatTime(time.Now().UTC())
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE rooms
-		SET title = ?, topic = ?, workspace = ?, join_code = ?, paused = ?, archived = ?, max_auto_turns = ?, auto_turns_used = ?, human_last_read_seq = ?, follow_server=?, comments_enabled=?, reply_mode=?, updated_at = ?
+		SET title = ?, topic = ?, workspace = ?, join_code = ?, paused = ?, archived = ?, max_auto_turns = ?, auto_turns_used = ?, human_last_read_seq = ?, follow_server=?, comments_enabled=?, reply_mode=?, duty_group=?, updated_at = ?
 		WHERE slug = ?
-	`, title, topic, workspace, joinCode, boolToInt(newPaused), boolToInt(newArchived), maxAutoTurns, autoTurnsUsed, humanLastReadSeq, followServer, comments, replyMode, now, norm); err != nil {
+	`, title, topic, workspace, joinCode, boolToInt(newPaused), boolToInt(newArchived), maxAutoTurns, autoTurnsUsed, humanLastReadSeq, followServer, comments, replyMode, dutyGroup, now, norm); err != nil {
 		return domain.Room{}, "", s.translateErr(fmt.Errorf("update room: %w", err))
 	}
 

@@ -742,10 +742,51 @@
   font-weight: 550;
   color: var(--ink-secondary);
   padding: 7px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+/* The duty group name gives way first, so the header never overflows on narrow screens. */
+.tab-extra,
+.reply-mode,
+.reply-mode > :is(button, b) {
+  min-width: 0;
+}
+.tab-extra .reply-mode > button {
+  flex: 0 1 auto;
+}
+.reply-mode em {
+  font-style: normal;
+  font-weight: 450;
+  min-width: 0;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reply-mode em::before {
+  content: "· ";
 }
 .reply-mode .server-menu {
   inset: calc(100% + 4px) 0 auto auto;
   width: 300px;
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+}
+.reply-mode .duty-groups {
+  border-top: 1px solid var(--hairline);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+.reply-mode .duty-groups p {
+  margin: 6px 10px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-tertiary);
+}
+.reply-mode .server-menu strong {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .reply-mode .server-menu button {
   flex-direction: column;

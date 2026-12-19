@@ -14,7 +14,7 @@ import (
 
 const messageSelectCols = `
 	id, room_slug, seq, member_id, author_name, author_is_human,
-	kind, content, reply_to_seq, mentions_json, is_decision, commit_sha, review_status, attachments_json, question_id, no_broadcast_wake, timeline_hidden, edited_at, recalled_at, recalled_by, created_at, announcement, history_cleared, mentions_only
+	kind, content, reply_to_seq, mentions_json, is_decision, commit_sha, review_status, attachments_json, question_id, no_broadcast_wake, timeline_hidden, edited_at, recalled_at, recalled_by, created_at, announcement, history_cleared, mentions_only, routed_json, duty_fallback
 `
 
 func scanMessage(sc scanner) (domain.Message, error) {
@@ -29,6 +29,8 @@ func scanMessage(sc scanner) (domain.Message, error) {
 		attachmentsJSON    string
 		noBroadcastWakeInt int
 		mentionsOnlyInt    int
+		routedJSON         string
+		dutyFallbackInt    int
 		timelineHiddenInt  int
 		historyCleared     int
 		editedAt           string
@@ -61,6 +63,8 @@ func scanMessage(sc scanner) (domain.Message, error) {
 		&m.Announcement,
 		&historyCleared,
 		&mentionsOnlyInt,
+		&routedJSON,
+		&dutyFallbackInt,
 	)
 	if err != nil {
 		return domain.Message{}, err
@@ -88,6 +92,12 @@ func scanMessage(sc scanner) (domain.Message, error) {
 	}
 	m.NoBroadcastWake = noBroadcastWakeInt == 1
 	m.MentionsOnly = mentionsOnlyInt == 1
+	if routedJSON != "" {
+		if err := json.Unmarshal([]byte(routedJSON), &m.RoutedTo); err != nil {
+			return domain.Message{}, fmt.Errorf("decode routed_json: %w", err)
+		}
+	}
+	m.DutyFallback = dutyFallbackInt == 1
 	m.TimelineHidden = timelineHiddenInt == 1
 	if editedAt != "" {
 		t := parseTime(editedAt)
@@ -710,12 +720,13 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 		if ctrl != nil && ctrl.OverrideMentions != nil {
 			mentions = append([]string{}, ctrl.OverrideMentions...)
 		}
-		mentionsOnly := false
+		address := humanAddress{mentions: mentions}
 		if member.IsHuman && in.Company == nil && !suppressBroadcast && (ctrl == nil || ctrl.OverrideMentions == nil) &&
 			announcement == "" && kind != domain.KindPass && kind != domain.KindSystem {
-			if mentions, mentionsOnly, err = addressHumanChat(ctx, tx, slug, in.ReplyToSeq, member.MemberID, roster, mentions); err != nil {
+			if address, err = addressHumanChat(ctx, tx, slug, in.ReplyToSeq, member.MemberID, roster, mentions); err != nil {
 				return err
 			}
+			mentions = address.mentions
 		}
 		if hook != nil {
 			if err := hook(ctx, tx, PostTxInfo{
@@ -756,10 +767,10 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 		res, err := tx.ExecContext(ctx, `
 			INSERT INTO messages (
 				room_slug, seq, member_id, author_name, author_is_human,
-				kind, content, reply_to_seq, mentions_json, is_decision, commit_sha, review_status, attachments_json, no_broadcast_wake, created_at, announcement, mentions_only
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				kind, content, reply_to_seq, mentions_json, is_decision, commit_sha, review_status, attachments_json, no_broadcast_wake, created_at, announcement, mentions_only, routed_json, duty_fallback
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, slug, newSeq, member.MemberID, member.DisplayName, boolToInt(member.IsHuman),
-			string(kind), content, replyVal, string(mentionsBytes), boolToInt(isDecision), commitSHA, string(in.ReviewStatus), attachmentsJSON, boolToInt(suppressBroadcast), nowStr, announcement, boolToInt(mentionsOnly))
+			string(kind), content, replyVal, string(mentionsBytes), boolToInt(isDecision), commitSHA, string(in.ReviewStatus), attachmentsJSON, boolToInt(suppressBroadcast), nowStr, announcement, boolToInt(address.mentionsOnly), address.routedJSON(), boolToInt(address.dutyFallback))
 		if err != nil {
 			return fmt.Errorf("insert message: %w", err)
 		}
@@ -831,7 +842,9 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 			ReviewStatus:    in.ReviewStatus,
 			Attachments:     attachments,
 			NoBroadcastWake: suppressBroadcast,
-			MentionsOnly:    mentionsOnly,
+			MentionsOnly:    address.mentionsOnly,
+			RoutedTo:        address.routedTo,
+			DutyFallback:    address.dutyFallback,
 			Announcement:    announcement,
 			CreatedAt:       nowTime,
 		}
@@ -978,31 +991,116 @@ func isMessageMutable(msg domain.Message) error {
 	return nil
 }
 
-// addressHumanChat applies the channel reply path (D45) to a human chat message that mentions nobody.
-// A reply to an agent's message addresses that agent, stored as a mention so delivery tracking and
-// offline warnings cover it. Otherwise a mentions-only channel wakes nobody. Duty members cannot be
-// assigned yet, so duty and everyone channels keep waking every AI.
-func addressHumanChat(ctx context.Context, tx *sql.Tx, slug string, replyTo *int64, author string, roster []domain.Member, mentions []string) ([]string, bool, error) {
+// humanAddress is how a human chat message reaches the channel's agents.
+type humanAddress struct {
+	mentions     []string
+	mentionsOnly bool     // wakes nobody beyond explicit mentions
+	routedTo     []string // set when narrower than every AI
+	dutyFallback bool     // duty is configured but nobody on duty was available
+}
+
+func (a humanAddress) routedJSON() string {
+	if len(a.routedTo) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(a.routedTo)
+	return string(b)
+}
+
+// addressHumanChat applies the channel reply path (D45, D50) to a human chat message that mentions
+// nobody. A reply to an agent's message addresses that agent, stored as a mention so delivery
+// tracking and offline warnings cover it. Otherwise the channel's reply mode decides: mentions only
+// wakes nobody; duty wakes the available duty pool and falls back to every AI; everyone wakes every
+// AI. Mentions-only seats are left out of every AI.
+func addressHumanChat(ctx context.Context, tx *sql.Tx, slug string, replyTo *int64, author string, roster []domain.Member, mentions []string) (humanAddress, error) {
+	address := humanAddress{mentions: mentions}
 	if len(mentions) > 0 {
-		return mentions, false, nil
+		return address, nil
 	}
 	if replyTo != nil {
 		var target string
 		err := tx.QueryRowContext(ctx, `SELECT member_id FROM messages WHERE room_slug = ? AND seq = ? AND recalled_at = ''`, slug, *replyTo).Scan(&target)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, false, fmt.Errorf("load replied message: %w", err)
+			return address, fmt.Errorf("load replied message: %w", err)
 		}
 		for _, m := range roster {
 			if m.MemberID == target && target != author && !m.IsHuman && m.ClientType != "system" {
-				return []string{target}, false, nil
+				address.mentions = []string{target}
+				return address, nil
 			}
 		}
 	}
-	var mode string
-	if err := tx.QueryRowContext(ctx, `SELECT reply_mode FROM rooms WHERE slug = ?`, slug).Scan(&mode); err != nil {
-		return nil, false, fmt.Errorf("load reply mode: %w", err)
+	var mode, dutyGroup string
+	if err := tx.QueryRowContext(ctx, `SELECT reply_mode, duty_group FROM rooms WHERE slug = ?`, slug).Scan(&mode, &dutyGroup); err != nil {
+		return address, fmt.Errorf("load reply mode: %w", err)
 	}
-	return mentions, mode == domain.ReplyModeMentions, nil
+	if mode == domain.ReplyModeMentions {
+		address.mentionsOnly = true
+		return address, nil
+	}
+	wake, onDuty, err := seatWakeLevels(ctx, tx, slug, dutyGroup)
+	if err != nil {
+		return address, err
+	}
+	var everyone, pool []string
+	skipped := false
+	configured := dutyGroup != ""
+	for _, m := range roster {
+		if m.IsHuman || m.Removed || m.ClientType == "system" {
+			continue
+		}
+		duty := onDuty[m.MemberID] || wake[m.MemberID] == domain.WakePriority
+		configured = configured || duty
+		if duty && !m.Muted && m.Status != domain.StatusOffline {
+			pool = append(pool, m.MemberID)
+		}
+		if wake[m.MemberID] == domain.WakeMentions {
+			skipped = true
+			continue
+		}
+		everyone = append(everyone, m.MemberID)
+	}
+	if mode != domain.ReplyModeEveryone {
+		if len(pool) > 0 {
+			address.routedTo = pool
+			return address, nil
+		}
+		address.dutyFallback = configured
+	}
+	switch {
+	case len(everyone) == 0:
+		address.mentionsOnly = true
+	case skipped:
+		address.routedTo = everyone
+	}
+	return address, nil
+}
+
+// seatWakeLevels resolves, for every invitation seat in the channel, the most permissive wake level
+// among its groups and whether it belongs to the channel's duty group.
+func seatWakeLevels(ctx context.Context, tx *sql.Tx, slug, dutyGroup string) (map[string]string, map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT s.member_id, g.id, g.wake FROM workspace_seats s
+        JOIN workspace_access a ON a.id = s.access_id
+        JOIN rooms r ON r.slug = s.room_slug AND r.server_id = a.server_id
+        JOIN workspace_group_access x ON x.access_id = s.access_id
+        JOIN workspace_groups g ON g.id = x.group_id AND g.server_id = a.server_id
+        WHERE s.room_slug = ?`, slug)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load seat groups: %w", err)
+	}
+	defer rows.Close()
+	wake, onDuty := map[string]string{}, map[string]bool{}
+	for rows.Next() {
+		var member, group, level string
+		if err := rows.Scan(&member, &group, &level); err != nil {
+			return nil, nil, err
+		}
+		wake[member] = domain.StrongerWake(wake[member], level)
+		if group == dutyGroup {
+			onDuty[member] = true
+		}
+	}
+	return wake, onDuty, rows.Err()
 }
 
 func loadActiveRosterTx(ctx context.Context, tx *sql.Tx, slug string) ([]domain.Member, error) {
@@ -1110,21 +1208,22 @@ func (s *Store) EditMessage(ctx context.Context, in domain.EditMessageInput) (do
 			return err
 		}
 		mentions := domain.ResolveMentions(content, nil, roster)
-		mentionsOnly := msg.MentionsOnly
+		address := humanAddress{mentions: mentions, mentionsOnly: msg.MentionsOnly, routedTo: msg.RoutedTo, dutyFallback: msg.DutyFallback}
 		if msg.AuthorIsHuman && msg.Announcement == "" && msg.Kind != domain.KindPass && msg.Kind != domain.KindSystem {
-			if mentions, mentionsOnly, err = addressHumanChat(ctx, tx, slug, msg.ReplyToSeq, msg.MemberID, roster, mentions); err != nil {
+			if address, err = addressHumanChat(ctx, tx, slug, msg.ReplyToSeq, msg.MemberID, roster, mentions); err != nil {
 				return err
 			}
 		}
+		mentions = address.mentions
 		mentionsBytes, _ := json.Marshal(mentions)
 
 		nowTime := time.Now().UTC()
 		nowStr := formatTime(nowTime)
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE messages
-			SET content = ?, mentions_json = ?, mentions_only = ?, edited_at = ?
+			SET content = ?, mentions_json = ?, mentions_only = ?, routed_json = ?, duty_fallback = ?, edited_at = ?
 			WHERE room_slug = ? AND seq = ?
-		`, content, string(mentionsBytes), boolToInt(mentionsOnly), nowStr, slug, in.Seq); err != nil {
+		`, content, string(mentionsBytes), boolToInt(address.mentionsOnly), address.routedJSON(), boolToInt(address.dutyFallback), nowStr, slug, in.Seq); err != nil {
 			return fmt.Errorf("update edited message: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE members SET last_seen_at = ? WHERE member_id = ?`, nowStr, actor.MemberID); err != nil {
@@ -1136,7 +1235,9 @@ func (s *Store) EditMessage(ctx context.Context, in domain.EditMessageInput) (do
 
 		msg.Content = content
 		msg.Mentions = mentions
-		msg.MentionsOnly = mentionsOnly
+		msg.MentionsOnly = address.mentionsOnly
+		msg.RoutedTo = address.routedTo
+		msg.DutyFallback = address.dutyFallback
 		msg.EditedAt = &nowTime
 		updated = msg
 		return nil

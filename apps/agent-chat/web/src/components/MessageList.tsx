@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   AtSign,
+  BellRing,
   Check,
   CheckCheck,
   CheckCircle2,
@@ -48,7 +49,7 @@ import { Welcome } from "./Welcome";
 import { initials } from "./Workspace";
 import { FileSource } from "./FileSource";
 import { getStoredToken } from "../api/client";
-import { deliveryLine } from "../mentionDelivery";
+import { deliveryLine, dutyFallbackNote } from "../mentionDelivery";
 interface MessageListProps {
   decisionSeq?:number;
   clearDecision:(value:undefined)=>void;
@@ -280,6 +281,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
     const [recalling, setRecalling] = useState(false);
     const vis = getClientVisual(clientType, msg.author_is_human);
     const isRecalled = Boolean(msg.recalled_at);
+    const dutyFallback = dutyFallbackNote(msg);
     // Editing and recalling are owner actions here; an invited member key gets read access.
     const canMutate =
       !isRecalled &&
@@ -498,6 +500,13 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
             <div className="mention-delivery" data-pending={delivery.startsWith("Offline,") || delivery.startsWith("Unconfirmed")}>
               <AtSign size={12} aria-hidden="true" />
               <span>{delivery}</span>
+            </div>
+          )}
+
+          {!editing && dutyFallback && (
+            <div className="mention-delivery">
+              <BellRing size={12} aria-hidden="true" />
+              <span>{dutyFallback}</span>
             </div>
           )}
 

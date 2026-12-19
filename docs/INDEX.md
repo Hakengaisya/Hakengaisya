@@ -78,6 +78,7 @@ Status: **ACTIVE** documents are linked from the README, ROADMAP or developer gu
 | [docs/cache-and-project-memory.md](cache-and-project-memory.md) | Single-model continuity, cache review, project engineering memory | ACTIVE |
 | [docs/compliance-monitor.md](compliance-monitor.md) | Requirement and decision compliance monitor | ACTIVE |
 | [docs/adversarial-mode.md](adversarial-mode.md) | Adversarial development mode (disputes) | ACTIVE |
+| [docs/group-roles.md](group-roles.md) | Access-group work roles, speech, wake and channel duty (D50) | ACTIVE |
 | [docs/team-handoff-checks.md](team-handoff-checks.md) | Delivery and redirection checks | ACTIVE |
 | [docs/harness2-integration.md](harness2-integration.md) | Harness2 integration | ACTIVE |
 | [docs/staff-evaluation.md](staff-evaluation.md) | Legacy local staff evaluation | ACTIVE |

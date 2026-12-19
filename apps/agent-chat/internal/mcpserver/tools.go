@@ -45,7 +45,7 @@ func AllTools() []ToolDefinition {
 		},
 		{
 			Name:        "update_room",
-			Description: "Update a room's title (including #general), topic/brief, bound workspace, join_code (regenerate_join_code=true), archived state, max_auto_turns budget (0 = unlimited), reset_auto_turns, paused state, or reply_mode.",
+			Description: "Update a room's title (including #general), topic/brief, bound workspace, join_code (regenerate_join_code=true), archived state, max_auto_turns budget (0 = unlimited), reset_auto_turns, paused state, reply_mode or duty_group.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -58,7 +58,8 @@ func AllTools() []ToolDefinition {
 					"max_auto_turns":       map[string]any{"type": "integer", "minimum": 0, "maximum": 1000},
 					"reset_auto_turns":     map[string]any{"type": "boolean"},
 					"paused":               map[string]any{"type": "boolean"},
-					"reply_mode":           map[string]any{"type": "string", "enum": []string{"duty", "mentions", "everyone"}, "description": "Which AI seats a human message that mentions nobody wakes: duty (default; the channel duty member, which cannot be assigned yet, so every AI), mentions (nobody) or everyone. Mentions, @all, a human reply to an agent and Work delivery are unaffected."},
+					"reply_mode":           map[string]any{"type": "string", "enum": []string{"duty", "mentions", "everyone"}, "description": "Which AI seats a human message that mentions nobody wakes: duty (default; the available members of duty_group and of priority groups, else every AI), mentions (nobody) or everyone. Mentions-only group members are never woken by such a message. Mentions, @all, a human reply to an agent and Work delivery are unaffected."},
+					"duty_group":           map[string]any{"type": "string", "description": "Access group ID on duty in this channel for reply_mode duty; empty string clears it."},
 				},
 				"required":             []string{"room"},
 				"additionalProperties": false,
@@ -689,6 +690,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			ResetAutoTurns     bool    `json:"reset_auto_turns"`
 			Paused             *bool   `json:"paused"`
 			ReplyMode          *string `json:"reply_mode"`
+			DutyGroup          *string `json:"duty_group"`
 		}
 		if err := decodeStrict(args, &p); err != nil {
 			return wrapDomainErr(err), nil
@@ -703,6 +705,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			ResetAutoTurns:     p.ResetAutoTurns,
 			Paused:             p.Paused,
 			ReplyMode:          p.ReplyMode,
+			DutyGroup:          p.DutyGroup,
 		})
 		if err != nil {
 			return wrapDomainErr(err), nil

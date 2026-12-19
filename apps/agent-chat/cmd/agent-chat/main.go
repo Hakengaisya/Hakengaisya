@@ -1129,11 +1129,15 @@ func classifyStreamMessage(msg domain.Message, memberID, asName string) streamLi
 		MentionsMe:  sum.MentionsMember,
 		MentionsAll: sum.MentionsAll,
 		FromHuman:   msg.AuthorIsHuman,
-		WakesMe:     domain.MessageWakesMember(msg, target),
+		WakesMe:     isWakeMessage(msg, memberID, asName),
 	}
 }
 
+// The Hub marks wakes_me for the waiting seat; a local check covers reads without it.
 func isWakeMessage(msg domain.Message, memberID, asName string) bool {
+	if msg.WakesMe != nil {
+		return *msg.WakesMe
+	}
 	return domain.MessageWakesMember(msg, domain.Member{
 		MemberID:    memberID,
 		AgentID:     domain.NormalizeAgentID(asName),

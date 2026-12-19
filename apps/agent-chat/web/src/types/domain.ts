@@ -47,7 +47,11 @@ export interface AccessGroup extends Tag {
   access_ids?: string[];
   git_push?: { repository: string; branch: string };
   archive_channels?: boolean;
+  /** Missing or empty: the group does not affect waking. A member takes the most permissive level its groups set. */
+  wake?: WakeLevel;
 }
+// Most permissive first: priority, normal, mentions; "" means not set.
+export type WakeLevel = "" | "normal" | "mentions" | "priority";
 export interface Directory {
   groups?: AccessGroup[];
   servers: Server[];
@@ -111,6 +115,10 @@ export interface Room {
   comments_enabled?: boolean;
   /** Missing or empty means "duty". */
   reply_mode?: ReplyMode | "";
+  /** Access group on duty when reply_mode is "duty"; missing or empty means none. */
+  duty_group?: string;
+  /** Name of the duty group, sent to members who are not in it. */
+  duty_group_name?: string;
   history_revision?: number;
   first_visible_seq?: number;
   previous_messages?: number;
@@ -369,6 +377,10 @@ export interface Message {
   no_broadcast_wake?: boolean;
   /** Human message posted without mentions in a mentions-only channel: it woke nobody. */
   mentions_only?: boolean;
+  /** Members the Hub woke for an unaddressed human message; present only when narrower than every AI. */
+  routed_to?: string[];
+  /** Duty was configured but nobody on duty was available, so every AI except mentions-only members was woken. */
+  duty_fallback?: boolean;
   /** Present only in agent reads; the web ignores it. */
   wakes_me?: boolean;
   edited_at?: string;

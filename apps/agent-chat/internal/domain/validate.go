@@ -5,6 +5,7 @@ import (
 	"encoding/base32"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -772,6 +773,9 @@ func MessageWakesMember(msg Message, member Member) bool {
 	}
 	if msg.NoBroadcastWake || msg.MentionsOnly {
 		return false
+	}
+	if len(msg.RoutedTo) > 0 {
+		return msg.AuthorIsHuman && slices.Contains(msg.RoutedTo, member.MemberID)
 	}
 	return msg.AuthorIsHuman && !sum.HasOtherDirectedTag
 }

@@ -209,6 +209,7 @@ export const api = {
       reset_auto_turns?: boolean;
       human_last_read_seq?: number;
       reply_mode?: ReplyMode;
+      duty_group?: string;
     },
   ): Promise<Room> {
     const res = await request<{ room: Room }>(`/api/v1/rooms/${encodeURIComponent(slug)}`, {

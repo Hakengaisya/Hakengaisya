@@ -1,5 +1,14 @@
 import type { Member, Message } from "./types/domain";
 
+// Members a message addressed: its mentions and the duty members the Hub woke for it, each once.
+export const deliveryTargets = (msg: Pick<Message, "mentions" | "routed_to">) =>
+  new Set([...(msg.mentions ?? []), ...(msg.routed_to ?? [])]);
+
+export const dutyFallbackNote = (msg: Pick<Message, "duty_fallback" | "recalled_at">) =>
+  msg.duty_fallback && !msg.recalled_at
+    ? "Nobody on duty was available · woke every AI except mentions-only groups"
+    : undefined;
+
 export function deliveryLine(msg: Message, seats: ReadonlyMap<string, Member>) {
   if (
     msg.recalled_at ||
@@ -7,12 +16,11 @@ export function deliveryLine(msg: Message, seats: ReadonlyMap<string, Member>) {
     msg.timeline_hidden ||
     msg.announcement ||
     msg.kind === "system" ||
-    msg.kind === "pass" ||
-    !msg.mentions?.length
+    msg.kind === "pass"
   )
     return;
   const groups = new Map<string, string[]>();
-  for (const id of new Set(msg.mentions)) {
+  for (const id of deliveryTargets(msg)) {
     const seat = seats.get(id);
     if (!seat || seat.room_slug !== msg.room_slug || seat.removed || seat.is_human || id === msg.member_id)
       continue;

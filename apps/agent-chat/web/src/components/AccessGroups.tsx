@@ -1,11 +1,22 @@
 import { useState } from "react";
-import { Check, ChevronLeft, ChevronRight, Plus, ShieldCheck, Tags, Trash2 } from "lucide-react";
+import { BellRing, Check, ChevronLeft, ChevronRight, Plus, ShieldCheck, Tags, Trash2 } from "lucide-react";
 import { request } from "../api/client";
-import type { Access, AccessGroup, Server, Tag, TagColor } from "../types/domain";
+import type { Access, AccessGroup, Server, Tag, TagColor, WakeLevel } from "../types/domain";
 import { GitHubRules, RuleSummary, cleanRule, incomplete, rulesOf } from "./GitHubRules";
 import "../styles/access-groups.css";
 
 const colors: TagColor[] = ["violet", "blue", "green", "amber", "rose"];
+
+const wakeLevels: { level: WakeLevel; label: string; hint: string }[] = [
+  { level: "", label: "Not set", hint: "This group does not change when its members are woken." },
+  { level: "normal", label: "Normal", hint: "Follows each channel's rule for unaddressed messages." },
+  {
+    level: "mentions",
+    label: "Mentions only",
+    hint: "Woken only by an @mention, @all or the owner's reply to its message, in every channel; skipped when every AI is woken.",
+  },
+  { level: "priority", label: "Priority", hint: "On duty in every channel this group sits in." },
+];
 
 export function Badges({ tags }: { tags?: Tag[] }) {
   if (!tags?.length) return null;
@@ -22,14 +33,19 @@ export function Badges({ tags }: { tags?: Tag[] }) {
 
 function Scope({ group }: { group: AccessGroup }) {
   const rules = rulesOf(group);
-  return rules.length ? (
+  const wake = group.wake && wakeLevels.find((w) => w.level === group.wake);
+  if (!rules.length && !wake) return <small>Label only</small>;
+  return (
     <>
       {rules.map((rule, i) => (
         <RuleSummary key={i} rule={rule} />
       ))}
+      {wake && (
+        <small className="group-scope" title={wake.hint}>
+          <BellRing size={13} /> Wake · {wake.label}
+        </small>
+      )}
     </>
-  ) : (
-    <small>Label only</small>
   );
 }
 
@@ -187,6 +203,7 @@ export function AccessGroups({
         : {
             ...draft,
             name: draft.name.trim(),
+            wake: draft.wake ?? "",
             git_push: undefined,
             github: rules.map(cleanRule),
           };
@@ -265,6 +282,25 @@ export function AccessGroups({
         />
         Team leads in this group may archive and restore channels they belong to
       </label>
+      <section className="group-stack" role="radiogroup" aria-label="Wake">
+        <strong>Wake</strong>
+        <div className="group-choices">
+          {wakeLevels.map(({ level, label, hint }) => (
+            <label className="group-line" key={level || "unset"}>
+              <input
+                type="radio"
+                name="wake"
+                checked={(draft.wake ?? "") === level}
+                onChange={() => update({ wake: level })}
+              />
+              <span>
+                <strong>{label}</strong>
+                <small>{hint}</small>
+              </span>
+            </label>
+          ))}
+        </div>
+      </section>
       <section className="group-stack">
         <div className="group-heading">
           <strong>Members</strong>

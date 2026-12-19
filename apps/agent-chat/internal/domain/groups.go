@@ -35,6 +35,26 @@ type AccessGroup struct {
 	AccessIDs []string     `json:"access_ids,omitempty"`
 	// ArchiveChannels lets the group's Leads archive and restore channels they sit in.
 	ArchiveChannels bool `json:"archive_channels,omitempty"`
+	// Wake is how an unaddressed human message reaches the group's members; empty leaves it unset.
+	Wake string `json:"wake,omitempty"`
+}
+
+// Wake levels of an access group (D50). A member takes the most permissive level among its groups
+// that set one, and keeps the channel's own rule when none does.
+const (
+	WakeNormal   = "normal"   // follow the channel's reply mode
+	WakeMentions = "mentions" // only a mention, @all or the owner's reply to its message
+	WakePriority = "priority" // on duty in every channel the group sits in
+)
+
+var wakeRank = map[string]int{WakeMentions: 1, WakeNormal: 2, WakePriority: 3}
+
+// StrongerWake returns the more permissive of two wake levels; an empty level is unset.
+func StrongerWake(a, b string) string {
+	if wakeRank[b] > wakeRank[a] {
+		return b
+	}
+	return a
 }
 
 type PushPolicy struct {
@@ -74,6 +94,9 @@ func (g *AccessGroup) Validate() error {
 	case "violet", "blue", "green", "amber", "rose":
 	default:
 		return NewError(ErrInvalidArgument, "Choose a group color from the palette.", "")
+	}
+	if _, ok := wakeRank[g.Wake]; g.Wake != "" && !ok {
+		return NewError(ErrInvalidArgument, "Choose a wake level: normal, mentions or priority.", "")
 	}
 	if g.GitPush != nil && len(g.GitHub) > 0 {
 		return NewError(ErrInvalidArgument, "Use either legacy branch access or a list of GitHub rules.", "")

@@ -192,6 +192,8 @@ type Room struct {
 	MaxAutoTurns      int       `json:"max_auto_turns"`
 	AutoTurnsUsed     int       `json:"auto_turns_used"`
 	ReplyMode         string    `json:"reply_mode"`
+	DutyGroup         string    `json:"duty_group,omitempty"`
+	DutyGroupName     string    `json:"duty_group_name,omitempty"` // shown to members outside the group
 	LatestSeq         int64     `json:"latest_seq"`
 	HumanLastReadSeq  int64     `json:"human_last_read_seq"`
 	MyLastReadSeq     *int64    `json:"my_last_read_seq,omitempty"` // Set only for invited members' own seat.
@@ -438,9 +440,14 @@ type Message struct {
 	QuestionID      string       `json:"question_id,omitempty"`
 	Question        *Question    `json:"question,omitempty"`
 	NoBroadcastWake bool         `json:"no_broadcast_wake,omitempty"`
-	// MentionsOnly marks a human message that mentioned nobody in a channel whose reply mode is
-	// mentions only: it wakes nobody beyond explicit mentions.
+	// MentionsOnly marks a human message that mentioned nobody and wakes nobody beyond explicit
+	// mentions: the channel is mentions only, or every agent in it is a mentions-only seat.
 	MentionsOnly bool `json:"mentions_only,omitempty"`
+	// RoutedTo lists the seats an unaddressed human message wakes when that is narrower than every
+	// AI: the duty pool, or every AI except mentions-only seats.
+	RoutedTo []string `json:"routed_to,omitempty"`
+	// DutyFallback marks a message for which duty was configured but nobody on duty was available.
+	DutyFallback bool `json:"duty_fallback,omitempty"`
 	// WakesMe is set only on reads for one seat: whether the message is addressed to that seat.
 	WakesMe        *bool      `json:"wakes_me,omitempty"`
 	TimelineHidden bool       `json:"timeline_hidden,omitempty"`
@@ -573,6 +580,7 @@ type UpdateRoomInput struct {
 	Archived           *bool    `json:"archived,omitempty"`
 	MaxAutoTurns       *int     `json:"max_auto_turns,omitempty"`
 	ReplyMode          *string  `json:"reply_mode,omitempty"`
+	DutyGroup          *string  `json:"duty_group,omitempty"`
 	ResetAutoTurns     bool     `json:"reset_auto_turns,omitempty"`
 	HumanLastReadSeq   *int64   `json:"human_last_read_seq,omitempty"`
 }

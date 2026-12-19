@@ -211,7 +211,7 @@
   flex-shrink: 0;
 }
 .ws-fields .rule-operations input[type="checkbox"],
-.ws-fields .group-line input[type="checkbox"] {
+.ws-fields .group-line input:is([type="checkbox"], [type="radio"]) {
   width: 16px;
   height: 16px;
   accent-color: var(--signal-accent);

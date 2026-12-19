@@ -39,10 +39,11 @@ import { activity, activityLabels, compactCount } from "../serverActivity";
 import { AccessGroups, Badges, GroupDetails, GroupPicker, type GroupEdit } from "./AccessGroups";
 import { api, request, setStoredToken } from "../api/client";
 import { DEFAULT_TURN_LIMIT } from "../types/domain";
-import { replyMode, replyModeText, replyModes } from "../replyMode";
+import { dutyGroupName, replyMode, replyModeText, replyModes } from "../replyMode";
 import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
 import type {
   Access,
+  AccessGroup,
   ChannelType,
   ConnectionState,
   Directory,
@@ -391,22 +392,40 @@ export function Navigation({
     </div>
   );
 }
-// How human messages without mentions are routed. Only the owner changes it; others see it.
+// How human messages without mentions are routed, and which group is on duty in duty mode.
+// Only the owner changes them; others see them.
 function ReplyModeControl({
   room,
+  groups,
   owner,
   save,
+  saveDutyGroup,
 }: {
   room: Room;
+  groups: AccessGroup[];
   owner: boolean;
   save: (mode: ReplyMode) => Promise<void>;
+  saveDutyGroup: (group: string) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
   // The choice shows while saving; once the request settles the channel's value applies again,
-  // so a rejected change falls back to the saved mode.
+  // so a rejected change falls back to the saved value.
   const [saving, setSaving] = useState<ReplyMode>();
+  const [savingGroup, setSavingGroup] = useState<string>();
   const mode = saving ?? replyMode(room);
+  const dutyGroup = savingGroup ?? room.duty_group ?? "";
+  const duty =
+    mode === "duty"
+      ? dutyGroupName(
+          {
+            duty_group: dutyGroup,
+            duty_group_name: dutyGroup === room.duty_group ? room.duty_group_name : undefined,
+          },
+          groups,
+        )
+      : undefined;
   const { label, hint } = replyModeText[mode];
+  const title = duty ? hint + "\nDuty group: " + duty : hint;
   const choose = async (next: ReplyMode) => {
     setOpen(false);
     if (next === mode) return;
@@ -414,24 +433,37 @@ function ReplyModeControl({
     await save(next);
     setSaving(undefined);
   };
+  const chooseGroup = async (next: string) => {
+    setOpen(false);
+    if (next === dutyGroup) return;
+    setSavingGroup(next);
+    await saveDutyGroup(next);
+    setSavingGroup(undefined);
+  };
+  const shown = (
+    <>
+      {label}
+      {duty && <em>{duty}</em>}
+    </>
+  );
   return (
     <div className="reply-mode">
       <span title={hint}>Unaddressed messages</span>
       {owner ? (
         <button
           className="plain"
-          title={hint}
-          disabled={!!saving}
+          title={title}
+          disabled={!!saving || savingGroup !== undefined}
           aria-haspopup="menu"
           aria-expanded={open}
-          aria-label={"Unaddressed messages: " + label}
+          aria-label={"Unaddressed messages: " + label + (duty ? ", duty group " + duty : "")}
           onClick={() => setOpen(!open)}
         >
-          {label}
+          {shown}
           <ChevronDown size={12} />
         </button>
       ) : (
-        <b title={hint}>{label}</b>
+        <b title={title}>{shown}</b>
       )}
       {open && (
         <>
@@ -448,6 +480,32 @@ function ReplyModeControl({
                 <small>{replyModeText[m].hint}</small>
               </button>
             ))}
+            {mode === "duty" && (
+              <div role="group" aria-label="Duty group" className="duty-groups">
+                <p>Duty group</p>
+                <button role="menuitemradio" aria-checked={!dutyGroup} onClick={() => void chooseGroup("")}>
+                  <strong>None</strong>
+                  <small>
+                    {groups.length
+                      ? "Only priority groups are on duty."
+                      : "No access groups on this server yet. Only priority groups are on duty."}
+                  </small>
+                </button>
+                {groups.map((g) => (
+                  <button
+                    key={g.id}
+                    role="menuitemradio"
+                    aria-checked={g.id === dutyGroup}
+                    onClick={() => void chooseGroup(g.id)}
+                  >
+                    <strong>{g.name}</strong>
+                    <small>
+                      {g.access_ids?.length ?? 0} {g.access_ids?.length === 1 ? "member" : "members"}
+                    </small>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </>
       )}
@@ -473,6 +531,7 @@ export function Header({
   download,
   pause,
   setReplyMode,
+  setDutyGroup,
   startAgent,
 }: Props & {
   view: View;
@@ -487,6 +546,7 @@ export function Header({
   download: () => void;
   pause: () => void;
   setReplyMode: (mode: ReplyMode) => Promise<void>;
+  setDutyGroup: (group: string) => Promise<void>;
   startAgent: () => void;
 }) {
   const [finding, find] = useState(false);
@@ -607,7 +667,15 @@ export function Header({
           <button className="plain" title="Export Markdown" aria-label="Export Markdown" onClick={download}>
             <Download />
           </button>
-          {!room.feed && <ReplyModeControl room={room} owner={owner} save={setReplyMode} />}
+          {!room.feed && (
+            <ReplyModeControl
+              room={room}
+              groups={(directory.groups ?? []).filter((g) => g.server_id === room.server_id)}
+              owner={owner}
+              save={setReplyMode}
+              saveDutyGroup={setDutyGroup}
+            />
+          )}
         </div>
       </div>
       {!announcements && (finding || search) && (

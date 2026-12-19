@@ -126,6 +126,8 @@ CREATE TABLE IF NOT EXISTS messages (
     question_id      TEXT NOT NULL DEFAULT '',
     no_broadcast_wake INTEGER NOT NULL DEFAULT 0 CHECK (no_broadcast_wake IN (0, 1)),
     mentions_only    INTEGER NOT NULL DEFAULT 0 CHECK (mentions_only IN (0, 1)),
+    routed_json      TEXT NOT NULL DEFAULT '',
+    duty_fallback    INTEGER NOT NULL DEFAULT 0 CHECK (duty_fallback IN (0, 1)),
     timeline_hidden  INTEGER NOT NULL DEFAULT 0 CHECK (timeline_hidden IN (0, 1)),
     edited_at        TEXT NOT NULL DEFAULT '',
     recalled_at      TEXT NOT NULL DEFAULT '',
@@ -274,6 +276,16 @@ func migrateColumns(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("add mentions_only column: %w", err)
 		}
 	}
+	if !existing["routed_json"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN routed_json TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("add routed_json column: %w", err)
+		}
+	}
+	if !existing["duty_fallback"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN duty_fallback INTEGER NOT NULL DEFAULT 0 CHECK (duty_fallback IN (0, 1))`); err != nil {
+			return fmt.Errorf("add duty_fallback column: %w", err)
+		}
+	}
 	if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_messages_commit ON messages(commit_sha) WHERE commit_sha != ''`); err != nil {
 		return fmt.Errorf("create commit index: %w", err)
 	}
@@ -298,7 +310,7 @@ func migrateColumns(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("inspect rooms columns: %w", err)
 	}
 	for _, column := range []struct{ name, value string }{
-		{"server_id", "home"}, {"category", "Team"}, {"channel_type", "discussion"}, {"min_role", "worker"}, {"channel_key", ""}, {"reply_mode", ""},
+		{"server_id", "home"}, {"category", "Team"}, {"channel_type", "discussion"}, {"min_role", "worker"}, {"channel_key", ""}, {"reply_mode", ""}, {"duty_group", ""},
 	} {
 		if !roomCols[column.name] {
 			if _, err := db.ExecContext(ctx, "ALTER TABLE rooms ADD COLUMN "+column.name+" TEXT NOT NULL DEFAULT '"+column.value+"'"); err != nil {
