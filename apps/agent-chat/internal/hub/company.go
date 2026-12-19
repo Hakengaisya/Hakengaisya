@@ -310,20 +310,34 @@ func (s *Service) readCompanyInbox(ctx context.Context, slug, id, session string
 	if err != nil || held || access == nil || !access.May(domain.WorkPlan) {
 		return inbox, err
 	}
+	waiting, err := s.waitingWork(ctx, latest, view.Board, id)
+	if err != nil {
+		return nil, err
+	}
 	hints, err := s.store.LinkableTasks(ctx, room.Slug)
-	if err != nil || len(hints) == 0 {
+	if err != nil || len(hints) == 0 && len(waiting) == 0 {
 		return inbox, err
 	}
 	var payload map[string]json.RawMessage
 	if err = json.Unmarshal(inbox, &payload); err != nil {
 		return nil, err
 	}
+	if len(waiting) > 12 {
+		waiting = waiting[:12]
+		payload["more_waiting"] = json.RawMessage("true")
+	}
+	if len(waiting) > 0 {
+		if payload["waiting"], err = json.Marshal(waiting); err != nil {
+			return nil, err
+		}
+	}
 	if len(hints) > 12 {
 		hints = hints[:12]
 	}
-	payload["roadmap_sync_hint"], err = json.Marshal(hints)
-	if err != nil {
-		return nil, err
+	if len(hints) > 0 {
+		if payload["roadmap_sync_hint"], err = json.Marshal(hints); err != nil {
+			return nil, err
+		}
 	}
 	return json.Marshal(payload)
 }

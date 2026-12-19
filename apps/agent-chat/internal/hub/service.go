@@ -37,6 +37,7 @@ type Service struct {
 	wakeLastRun            map[string]time.Time
 	wakeTimers             map[string]*time.Timer
 	wakeConflictRetries    map[string]int
+	wakeNotes              map[string]wakeNote // each seat's last resume attempt since this Hub started
 	wakeDebounce           time.Duration
 	wakeCooldown           time.Duration
 	wakeConflictBaseDelay  time.Duration
@@ -107,6 +108,7 @@ func NewService(st *store.Store, opts ...Option) *Service {
 		wakeLastRun:            make(map[string]time.Time),
 		wakeTimers:             make(map[string]*time.Timer),
 		wakeConflictRetries:    make(map[string]int),
+		wakeNotes:              make(map[string]wakeNote),
 		wakeDebounce:           4 * time.Second,
 		wakeCooldown:           15 * time.Second,
 		wakeConflictBaseDelay:  15 * time.Second,
@@ -1235,6 +1237,14 @@ func (s *Service) waitRoom(ctx context.Context, in domain.WaitForMessagesInput, 
 	}
 	if len(msgs) > 0 {
 		s.advanceDeliveredOnWait(ctx, slug, &member, in.AfterSeq, msgs)
+		// A client that takes messages already waiting is at work on them, like one a wait woke.
+		// Left idle, a wake queued for the same messages would resume its conversation a second time.
+		if updated, changed, err := s.store.SetMemberStatus(ctx, slug, member.MemberID, domain.StatusWorking, domain.StatusIdle); err == nil && changed {
+			s.emit("member.updated", slug, updated)
+			if r, err := s.store.GetRoom(ctx, slug); err == nil {
+				s.emit("room.updated", slug, r)
+			}
+		}
 		return domain.WaitForMessagesResult{
 			TimedOut:  false,
 			Messages:  msgs,

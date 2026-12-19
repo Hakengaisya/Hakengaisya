@@ -84,8 +84,32 @@ type TaskEntry struct {
 	BlockedBy    string   `json:"blocked_by,omitempty"`
 	DuplicateOf  string   `json:"duplicate_of,omitempty"`
 	AwaitingLead bool     `json:"awaiting_lead,omitempty"`
+	// Wait explains an open task that is not moving, for the owner and Leads.
+	Wait *TaskWait `json:"wait,omitempty"`
 	// Roadmap is the checklist item the task came from, when the caller may see that channel.
 	Roadmap *TaskSource `json:"roadmap,omitempty"`
+}
+
+// TaskWait says whose step an open task waits for and why that step has not happened. It is
+// derived on each read from the board, the channel and the seat; nothing is stored.
+type TaskWait struct {
+	// For is the awaited step: claim, lead, start, submit, stop or review.
+	For string `json:"for"`
+	// On is the seat that has to act. It is empty when the channel or the queue holds the task.
+	On     string `json:"on,omitempty"`
+	OnName string `json:"on_name,omitempty"`
+	Reason string `json:"reason"`
+	// Detail names what Reason refers to: a task, a channel, a seat status or a wake error.
+	Detail string `json:"detail,omitempty"`
+	// Notice is that seat's copy of the task's latest Work notice: pending while no client
+	// received it, delivered once a waiting client did, read once the seat read past it.
+	// A delivered or read notice is not a reply.
+	Notice    string `json:"notice,omitempty"`
+	NoticeSeq int64  `json:"notice_seq,omitempty"`
+	// Since is when the task entered its current state.
+	Since string `json:"since,omitempty"`
+	// Next is the safe step for the responsible Lead or the owner.
+	Next string `json:"next"`
 }
 
 type TaskSource struct {

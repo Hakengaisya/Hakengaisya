@@ -778,6 +778,7 @@ func (s *Service) launchMemberResume(
 	}
 	s.wakeInFlight[lockKey] = true
 	s.wakeLastRun[lockKey] = now
+	s.wakeNotes[member.MemberID] = wakeNote{State: wakeRunning, At: now}
 	if trigger != nil && s.wakePendingSeq[member.MemberID] <= trigger.Seq {
 		delete(s.wakePendingSeq, member.MemberID)
 	}
@@ -807,6 +808,7 @@ func (s *Service) launchMemberResume(
 		cancel()
 		s.wakeMu.Lock()
 		delete(s.wakeInFlight, lockKey)
+		s.wakeNotes[member.MemberID] = wakeNote{State: wakeFailed, At: time.Now(), Err: err.Error()}
 		s.wakeMu.Unlock()
 		s.emitWakeFailed(room.Slug, member, normHarness, wakeID, err)
 		return domain.WakeMemberResult{}, err
@@ -865,8 +867,13 @@ func (s *Service) launchMemberResume(
 
 		// Clear in-flight gate BEFORE scheduling follow-up wakes or conflict retries,
 		// since scheduleSessionDrainTimer returns early while wakeInFlight[lockKey] is true.
+		note := wakeNote{State: wakeFinished, At: time.Now()}
+		if waitErr != nil {
+			note.State, note.Err = wakeFailed, waitErr.Error()
+		}
 		s.wakeMu.Lock()
 		delete(s.wakeInFlight, lockKey)
+		s.wakeNotes[member.MemberID] = note
 		s.wakeMu.Unlock()
 
 		// Preserve all remaining per-room unread wake triggers (e.g. rooms B & C while A ran)

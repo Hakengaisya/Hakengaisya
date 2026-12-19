@@ -145,7 +145,7 @@ func AllTools() []ToolDefinition {
 		},
 		{
 			Name:        "list_tasks",
-			Description: "List the Work tasks across your server's channels: state, worker, reviewer, department and the roadmap item each came from. can_claim marks queued tasks you may take now with company_action op=claim in that task's room; claim one at a time and read company_inbox there for the next step.",
+			Description: "List the Work tasks across your server's channels: state, worker, reviewer, department and the roadmap item each came from. can_claim marks queued tasks you may take now with company_action op=claim in that task's room; claim one at a time and read company_inbox there for the next step. The owner and Leads also get wait on a task that is not moving: the awaited step (for), the seat it waits on, one reason, that seat's notice (pending, delivered or read; none of these is a reply) and the next safe step. Reading it wakes nobody. Never start a second session for a seat reported as busy, session_busy, waking or listening.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{

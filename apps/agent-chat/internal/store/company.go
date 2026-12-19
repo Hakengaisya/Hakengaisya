@@ -221,7 +221,7 @@ func commitCompany(ctx context.Context, tx *sql.Tx, slug string, actor domain.Me
       ON CONFLICT(room_slug) DO UPDATE SET revision=excluded.revision,board=excluded.board`, slug, c.Revision, string(c.Board)); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO company_events(room_slug,revision,seq,actor,action) VALUES (?,?,?,?,?)", slug, c.Revision, seq, actor.MemberID, string(c.Action))
+	_, err = tx.ExecContext(ctx, "INSERT INTO company_events(room_slug,revision,seq,actor,action,task) VALUES (?,?,?,?,?,?)", slug, c.Revision, seq, actor.MemberID, string(c.Action), eventTask(c.ID))
 	if err != nil {
 		return err
 	}

@@ -98,6 +98,15 @@ type Board = {
   };
 };
 
+type Wait = {
+  for: string;
+  on?: string;
+  reason: string;
+  notice?: string;
+  notice_seq?: number;
+  next: string;
+};
+
 async function launch(
   db: string,
   installed?: { binary: string; env: NodeJS.ProcessEnv },
@@ -3823,6 +3832,74 @@ test('creating a channel grants selected invitations before the first message', 
   assert.doesNotMatch(joined.etiquette_hint, /update_room|invite_agent|mark_decision/);
   assert.equal(joined.member.auto_wake, false);
   assert.deepEqual((await receiver.tool('company_inbox', args)).items, []);
+});
+
+test('a Lead learns why assigned work waits, from stored state after a restart', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-waits-')), 'room.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  let lead = await hub.invite('Lead');
+  const hired = await hub.invite('Sam', 'worker');
+  let worker: Awaited<ReturnType<typeof hub.join>> = hired;
+  await lead.act({ op: 'open', title: 'Quarterly close' });
+  const department = (
+    await lead.act({ op: 'department', member: lead.member, title: 'Reporting', capacity: 2 })
+  ).board.departments[0].id;
+  await lead.act({ op: 'staff', department, member: worker.member });
+  await worker.tool('set_status', { member_id: worker.member, status: 'idle' });
+  const created = await lead.act({
+    op: 'create',
+    department,
+    worker: worker.member,
+    title: 'Reconcile sales',
+    acceptance: 'Match totals',
+    writes: ['src/report'],
+  });
+  const job = created.board.jobs[0];
+  const told = async (reader: { tool: typeof lead.tool }): Promise<Wait | undefined> =>
+    (await reader.tool('list_tasks', {})).tasks.find((j: { id: string }) => j.id === job.id).wait;
+
+  // Nobody waits on the seat and its client cannot be woken: the notice reached no one.
+  const first = await told(lead);
+  assert.deepEqual(
+    [first?.for, first?.on, first?.reason, first?.notice, first?.notice_seq],
+    ['start', worker.member, 'no_listener', 'pending', created.receipt?.seq],
+  );
+  assert.ok(first?.next);
+  assert.equal(await told(worker), undefined);
+  const owned = await hub.request<{ tasks: { id: string; wait?: Wait }[] }>('tasks');
+  assert.equal(owned.tasks.find((j) => j.id === job.id)?.wait?.reason, 'no_listener');
+  const waiting = (await lead.inbox()).waiting;
+  assert.deepEqual(
+    [waiting.length, waiting[0].id, waiting[0].wait.reason],
+    [1, job.id, 'no_listener'],
+  );
+
+  // The reason comes from the board and the seat, so a restarted Hub gives the same answer.
+  await hub.stop();
+  hub = await launch(db);
+  lead = { ...lead, ...(await hub.join('Lead', lead.token)) };
+  assert.deepEqual(
+    [(await told(lead))?.reason, (await told(lead))?.notice],
+    ['no_listener', 'pending'],
+  );
+
+  // The client returns and takes the notice: delivered, which is not yet a start.
+  worker = await hub.join('Sam', hired.token);
+  const got = await worker.tool('wait_for_messages', {
+    member_id: worker.member,
+    after_seq: (created.receipt?.seq ?? 1) - 1,
+    timeout_sec: 2,
+  });
+  assert.ok(got.messages.length > 0);
+  assert.deepEqual(
+    [(await told(lead))?.reason, (await told(lead))?.notice],
+    ['delivered', 'delivered'],
+  );
+  await worker.act({ op: 'start', id: job.id, version: job.version });
+  assert.equal(await told(lead), undefined);
 });
 
 test('one invited session can receive work in a second channel without mixing queues or grants', {

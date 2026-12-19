@@ -16,6 +16,7 @@ import (
 
 // taskBoard is the part of a Work channel's board the task list and roadmap links read.
 type taskBoard struct {
+	Director    string `json:"director"`
 	Departments []struct {
 		ID    string   `json:"id"`
 		Name  string   `json:"name"`
@@ -446,11 +447,17 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 			}
 		}
 		holds := tb.queueStatus()
+		var waits map[string]*domain.TaskWait
+		if waitViewer(ctx) {
+			if waits, err = s.taskWaits(ctx, r, tb, members); err != nil {
+				return nil, err
+			}
+		}
 		for _, j := range tb.Jobs {
 			e := domain.TaskEntry{
 				Room: r.Slug, RoomTitle: r.Title, ID: j.ID, Version: j.Version, GoalVersion: max(1, j.GoalVersion), Title: j.Title, Acceptance: j.Acceptance,
 				Department: j.Department, Requirements: j.Requirements, State: j.State, Worker: j.Worker, WorkerName: names[j.Worker],
-				Reviewer: j.Reviewer, ReviewerName: names[j.Reviewer],
+				Reviewer: j.Reviewer, ReviewerName: names[j.Reviewer], Wait: waits[j.ID],
 			}
 			if j.MessageSource != nil {
 				e.MessageSeq = j.MessageSource.Seq

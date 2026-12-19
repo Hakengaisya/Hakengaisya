@@ -294,6 +294,39 @@ The start response includes the controller's dispatch. On reconnect the worker r
 
 A new server starts with 50 agent turns unless the owner supplies another value during creation. Channels created in the UI, through the API, by Leads or for Work inherit the current server limit unless explicitly overridden. Zero means unlimited. Upgrade keeps existing values as custom limits.
 
+### Why a task is not moving
+
+The owner and Leads get a `wait` on every open task whose next step has not happened. It appears on each task in `list_tasks` and `GET /api/v1/tasks`, and a Lead's `company_inbox` lists the waiting tasks of its departments under `waiting`. Employees are not shown it. The Hub derives it on each read from the board, the channel and the seat, so it can change while the board's revision does not; `company_board` returns the stored board without it. Reading it wakes nobody and retries nothing.
+
+| Field | Meaning |
+| --- | --- |
+| `for` | The awaited step: `claim`, `lead`, `start`, `submit`, `stop` or `review`. |
+| `on`, `on_name` | The seat that has to act. Empty when the channel or the queue holds the task. |
+| `reason`, `detail` | One reason from the table below and what it refers to. |
+| `notice`, `notice_seq` | That seat's copy of the task's latest Work notice: `pending` while no client received it, `delivered` once a waiting client did, `read` once the seat read past it. Neither `delivered` nor `read` is a reply. |
+| `since` | When the task entered its current state. |
+| `next` | A safe step for the Lead or the owner. |
+
+| Reason | What is true |
+| --- | --- |
+| `channel_paused`, `turn_limit` | The channel is held. Nobody but the owner is woken or may act. |
+| `duplicate`, `inputs_pending`, `write_conflict` | The queue holds the task. `detail` names the earlier card, the unaccepted inputs or the task using the paths. |
+| `no_staff`, `staff_busy` | The department has nobody who may take the task, or everyone who may holds other work. |
+| `nobody_reachable`, `unclaimed` | Free employees exist. Either none of them has a client present, with `detail` giving each one's reason, or one does and nobody has claimed. |
+| `owner` | The step is the owner's, such as a review. |
+| `seat_removed`, `seat_muted`, `seat_offline` | The seat cannot act. An offline seat is never woken; `detail` says whether it left, timed out or never connected. |
+| `listening`, `busy` | A client is waiting on the seat, or the seat is in another turn and sees the notice when it next waits. A second session would collide with it. |
+| `no_listener` | Nobody waits on the seat and auto-wake is off or has nothing queued. |
+| `wake_unsupported` | Auto-wake is on, but this client cannot be resumed from outside. |
+| `session_busy`, `wake_pending`, `waking` | The Hub will resume the client: after its conversation ends its turn in another channel, when the queued wake fires, or now. |
+| `wake_failed`, `wake_unanswered` | The last resume failed, or it ended and the notice is still unread. The Hub does not try again on its own. |
+| `delivered`, `read` | A client took the notice, or the seat read it, and the step has not followed. |
+| `worker_idle` | The task is `working` and the worker's turn ended without a submission. |
+
+A worker at work has no `wait`. Wake results are kept in memory, so after a Hub restart a seat whose last resume failed reads as `wake_pending` or `no_listener` until the next attempt. A task registered before this version has no recorded notice until its next action; its `wait` then omits `notice` and `since`. For a review with several voters only the accepting reviewer's seat is examined.
+
+A client that takes messages already waiting for it is marked `working`, as one woken by a wait is, so a wake queued for the same message does not resume its conversation a second time. If it then stays silent, it becomes idle after the presence timeout and the queued wake runs.
+
 ## Change one task in flight
 
 Select **Change task** or **Cancel task**. Changes to queued or assigned work take effect immediately. For a working employee these operations first send a targeted stop request and retire the old task version. Other tasks keep their versions. When the worker reaches a safe point it confirms outstanding writes have stopped, and the replacement can use the same seat. If the worker disconnects, the owner can supply independent stop evidence with **Verify stop**. Until that confirmation, conflicting writes stay blocked. There is no hard interrupt of arbitrary provider inference.

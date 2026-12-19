@@ -614,6 +614,10 @@ func openStore(ctx context.Context, dbPath string, starter bool, opts ...OpenOpt
 		_ = writer.Close()
 		return nil, err
 	}
+	if err := migrateTaskEvents(ctx, writer); err != nil {
+		_ = writer.Close()
+		return nil, err
+	}
 	for _, ddl := range cfg.extraSchemas {
 		if _, err := writer.ExecContext(ctx, ddl); err != nil {
 			_ = writer.Close()
