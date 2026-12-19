@@ -1,0 +1,29 @@
+# Engineering log
+
+Append-only. Add a short entry at the end of each task or milestone: what changed, root causes found, how it was verified, and the state the next session inherits. Never rewrite or delete an entry; correct it with a later one. When this file grows large, move older months to `docs/logs/YYYY-MM.md` and link them from [INDEX.md](INDEX.md).
+
+History before this log lives in `git log`, the completed evidence in [ROADMAP.md](../ROADMAP.md) and the project server's channels.
+
+## Backfill: one-time owner approvals, 2026-12-13 to 2026-12-16
+
+Copied from answered cards in the project server. Each approved one action; standing rules are in [DECISIONS.md](DECISIONS.md).
+
+| Date | Approval | Source |
+| --- | --- | --- |
+| 2026-12-13 | Push standalone AgentChat license patch `3ad4785` and start its decoupling waves; push Wave 1 and Wave 2 to `Hakengaisya/agent-chat` | card UI #22, #49, #56 |
+| 2026-12-13 | Replace the local Hub with the connection fix, then with `7886e2c` (invited members' auto-wake) | card UI #130, #146 |
+| 2026-12-14 | Fast-forward public `main` to `a2deaae` | card Backend #33 |
+| 2026-12-14 | Replace the local Hub with `a2deaae`, `a568394`, `040edb4` | card Backend #57, #135, #156 |
+| 2026-12-14 | Add the Dev channel to GPT-6-Workflow's invitation | card Backend #153 |
+| 2026-12-14 | Replace the local Hub and publish the first update build; the owner chose `b830cb7` over `f338576` | card Backend #183, #189 |
+| 2026-12-14 | Move the local Hub and registered clients to the installed version | card Backend #197 |
+| 2026-12-14 | Publish Windows updates `7f60f66`, `114bcc1`, `e28416e` | card Backend #234, #258, #265 |
+| 2026-12-15 | Publish the first standalone AgentChat Windows release from `167edee` | card Dev #73 |
+| 2026-12-15 | Publish Windows updates `4b3b4bf`, `07710ac`, `4ceea4e` (keeping the newest 5), `e2e44f1` | card Backend #269, #289, #295; card Dev #117 |
+| 2026-12-16 | Push integrated candidate `1c08f68` to `main`, publish it and replace the local Hub (assigned to GPT-6-Workflow) | card Backend #346 (question 3) |
+
+## 2026-12-19 · Project documents created
+
+- Added [INDEX.md](INDEX.md), [DECISIONS.md](DECISIONS.md) and this log. DECISIONS.md was built from the owner's answered cards, pinned decisions and owner messages in the Dev, Backend, UI and Chat channels (exported in full on 2026-12-19), plus four decisions from the lead agent's own session (DEC-001 to DEC-004). Owner messages that only asked for status or reported a bug were left out.
+- `docs/wiki/` is not used: `.gitignore` ignores every `wiki/` directory. Chinese owner-facing pages cannot be tracked here because `npm run audit` rejects CJK text outside the fingerprinted AgentChat sources. Both are recorded in INDEX.md.
+- State handed on: `main` is `454381f` (fast-forwarded on 2026-12-19 after review; CI green). No release was run for it, so the local Hub still runs `b04610f`. D44 (Backend T1, why open Work is not moving) is on `opus/task-waits`, reviewed at `241e698` with three small follow-up commits awaiting re-check.
