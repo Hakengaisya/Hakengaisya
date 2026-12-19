@@ -22,6 +22,8 @@ import { PolicyForm, readPolicy } from "./PeerReview";
 import { RequirementsForm, readRequirements, requirementsLabel, type TaskRequirements } from "./TaskRequirements";
 import { TaskWait, useTaskList } from "./TaskWait";
 import { waitDescription, type WaitReason } from "../taskWait";
+import { DecisionQueue } from "./DecisionQueue";
+import { visibleDecisions } from "../decisions";
 import "../styles/tasks.css";
 
 export type OpenWork = (room: string, id?: string) => void;
@@ -68,7 +70,7 @@ const status: Record<string, string> = {
   accepted: "Accepted",
   cancelled: "Cancelled",
 };
-const filters = ["Open", "Blocked", "Available", "Mine", "Review", "Closed"] as const;
+const filters = ["Open", "For you", "Blocked", "Available", "Mine", "Review", "Closed"] as const;
 type FilterName = (typeof filters)[number];
 const taskKey = (task: Task) => task.room + "/" + task.id;
 const describe = (e: unknown) => (e instanceof Error ? e.message : "Unable to load tasks.");
@@ -127,7 +129,7 @@ export function TaskDesk({
   );
   const roomKey = projectRooms
     .map((r) =>
-      [r.slug, r.paused, r.max_auto_turns > 0 && r.auto_turns_used >= r.max_auto_turns, r.online_count].join(
+      [r.slug, r.paused, r.max_auto_turns > 0 && r.auto_turns_used >= r.max_auto_turns, r.online_count, r.open_question_count].join(
         "/",
       ),
     )
@@ -135,9 +137,10 @@ export function TaskDesk({
     .join(",");
   const canInspect = !self || self.role === "lead";
   const list = useTaskList<Task>(
-    server.id, JSON.stringify([server.id, self?.id, self?.role, self?.seats]),
-    JSON.stringify([roomKey, revision, retry]), canInspect,
+    server.id, JSON.stringify([server.id, self?.id, self?.role, self?.seats, self?.work, self?.writable]),
+    JSON.stringify([roomKey, revision, retry]), true, true,
   );
+  const decisions = visibleDecisions(list?.decisions ?? [], names, channel, search);
   const tasks = list?.tasks;
   const error = list?.error;
   const matches = (tasks ?? []).filter(
@@ -152,6 +155,7 @@ export function TaskDesk({
   const activeFilter = !canInspect && selected === "Blocked" ? "Open" : selected;
   const inFilter = (t: Task, filter: FilterName) => {
     const closed = t.state === "accepted" || t.state === "cancelled";
+    if (filter === "For you") return false;
     if (filter === "Closed") return closed;
     if (closed) return false;
     if (filter === "Blocked") return !!(canInspect && t.wait && waitDescription(t.wait).blocked);
@@ -161,6 +165,8 @@ export function TaskDesk({
     return true;
   };
   const visible = matches.filter((t) => inFilter(t, activeFilter));
+  const personal = activeFilter === "For you";
+  const showDecisions = (activeFilter === "Open" || personal) && decisions.length > 0;
   const canCreate =
     (!self || self.role === "lead") && projectRooms.some((r) => !self || self.writable[r.slug]);
   async function claim(t: Task) {
@@ -214,7 +220,7 @@ export function TaskDesk({
             .map((f) => (
               <button key={f} aria-pressed={activeFilter === f} onClick={() => select(f)}>
                 {!self && f === "Available" ? "Unassigned" : f}
-                <span>{matches.filter((t) => inFilter(t, f)).length}</span>
+                <span>{f === "For you" ? decisions.length : matches.filter((t) => inFilter(t, f)).length}</span>
               </button>
             ))}
         </div>
@@ -224,7 +230,7 @@ export function TaskDesk({
             <input
               aria-label="Find tasks"
               type="search"
-              placeholder="Find a task, team or employee"
+              placeholder="Find a task, person or decision"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -251,11 +257,16 @@ export function TaskDesk({
           </p>
         )}
         {!tasks && !error && <p role="status">Loading tasks…</p>}
-        {tasks && !visible.length && (
+        {showDecisions && (
+          <DecisionQueue items={decisions} names={names} all={personal}
+            showAll={() => select("For you")} openMessage={openMessage} openWork={openWork} />
+        )}
+        {tasks && !visible.length && !showDecisions && (
           <div className="task-empty">
             <Inbox size={34} />
             <h2>
-              {search || channel
+              {personal ? (search || channel ? "No matching decisions" : "No decisions waiting for you")
+                : search || channel
                 ? "No matching tasks"
                 : activeFilter === "Open"
                   ? "No open tasks"
@@ -264,6 +275,7 @@ export function TaskDesk({
             <p>
               {search || channel
                 ? "Try a different search or project channel."
+                : personal ? "Questions and delivery cards that need your response will appear here."
                 : activeFilter === "Blocked" ? "Active turns and ordinary waits stay in Open."
                 : activeFilter === "Available"
                   ? "Tasks appear here when your team has unassigned work you can claim."

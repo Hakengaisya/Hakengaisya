@@ -1,5 +1,6 @@
 import { Check, CheckCheck, Clock3, CornerDownRight, MessageCircleReply } from "lucide-react";
 import { isChatWorker, supportsAutoResume, type Member } from "../types/domain";
+import { listenerLabel } from "../listener";
 
 export interface FollowUp {
   seq: number;
@@ -25,6 +26,8 @@ export function sessionLabel(member?: Member) {
   if (!member || member.removed) return "Unavailable";
   if (member.status === "offline") return "Offline";
   if (member.muted) return "Muted";
+  const listener = listenerLabel(member);
+  if (listener) return listener.tone === "turn" ? "Busy" : listener.label;
   if (member.status === "listening") return "Listening";
   if (member.status === "working" || member.status === "thinking") return "Busy";
   if (member.status === "idle") {

@@ -4,6 +4,25 @@ import { currentWait, waitDescription, type ListedJob } from "../src/taskWait.ts
 import { ringFrames, serverActivity } from "../src/serverActivity.ts";
 import type { Attention, Room } from "../src/types/domain.ts";
 import { listenerLabel } from "../src/listener.ts";
+import { visibleDecisions, type PendingDecision } from "../src/decisions.ts";
+
+test("personal decisions respect both room grants and match the task, author or source channel", () => {
+  const card: PendingDecision = {
+    room: "discussion", project: "proof", question_id: "q1", message_seq: 32, action: "review",
+    task: "T15", version: 3, title: "Autumn catalog", author: "Sam",
+  };
+  const names = new Map([["discussion", "Drafts"], ["proof", "Print"]]);
+  for (const term of ["#32", "T15", "Sam", "PRINT", "Drafts", "review", "catalog"]) {
+    assert.deepEqual(visibleDecisions([card], names, "proof", term), [card]);
+  }
+  assert.deepEqual(visibleDecisions([card], names, "discussion", ""), [card]);
+  assert.deepEqual(visibleDecisions([card], names, "elsewhere", ""), []);
+  for (const hidden of ["discussion", "proof"]) {
+    const limited = new Map(names);
+    limited.delete(hidden);
+    assert.deepEqual(visibleDecisions([card], limited, "", ""), []);
+  }
+});
 
 test("only a real message wait marks a seat as listening", () => {
   const seat = { status: "listening" as const, muted: false, removed: false, is_human: false, listener_active: false };

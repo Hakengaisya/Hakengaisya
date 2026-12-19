@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import { CircleAlert, Clock3 } from "lucide-react";
 import { request } from "../api/client";
 import { waitDescription, type ListedJob, type WaitReason } from "../taskWait";
+import type { PendingDecision } from "../decisions";
 import "../styles/task-wait.css";
 
 // One request at a time. Wake completion and idle transitions can occur without a board revision.
-export function useTaskList<T extends ListedJob>(server: string, scope: string, version: string, live: boolean) {
-  const [data, setData] = useState<{ scope: string; tasks?: T[]; error?: string }>();
+export function useTaskList<T extends ListedJob>(server: string, scope: string, version: string, live: boolean, includeDecisions = false) {
+  type Result = { tasks: T[]; decisions?: PendingDecision[] };
+  const [data, setData] = useState<{ scope: string; tasks?: T[]; decisions?: PendingDecision[]; error?: string }>();
   useEffect(() => {
     if (!scope) return;
     const controller = new AbortController();
@@ -17,10 +19,11 @@ export function useTaskList<T extends ListedJob>(server: string, scope: string, 
       window.clearTimeout(timer);
       loading = true;
       try {
-        const result = await request<{ tasks: T[] }>("/api/v1/tasks?server_id=" + encodeURIComponent(server), {
+        const url = "/api/v1/tasks?server_id=" + encodeURIComponent(server) + (includeDecisions ? "&include_decisions=true" : "");
+        const result = await request<Result>(url, {
           signal: controller.signal,
         });
-        if (!controller.signal.aborted) setData({ scope, tasks: result.tasks ?? [] });
+        if (!controller.signal.aborted) setData({ scope, tasks: result.tasks ?? [], decisions: result.decisions });
       } catch (e) {
         if (!controller.signal.aborted) setData({ scope, error: e instanceof Error ? e.message : "Task status unavailable." });
       } finally {
@@ -39,7 +42,7 @@ export function useTaskList<T extends ListedJob>(server: string, scope: string, 
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", resume);
     };
-  }, [server, scope, version, live]);
+  }, [server, scope, version, live, includeDecisions]);
   return scope && data?.scope === scope ? data : undefined;
 }
 

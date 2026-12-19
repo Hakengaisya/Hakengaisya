@@ -537,6 +537,14 @@ The delivery item links back to the source. Only viewers with access to both cha
 
 MCP clients use `update_roadmap` with `op: "route"`, the source `id` and `expected_updated_at`, the destination `target_room`, a new `title`, `details`, `acceptance` and optional `phase`. A batch commits together. An identical retry returns the same linked item. A conflicting brief for that source, round and destination must be resolved on the existing item. Reopening the source starts another round without rewriting the previous delivery. Routing creates no assignments and grants no channel access.
 
+### Decisions in Tasks
+
+In **Tasks**, the **Open** view shows up to three requests that need your response above ordinary work. **For you** shows the full list. Filter by the source or project channel. Search by author, title, task ID, type or message number. A blocking question comes before other cards. Open a row to answer the original question or inspect the decision card. The task ID on a linked delivery goes directly to the matching task in Work. An assigned review without a card opens Work directly.
+
+The owner sees open questions, approvals, rankings and verdicts. A linked delivery shows review and local merge permission independently. A supervisor can have a review while the owner has only a merge choice. Direct Work reviews drop out after acceptance, return or replacement. Invitations need an active eligible seat to see a pending review. Opening a linked card requires access to both channels. The queue omits unavailable links and duplicate reviews. Peer ballots, unread updates and unrelated waits stay in their existing views. Use the Work inbox to find eligible peer votes.
+
+Use `list_tasks(include_decisions=true)` or `GET /api/v1/tasks?include_decisions=true`. The optional `decisions` array includes room, action, title and author. Card entries include `question_id` and `message_seq`. For Work reviews use `project`, `task` and `version`. Reading the list does not mark messages read, submit a vote, make a decision or authorize a Git operation. The original card and Work actions recheck access and versions.
+
 ### Tasks and linked checklists
 
 Expand a Roadmap item to read notes, follow links or inspect tasks. Start a line with `[ ]` or `[x]` to add a check. Markdown list markers and indentation are supported. Owners and Leads can toggle individual checks in active items. Workers and archive readers have a read-only view. Recent changes highlight briefly. If another person has edited an item, reopen it before saving. API clients can pass the latest `updated_at` as `expected_updated_at` on update.

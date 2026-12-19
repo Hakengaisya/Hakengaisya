@@ -1939,6 +1939,186 @@ test('a group change after a vote lets replacement peers finish a linked directo
   );
 });
 
+type PendingCard = {
+  room: string;
+  question_id: string;
+  message_seq: number;
+  action: string;
+  title: string;
+  author: string;
+  blocking?: boolean;
+  project?: string;
+  task?: string;
+  version?: number;
+};
+const forViewer = async (hub: ReturnType<typeof connectFixture>, token?: string) =>
+  (
+    await hub.request<{ decisions: PendingCard[] }>(
+      'tasks?include_decisions=true',
+      'GET',
+      undefined,
+      token,
+    )
+  ).decisions;
+
+test('personal decisions keep unanswered cards across a restart without touching the read cursor', async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'personal-decisions-')), 'hub.db');
+  let h = await launch(db);
+  t.after(() => h.stop());
+  const agent = await h.invite('Editorial');
+  const ask = (args: object) => agent.tool('ask_user', { member_id: agent.member, ...args });
+  const note = (
+    await ask({ kind: 'open', title: 'Proof', questions: [{ prompt: 'Which paper?' }] })
+  ).question;
+  const priority = (
+    await ask({
+      kind: 'open',
+      blocking: true,
+      title: 'Budget',
+      questions: [{ prompt: 'What is the cap?' }],
+    })
+  ).question;
+  const approval = (
+    await ask({
+      kind: 'approval',
+      title: 'Change requested',
+      questions: [{ prompt: 'Use the new cover?' }],
+    })
+  ).question;
+  const rank = (
+    await ask({
+      kind: 'ranking',
+      title: 'Print order',
+      questions: [{ prompt: 'Which first?', options: [{ label: 'Cover' }, { label: 'Spine' }] }],
+    })
+  ).question;
+  const cursor = async () =>
+    (await h.request<{ room: { human_last_read_seq: number } }>('rooms/general')).room
+      .human_last_read_seq;
+  const initial = await cursor();
+  assert.equal(typeof initial, 'number');
+  assert.equal((await h.request<{ decisions?: unknown }>('tasks')).decisions, undefined);
+  const rows = await forViewer(h);
+  assert.equal(rows.length, 4);
+  assert.equal(rows[0].question_id, priority.id);
+  assert.equal(rows[0].blocking, true);
+  assert.equal(rows.find((x) => x.question_id === approval.id)?.action, 'approval');
+  assert.equal(rows.find((x) => x.question_id === rank.id)?.action, 'rank');
+  assert.equal(rows.find((x) => x.question_id === note.id)?.action, 'answer');
+  assert.equal(await cursor(), initial);
+  assert.deepEqual(await forViewer(h, agent.token), []);
+  const owner = await h.session();
+  assert.deepEqual((await owner('list_tasks', { include_decisions: true })).decisions, rows);
+  assert.deepEqual((await agent.tool('list_tasks', { include_decisions: true })).decisions, []);
+  assert.deepEqual(
+    (await owner('list_tasks', { include_decisions: true, server_id: 'elsewhere' })).decisions,
+    [],
+  );
+  await h.stop();
+  h = await launch(db);
+  assert.deepEqual(await forViewer(h), rows);
+  await h.request(`questions/${priority.id}/answer`, 'POST', {
+    answers: [{ question_id: priority.items[0].id, custom_text: '100' }],
+  });
+  await h.request(`questions/${note.id}/cancel`, 'POST', {});
+  assert.deepEqual(
+    (await forViewer(h)).map((x) => x.question_id).sort(),
+    [rank.id, approval.id].sort(),
+  );
+});
+
+test('personal decisions include a direct human-only Work review exactly once', async (t) => {
+  const h = await launch(':memory:');
+  t.after(() => h.stop());
+  const lead = await h.invite('Desk');
+  const id = (await lead.act({ ...intake, review_policy: humanReview })).board.jobs[0].id;
+  await lead.act({ op: 'start', id, version: 1 });
+  assert.deepEqual(await forViewer(h), []);
+  await lead.act({ op: 'submit', id, version: 2, result: 'Checks', evidence: 'Rows match' });
+  const [item] = await forViewer(h);
+  assert.equal(item.action, 'review');
+  assert.equal(item.question_id, undefined);
+  assert.equal(item.task, id);
+  assert.equal(item.version, 3);
+  assert.deepEqual(await forViewer(h, lead.token), []);
+  const board = await h.request<{ approvals: Record<string, DecisionCard> }>(
+    'rooms/general/company',
+  );
+  const card = await lead.tool('ask_user', {
+    member_id: lead.member,
+    delivery: decisionRef(board.approvals[id]),
+  });
+  const linked = await forViewer(h);
+  assert.equal(linked.length, 1);
+  assert.equal(linked[0].question_id, card.question.id);
+  assert.equal(linked[0].action, 'review_and_merge');
+  await h.owner({ op: 'accept', id, version: 3 });
+  assert.equal((await forViewer(h))[0].action, 'merge');
+});
+
+test('personal decisions separate the supervisor review and owner merge choices', async (t) => {
+  const h = await launch(':memory:');
+  t.after(() => h.stop());
+  const { id, lead, director, qid, decide } = await submittedDelivery(h, true);
+  const rows = await forViewer(h, director.token);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].action, 'review');
+  assert.equal(rows[0].task, id);
+  assert.equal(rows[0].question_id, qid);
+  assert.equal(rows[0].version, 3);
+  assert.deepEqual(
+    (await director.tool('list_tasks', { include_decisions: true })).decisions,
+    rows,
+  );
+  assert.deepEqual(await forViewer(h, lead.token), []);
+  assert.equal((await forViewer(h))[0].action, 'merge');
+  await decide({ merge: 'deny', request_id: 'skip-merge' });
+  assert.deepEqual(await forViewer(h), []);
+  assert.deepEqual(await forViewer(h, director.token), rows);
+  await h.request('rooms/general', 'PATCH', { paused: true });
+  assert.deepEqual(await forViewer(h, director.token), []);
+  await h.request('rooms/general', 'PATCH', { paused: false });
+  assert.deepEqual(await forViewer(h, director.token), rows);
+  const dir = await h.request<{ self: { id: string } }>(
+    'directory',
+    'GET',
+    undefined,
+    director.token,
+  );
+  await h.request('groups', 'POST', {
+    server_id: 'home',
+    name: 'No reviews',
+    color: 'green',
+    access_ids: [dir.self.id],
+    work: ['execute'],
+  });
+  assert.deepEqual(await forViewer(h, director.token), []);
+  assert.deepEqual((await director.tool('list_tasks', { include_decisions: true })).decisions, []);
+});
+
+test('personal decisions never ask the owner to sign a peer ballot or act on a replaced task', async (t) => {
+  const h = await launch(':memory:');
+  t.after(() => h.stop());
+  const { id, lead } = await submittedDelivery(h, false, {
+    mode: 'cross_review',
+    required_count: 1,
+    pass_ratio: 100,
+  });
+  const [pending] = await forViewer(h);
+  assert.equal(pending.action, 'merge');
+  assert.deepEqual(await forViewer(h, lead.token), []);
+  assert.equal((await lead.inbox()).items[0].action, 'vote');
+  await h.owner({
+    op: 'revise',
+    id,
+    version: 3,
+    title: 'New proof',
+    acceptance: 'Updated',
+    writes: ['changed'],
+  });
+  assert.deepEqual(await forViewer(h), []);
+});
+
 test('a linked delivery records separate decisions and safely replays after restart', async (t) => {
   const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-card-')), 'room.db');
   let h = await launch(db);
@@ -2335,6 +2515,14 @@ test('a cross-channel approval requires both grants and matches one exact submis
   const qid = card.question.id;
   const path = `rooms/delivery/delivery/${qid}`;
   const chatOnly = await create('Discussion only', ['delivery']);
+  const [decisionItem] = await forViewer(h);
+  assert.equal(decisionItem.action, 'review_and_merge');
+  assert.equal(decisionItem.room, 'delivery');
+  assert.equal(decisionItem.project, 'general');
+  assert.equal(decisionItem.task, task.id);
+  assert.equal(decisionItem.question_id, qid);
+  assert.doesNotMatch(JSON.stringify(decisionItem), /private proof|private artifact/);
+  assert.deepEqual(await forViewer(h, chatOnly), []);
   await assert.rejects(h.request(path, 'GET', undefined, chatOnly), /PERMISSION_DENIED/);
   await assert.rejects(h.request(`rooms/general/delivery/${qid}`), /PERMISSION_DENIED/);
   const log = await h.request('rooms/delivery/messages?after_seq=0', 'GET', undefined, chatOnly);
@@ -2354,6 +2542,7 @@ test('a cross-channel approval requires both grants and matches one exact submis
   assert.equal(receipt.closed, true);
   assert.equal(receipt.review?.decision, 'accept');
   assert.equal(receipt.merge?.decision, 'allow');
+  assert.deepEqual(await forViewer(h), []);
   const board = await h.request<{ approvals: Record<string, DecisionCard> }>(
     'rooms/general/company',
   );

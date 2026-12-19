@@ -1,0 +1,98 @@
+.decision-queue {
+  padding: 0 16px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 12px;
+  background: var(--room-chrome);
+  margin: 0 0 22px;
+}
+.decision-queue header,
+.decision-entry,
+.decision-kind,
+.decision-source {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.decision-queue header {
+  min-height: 46px;
+  justify-content: space-between;
+}
+.decision-queue h2 {
+  font-size: 14px;
+  font-weight: 630;
+}
+.decision-queue h2 span {
+  color: var(--ink-tertiary);
+  margin-left: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.decision-queue header button,
+.decision-entry .decision-task {
+  color: var(--signal-accent);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  padding-block: 8px;
+}
+.decision-entry {
+  border-top: 1px solid var(--hairline);
+}
+.decision-source {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  padding: 13px 0;
+}
+.decision-source > svg {
+  color: var(--ink-tertiary);
+  flex: none;
+}
+.decision-source > svg:first-child {
+  color: var(--signal-accent);
+}
+.decision-source:hover strong,
+.decision-source:hover > svg:last-child,
+.decision-entry .decision-task:hover,
+.decision-queue header button:hover {
+  color: var(--signal-accent-hover);
+}
+.decision-copy {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 3px;
+}
+.decision-copy strong {
+  font-size: 14px;
+  font-weight: 590;
+  line-height: 1.45;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.decision-kind, .decision-origin {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-tertiary);
+  overflow-wrap: anywhere;
+}
+.decision-kind {
+  color: var(--ink-secondary);
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.decision-kind b {
+  color: var(--gold);
+  font-weight: 600;
+}
+.decision-entry .decision-task {
+  padding: 6px 9px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 650px) {
+  .decision-queue { padding-inline: 12px; }
+  .decision-entry { flex-wrap: wrap; gap: 0; }
+  .decision-source { flex-basis: 100%; gap: 8px; }
+  .decision-entry .decision-task { margin: 0 0 12px 26px; }
+}

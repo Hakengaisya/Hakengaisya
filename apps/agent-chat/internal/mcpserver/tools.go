@@ -145,11 +145,12 @@ func AllTools() []ToolDefinition {
 		},
 		{
 			Name:        "list_tasks",
-			Description: "List the Work tasks across your server's channels: state, worker, reviewer, department and the roadmap item each came from. can_claim marks queued tasks you may take now with company_action op=claim in that task's room; claim one at a time and read company_inbox there for the next step. The owner and Leads also get wait on a task that is not moving: the awaited step (for), the seat it waits on, one reason, that seat's notice (pending, delivered or read; none of these is a reply) and the next safe step. Reading it wakes nobody. Never start a second session for a seat reported as busy, session_busy, waking or listening.",
+			Description: "Set include_decisions to list your open room cards and assigned reviews separately. For a message_seq open the original card. Otherwise inspect the specified task in Work. Recheck the version and your authority before deciding. List the Work tasks across your server's channels: state, worker, reviewer, department and the roadmap item each came from. can_claim marks queued tasks you may take now with company_action op=claim in that task's room; claim one at a time and read company_inbox there for the next step. The owner and Leads also get wait on a task that is not moving: the awaited step (for), the seat it waits on, one reason, that seat's notice (pending, delivered or read; none of these is a reply) and the next safe step. Reading it wakes nobody. Never start a second session for a seat reported as busy, session_busy, waking or listening.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"server_id": map[string]any{"type": "string", "description": "Owner only: server to list (default home). Invitations always list their own server."},
+					"server_id":         map[string]any{"type": "string", "description": "Owner only: server to list (default home). Invitations always list their own server."},
+					"include_decisions": map[string]any{"type": "boolean", "description": "Include the open room cards this viewer can decide."},
 				},
 				"additionalProperties": false,
 			},
@@ -765,16 +766,17 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 
 	case "list_tasks":
 		var p struct {
-			ServerID string `json:"server_id"`
+			IncludeDecisions bool   `json:"include_decisions"`
+			ServerID         string `json:"server_id"`
 		}
 		if err := decodeStrict(args, &p); err != nil {
 			return wrapDomainErr(err), nil
 		}
-		tasks, err := s.svc.Tasks(ctx, p.ServerID)
+		result, err := s.svc.TaskList(ctx, p.ServerID, p.IncludeDecisions)
 		if err != nil {
 			return wrapDomainErr(err), nil
 		}
-		return toolJSONResult(map[string]any{"tasks": tasks}, false), nil
+		return toolJSONResult(result, false), nil
 	case "usage_summary":
 		var p struct {
 			ServerID   string `json:"server_id"`

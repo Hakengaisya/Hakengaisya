@@ -62,6 +62,7 @@ type ChecklistSource struct {
 
 // TaskEntry is one Work task as the task list shows it across a server's channels.
 type TaskEntry struct {
+	DirectReview   bool                  `json:"-"`
 	Requirements   json.RawMessage       `json:"requirements,omitempty"`
 	GoalVersion    int                   `json:"goal_version"`
 	MessageSeq     int64                 `json:"message_seq,omitempty"`

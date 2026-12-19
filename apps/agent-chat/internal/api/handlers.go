@@ -280,12 +280,14 @@ func (h *Handlers) SessionUsageSources(w http.ResponseWriter, r *http.Request) {
 
 // Tasks lists the Work tasks of a server's channels the caller may see.
 func (h *Handlers) Tasks(w http.ResponseWriter, r *http.Request) {
-	tasks, err := h.svc.Tasks(r.Context(), r.URL.Query().Get("server_id"))
+	q := r.URL.Query()
+	body, err := h.svc.TaskList(r.Context(), q.Get("server_id"), q.Get("include_decisions") == "true")
 	if err != nil {
 		writeDomainError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, body)
 }
 
 // Roadmap reads a roadmap channel's checklist, or applies {"changes": [...]} when posted.

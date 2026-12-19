@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,49 @@ import (
 	"github.com/agent-chat/agent-chat/internal/domain"
 	"github.com/agent-chat/agent-chat/internal/store"
 )
+
+// TaskList is shared by the desktop client and list_tasks. Never add a second
+// review for a submission that already has a visible decision card.
+func (s *Service) TaskList(ctx context.Context, serverID string, includeDecisions bool) (map[string]any, error) {
+	tasks, err := s.Tasks(ctx, serverID)
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]any{"tasks": tasks}
+	if !includeDecisions {
+		return result, nil
+	}
+	cards, err := s.store.PendingDecisions(ctx, serverID)
+	if err != nil {
+		return nil, err
+	}
+	if a := domain.Scope(ctx); a != nil {
+		fresh, err := s.ResolveAccess(ctx, a.Digest)
+		if err != nil || fresh.ID != a.ID || fresh.ServerID != a.ServerID || fresh.Role != a.Role ||
+			!maps.Equal(fresh.Seats, a.Seats) || !maps.Equal(fresh.Writable, a.Writable) || !slices.Equal(fresh.Work, a.Work) {
+			return nil, domain.NewError(domain.ErrRoomMismatch, "Access changed. Refresh Tasks.", "")
+		}
+	}
+	type submission struct {
+		room, id string
+		version  int
+	}
+	linked := map[submission]bool{}
+	for _, card := range cards {
+		if card.Task != "" {
+			linked[submission{card.Project, card.Task, card.Version}] = true
+		}
+	}
+	for _, t := range tasks {
+		if !t.DirectReview || linked[submission{t.Room, t.ID, t.Version}] {
+			continue
+		}
+		cards = append(cards, domain.PendingDecision{Room: t.Room, Project: t.Room, Task: t.ID, Version: t.Version,
+			Action: "review", Title: t.Title, Author: t.WorkerName})
+	}
+	result["decisions"] = cards
+	return result, nil
+}
 
 // taskBoard is the part of a Work channel's board the task list and roadmap links read.
 type taskBoard struct {
@@ -459,6 +503,11 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 				Room: r.Slug, RoomTitle: r.Title, ID: j.ID, Version: j.Version, GoalVersion: max(1, j.GoalVersion), Title: j.Title, Acceptance: j.Acceptance,
 				Department: j.Department, Requirements: j.Requirements, State: j.State, Worker: j.Worker, WorkerName: names[j.Worker],
 				Reviewer: j.Reviewer, ReviewerName: names[j.Reviewer], Wait: waits[j.ID],
+			}
+			if j.State == "review" && j.Worker != j.Reviewer && !j.ReviewPolicy.PeerSignoff(j.Reviewer, r.Slug) {
+				e.DirectReview = a == nil && j.Reviewer == "human_"+r.Slug ||
+					a != nil && seat != "" && seat == j.Reviewer && a.May(domain.WorkReview) && a.Writable[r.Slug] &&
+						!r.Paused && (r.MaxAutoTurns == 0 || r.AutoTurnsUsed < r.MaxAutoTurns)
 			}
 			if j.State == "accepted" && j.SignedBy != "" &&
 				(!j.ReviewPolicy.PeerSignoff(j.Reviewer, r.Slug) || j.ReviewPolicy.Required == 1) {

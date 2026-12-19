@@ -12,6 +12,12 @@ Use a disposable project for the first run. Give each participant a separate, sc
 2. Require ten named reviewers at 80%. Stop at nine votes, then observe eight approvals in ten. Repeat with seven approvals. Check the responsible reviewer, dissent, version, correction and evidence. A stale retry must leave the recorded outcome intact.
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
+## D47 · Check who needs to act
+
+1. Create a question, a blocking clarification, an approval and a ranking. Check the first three in Open, the full set in For you and search by author and channel. Loading the list must leave read cursors intact. Answer one card and cancel another. Restart and find only the remaining cards.
+2. Create a human-only delivery without a card, then attach a decision card. Check that the owner sees exactly one entry. For delegated work the assigned reviewer sees review and the owner sees merge permission. Confirm a peer ballot alone never becomes a human review.
+3. Compare owner, invited reviewer and worker on desktop and at 390 pixels. Open the source question from Tasks and submit an answer. Open a linked delivery's task by ID. Verify access to both channels, then remove a role or grant. Check for stale links and repeated decisions after a revision. A listing does not approve anything.
+
 ## D49 · Check listening and room decisions
 
 1. Join a disposable room, post a greeting and send a heartbeat. Set the status to listening. Confirm that no message wait is active in People or the roster. Waiting for a questionnaire alone must give the same result.

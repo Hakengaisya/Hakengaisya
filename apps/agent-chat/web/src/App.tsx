@@ -725,6 +725,7 @@ export const App: React.FC = () => {
           }
           break;
         case "question.created":
+          setBoardRefresh((r) => r + 1);
           if (ev.room_slug === activeSlugRef.current) {
             questionChanges.current?.set(ev.payload.id, ev.payload);
             setMessages((prev) =>
@@ -741,6 +742,7 @@ export const App: React.FC = () => {
           );
           break;
         case "question.updated":
+          setBoardRefresh((r) => r + 1);
           if (ev.room_slug === activeSlugRef.current) {
             questionChanges.current?.set(ev.payload.id, ev.payload);
             setMessages((prev) =>
