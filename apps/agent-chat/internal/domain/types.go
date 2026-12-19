@@ -298,6 +298,8 @@ type Member struct {
 	Removed          bool         `json:"removed"`
 	LastReadSeq      int64        `json:"last_read_seq"`
 	LastDeliveredSeq int64        `json:"last_delivered_seq"`
+	ListenerActive   bool         `json:"listener_active"`
+	ListenerStarted  bool         `json:"listener_started"`
 	MCPSessionID     string       `json:"-"`
 	JoinedAt         time.Time    `json:"joined_at"`
 	LastSeenAt       time.Time    `json:"last_seen_at"`
@@ -612,7 +614,11 @@ type JoinRoomInput struct {
 	ClaimAccess string `json:"-"`
 }
 
-const InvitationWatchHint = "Confirm the workspace and channel with list_rooms before posting. Use the room and seat that received each message. " +
+const RoomDecisionHint = "For project questions check list_questions in the source room, reuse an open card or ask_user there, then recover the answer by question_id. Keep host approval prompts in the host. "
+
+const WatchHint = "A greeting or set_status does not start a listener. On watch duty start the first foreground wait_for_messages in this turn and rearm after each result. Check listener_active with who_is_online. Respect stop and offline requests. "
+
+const InvitationWatchHint = WatchHint + RoomDecisionHint + "Confirm the workspace and channel with list_rooms before posting. Use the room and seat that received each message. " +
 	"Use one invitation-wide foreground wait even if only one channel is assigned. " +
 	"Call wait_for_messages(all_channels=true, after_seqs={}, timeout_sec=30), keep each room's returned cursor and renew on channels_changed. " +
 	"If a single-room wait reports channels_changed, switch to all_channels=true. " +
@@ -789,6 +795,8 @@ type DeliveryWarning struct {
 }
 
 type PostMessageResult struct {
+	ListenerActive       *bool             `json:"listener_active,omitempty"`
+	WatchHint            string            `json:"watch_hint,omitempty"`
 	DeliveryWarnings     []DeliveryWarning `json:"delivery_warnings,omitempty"`
 	FeedUpdates          []FeedUpdate      `json:"-"`
 	FloorHandoff         *FloorHandoff     `json:"-"`
@@ -868,9 +876,10 @@ type AnswerQuestionResult struct {
 }
 
 type ListQuestionsInput struct {
-	Room   string
-	Status string // open, answered, cancelled, all
-	Limit  int
+	QuestionID string
+	Room       string
+	Status     string // open, answered, cancelled, all
+	Limit      int
 }
 
 type GCAttachmentsInput struct {

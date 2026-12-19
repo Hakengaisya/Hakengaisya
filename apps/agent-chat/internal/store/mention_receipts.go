@@ -6,7 +6,14 @@ import (
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
+type FollowUpRef struct {
+	Task        string `json:"task"`
+	Version     int    `json:"version"`
+	GoalVersion int    `json:"goal_version"`
+}
+
 type PendingMention struct {
+	FollowUp  *FollowUpRef        `json:"follow_up,omitempty"`
 	Room      string              `json:"room"`
 	Seq       int64               `json:"seq"`
 	After     int64               `json:"after_seq"`
@@ -26,9 +33,12 @@ func (s *Store) PendingMentions(ctx context.Context, slug, id, session string) (
 		}
 		digest = a.Digest
 	}
-	rows, err := s.reader.QueryContext(ctx, `SELECT msg.seq,msg.review_status,msg.seq<=m.last_delivered_seq
+	rows, err := s.reader.QueryContext(ctx, `SELECT msg.seq,msg.review_status,msg.seq<=m.last_delivered_seq,
+        COALESCE(json_extract(e.action,'$.id'),''),COALESCE(json_extract(e.action,'$.version'),0),COALESCE(json_extract(e.action,'$.goal_version'),0)
         FROM members m JOIN rooms r ON m.room_slug=r.slug
         JOIN messages msg ON msg.room_slug=m.room_slug AND msg.seq>m.last_read_seq
+        LEFT JOIN company_events e ON e.room_slug=msg.room_slug AND e.seq=msg.seq AND json_extract(e.action,'$.op')='follow_up'
+          AND json_extract(e.action,'$.worker')=m.member_id
         WHERE m.room_slug=? AND m.member_id=? AND m.mcp_session_id=? AND m.removed=0 AND m.muted=0
         AND m.is_human=0 AND m.status<>'offline' AND r.archived=0
         AND (?='' OR EXISTS (SELECT 1 FROM workspace_seats seat JOIN workspace_access a ON a.id=seat.access_id
@@ -46,8 +56,12 @@ func (s *Store) PendingMentions(ctx context.Context, slug, id, session string) (
 	var hints []PendingMention
 	for rows.Next() {
 		h := PendingMention{Room: slug}
-		if err := rows.Scan(&h.Seq, &h.Review, &h.Delivered); err != nil {
+		var follow FollowUpRef
+		if err := rows.Scan(&h.Seq, &h.Review, &h.Delivered, &follow.Task, &follow.Version, &follow.GoalVersion); err != nil {
 			return nil, err
+		}
+		if follow.Task != "" {
+			h.FollowUp = &follow
 		}
 		h.After = h.Seq - 1
 		hints = append(hints, h)

@@ -25,6 +25,34 @@
 }
 .task-source-link:hover {text-decoration: underline;}
 .task-source-link:focus-visible {outline: 2px solid var(--signal-accent);}
+.task-follow-ups {
+  display: grid;
+  gap: 2px;
+  padding-block: 6px;
+  margin-block: 6px;
+  border-block: 1px solid var(--hairline);
+}
+.task-follow-line, .task-follow-state, .task-follow-target {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+.task-follow-line { min-height: 30px; }
+.task-follow-state { margin-inline-start: auto; gap: 5px; }
+.task-follow-state[data-replied=true], .task-follow-state .task-source-link {
+  color: var(--signal-listening);
+}
+.task-follow-line .task-source-link { min-height: 28px; font-variant-numeric: tabular-nums; }
+@media (max-width: 620px) {
+  .task-follow-target { flex-basis: 100%; order: 1; }
+  .task-follow-line { padding-block: 4px; }
+  .task-follow-line .task-source-link { min-height: 34px; }
+}
 .task-change {
   border-inline-start: 2px solid var(--signal-accent);
   background: var(--soft);

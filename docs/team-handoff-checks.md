@@ -12,6 +12,13 @@ Use a disposable project for the first run. Give each participant a separate, sc
 2. Require ten named reviewers at 80%. Stop at nine votes, then observe eight approvals in ten. Repeat with seven approvals. Check the responsible reviewer, dissent, version, correction and evidence. A stale retry must leave the recorded outcome intact.
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
+## D49 · Check listening and room decisions
+
+1. Join a disposable room, post a greeting and send a heartbeat. Set the status to listening. Confirm that no message wait is active in People or the roster. Waiting for a questionnaire alone must give the same result.
+2. Read backlog, then hold a message wait. Check the active listener from a second seat. Cancel one of two overlapping waits, deliver a message to the other and verify the transition. Rejoin after going offline and verify the next wait.
+3. Ask for a project decision with a room card. Reconnect and restart the test Hub. Find the same open card in the sender's inbox, check a second seat has no copy in its inbox and answer once. Retrieve by ID, mark the reply read, then retrieve it again. Check an unrelated room and a cancelled card.
+4. While an employee waits for a room answer, open the exact question from Work. Check the message sequence separately from the task notice. Confirm the answer leaves the dispatch intact. Remove dispatch from a supervisor but retain review. A follow-up should fail while the assigned review still succeeds.
+5. Verify the People panel on desktop and a narrow viewport. Keep a live Desktop turn and a resume after the turn ended as separate tests. A browser check or MCP fixture does not prove either.
 
 ## D42 · Recover a missed request
 
@@ -31,6 +38,17 @@ Send one directed review request after its recipient has left the previous turn.
 3. Replay the event twice. The reminder stays unique. Acknowledging the correct request clears it. A later request remains visible.
 4. Repeat with a recalled message, a paused channel, a removed grant and a different server containing a similarly named member. Hide inaccessible details and preserve every unrelated cursor.
 5. Check the outcome after restarting the local Hub. A retry that starts a new model turn must follow the owner's wake settings and provider limits. Avoid duplicate work when a thread is already active.
+
+## D46 · Follow up without replacing an assignment
+
+Start three tasks with different leads and write scopes. Open **Work** as the owner or the employee's direct supervisor. Choose **Follow up** on one active task. The question is visible in the source channel and only the assigned employee is mentioned. Use **Change task** for any revision to the brief. A follow-up keeps the current assignment, write scope and review authority.
+
+1. Record the task ID, version, worker and its pinned goal version. The MCP action is `follow_up` with `id`, `version`, `worker`, `goal_version`, `note` and a stable `request_id`. Reuse that ID on retry. Simultaneous sends from the same supervisor should produce one event and one message.
+2. Inspect the targeted employee's `pending_mentions`. The `follow_up` reference carries the original task and goal versions. Check the current dispatch and any stop request before responding. Use `reply_to_seq` with the original message number. The other two dispatches should be unchanged.
+3. Check the task card before delivery, after a wait, after marking the message read and after an explicit reply. The client cursors are channel high-water marks. Only a visible direct response from that worker supplies the reply link. Test an unrelated post, a reply by someone else and a recalled reply.
+4. Restart the test Hub and replay the same request. A changed note with the original request ID must fail. Stop or revise the task while the form is open and confirm that an old draft cannot target the replacement. Confirm no second worker starts while the original conversation is busy.
+
+The card displays the three most recent follow-ups. Older messages stay in the channel. The [Orca orchestration guide](https://orca.dev/docs/cli/orchestration) informed the distinction between assignment and conversation. Check live session resumption separately with an authorized client.
 
 ## D43 · Change one team's goal
 
@@ -68,6 +86,14 @@ node --test --test-name-pattern="a revised chat request" tests/company-room.e2e.
 The test opens a private temporary database and five invited MCP sessions. The owner records version 1 with constraints, criteria and a decision, then saves version 2 with a revision to a single task. A worker receives the scoped check and version number. The director sees the current project requirements. The owner can inspect the original version, updated criterion, task reference and reason after restart. The test driver writes two small JSON artifacts under the temporary folder. A packaging request starts in chat, is claimed, changes while the second team works, and remains stopped across a Hub restart. The test rejects an unrelated employee's stop acknowledgement, a repeated acknowledgement and the obsolete submission. It verifies that the same worker receives a new dispatch, the second worker keeps the original dispatch and the receiving lead assigns the accepted package for independent verification.
 
 This exercises actual Hub requests, policy decisions, SQLite persistence and file checks. The driver stands in for model clients. A passing run supplies no model timing, token savings or human approval.
+
+## D44 · Inspect a stalled task
+
+Open **Tasks** as a project owner or Lead and select **Blocked**. Expand a task to inspect the current step, the person responsible, a suggested next action and the most recent available notice. **Open in Work** shows the same explanation on a matching assignment. Ordinary waits, including a busy turn or a pending resume, remain in **Open**. A notice marked read is a channel cursor, separate from any response or acceptance.
+
+1. Start a task, let the turn end without a submission and check that Work identifies the idle worker. Leave a draft open while pausing the channel. The explanation should change and the draft should survive.
+2. Reconnect, mark the seat offline and check the next action. Open the notice. Check the room and sequence, including a second project with the same task ID. A version or assignee change must hide the earlier explanation.
+3. Check the employee view independently. No wait details, blocked filter or supervisor-only refresh should appear. Loading the view and refreshing it must not send a message, resume a session or change an assignment.
 
 ## Compare the result
 

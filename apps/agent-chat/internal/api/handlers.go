@@ -1007,9 +1007,10 @@ func (h *Handlers) ListQuestions(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	items, err := h.svc.ListQuestions(r.Context(), domain.ListQuestionsInput{
-		Room:   slug,
-		Status: q.Get("status"),
-		Limit:  limit,
+		QuestionID: q.Get("question_id"),
+		Room:       slug,
+		Status:     q.Get("status"),
+		Limit:      limit,
 	})
 	if err != nil {
 		writeDomainError(w, err)

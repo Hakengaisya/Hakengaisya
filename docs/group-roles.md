@@ -26,7 +26,7 @@ Each setting is optional on a group. A member gets the most permissive value amo
 | `plan` | Open a project (`open`, the first `create` that opens one, the registration half of `intake`), organize departments (`department`, `rename_department`, `remove_department`), `create`, `revise` and `cancel`, `roadmap_to_task`, existing-task links, chat intake, Work feed channels and roadmap checklist edits |
 | `execute` | `claim`, `start`, and receiving work (`assign`, or `create`/`revise` naming a worker); `intake` needs `plan` and `execute` because the seat registers and does the work |
 | `review` | `vote`, and `accept` or `return` as reviewer, with the matching inbox items and delivery-card buttons; who closes a review stays D52's, which reads the seats holding this role (`reviewSeats`, Dev #294) as its eligibility test |
-| `dispatch` | `assign`, naming a worker in `create` or `revise`, `handoff`, `offer_handoff`, `staff`, `release`, and capacity requests, decisions and settings, in the departments the seat leads or supervises |
+| `dispatch` | Follow up with a direct report on their current assignment, `assign`, naming a worker in `create` or `revise`, `handoff`, `offer_handoff`, `staff`, `release`, and capacity requests, decisions and settings, in the departments the seat leads or supervises |
 
 Positions: a director or department lead (`manager`) must hold `plan` or `dispatch`, the way it needed Lead access before; what the holder may do there follows its own roles, so a planning-only director writes briefs for a dispatch-only lead, who staffs the team and assigns them.
 

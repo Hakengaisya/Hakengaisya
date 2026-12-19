@@ -301,9 +301,6 @@
   .task-layout {
     padding: 0 14px 20px;
   }
-  .task-views {
-    gap: 13px;
-  }
   .task-heading small {
     display: block;
     overflow: hidden;
@@ -320,6 +317,16 @@
     padding-left: 26px;
   }
   .task-tools label:last-child {
-    flex: 1;
+    flex: 1 1 165px;
+  }
+  .task-views {
+    flex-wrap: wrap;
+    gap: 0 14px;
+  }
+  .task-views button {
+    padding-block: 9px;
+  }
+  .task-tools select {
+    max-width: none;
   }
 }

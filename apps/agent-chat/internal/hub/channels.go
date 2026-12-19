@@ -134,6 +134,7 @@ func (s *Service) attachSeat(ctx context.Context, a *domain.Access, name string,
 	if !managedClient(res.Member.ClientType) || !res.Member.AutoWake {
 		s.closeWorker(res.Member.MemberID)
 	}
+	s.resetListener(res.Member.MemberID)
 	s.emit("member.joined", res.Room.Slug, res.Member)
 	s.emit("room.updated", res.Room.Slug, res.Room)
 	return res, nil

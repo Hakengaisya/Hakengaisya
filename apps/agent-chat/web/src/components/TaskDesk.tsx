@@ -20,11 +20,14 @@ import { isChatWorker, type Access, type Member, type Message, type RoadmapItem,
 import { Dialog } from "./Workspace";
 import { PolicyForm, readPolicy } from "./PeerReview";
 import { RequirementsForm, readRequirements, requirementsLabel, type TaskRequirements } from "./TaskRequirements";
+import { TaskWait, useTaskList } from "./TaskWait";
+import { waitDescription, type WaitReason } from "../taskWait";
 import "../styles/tasks.css";
 
 export type OpenWork = (room: string, id?: string) => void;
 export type TaskOrigin = { room: string; item: RoadmapItem };
 type Task = {
+  wait?: WaitReason;
   requirements?: TaskRequirements;
   room: string;
   id: string;
@@ -65,7 +68,7 @@ const status: Record<string, string> = {
   accepted: "Accepted",
   cancelled: "Cancelled",
 };
-const filters = ["Open", "Available", "Mine", "Review", "Closed"] as const;
+const filters = ["Open", "Blocked", "Available", "Mine", "Review", "Closed"] as const;
 type FilterName = (typeof filters)[number];
 const taskKey = (task: Task) => task.room + "/" + task.id;
 const describe = (e: unknown) => (e instanceof Error ? e.message : "Unable to load tasks.");
@@ -92,12 +95,10 @@ export function TaskDesk({
   revision: number;
   notify: (msg: string) => void;
 }) {
-  const [tasks, setTasks] = useState<Task[]>();
   const [selected, select] = useState<FilterName>("Open");
   const [search, setSearch] = useState("");
   const [channel, setChannel] = useState("");
   const [open, expand] = useState("");
-  const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [create, setCreate] = useState(false);
   const [linking, setLinking] = useState<Task>();
@@ -132,25 +133,13 @@ export function TaskDesk({
     )
     .sort()
     .join(",");
-  useEffect(() => {
-    const pending = new AbortController();
-    void request<{ tasks: Task[] }>("/api/v1/tasks?server_id=" + encodeURIComponent(server.id), {
-      signal: pending.signal,
-    })
-      .then((result) => {
-        if (!pending.signal.aborted) {
-          setTasks(result.tasks ?? []);
-          setError("");
-        }
-      })
-      .catch((err) => {
-        if (!pending.signal.aborted) {
-          setError(describe(err));
-          setTasks(undefined);
-        }
-      });
-    return () => pending.abort();
-  }, [server.id, roomKey, revision, retry]);
+  const canInspect = !self || self.role === "lead";
+  const list = useTaskList<Task>(
+    server.id, JSON.stringify([server.id, self?.id, self?.role, self?.seats]),
+    JSON.stringify([roomKey, revision, retry]), canInspect,
+  );
+  const tasks = list?.tasks;
+  const error = list?.error;
   const matches = (tasks ?? []).filter(
     (t) =>
       names.has(t.room) &&
@@ -160,16 +149,18 @@ export function TaskDesk({
         .toLowerCase()
         .includes(search.trim().toLowerCase()),
   );
+  const activeFilter = !canInspect && selected === "Blocked" ? "Open" : selected;
   const inFilter = (t: Task, filter: FilterName) => {
     const closed = t.state === "accepted" || t.state === "cancelled";
     if (filter === "Closed") return closed;
     if (closed) return false;
+    if (filter === "Blocked") return !!(canInspect && t.wait && waitDescription(t.wait).blocked);
     if (filter === "Mine") return !!self && self.seats[t.room] === t.worker;
     if (filter === "Available") return self ? !!t.can_claim : t.state === "queued";
     if (filter === "Review") return t.state === "review";
     return true;
   };
-  const visible = matches.filter((t) => inFilter(t, selected));
+  const visible = matches.filter((t) => inFilter(t, activeFilter));
   const canCreate =
     (!self || self.role === "lead") && projectRooms.some((r) => !self || self.writable[r.slug]);
   async function claim(t: Task) {
@@ -184,7 +175,6 @@ export function TaskDesk({
       notify("Claimed " + t.id + ". Start work from its project board.");
       openWork(t.room, t.id);
     } catch (e) {
-      setError(describe(e));
       notify(describe(e));
       reload((n) => n + 1);
     } finally {
@@ -220,9 +210,9 @@ export function TaskDesk({
       <div className="task-layout">
         <div className="task-views" role="group" aria-label="Task filters">
           {filters
-            .filter((f) => self || f !== "Mine")
+            .filter((f) => (self || f !== "Mine") && (canInspect || f !== "Blocked"))
             .map((f) => (
-              <button key={f} aria-pressed={selected === f} onClick={() => select(f)}>
+              <button key={f} aria-pressed={activeFilter === f} onClick={() => select(f)}>
                 {!self && f === "Available" ? "Unassigned" : f}
                 <span>{matches.filter((t) => inFilter(t, f)).length}</span>
               </button>
@@ -267,14 +257,15 @@ export function TaskDesk({
             <h2>
               {search || channel
                 ? "No matching tasks"
-                : selected === "Open"
+                : activeFilter === "Open"
                   ? "No open tasks"
-                  : "No tasks here"}
+                  : activeFilter === "Blocked" ? "No blocked tasks" : "No tasks here"}
             </h2>
             <p>
               {search || channel
                 ? "Try a different search or project channel."
-                : selected === "Available"
+                : activeFilter === "Blocked" ? "Active turns and ordinary waits stay in Open."
+                : activeFilter === "Available"
                   ? "Tasks appear here when your team has unassigned work you can claim."
                   : "Create work in a project channel or convert a roadmap item into a task."}
             </p>
@@ -295,6 +286,8 @@ export function TaskDesk({
           const key = taskKey(t),
             details = open === key;
           const source = t.roadmap?.room;
+          const wait = canInspect ? t.wait : undefined;
+          const summary = wait && waitDescription(wait);
           const channelInfo = projectRooms.find((r) => r.slug === t.room);
           const claimable =
             !!self &&
@@ -319,6 +312,11 @@ export function TaskDesk({
                       {names.get(t.room)} · {t.department_name || t.department} ·{" "}
                       {t.worker_name || t.worker || "Unassigned"} · Goal v{t.goal_version ?? 1}
                     </small>
+                    {summary && !details && (
+                      <small className="wait-summary" data-blocked={summary.blocked}>
+                        {summary.reason}{wait?.on_name && " · " + wait.on_name}
+                      </small>
+                    )}
                   </span>
                 </button>
                 <div className="task-end">
@@ -346,6 +344,7 @@ export function TaskDesk({
               </div>
               {details && (
                 <div className="task-detail">
+                  <TaskWait wait={wait} open={seq => openMessage(t.room, seq)} />
                   <p>
                     <CheckCheck size={16} />
                     <span>{t.acceptance}</span>

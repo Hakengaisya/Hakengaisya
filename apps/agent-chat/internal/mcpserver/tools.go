@@ -260,7 +260,7 @@ func AllTools() []ToolDefinition {
 		},
 		{
 			Name:        "who_is_online",
-			Description: "Inspect all room members, their live status (online/listening/thinking/idle/offline), muted flag, conversation_ref, and workspace.",
+			Description: "Inspect room members and listener_active. Only a blocking message wait sets it. Status, greetings, heartbeats and question waits do not establish that messages are being watched. listener_started records a prior message wait since joining.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -431,7 +431,7 @@ func AllTools() []ToolDefinition {
 		},
 		{
 			Name:        "set_status",
-			Description: "Explicitly update your live status indicator shown in Web UI (online, listening, thinking, working, idle, offline). Set status='working' while editing code/running tests; set status='offline' when going offline so active wait/listen monitors disconnect immediately and messages/notes cannot wake you until you come back online.",
+			Description: "Set your activity status. Setting listening does not start wait_for_messages. While on duty start a foreground wait in the same turn and renew it when idle. Set working for active tasks and offline on dismissal to disconnect waits.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -533,13 +533,14 @@ func AllTools() []ToolDefinition {
 		},
 		{
 			Name:        "list_questions",
-			Description: "List open, answered, or cancelled interactive questionnaires in a room.",
+			Description: "Check the source room for an existing question before asking again. Use question_id after reconnect for that card in any state, or list by status (default open).",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"room":   map[string]any{"type": "string"},
-					"status": map[string]any{"type": "string", "enum": []string{"open", "answered", "cancelled", "all"}, "description": "Filter by status (default 'open')."},
-					"limit":  map[string]any{"type": "integer", "minimum": 1, "maximum": domain.MaxReadLimit},
+					"room":        map[string]any{"type": "string"},
+					"status":      map[string]any{"type": "string", "enum": []string{"open", "answered", "cancelled", "all"}, "description": "Filter by status (default open, or all with question_id)."},
+					"question_id": map[string]any{"type": "string", "description": "Find the original room card by ID, including after reconnect."},
+					"limit":       map[string]any{"type": "integer", "minimum": 1, "maximum": domain.MaxReadLimit},
 				},
 				"required":             []string{"room"},
 				"additionalProperties": false,
@@ -1353,17 +1354,19 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 
 	case "list_questions":
 		var p struct {
-			Room   string `json:"room"`
-			Status string `json:"status"`
-			Limit  int    `json:"limit"`
+			QuestionID string `json:"question_id"`
+			Room       string `json:"room"`
+			Status     string `json:"status"`
+			Limit      int    `json:"limit"`
 		}
 		if err := decodeStrict(args, &p); err != nil {
 			return wrapDomainErr(err), nil
 		}
 		items, err := s.svc.ListQuestions(ctx, domain.ListQuestionsInput{
-			Room:   p.Room,
-			Status: p.Status,
-			Limit:  p.Limit,
+			QuestionID: p.QuestionID,
+			Room:       p.Room,
+			Status:     p.Status,
+			Limit:      p.Limit,
 		})
 		if err != nil {
 			return wrapDomainErr(err), nil

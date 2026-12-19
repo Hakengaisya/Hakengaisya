@@ -105,8 +105,9 @@ type TaskWait struct {
 	// Notice is that seat's copy of the task's latest Work notice: pending while no client
 	// received it, delivered once a waiting client did, read once the seat read past it.
 	// A delivered or read notice is not a reply.
-	Notice    string `json:"notice,omitempty"`
-	NoticeSeq int64  `json:"notice_seq,omitempty"`
+	Notice      string `json:"notice,omitempty"`
+	NoticeSeq   int64  `json:"notice_seq,omitempty"`
+	QuestionSeq int64  `json:"question_seq,omitempty"`
 	// Since is when the task entered its current state.
 	Since string `json:"since,omitempty"`
 	// Next is the safe step for the responsible Lead or the owner.
@@ -186,7 +187,20 @@ type AssignmentEvidence struct {
 	Members      []SeatEvidence  `json:"members"`
 }
 
+// FollowUp links a Work event to the worker's explicit reply in its original channel.
+type FollowUp struct {
+	Seq         int64  `json:"seq"`
+	Version     int    `json:"version"`
+	GoalVersion int    `json:"goal_version"`
+	Worker      string `json:"worker"`
+	Sender      string `json:"sender"`
+	Read        bool   `json:"read"`
+	Delivered   bool   `json:"delivered"`
+	ReplySeq    int64  `json:"reply_seq,omitempty"`
+}
+
 type CompanyView struct {
+	FollowUps       map[string][]FollowUp   `json:"follow_ups,omitempty"`
 	RoadmapSyncHint []RoadmapSyncHint       `json:"roadmap_sync_hint,omitempty"`
 	Approvals       map[string]DeliveryCard `json:"approvals,omitempty"`
 	Dispatch        json.RawMessage         `json:"dispatch,omitempty"`

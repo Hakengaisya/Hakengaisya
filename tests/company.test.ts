@@ -34,6 +34,79 @@ function fixture() {
 
 const scope = { title: 'Export', acceptance: 'Consistent totals', writes: ['src/export'] };
 
+test('a follow-up addresses one assigned conversation without replacing its dispatch', () => {
+  const { input, apply } = fixture();
+  const department = apply('director', {
+    op: 'department',
+    member: 'manager',
+    title: 'Reports',
+    capacity: 1,
+  }).id;
+  apply('manager', { op: 'staff', department, member: 'producer' });
+  const id = apply('manager', { op: 'create', department, ...scope, worker: 'producer' }).id;
+  const follow = {
+    op: 'follow_up',
+    id,
+    version: 1,
+    worker: 'producer',
+    goal_version: 1,
+    request_id: 'item-01',
+    note: 'Where is the sample?',
+  };
+  const act = (args: Partial<CompanyRequest>) =>
+    changeCompany({ ...input, actor: 'manager', change: follow, ...args });
+  assert.throws(() => act({ actor: 'director' }), /direct supervisor/);
+  assert.throws(() => act({ actor: 'producer' }), /direct supervisor/);
+  assert.throws(() => act({ workerOnly: true }), /Only a Lead/);
+  assert.throws(() => act({ workRoles: { manager: ['review'] } }), /allow dispatching work/);
+  assert.deepEqual(act({ workerOnly: true, workRoles: { manager: ['dispatch'] } }).targets, [
+    'producer',
+  ]);
+  assert.throws(() => act({ held: true }), /Resume the channel/);
+  assert.throws(() => act({ change: { ...follow, request_id: undefined } }), /request ID/);
+  assert.throws(() => act({ change: { ...follow, worker: 'director' } }), /target or goal/);
+  assert.throws(() => act({ change: { ...follow, goal_version: 2 } }), /target or goal/);
+  assert.throws(() => act({ change: { ...follow, note: ' ' } }), /question/);
+  assert.throws(() => act({ change: { ...follow, note: 'a'.repeat(1201) } }), /1200/);
+  for (const delta of [{ status: 'offline' }, { muted: true }, { conversation_ref: 'other' }]) {
+    assert.throws(
+      () =>
+        act({
+          roster: input.roster.map((s) => (s.member_id === 'producer' ? { ...s, ...delta } : s)),
+        }),
+      /offline or muted|conversation changed/,
+    );
+  }
+  const former = structuredClone(input.board);
+  const asked = apply('manager', follow);
+  assert.deepEqual(asked.targets, ['producer']);
+  assert.deepEqual(asked.board.jobs, former?.jobs);
+  assert.equal('dispatch' in asked && !!asked.dispatch, false);
+  assert.match(asked.message, /Follow-up .*Goal v1/);
+  assert.equal(JSON.stringify(asked.board).includes(follow.note), false);
+  const initial = apply('producer', { op: 'start', id, version: 1 });
+  assert.throws(() => act({}), /task changed/);
+  const previousFollowUp = { ...follow, revision: asked.revision };
+  const replay = act({ previousFollowUp });
+  assert.ok(replay.reused);
+  assert.equal(replay.revision, asked.revision);
+  assert.deepEqual(replay.targets, []);
+  assert.throws(
+    () => act({ previousFollowUp, change: { ...follow, note: 'Another note' } }),
+    /already used/,
+  );
+  const live = { ...follow, version: 2, request_id: 'live-02' };
+  const message = act({ actor: 'human_work', human: true, change: live });
+  assert.deepEqual(message.board.jobs, initial.board.jobs);
+  assert.deepEqual(message.targets, ['producer']);
+  assert.equal(message.board.jobs[0].version, 2);
+  const stopped = apply('manager', { op: 'cancel', id, version: 2 });
+  assert.throws(
+    () => act({ change: { ...live, version: stopped.board.jobs[0].version } }),
+    /assigned or active/,
+  );
+});
+
 const updatedGoal = {
   version: 1,
   objective: 'Finance with rollback',
@@ -1486,6 +1559,47 @@ for (const change of ['muted', 'removed', 'lost review', 'demoted', 'rebound', '
     assert.equal(closed.review_history?.at(-1)?.peer_signoff, true);
   });
 }
+
+test('a rebound voter can withdraw the superseded vote with its original revision only once', () => {
+  const { input, apply } = fixture();
+  const id = apply('director', {
+    op: 'intake',
+    ...scope,
+    review_policy: { mode: 'cross_review', required_count: 2, pass_ratio: 100 },
+  }).id;
+  apply('director', { op: 'start', id, version: 1 });
+  apply('director', { op: 'submit', id, version: 2, result: 'file', evidence: 'test' });
+  const vote = {
+    op: 'vote',
+    id,
+    version: 3,
+    decision: 'approve' as const,
+    note: 'OK',
+    evidence: 'recount',
+  };
+  const prior = apply('manager', vote);
+  const reviewer = input.roster.find((s) => s.member_id === 'manager');
+  assert.ok(reviewer);
+  reviewer.conversation_ref = 'rejoined';
+  const [request] = nextCompanyWork({ ...input, actor: 'manager' }).items;
+  assert.ok('vote_revision' in request && request.vote_revision === prior.revision);
+  const withdraw = {
+    op: 'vote',
+    id,
+    version: 3,
+    decision: 'withdraw' as const,
+    vote_revision: prior.revision,
+  };
+  assert.throws(() => apply('manager', { ...withdraw, vote_revision: undefined }), /vote changed/);
+  const result = apply('manager', withdraw);
+  const job = result.board.jobs[0];
+  assert.equal(job.state, 'review');
+  assert.equal(job.review_revision, result.revision);
+  assert.equal(job.review_outcome, 'pending');
+  assert.deepEqual(job.review_votes, []);
+  assert.equal(job.excluded_votes?.[0].revision, prior.revision);
+  assert.throws(() => apply('manager', withdraw), /vote changed/);
+});
 
 test('an old full ballot with a revoked vote makes space for an eligible replacement', () => {
   const { input, apply } = fixture();

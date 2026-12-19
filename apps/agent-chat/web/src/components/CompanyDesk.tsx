@@ -7,7 +7,9 @@ import {
   CirclePlus,
   CornerDownRight,
   FolderKanban,
+  MessageCircleQuestion,
   Network,
+  RefreshCw,
   Plus,
   UserPlus,
   Users,
@@ -15,7 +17,10 @@ import {
 } from "lucide-react";
 import { request } from "../api/client";
 import { isChatWorker, type Access, type Member, type Room } from "../types/domain";
+import { TaskWait, useTaskList } from "./TaskWait";
+import { currentWait, type ListedJob } from "../taskWait";
 import "../styles/company.css";
+import { TaskFollowUps, followUpBlocker, sessionLabel, type FollowUp } from "./TaskFollowUp";
 import { AssignmentEvidence } from "./AssignmentEvidence";
 import { changeImpact, latestReplacement } from "../changeImpact";
 import { RequirementsForm, requirementsLabel, readRequirements, type TaskRequirements } from "./TaskRequirements";
@@ -123,15 +128,18 @@ interface Board {
   disputes?: Dispute[];
 }
 interface View {
+  follow_ups?: Record<string, FollowUp[]>;
   approvals?: Record<string, Delivery>;
   revision: number;
   receipt?: { id?: string; seq: number; reused: boolean; next_claim?: { id: string; version: number } };
   lead_seats: string[];
   review_seats?: string[];
+  work_roles?: Record<string, string[]>;
   invited_seats: string[];
   board: Board | null;
 }
 type Form = {
+  followUpID?: string;
   op: string;
   goal?: Goal;
   goalVersion?: number;
@@ -142,6 +150,7 @@ type Form = {
   spike?: NonNullable<SpikeTask["draft"]>;
 };
 const labels: Record<string, string> = {
+  follow_up: "Send follow-up",
   intake: "Register my task",
   rename_department: "Rename department",
   remove_department: "Remove department",
@@ -233,7 +242,10 @@ export function CompanyDesk({
     return () => controller.abort();
   }, [path, refresh, retry, rosterKey]);
   useEffect(() => {
-    if (draft && !dialog.current?.open) dialog.current?.showModal();
+    if (draft && !dialog.current?.open) {
+      dialog.current?.showModal();
+      if (draft.op === "follow_up") dialog.current?.querySelector<HTMLTextAreaElement>("textarea[name=note]")?.focus();
+    }
     if (!draft) dialog.current?.close();
   }, [draft]);
   const board = view?.board;
@@ -268,6 +280,14 @@ export function CompanyDesk({
   const lead = !readonly && self?.role === "lead";
   const director = owner || (lead && board?.director === actor);
   const myTeams = teams.filter((t) => owner || (lead && t.lead === actor));
+  const inspect = !room.archived && show && jobs.some(isLive) && (owner || self?.role === "lead");
+  const scope = inspect ? JSON.stringify([room.server_id, room.slug, self?.id, self?.role, actor]) : "";
+  const needsUpdate = new Set(jobs.filter(isLive).flatMap(j => [j.worker, j.reviewer]));
+  const presence = members.filter(m => needsUpdate.has(m.member_id))
+    .map(m => [m.member_id, m.status, m.muted, m.auto_wake, m.listener_active, m.last_delivered_seq, m.last_read_seq]).sort();
+  const list = useTaskList<ListedJob>(room.server_id, scope,
+    JSON.stringify([view?.revision, retry, room.paused, room.max_auto_turns, room.auto_turns_used, room.open_question_count, presence]), true);
+  const listed = new Map(list?.tasks?.filter(t => t.room === room.slug).map(t => [t.id, t]));
   const locked =
     !owner && (room.paused || (room.max_auto_turns > 0 && room.auto_turns_used >= room.max_auto_turns));
   const canOpen = !readonly && (owner || lead);
@@ -291,7 +311,8 @@ export function CompanyDesk({
     setParent(director ? "" : (myTeams[0]?.id ?? ""));
     setInputs(f.op === "revise" ? f.job?.depends_on ?? [] : []);
     setNotice("");
-    setDraft({ ...f, goal: goals.at(-1), goalVersion: board?.goal_version ?? 1 });
+    setDraft({ ...f, goal: goals.at(-1), goalVersion: board?.goal_version ?? 1,
+      followUpID: f.op === "follow_up" ? crypto.randomUUID() : undefined });
     setError("");
   };
   const exit = () => {
@@ -300,7 +321,7 @@ export function CompanyDesk({
   };
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!draft || busy) return;
+    if (!draft || busy || followError) return;
     const form = new FormData(e.currentTarget);
     const goal = form.has("goal-criteria") ? takeGoal(form, draft.op === "open" ? 0 : draft.goalVersion ?? 1) : undefined;
     const requirements = needsScope ? readRequirements(form) : undefined;
@@ -330,6 +351,11 @@ export function CompanyDesk({
     }
     if (op === "accept" || op === "return") action.review_revision = draft.job?.review_revision;
     if (draft.team && draft.op !== "handoff") action.department = draft.team.id;
+    if (op === "follow_up" && draft.job) {
+      action.worker = draft.job.worker;
+      action.goal_version = draft.job.goal_version ?? 1;
+      action.request_id = draft.followUpID;
+    }
     if (op === "release" && draft.member) action.member = draft.member;
     if (op === "director" || op === "lead") action.previous = draft.member ?? draft.team?.lead;
     if (draft.job) {
@@ -361,7 +387,9 @@ export function CompanyDesk({
       });
       update(v);
       setRetry((n) => n + 1);
-      if (v.receipt?.reused)
+      if (op === "follow_up" && v.receipt)
+        setNotice(`${v.receipt.reused ? "Already posted" : "Posted"} · Follow-up #${v.receipt.seq} for ${v.receipt.id}`);
+      else if (v.receipt?.reused)
         setNotice("Already registered · " + (v.receipt.id ?? "Work") + " · See #" + v.receipt.seq);
       else if (v.receipt?.next_claim)
         setNotice("Work stopped. Check " + v.receipt.next_claim.id + " for the next available task.");
@@ -389,6 +417,22 @@ export function CompanyDesk({
     }
   };
   const op = draft?.op;
+  const followHeld = room.paused || (room.max_auto_turns > 0 && room.auto_turns_used >= room.max_auto_turns);
+  const canAsk = (job: Task, team: Team) => {
+    if (readonly || job.dispute || !job.worker || !["assigned", "working"].includes(job.state)) return false;
+    const supervisor = job.worker === team.lead
+      ? (team.parent ? teams.find(t => t.id === team.parent)?.lead : board?.director)
+      : team.lead;
+    const mayDispatch = actor && (view?.work_roles?.[actor]?.includes("dispatch") ?? lead);
+    return owner || (mayDispatch && actor !== job.worker && actor === supervisor);
+  };
+  const followTarget = employees.find(m => m.member_id === draft?.job?.worker);
+  const currentJob = jobs.find(j => j.id === draft?.job?.id);
+  const followError = op !== "follow_up" ? "" :
+    !currentJob || !selectedTeam || !canAsk(currentJob, selectedTeam) ||
+    currentJob.version !== draft?.job?.version || currentJob.worker !== draft.job.worker
+      ? "This assignment changed. Reopen the task before sending."
+      : followUpBlocker(followTarget, followHeld);
   const affected = draft?.job && (op === "revise" || op === "cancel")
     ? changeImpact(jobs, draft.job.id) : [];
   const requiredReview = reviewRequirements(owner, op, draft?.job?.review_policy);
@@ -606,7 +650,7 @@ export function CompanyDesk({
                   <dt>Assigned to</dt>
                   <dd>
                     {j.worker ? name(j.worker) : "Unassigned"}
-                    {j.reuse ? " · Returning session" : ""}
+                    {j.reuse ? " · Same conversation assigned" : ""}
                   </dd>
                 </div>
                 <div>
@@ -640,6 +684,8 @@ export function CompanyDesk({
                   </div>
                 )}
               </dl>
+              <TaskWait wait={currentWait(room.slug, j, listed.get(j.id))}
+                open={seq => openChat(room.slug, seq)} />
               {j.duplicate_of && <p className="company-note">Duplicate of {j.duplicate_of}. Use the original task or revise this one.</p>}
               {j.blocked_by && <p className="company-note">Waiting on {j.blocked_by} to release its write scope.</p>}
               {!!j.depends_on?.length && (
@@ -668,6 +714,8 @@ export function CompanyDesk({
                   })}
                 </div>
               )}
+              <TaskFollowUps items={view?.follow_ups?.[j.id]} members={employees} name={name}
+                open={seq => openChat(room.slug, seq)} />
               {j.message_source && (
                 <button type="button" className="task-source-link" onClick={() => openChat(room.slug, j.message_source!.seq)}>
                   Source message #{j.message_source.seq}
@@ -729,6 +777,14 @@ export function CompanyDesk({
                   signer={j.signed_by ?? (peerSignoff(j) ? "" : j.reviewer ?? "")}
                 />
                 <div className="company-row company-actions">
+                  {canAsk(j, d) && (
+                    <button type="button" className="btn" onClick={() => begin({ op: "follow_up", team: d, job: j })}
+                      disabled={followHeld || !up(j.worker)}
+                      title={followUpBlocker(employees.find(m => m.member_id === j.worker), followHeld) || undefined}>
+                      <MessageCircleQuestion size={14} aria-hidden />
+                      Follow up
+                    </button>
+                  )}
                   {mayVote(j) && (
                     <>
                       <button
@@ -882,6 +938,8 @@ export function CompanyDesk({
                 <details className="task-change" data-focused={j.id === focus} key={j.id}>
                   <summary>{j.id} · {j.title}{j.superseded_by && " → " + j.superseded_by}</summary>
                   <TaskChange previous={j} name={name} />
+                  <TaskFollowUps items={view?.follow_ups?.[j.id]} members={employees} name={name}
+                    open={seq => openChat(room.slug, seq)} />
                 </details>
               ))}
           </details>
@@ -960,7 +1018,16 @@ export function CompanyDesk({
             </button>
           </>
         )}
+        {inspect && (
+          <button type="button" className="icon-btn" title="Refresh work status" aria-label="Refresh work status"
+            onClick={() => setRetry(n => n + 1)}>
+            <RefreshCw size={15} />
+          </button>
+        )}
       </div>
+      {list?.error && (
+        <div className="company-notice" role="status">Wait reasons unavailable. Refresh work status to try again.</div>
+      )}
       {notice && (
         <div className="company-notice" role="status">
           {notice}
@@ -1084,6 +1151,26 @@ export function CompanyDesk({
             </small>
             {op === "open" && !owner && (
               <p className="company-note">You will direct this project from your current seat.</p>
+            )}
+            {op === "follow_up" && draft.job && (
+              <>
+                <div className="task-source">
+                  <strong>{draft.job.title}</strong>
+                  <span className="task-follow-target">
+                    {name(draft.job.worker)} · {followTarget?.client_type} · {sessionLabel(followTarget)}
+                  </span>
+                  <small>Goal v{draft.job.goal_version ?? 1} · {draft.job.acceptance}</small>
+                </div>
+                <label>
+                  Question for {name(draft.job.worker)}
+                  <textarea className="input" name="note" rows={4} maxLength={1200} required
+                    aria-describedby="follow-up-hint" placeholder="What would you like to check?" />
+                </label>
+                <p className="company-note" id="follow-up-hint">
+                  Visible in #{room.slug}. Only {name(draft.job.worker)} is mentioned. The task stays unchanged.
+                </p>
+                {followError && <div role="alert" className="company-error">{followError}</div>}
+              </>
             )}
             {op === "offer_handoff" && draft.job && (
               <>
@@ -1500,7 +1587,7 @@ export function CompanyDesk({
                 className={
                   op === "cancel" || op === "remove_department" ? "btn btn-danger" : "btn btn-primary"
                 }
-                disabled={busy || readonly || (locked && op !== "stopped")}
+                disabled={busy || readonly || !!followError || (locked && op !== "stopped")}
               >
                 {busy ? "Saving…" : labels[draft.op]}
               </button>

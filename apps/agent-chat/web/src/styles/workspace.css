@@ -856,6 +856,12 @@
   overflow-wrap: anywhere;
   text-transform: none;
 }
+.presence-description [data-listener="active"] {
+  color: var(--signal-accent);
+}
+.presence-description [data-listener="gap"] {
+  color: light-dark(#965100, #f0bb78);
+}
 .status-light[data-connected="false"] {
   background: var(--ink-muted);
 }

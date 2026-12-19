@@ -29,6 +29,19 @@ type WorkDispatch = {
   supervision: { acceptance_authority: string };
 };
 type Board = {
+  follow_ups?: Record<
+    string,
+    {
+      seq: number;
+      worker: string;
+      sender: string;
+      version: number;
+      goal_version: number;
+      delivered: boolean;
+      read: boolean;
+      reply_seq?: number;
+    }[]
+  >;
   dispatch?: WorkDispatch;
   revision: number;
   receipt?: {
@@ -349,6 +362,254 @@ test('chat intake queues a same-room task with an exact source version and no co
   const final = await hub.owner();
   assert.equal(final.board.jobs.length, 2);
   assert.equal(JSON.stringify(final.board).includes('A different request'), false);
+});
+
+test('a waiting employee links to the room question and keeps the original assignment', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Desk');
+  const employee = await hub.invite('Reporter', 'worker');
+  await lead.act({ op: 'open', title: 'Publish the catalog' });
+  const department = (
+    await lead.act({ op: 'department', title: 'Editorial', member: lead.member, capacity: 1 })
+  ).receipt?.id;
+  await lead.act({ op: 'staff', department, member: employee.member });
+  const id = (await lead.act({ ...intake, op: 'create', department, worker: employee.member }))
+    .receipt?.id;
+  const started = await employee.act({ op: 'start', id, version: 1 });
+  const pending = employee.tool('ask_user', {
+    member_id: employee.member,
+    kind: 'open',
+    title: 'Proof',
+    questions: [{ prompt: 'Which proof?' }],
+    wait: true,
+    timeout_sec: 10,
+  });
+  const inspect = async () =>
+    (await lead.tool('list_tasks', {})).tasks.find((j: { id: string }) => j.id === id).wait;
+  const until = Date.now() + 5000;
+  while ((await inspect())?.reason !== 'question_wait' && Date.now() < until)
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  const wait = await inspect();
+  const question = (await lead.tool('list_questions', {})).questions[0];
+  assert.equal(wait.reason, 'question_wait');
+  assert.equal(wait.question_seq, question.message_seq);
+  assert.notEqual(wait.notice_seq, wait.question_seq);
+  assert.equal(
+    (await lead.tool('who_is_online', {})).members.find(
+      (m: { member_id: string }) => m.member_id === employee.member,
+    ).listener_active,
+    false,
+  );
+  await hub.request(`questions/${question.id}/answer`, 'POST', {
+    answers: [{ question_id: question.items[0].id, custom_text: 'Blue' }],
+  });
+  assert.equal((await pending).question.answers[0].custom_text, 'Blue');
+  assert.notEqual((await inspect())?.reason, 'question_wait');
+  const box = await employee.inbox();
+  assert.deepEqual(box.items[0].dispatch, started.dispatch);
+  assert.equal(box.room_questions[0].question_id, question.id);
+  const dir = await hub.request<{ self: { id: string } }>(
+    'directory',
+    'GET',
+    undefined,
+    lead.token,
+  );
+  await hub.request('groups', 'POST', {
+    server_id: 'home',
+    name: 'Review only',
+    color: 'green',
+    access_ids: [dir.self.id],
+    work: ['review'],
+  });
+  const follow = {
+    op: 'follow_up',
+    id,
+    worker: employee.member,
+    version: 2,
+    goal_version: 1,
+    request_id: 'proof-check',
+    note: 'Which version?',
+  };
+  await assert.rejects(lead.act(follow), /allow dispatching work/);
+  await assert.rejects(lead.web(follow), /allow dispatching work/);
+  assert.equal((await hub.owner()).revision, started.revision);
+  await employee.act({ op: 'submit', id, version: 2, result: 'Proof', evidence: 'Matched' });
+  const accepted = await lead.act({
+    op: 'accept',
+    id,
+    version: 3,
+    note: 'OK',
+    evidence: 'Verified',
+  });
+  assert.equal(accepted.receipt?.state, 'accepted');
+});
+
+test('supervisors follow up in one live conversation across retries, restart and redirection', {
+  timeout: 45000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'work-follow-up-')), 'room.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const director = await hub.invite('Director');
+  const teams = [];
+  await director.act({ op: 'open', title: 'Three independent deliveries' });
+  for (const name of ['Data', 'Visuals', 'Platform']) {
+    const lead = await hub.invite(name);
+    const worker = await hub.invite(`${name} worker`, 'worker');
+    const department = (
+      await director.act({
+        op: 'department',
+        member: lead.member,
+        title: name,
+        capacity: 1,
+      })
+    ).receipt?.id;
+    assert.ok(department);
+    await lead.act({ op: 'staff', member: worker.member, department });
+    const brief = {
+      title: `${name} work`,
+      worker: worker.member,
+      acceptance: 'Output verified',
+      writes: [`src/${name}`],
+    };
+    const id = (await lead.act({ op: 'create', department, ...brief })).receipt?.id;
+    assert.ok(id);
+    const active = await worker.act({ op: 'start', id, version: 1 });
+    assert.ok(active.dispatch);
+    teams.push({ name, lead, worker, id, brief, dispatch: active.dispatch });
+  }
+  const [a, b, c] = teams;
+  const question = {
+    op: 'follow_up',
+    id: a.id,
+    version: 2,
+    goal_version: 1,
+    worker: a.worker.member,
+    request_id: 'follow-01',
+    note: 'Status for the @all example?',
+  };
+  const original = await hub.owner();
+  await assert.rejects(b.lead.act(question), /direct supervisor/);
+  await assert.rejects(a.worker.web(question), /allow dispatching work/);
+  await assert.rejects(a.lead.act({ ...question, worker: b.worker.member }), /target or goal/);
+  await hub.request('rooms/general', 'PATCH', { paused: true });
+  await assert.rejects(hub.owner(question), /Resume the channel/);
+  await hub.request('rooms/general', 'PATCH', { paused: false });
+  await a.worker.tool('set_status', { member_id: a.worker.member, status: 'offline' });
+  await assert.rejects(a.lead.act(question), /offline or muted/);
+  await a.worker.tool('set_status', { member_id: a.worker.member, status: 'online' });
+  const next = await Promise.all([a.lead.act(question), a.lead.web(question)]);
+  assert.equal(next.filter((x) => x.receipt?.reused).length, 1);
+  const seq = next[0].receipt?.seq;
+  assert.ok(seq);
+  assert.equal(next[1].receipt?.seq, seq);
+  const follow = (view: Board) => view.follow_ups?.[a.id]?.[0];
+  const asked = await hub.owner();
+  assert.deepEqual(asked.board, { ...original.board, revision: original.revision + 1 });
+  assert.equal(asked.revision, original.revision + 1);
+  assert.deepEqual(follow(asked), {
+    worker: a.worker.member,
+    sender: a.lead.member,
+    version: 2,
+    goal_version: 1,
+    seq,
+    delivered: false,
+    read: false,
+  });
+  assert.equal(JSON.stringify(asked).includes(question.note), false);
+  await assert.rejects(a.lead.act({ ...question, note: 'Changed' }), /already used/);
+  const directed = await a.worker.tool('wait_for_messages', {
+    member_id: a.worker.member,
+    after_seq: seq - 1,
+    only_mentions: true,
+    timeout_sec: 1,
+  });
+  assert.equal(directed.messages.length, 1);
+  assert.deepEqual(directed.messages[0].mentions, [a.worker.member]);
+  assert.ok(directed.messages[0].content.includes(question.note));
+  assert.equal(follow(await hub.owner())?.delivered, true);
+  assert.equal(follow(await hub.owner())?.read, false);
+  for (const team of teams) {
+    const box = await team.worker.inbox();
+    assert.deepEqual(box.items[0].dispatch, team.dispatch);
+    assert.equal(box.items[0].version, 2);
+    if (team === a) {
+      const ref = box.pending_mentions.find((x: { seq: number }) => x.seq === seq);
+      assert.deepEqual(ref.follow_up, { task: a.id, version: 2, goal_version: 1 });
+      assert.equal(JSON.stringify(ref).includes(question.note), false);
+    }
+    assert.equal(
+      box.pending_mentions?.some((x: { seq: number }) => x.seq === seq) ?? false,
+      team === a,
+    );
+  }
+  await b.worker.tool('post_message', {
+    member_id: b.worker.member,
+    reply_to_seq: seq,
+    content: 'Not the recipient',
+  });
+  assert.equal(follow(await hub.owner())?.reply_seq, undefined);
+  await hub.stop();
+  hub = await launch(db);
+  const lead = await hub.join('Data', a.lead.token);
+  const worker = await hub.join('Data worker', a.worker.token);
+  const replay = await lead.act(question);
+  assert.equal(replay.receipt?.reused, true);
+  assert.equal(replay.receipt?.seq, seq);
+  const recovered = await worker.inbox();
+  assert.deepEqual(recovered.items[0].dispatch, a.dispatch);
+  assert.equal(recovered.pending_mentions.filter((x: { seq: number }) => x.seq === seq).length, 1);
+  await worker.tool('mark_read', { member_id: worker.member, last_read_seq: seq });
+  assert.equal(follow(await hub.owner())?.read, true);
+  await worker.tool('post_message', { member_id: worker.member, content: 'Unrelated note' });
+  assert.equal(follow(await hub.owner())?.reply_seq, undefined);
+  const reply = await worker.tool('post_message', {
+    member_id: worker.member,
+    reply_to_seq: seq,
+    content: 'Ready for inspection',
+  });
+  assert.equal(follow(await hub.owner())?.reply_seq, reply.message.seq);
+  await worker.tool('recall_message', { member_id: worker.member, seq: reply.message.seq });
+  assert.equal(follow(await hub.owner())?.reply_seq, undefined);
+  for (let n = 2; n <= 4; n++)
+    await hub.owner({ ...question, request_id: `next-${n}`, note: `Question ${n}` });
+  assert.equal((await hub.owner()).follow_ups?.[a.id]?.length, 3);
+  assert.equal((await lead.act(question)).receipt?.seq, seq);
+  const change = await hub.owner({
+    op: 'revise',
+    id: a.id,
+    version: 2,
+    ...a.brief,
+    acceptance: 'Check updated output',
+  });
+  assert.equal(change.board.jobs[0].state, 'stopping');
+  await assert.rejects(lead.act({ ...question, request_id: 'stale' }), /task changed/);
+  await assert.rejects(
+    lead.act({ ...question, request_id: 'stopping', version: 3 }),
+    /assigned or active/,
+  );
+  const replaced = await worker.act({
+    op: 'stopped',
+    id: a.id,
+    version: 3,
+    evidence: 'Writes closed',
+  });
+  const replacement = replaced.board.jobs.find((j) => j.supersedes?.id === a.id);
+  assert.ok(replacement);
+  assert.equal(replacement.worker, worker.member);
+  assert.equal(replacement.reuse, true);
+  assert.equal(replaced.follow_ups?.[replacement.id], undefined);
+  await assert.rejects(
+    worker.act({ op: 'submit', id: a.id, version: 2, result: 'Old', evidence: 'Old' }),
+    /task changed/,
+  );
+  await worker.act({ op: 'start', id: replacement.id, version: replacement.version });
+  assert.notEqual((await worker.inbox()).items[0].dispatch.run_id, a.dispatch.run_id);
+  for (const team of [b, c]) {
+    const resumed = await hub.join(`${team.name} worker`, team.worker.token);
+    assert.deepEqual((await resumed.inbox()).items[0].dispatch, team.dispatch);
+  }
 });
 
 test('a missed review remains actionable across two restarts without reissuing it', {
@@ -3412,6 +3673,118 @@ test('two workers race for one list task, one starts it, and rework keeps its so
   assert.deepEqual(fresh.company.board.jobs.at(-1).constraints, ['Keep prior states']);
   assert.equal((await replace()).id, fresh.id);
   assert.equal((await read()).tasks?.length, 3);
+});
+
+test('a joined client sees its real listener and recovers a room decision after restart', async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'room-decision-')), 'hub.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Desk');
+  const other = await hub.invite('Studio');
+  const who = async () =>
+    (await other.tool('who_is_online', {})).members.find(
+      (m: { member_id: string }) => m.member_id === lead.member,
+    );
+  const info = await lead.tool('join_room', { agent_name: 'Desk' });
+  assert.equal(info.member.listener_active, false);
+  assert.equal(info.member.listener_started, false);
+  assert.match(info.etiquette_hint, /first foreground wait_for_messages/);
+  assert.match(info.etiquette_hint, /list_questions/);
+  const hello = await lead.tool('post_message', {
+    member_id: lead.member,
+    content: 'Ready to work',
+  });
+  assert.equal(hello.listener_active, false);
+  assert.match(hello.watch_hint, /wait_for_messages/);
+  await lead.tool('set_status', { member_id: lead.member, status: 'listening' });
+  assert.equal((await who()).listener_active, false);
+  const pending = lead.tool('wait_for_messages', {
+    all_channels: true,
+    after_seqs: { general: hello.message.seq },
+    timeout_sec: 5,
+  });
+  const deadline = Date.now() + 3000;
+  while (!(await who()).listener_active && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal((await who()).listener_active, true);
+  const prompt = await other.tool('post_message', {
+    member_id: other.member,
+    content: 'Pick a cover',
+    mentions: [lead.member],
+  });
+  assert.equal((await pending).messages.at(-1).seq, prompt.message.seq);
+  const status = await who();
+  assert.equal(status.listener_active, false);
+  assert.equal(status.listener_started, true);
+  const card = await lead.tool('ask_user', {
+    member_id: lead.member,
+    title: 'Cover proof',
+    kind: 'open',
+    questions: [{ prompt: 'Which cover?' }],
+    blocking: true,
+    wait: false,
+  });
+  const q = card.question;
+  assert.match(card.hint, /list_questions/);
+  assert.doesNotMatch(card.hint, /will be woken/);
+  assert.equal((await other.inbox()).room_questions, undefined);
+  const open = (await lead.inbox()).room_questions;
+  assert.deepEqual(open, [
+    {
+      room: 'general',
+      message_seq: q.message_seq,
+      question_id: q.id,
+      status: 'open',
+      blocking: true,
+    },
+  ]);
+  await hub.stop();
+  hub = await launch(db);
+  const rejoined = await hub.join('Desk', lead.token);
+  assert.equal(rejoined.member, lead.member);
+  const observer = await hub.join('Studio', other.token);
+  assert.equal((await observer.inbox()).room_questions, undefined);
+  const roster = (await observer.tool('who_is_online', {})).members;
+  assert.equal(
+    roster.find((m: { member_id: string }) => m.member_id === lead.member).listener_started,
+    false,
+  );
+  assert.deepEqual((await rejoined.inbox()).room_questions, open);
+  const inspect = () => rejoined.tool('list_questions', { question_id: q.id });
+  assert.equal((await inspect()).questions[0].status, 'open');
+  const answer = { answers: [{ question_id: q.items[0].id, custom_text: 'Keep the blue proof' }] };
+  await hub.request(`questions/${q.id}/answer`, 'POST', answer);
+  const ref = (await rejoined.inbox()).room_questions[0];
+  assert.equal(ref.question_id, q.id);
+  assert.equal(ref.status, 'answered');
+  assert.ok(ref.answer_seq > q.message_seq);
+  const exact = (await inspect()).questions;
+  assert.equal(exact.length, 1);
+  assert.equal(exact[0].answers[0].custom_text, 'Keep the blue proof');
+  assert.deepEqual(
+    (await rejoined.tool('list_questions', { question_id: q.id, status: 'open' })).questions,
+    [],
+  );
+  const unrelated = await hub.request<{ questions: unknown[] }>(
+    `rooms/review/questions?question_id=${q.id}`,
+  );
+  assert.deepEqual(unrelated.questions, []);
+  await rejoined.tool('mark_read', { member_id: lead.member, last_read_seq: ref.answer_seq });
+  assert.equal((await rejoined.inbox()).room_questions, undefined);
+  assert.equal((await inspect()).questions[0].status, 'answered');
+  const next = (
+    await rejoined.tool('ask_user', {
+      member_id: lead.member,
+      kind: 'open',
+      questions: [{ prompt: 'Spine color?' }],
+    })
+  ).question;
+  await hub.request(`questions/${next.id}/cancel`, 'POST', {});
+  assert.equal(
+    (await rejoined.tool('list_questions', { question_id: next.id })).questions[0].status,
+    'cancelled',
+  );
+  assert.equal((await rejoined.inbox()).room_questions, undefined);
 });
 
 test('invited CLI asks for open feedback without taking over an MCP seat or answering for the owner', async (t) => {

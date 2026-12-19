@@ -210,7 +210,22 @@ func (s *Service) CompanyBoard(ctx context.Context, slug string) (domain.Company
 	if err != nil {
 		return domain.CompanyView{}, err
 	}
-	return publicCompany(ctx, room.Slug, view)
+	return s.companyWithFollowUps(ctx, room.Slug, view)
+}
+
+func (s *Service) companyWithFollowUps(ctx context.Context, slug string, view domain.CompanyView) (domain.CompanyView, error) {
+	if view.Revision > 0 {
+		refs, err := s.store.FollowUps(ctx, slug, view.Revision)
+		if err != nil {
+			// A committed action must still return its receipt.
+			if view.Receipt == nil {
+				return domain.CompanyView{}, err
+			}
+		} else {
+			view.FollowUps = refs
+		}
+	}
+	return publicCompany(ctx, slug, view)
 }
 
 // CompanyInbox returns only the next steps for the requesting MCP conversation.
@@ -295,6 +310,29 @@ func (s *Service) readCompanyInbox(ctx context.Context, slug, id, session string
 	if err != nil {
 		return nil, err
 	}
+	questions, queryErr := s.store.RoomQuestions(ctx, room.Slug, id, session)
+	if len(questions) > 0 || queryErr != nil {
+		var body map[string]json.RawMessage
+		if err = json.Unmarshal(inbox, &body); err != nil {
+			return nil, err
+		}
+		if queryErr != nil {
+			body["room_questions_unavailable"] = json.RawMessage("true")
+		} else {
+			if len(questions) > 12 {
+				questions = questions[:12]
+				body["more_room_questions"] = json.RawMessage("true")
+			}
+			body["room_questions"], err = json.Marshal(questions)
+			if err != nil {
+				return nil, err
+			}
+		}
+		inbox, err = json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if current.LastReadSeq < latest.LatestSeq {
 		refs, e := s.store.PendingMentions(ctx, room.Slug, id, session)
 		if e != nil || len(refs) > 0 {
@@ -364,7 +402,7 @@ func (s *Service) actionView(ctx context.Context, slug string, view domain.Compa
 			}
 		}
 	}
-	return publicCompany(ctx, slug, view)
+	return s.companyWithFollowUps(ctx, slug, view)
 }
 
 func (s *Service) CompanyAction(ctx context.Context, slug, memberID, session string, owner bool, change json.RawMessage) (domain.CompanyView, error) {
@@ -400,8 +438,9 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 		return empty, domain.NewError(domain.ErrInvalidArgument, "Use your own writable room seat.", "")
 	}
 	var origin struct {
-		Op     string                `json:"op"`
-		Source *domain.MessageSource `json:"message_source"`
+		Op        string                `json:"op"`
+		RequestID string                `json:"request_id"`
+		Source    *domain.MessageSource `json:"message_source"`
 	}
 	if err = json.Unmarshal(change, &origin); err != nil {
 		return empty, domain.NewError(domain.ErrInvalidArgument, "Invalid action or chat reference.", "")
@@ -446,8 +485,16 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 		if err != nil {
 			return empty, err
 		}
+		var prior json.RawMessage
+		if origin.Op == "follow_up" {
+			prior, err = s.store.PreviousFollowUp(ctx, room.Slug, memberID, origin.RequestID, view.Revision)
+			if err != nil {
+				return empty, err
+			}
+		}
 		result, err := applyCompanyPolicy(ctx, map[string]any{
-			"room": room.Slug, "actor": memberID, "human": owner, "runner": owner && runner,
+			"previousFollowUp": prior,
+			"room":             room.Slug, "actor": memberID, "human": owner, "runner": owner && runner,
 			"lead": access != nil && access.Role == "lead", "workerOnly": access != nil && access.Role != "lead",
 			"held":  room.Paused || room.MaxAutoTurns > 0 && room.AutoTurnsUsed >= room.MaxAutoTurns,
 			"board": view.Board, "change": change, "messageSource": origin.Source, "roster": members, "leadSeats": view.LeadSeats, "invitedSeats": view.InvitedSeats,

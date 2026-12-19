@@ -86,6 +86,8 @@ function upsertMember(members: Member[], updated: Member): Member[] {
       JSON.stringify(existing.tags) === JSON.stringify(updated.tags) &&
       existing.client_type === updated.client_type &&
       existing.status === updated.status &&
+      existing.listener_active === updated.listener_active &&
+      existing.listener_started === updated.listener_started &&
       (existing.status_reason ?? "") === (updated.status_reason ?? "") &&
       existing.muted === updated.muted &&
       existing.auto_wake === updated.auto_wake &&
@@ -150,6 +152,7 @@ export const App: React.FC = () => {
   });
   const [humanNickname, setHumanNickname] = useState<string>(() => getStoredNickname());
   const [boardRefresh, setBoardRefresh] = useState(0);
+  const [replyRefresh, setReplyRefresh] = useState(0);
   const [roadmapReconnect, setRoadmapReconnect] = useState(0);
   const [sourceChange, setSourceChange] = useState<{ room: string; id: number }>();
   const [roadmapUpdate, setRoadmapUpdate] = useState<{ slug: string; items: RoadmapItem[] }>();
@@ -634,6 +637,11 @@ export const App: React.FC = () => {
             void bootstrap();
           }
           break;
+        case "member.listener":
+          if (ev.room_slug === activeSlugRef.current)
+            setMembers((prev) => prev.map(m => m.member_id === ev.payload.member_id && m.status !== "offline"
+              ? { ...m, ...ev.payload } : m));
+          break;
         case "member.joined":
         case "member.updated":
           if (ev.room_slug === activeSlugRef.current) {
@@ -695,6 +703,7 @@ export const App: React.FC = () => {
           break;
         case "message.created":
           if (ev.room_slug === activeSlugRef.current) {
+            if (ev.payload.reply_to_seq) setReplyRefresh((n) => n + 1);
             setMessages((prev) => upsertMessage(prev, ev.payload));
             setTypingMap((prev) => {
               if (!prev[ev.payload.member_id]) return prev;
@@ -706,6 +715,8 @@ export const App: React.FC = () => {
           }
           break;
         case "message.updated":
+          if (ev.room_slug === activeSlugRef.current && (ev.payload.reply_to_seq || ev.payload.recalled_at))
+            setReplyRefresh((n) => n + 1);
           if (ev.room_slug !== activeSlugRef.current) {
             setSourceChange({ room: ev.room_slug, id: ev.payload.id });
           }
@@ -1717,7 +1728,7 @@ export const App: React.FC = () => {
             room={activeRoom}
             rooms={rooms}
             openChat={openChatMessage}
-            refresh={boardRefresh}
+            refresh={boardRefresh + replyRefresh}
             focus={taskFocus}
             members={roster}
             onInvite={invite}

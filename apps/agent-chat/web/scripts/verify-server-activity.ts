@@ -1,9 +1,59 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { currentWait, waitDescription, type ListedJob } from "../src/taskWait.ts";
 import { ringFrames, serverActivity } from "../src/serverActivity.ts";
 import type { Attention, Room } from "../src/types/domain.ts";
+import { listenerLabel } from "../src/listener.ts";
+
+test("only a real message wait marks a seat as listening", () => {
+  const seat = { status: "listening" as const, muted: false, removed: false, is_human: false, listener_active: false };
+  assert.equal(listenerLabel(seat)?.label, "No listener");
+  assert.equal(listenerLabel({ ...seat, listener_active: true })?.label, "Listening");
+  assert.equal(listenerLabel({ ...seat, listener_started: true })?.label, "Wait ended");
+  assert.equal(listenerLabel({ ...seat, status: "working" })?.tone, "turn");
+  assert.equal(listenerLabel({ ...seat, auto_wake: true })?.tone, "wake");
+  assert.equal(listenerLabel({ ...seat, listener_active: true, status: "offline" }), undefined);
+  assert.equal(listenerLabel({ ...seat, listener_active: undefined }), undefined);
+});
 
 const room = (slug: string, attention: Partial<Attention>) => ({ slug, attention }) as Room;
+
+test("peer review and a room question do not send the owner to recover a missing worker", () => {
+  for (const [reason, label] of [["peer_review", "Waiting for independent reviewers"], ["question_wait", "Waiting for a room answer"]]) {
+    const status = waitDescription({ reason, for: "review", next: "Open Work" });
+    assert.equal(status.reason, label);
+    assert.equal(status.blocked, false);
+  }
+});
+
+test("work uses the wait for the current assignment only", () => {
+  const task: ListedJob = {
+    room: "delivery", id: "T2", version: 3, goal_version: 2, department: "D1", state: "working",
+    worker: "writer", reviewer: "lead",
+    wait: { for: "submit", reason: "no_listener", next: "Check the client." },
+  };
+  assert.deepEqual(currentWait(task.room, task, task), task.wait);
+  assert.equal(currentWait("other", task, task), undefined);
+  for (const change of [
+    { version: 4 }, { id: "T3" }, { goal_version: 3 }, { department: "D2" }, { worker: "other" },
+    { reviewer: "another" }, { state: "stopping" },
+  ]) assert.equal(currentWait(task.room, { ...task, ...change }, task), undefined);
+  for (const state of ["accepted", "cancelled"]) {
+    const closed = { ...task, state };
+    assert.equal(currentWait(task.room, closed, closed), undefined);
+  }
+});
+
+test("the blocked filter keeps ordinary waits and delivery receipts separate", () => {
+  const describe = (reason: string) => waitDescription({ for: "start", reason, next: "Check progress." });
+  for (const reason of ["channel_paused", "turn_limit", "seat_offline", "no_listener",
+    "wake_failed", "wake_unanswered", "worker_idle", "inputs_pending", "write_conflict"])
+    assert.equal(describe(reason).blocked, true, reason);
+  for (const reason of ["listening", "busy", "wake_pending", "session_busy", "read", "delivered", "waking", "other"])
+    assert.equal(describe(reason).blocked, false, reason);
+  assert.equal(describe("other").reason, "Waiting for action");
+  assert.equal(describe("read").reason, "Read, awaiting action");
+});
 
 test("progress, blockers and ordinary unread messages only light the active colors", () => {
   const first = room("feed", { updates: 2 });

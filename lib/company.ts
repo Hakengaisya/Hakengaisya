@@ -242,6 +242,15 @@ interface Action {
   spec?: unknown;
 }
 export interface CompanyRequest {
+  /** A prior committed event for this room, sender and request ID. */
+  previousFollowUp?: {
+    revision: number;
+    id: string;
+    version: number;
+    goal_version: number;
+    worker: string;
+    note: string;
+  };
   /** A chat reference validated by the Hub before commit. */
   messageSource?: Job['message_source'] & { room: string };
   room: string;
@@ -284,6 +293,7 @@ const WORK_OF_OP: Partial<Record<string, WorkRole>> = {
   accept: 'review',
   return: 'review',
   assign: 'dispatch',
+  follow_up: 'dispatch',
   handoff: 'dispatch',
   offer_handoff: 'dispatch',
   staff: 'dispatch',
@@ -1191,8 +1201,8 @@ export function changeCompany(input: CompanyRequest) {
     c.request_id === undefined ? undefined : label(c.request_id, 'a stable request ID', 128);
   if (requestID)
     check(
-      ['intake', 'create', 'handoff', 'dispute_open'].includes(c.op),
-      'Use request_id only for new work',
+      ['intake', 'create', 'handoff', 'dispute_open', 'follow_up'].includes(c.op),
+      'Use request_id only for new work or a follow-up',
     );
   const disputeOf = () => {
     const d = board.disputes?.find((entry) => entry.id === c.dispute);
@@ -1874,6 +1884,50 @@ export function changeCompany(input: CompanyRequest) {
       if (waiting.length) message += ` · Waiting for ${waiting.join(', ')}`;
       break;
     }
+    case 'follow_up': {
+      const job = board.jobs.find((entry) => entry.id === c.id);
+      check(job, 'Unknown task in this room');
+      check(
+        human || (actor !== job.worker && actor === directSupervisor(reporting(board), job.worker)),
+        'Only the project owner or the direct supervisor may follow up',
+      );
+      check(requestID && requestID === c.request_id, 'Supply a stable follow-up request ID');
+      const note = label(c.note, 'a question for the assigned employee', 1200);
+      const previous = input.previousFollowUp;
+      if (previous) {
+        check(
+          previous.id === job.id &&
+            previous.version === c.version &&
+            previous.goal_version === c.goal_version &&
+            previous.worker === c.worker &&
+            previous.note.trim() === note,
+          'This follow-up request ID was already used for a different message',
+        );
+        return reuse(job.id, previous.revision);
+      }
+      current();
+      check(!input.held, 'Resume the channel before following up');
+      check(
+        !job.dispute && ['assigned', 'working'].includes(job.state),
+        'Choose an assigned or active task outside a dispute',
+      );
+      check(
+        c.worker === job.worker && c.goal_version === (job.goal_version ?? 1),
+        'The target or goal changed. Refresh the task before sending',
+      );
+      const recipient = seat(job.worker);
+      check(context(recipient) === job.binding, 'The assigned conversation changed');
+      if (job.state === 'working') {
+        const packet = job.run?.packets.work_delivery;
+        check(
+          packet?.status === 'running' && packet.assignment?.owner_context === job.worker,
+          'Check the active dispatch before sending',
+        );
+      }
+      tell(job.worker);
+      message = `Follow-up · ${job.id} v${job.version} · Goal v${job.goal_version ?? 1}\n${note}`;
+      break;
+    }
     case 'offer_handoff': {
       const j = current();
       const team = department(board, j.department);
@@ -2285,7 +2339,11 @@ export function changeCompany(input: CompanyRequest) {
               evidence: label(c.evidence, 'review evidence'),
               note: label(c.note, 'review note'),
             };
-      recordPeerVote(j, actor, revision, previous ? undefined : c.vote_revision, vote);
+      if (previous && !vote) {
+        // The old binding was already retired, but its revision still guards the withdrawal.
+        j.review_revision = revision;
+        j.review_outcome = reviewResult(j);
+      } else recordPeerVote(j, actor, revision, previous ? undefined : c.vote_revision, vote);
       if (vote) bindings[actor] = binding;
       else delete bindings[actor];
       j.review_bindings = bindings;

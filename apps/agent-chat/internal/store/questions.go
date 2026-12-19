@@ -169,29 +169,37 @@ func (s *Store) ListQuestions(ctx context.Context, in domain.ListQuestionsInput)
 	status := strings.ToLower(strings.TrimSpace(in.Status))
 	if status == "" {
 		status = "open"
+		if in.QuestionID != "" {
+			status = "all"
+		}
 	}
 	limit := domain.ClampReadLimit(in.Limit)
 
 	var (
 		rows *sql.Rows
 	)
-	switch status {
-	case "all":
+	switch {
+	case status != "all" && status != "open" && status != "answered" && status != "cancelled":
+		return nil, domain.NewError(domain.ErrInvalidArgument, "invalid status filter: "+status, "Allowed values: open, answered, cancelled, all")
+	case in.QuestionID != "":
+		rows, err = s.reader.QueryContext(ctx, `SELECT `+questionSelectCols+` FROM questions
+			WHERE room_slug=? AND id=? AND (?='all' OR status=?)
+			AND EXISTS (SELECT 1 FROM messages m WHERE m.room_slug=questions.room_slug AND m.seq=questions.message_seq
+			  AND m.history_cleared=0 AND m.recalled_at='' AND m.timeline_hidden=0)`, slug, in.QuestionID, status, status)
+	case status == "all":
 		rows, err = s.reader.QueryContext(ctx, `
 			SELECT `+questionSelectCols+` FROM questions
 			WHERE room_slug = ? AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.room_slug=questions.room_slug AND m.seq=questions.message_seq AND m.history_cleared<>0)
 			ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END, created_at DESC
 			LIMIT ?
 		`, slug, limit)
-	case "open", "answered", "cancelled":
+	default:
 		rows, err = s.reader.QueryContext(ctx, `
 			SELECT `+questionSelectCols+` FROM questions
 			WHERE room_slug = ? AND status = ? AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.room_slug=questions.room_slug AND m.seq=questions.message_seq AND m.history_cleared<>0)
 			ORDER BY created_at DESC
 			LIMIT ?
 		`, slug, status, limit)
-	default:
-		return nil, domain.NewError(domain.ErrInvalidArgument, "invalid status filter: "+status, "Allowed values: open, answered, cancelled, all")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list questions: %w", err)

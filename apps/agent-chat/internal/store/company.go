@@ -35,6 +35,12 @@ CREATE TABLE IF NOT EXISTS company_events (
     action TEXT NOT NULL,
     PRIMARY KEY(room_slug,revision)
 );
+CREATE INDEX IF NOT EXISTS company_follow_up ON company_events(room_slug,actor,json_extract(action,'$.request_id'))
+ WHERE json_extract(action,'$.op')='follow_up';
+CREATE INDEX IF NOT EXISTS company_follow_up_message ON company_events(room_slug,seq)
+ WHERE json_extract(action,'$.op')='follow_up';
+CREATE INDEX IF NOT EXISTS message_direct_reply ON messages(room_slug,reply_to_seq,member_id,seq)
+ WHERE reply_to_seq IS NOT NULL;
 CREATE TRIGGER IF NOT EXISTS company_seat_guard
 BEFORE UPDATE OF removed, client_type, workspace, conversation_ref ON members
 WHEN NEW.removed <> OLD.removed OR NEW.client_type <> OLD.client_type OR
@@ -161,9 +167,13 @@ func companyConflict() error {
 
 func commitCompany(ctx context.Context, tx *sql.Tx, slug string, actor domain.Member, members []domain.Member, c *domain.CompanyCommit, seq int64) error {
 	var revision int64
-	var archived bool
-	if err := tx.QueryRowContext(ctx, "SELECT archived,COALESCE((SELECT revision FROM company_rooms WHERE room_slug=?),0) FROM rooms WHERE slug=?", slug, slug).Scan(&archived, &revision); err != nil {
+	var archived, held bool
+	if err := tx.QueryRowContext(ctx, `SELECT archived,paused OR (max_auto_turns>0 AND auto_turns_used>=max_auto_turns),
+	    COALESCE((SELECT revision FROM company_rooms WHERE room_slug=?),0) FROM rooms WHERE slug=?`, slug, slug).Scan(&archived, &held, &revision); err != nil {
 		return err
+	}
+	if held && c.IsFollowUp() {
+		return badInput("Resume the channel before following up.")
 	}
 	seats, err := companySeats(ctx, tx, slug)
 	if err != nil {

@@ -43,6 +43,7 @@ const (
 	waitUnclaimed     = "unclaimed"
 	waitOwner         = "owner"
 	waitPeerReview    = "peer_review"
+	waitQuestion      = "question_wait"
 	waitSeatRemoved   = "seat_removed"
 	waitSeatMuted     = "seat_muted"
 	waitSeatOffline   = "seat_offline"
@@ -71,6 +72,7 @@ var waitNext = map[string]string{
 	waitUnreachable:   "Have an employee reconnect, or wake one that can be resumed. Do not start a second session for a busy one.",
 	waitUnclaimed:     "Assign the task, or wait for a claim.",
 	waitOwner:         "The owner decides.",
+	waitQuestion:      "Check the open question in this channel. Its author is waiting for an answer.",
 	waitPeerReview:    "Check peer votes in Work. Invite an independent lead or reconnect the selected reviewers.",
 	waitSeatRemoved:   "Reassign the task.",
 	waitSeatMuted:     "Unmute the member or reassign the task.",
@@ -93,7 +95,8 @@ var waitNext = map[string]string{
 type seatState struct {
 	m domain.Member
 	// waiting: a client holds a live wait on the seat.
-	waiting bool
+	waiting  bool
+	question int64
 	// occupied: the seat's conversation is at work in another channel.
 	occupied bool
 	// resumable: the Hub can resume the seat's client.
@@ -147,6 +150,11 @@ func seatWait(step string, st seatState, n taskNotice) *domain.TaskWait {
 			detail = "never_connected"
 		}
 		return say(waitSeatOffline, detail)
+	}
+	if st.question > 0 && !st.waiting && step != "stop" {
+		w := say(waitQuestion, "")
+		w.QuestionSeq = st.question
+		return w
 	}
 	// A live wait counts as presence whatever the stored status says.
 	active := st.waiting || m.Status.IsActive()
@@ -246,10 +254,15 @@ func (s *Service) taskWaits(ctx context.Context, room domain.Room, tb *taskBoard
 		}
 		st := seatState{m: m}
 		if !m.IsHuman && !m.Removed {
-			st.waiting = s.isWaiting(id)
+			s.waiterMu.Lock()
+			st.waiting = s.listeners[id] > 0
+			for seq := range s.questionWaits[id] {
+				st.question = max(st.question, seq)
+			}
+			s.waiterMu.Unlock()
 			_, _, supported := SupportsAutoResume(m.ClientType)
 			st.resumable = supported && realSession(m.ConversationRef)
-			if !st.waiting && !m.Status.IsActive() && m.AutoWake && st.resumable {
+			if !st.waiting && st.question == 0 && !m.Status.IsActive() && m.AutoWake && st.resumable {
 				st.occupied, _ = s.isSessionActiveAcrossRooms(ctx, m)
 				if !loaded {
 					pending, _ = s.store.PendingWakes(ctx)

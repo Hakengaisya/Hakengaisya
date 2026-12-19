@@ -37,6 +37,8 @@ func (c *CompanyCommit) operation() string {
 	return action.Op
 }
 
+func (c *CompanyCommit) IsFollowUp() bool { return c.operation() == "follow_up" }
+
 func (c *CompanyCommit) Notice() WorkNotice {
 	switch c.operation() {
 	case "open":

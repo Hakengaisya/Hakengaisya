@@ -9,6 +9,7 @@ import {
 } from "../types/domain";
 import { Badges, GroupDetails } from "./AccessGroups";
 import { floorLabel, floorPosition } from "../speech";
+import { listenerLabel } from "../listener";
 import { Dialog, initials, type Present } from "./Workspace";
 
 const STATUS_REASONS: Record<string, string> = {
@@ -22,6 +23,7 @@ const STATUS_REASONS: Record<string, string> = {
 function statusText(m: Member): string {
   const reason = (m.status === "offline" || m.status === "idle") && m.status_reason;
   if (!reason && m.status === "offline" && m.client_type === "invited") return "Awaiting connection";
+  if (m.status === "listening" && m.listener_active === false) return "online";
   return reason ? `${m.status} · ${STATUS_REASONS[reason] ?? reason}` : m.status;
 }
 
@@ -58,11 +60,13 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
   const profile = (m: Member) => directory.people?.find((a) => a.seats[room.slug] === m.member_id);
   const groups: [string, Member[]][] = [
     ["Working", agents.filter((m) => ["working", "thinking"].includes(m.status))],
-    ["Available", agents.filter((m) => ["online", "listening"].includes(m.status))],
+    ["Online", agents.filter((m) => ["online", "listening"].includes(m.status))],
     ["Away", agents.filter((m) => ["idle", "offline"].includes(m.status))],
   ];
   const [sure, confirm] = useState(false);
   const user = members.find((m) => m.is_human)?.display_name ?? p.humanNickname;
+  const listening = agents.filter((m) => !m.muted && m.status !== "offline" && m.listener_active).length;
+  const observed = agents.some((m) => m.listener_active !== undefined);
   const connected = agents.filter((m) => !["idle", "offline"].includes(m.status)).length;
   const info = (m: Member) =>
     m.client_type === "invited" ? m.role : m.role || getClientVisual(m.client_type, false).label;
@@ -104,6 +108,7 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
                 </h3>
                 {list.map((m) => {
                   const floor = floorPosition(room, m.member_id);
+                  const listener = listenerLabel(m);
                   return (
                     <button
                       className="person"
@@ -123,8 +128,10 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
                           {m.display_name}
                           {m.member_id === directory.self?.seats[room.slug] && <small>You</small>}
                         </strong>
-                        <small className="presence-description">
-                          {info(m)} · {m.muted ? "Muted" : statusText(m)}
+                        <small className="presence-description" title={listener?.detail}>
+                          {info(m)} · {listener && listener.tone !== "turn" ? (
+                            <span data-listener={listener.tone}>{listener.label}</span>
+                          ) : m.muted ? "Muted" : statusText(m)}
                         </small>
                         {floor && (
                           <span className="group-badges">
@@ -165,8 +172,8 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
       </div>
       <div className="roster-foot">
         <span>
-          <span className="status-light" data-connected={connected > 0} />
-          {connected} active
+          <span className="status-light" data-connected={observed ? listening > 0 : connected > 0} />
+          {observed ? `${listening} listening` : `${connected} online`}
         </span>
         {room.channel_type === "roadmap" ? <span>Roadmap</span> : room.channel_type === "announcement" ? (
           <span>{room.feed ? "Read only" : room.comments_enabled ? "Comments open" : "Comments closed"}</span>
@@ -203,6 +210,7 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
               {statusText(active)} · {active.client_type} · Read #{active.last_read_seq} · Delivered
               #{active.last_delivered_seq} · Last seen {active.last_seen_at}
             </p>
+            {listenerLabel(active) && <p>{listenerLabel(active)?.detail}</p>}
             {active.status === "offline" && !active.status_reason && active.client_type === "invited" && (
               <p>Access granted. This seat is waiting for a client. Resume the conversation and listen on all its channels.</p>
             )}
