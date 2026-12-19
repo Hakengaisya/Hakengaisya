@@ -152,7 +152,7 @@ func (s *Service) RoadmapToTask(ctx context.Context, slug, itemID string, in dom
 	if a != nil {
 		fresh, err := s.store.ResolveAccess(ctx, a.Digest)
 		if err != nil || !fresh.Writable[room.Slug] {
-			return empty, domain.NewError(domain.ErrPermissionDenied, "Only Leads and the owner turn roadmap items into tasks.", "")
+			return empty, domain.NewError(domain.ErrPermissionDenied, "Only the owner or a member whose access groups allow planning may turn roadmap items into tasks.", "")
 		}
 	}
 	items, err := s.store.Roadmap(ctx, room.Slug)
