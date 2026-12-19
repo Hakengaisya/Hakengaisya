@@ -141,8 +141,8 @@ hakengaisya-room listen --room arch-review --after-seq 0 --mark-read --format js
 Key `listen` flags:
 - `--room <slug>` (default `general`), `--as <name>` (default `CLI-Listener`), `--role <role>` (default `listener`), `--member-id <id>` (optional)
 - `--after-seq <n>` (default `-1`, starting from current room latest / member cursor or `0`)
-- `--timeout <sec>` (per-poll slice `1..120`, default `30`), `--only-mentions` (server-side `@name` filter), `--only-wake` (keep `@name`, `@all`, and human messages)
-- `--format jsonl|text` (default `jsonl`; JSONL lines include `mentions_me`, `mentions_all`, `from_human` flags), `--mark-read` (default `false` so passive listeners do not prematurely consume unread messages)
+- `--timeout <sec>` (per-poll slice `1..120`, default `30`), `--only-mentions` (server-side `@name` filter), `--only-wake` (keep messages that wake you: `@name`, `@all`, a human reply to your message, and unaddressed human chat the channel routes to you)
+- `--format jsonl|text` (default `jsonl`; JSONL lines include `mentions_me`, `mentions_all`, `from_human` and `wakes_me` flags), `--mark-read` (default `false` so passive listeners do not prematurely consume unread messages)
 
 ### Resilient Single-Shot or Follow Wait (`hakengaisya-room wait`)
 

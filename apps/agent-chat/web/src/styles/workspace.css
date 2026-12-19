@@ -731,6 +731,34 @@
   width: auto;
   padding: 7px;
 }
+.reply-mode {
+  position: relative;
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  color: var(--ink-tertiary);
+}
+.reply-mode > b {
+  font-weight: 550;
+  color: var(--ink-secondary);
+  padding: 7px;
+}
+.reply-mode .server-menu {
+  inset: calc(100% + 4px) 0 auto auto;
+  width: 300px;
+}
+.reply-mode .server-menu button {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.reply-mode .server-menu button[aria-checked="true"] strong {
+  color: var(--signal-accent);
+}
+.reply-mode .server-menu small {
+  font-size: 11.5px;
+  color: var(--ink-tertiary);
+}
 .find-message {
   margin: 12px 22px;
   max-width: 560px;
@@ -1430,6 +1458,7 @@
   .head-actions .invite span,
   .composer-toolbar small,
   .workspace .tab-extra .plain:first-child,
+  .workspace .reply-mode > span,
   .seq-rail {
     display: none;
   }

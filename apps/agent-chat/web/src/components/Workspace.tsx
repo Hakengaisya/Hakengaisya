@@ -39,6 +39,7 @@ import { activity, activityLabels, compactCount } from "../serverActivity";
 import { AccessGroups, Badges, GroupDetails, GroupPicker, type GroupEdit } from "./AccessGroups";
 import { api, request, setStoredToken } from "../api/client";
 import { DEFAULT_TURN_LIMIT } from "../types/domain";
+import { replyMode, replyModeText, replyModes } from "../replyMode";
 import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
 import type {
   Access,
@@ -46,6 +47,7 @@ import type {
   ConnectionState,
   Directory,
   Level,
+  ReplyMode,
   Room,
   Server,
   ThemeMode,
@@ -389,6 +391,70 @@ export function Navigation({
     </div>
   );
 }
+// How human messages without mentions are routed. Only the owner changes it; others see it.
+function ReplyModeControl({
+  room,
+  owner,
+  save,
+}: {
+  room: Room;
+  owner: boolean;
+  save: (mode: ReplyMode) => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  // The choice shows while saving; once the request settles the channel's value applies again,
+  // so a rejected change falls back to the saved mode.
+  const [saving, setSaving] = useState<ReplyMode>();
+  const mode = saving ?? replyMode(room);
+  const { label, hint } = replyModeText[mode];
+  const choose = async (next: ReplyMode) => {
+    setOpen(false);
+    if (next === mode) return;
+    setSaving(next);
+    await save(next);
+    setSaving(undefined);
+  };
+  return (
+    <div className="reply-mode">
+      <span title={hint}>Unaddressed messages</span>
+      {owner ? (
+        <button
+          className="plain"
+          title={hint}
+          disabled={!!saving}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-label={"Unaddressed messages: " + label}
+          onClick={() => setOpen(!open)}
+        >
+          {label}
+          <ChevronDown size={12} />
+        </button>
+      ) : (
+        <b title={hint}>{label}</b>
+      )}
+      {open && (
+        <>
+          <button className="menu-cover" aria-label="Dismiss menu" onClick={() => setOpen(false)} />
+          <div className="server-menu" role="menu" aria-label="Unaddressed messages">
+            {replyModes.map((m) => (
+              <button
+                key={m}
+                role="menuitemradio"
+                aria-checked={m === mode}
+                onClick={() => void choose(m)}
+              >
+                <strong>{replyModeText[m].label}</strong>
+                <small>{replyModeText[m].hint}</small>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 export type View = "chat" | "work" | "decisions";
 export function Header({
   room,
@@ -406,6 +472,7 @@ export function Header({
   decisions,
   download,
   pause,
+  setReplyMode,
   startAgent,
 }: Props & {
   view: View;
@@ -419,6 +486,7 @@ export function Header({
   decisions: number;
   download: () => void;
   pause: () => void;
+  setReplyMode: (mode: ReplyMode) => Promise<void>;
   startAgent: () => void;
 }) {
   const [finding, find] = useState(false);
@@ -539,6 +607,7 @@ export function Header({
           <button className="plain" title="Export Markdown" aria-label="Export Markdown" onClick={download}>
             <Download />
           </button>
+          {!room.feed && <ReplyModeControl room={room} owner={owner} save={setReplyMode} />}
         </div>
       </div>
       {!announcements && (finding || search) && (

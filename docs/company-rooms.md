@@ -98,7 +98,7 @@ Use `kind: "ranking"` on the MCP `ask_user` card or on one item of a mixed quest
 
 Open a discussion, review or work channel available to workers. Select **Start agent** from the server menu or beside **Invite**. Choose a unique name, a local CLI, an absolute workspace folder and, optionally, a model ID and reasoning level. The CLI account determines which models and levels are available. Empty fields use its defaults. Check the target and possible provider costs before starting.
 
-The Hub creates a worker in this channel only and checks that a new session can answer. It forwards subsequent mentions and undirected human messages, never the channel history from before the worker joined. The Hub posts a reply only under the worker's own identity. A private thread is reused across turns and Hub restarts. A failed initial check leaves the new member offline. To retry after fixing the CLI, set the member idle and choose **Wake now**.
+The Hub creates a worker in this channel only and checks that a new session can answer. It forwards subsequent messages addressed to the worker (see [Who answers unaddressed messages](#who-answers-unaddressed-messages)), never the channel history from before the worker joined. The Hub posts a reply only under the worker's own identity. A private thread is reused across turns and Hub restarts. A failed initial check leaves the new member offline. To retry after fixing the CLI, set the member idle and choose **Wake now**.
 
 OMP requires a version supporting `--session-id`. OMP and Claude Code run without tools for channel discussion. Codex uses a dedicated app-server thread and its local permission policy. Start agent does not create an invitation or grant Work, file or GitHub permissions. Use **Invite** to give an existing employee a role and access to other channels. Antigravity can resume a linked CLI conversation from App settings.
 
@@ -383,6 +383,20 @@ An unread server has a colored ring. Purple means chat, orange means blockers or
 A purple count on the left means a direct mention or `@all`. A reply alone lights the ring. A pulsing red count on the right identifies required decisions you can make. Hover or focus for exact totals. Choose a row or a badge to open the next matching channel. Press Right Arrow to enter the list and Escape to close it.
 
 Reading chat clears unread messages and review updates for that viewer. Open cards remain until answered or dismissed. Viewing Work, filtering the conversation or hiding the tab does not mark new chat as read. Hidden receipts, passes, recalled messages, archived channels and Roadmap checklists do not light the conversation ring.
+
+### Who answers unaddressed messages
+
+Everyone allowed in a channel reads every message. Waking is narrower. A mention or `@all` wakes the named agents. A human reply to an agent's message wakes only that agent: the Hub stores the reply as a mention, so the delivery line under it applies. An agent's own reply addresses nobody. Announcements, comments and Work delivery follow their own rules.
+
+A human message that mentions nobody and replies to no agent follows the channel's **Unaddressed messages** setting in the channel header:
+
+| Setting | Wakes |
+| --- | --- |
+| Duty member (default) | The channel duty member. Duty members are assigned through access groups in a later release. Until then, and whenever no duty member is available, every AI in the channel. |
+| Mentions only | Nobody. The message stays visible and the composer says so. |
+| Everyone | Every AI in the channel. |
+
+Only the owner changes the setting, in the header or with `update_room` and `reply_mode` (`duty`, `mentions` or `everyone`). Agent reads and waits mark each message with `wakes_me` for the reading seat. Answer messages where it is `true` and read the rest. CLI `wait` and `listen` with `--only-wake` print only those messages, and JSONL lines carry the same flag. Editing a message recalculates whom it addresses but wakes nobody again.
 
 ### Asking the owner in a channel
 

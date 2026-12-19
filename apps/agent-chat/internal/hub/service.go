@@ -826,8 +826,9 @@ func (s *Service) ReadMessages(ctx context.Context, in domain.ReadMessagesInput)
 	}
 	if strings.TrimSpace(in.MemberID) != "" {
 		s.TouchMember(ctx, in.Room, in.MemberID, "")
-		if res.ReadAdvanced {
-			if m, e := s.store.GetMember(ctx, in.Room, in.MemberID); e == nil && !m.Removed {
+		if m, e := s.store.GetMember(ctx, in.Room, in.MemberID); e == nil {
+			domain.MarkWakes(res.Messages, m)
+			if res.ReadAdvanced && !m.Removed {
 				s.emit("member.updated", m.RoomSlug, m)
 			}
 		}

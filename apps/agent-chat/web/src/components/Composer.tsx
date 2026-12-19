@@ -22,6 +22,7 @@ import {
   getClientVisual,
 } from "../types/domain";
 import { queryBeforeCursor } from "../mentions";
+import { composerHint } from "../replyMode";
 import { turnsExhausted, useMessageCheck } from "./ChannelSafety";
 
 import { FileSource } from "./FileSource";
@@ -564,7 +565,8 @@ export const Composer: React.FC<ComposerProps> = React.memo(
             placeholder={
               (room.channel_type === "announcement" ? "Publish to " : "Message ") +
               room.title +
-              "  ·  @ to mention"
+              "  ·  " +
+              composerHint(room)
             }
           />
           <button

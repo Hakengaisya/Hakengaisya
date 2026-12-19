@@ -9,6 +9,7 @@ import {
   type QuestionItemAnswer,
   type RoadmapChange,
   type RoadmapItem,
+  type ReplyMode,
   type Room,
   type ServerMeta,
   type WSEvent,
@@ -207,6 +208,7 @@ export const api = {
       follow_server?: boolean;
       reset_auto_turns?: boolean;
       human_last_read_seq?: number;
+      reply_mode?: ReplyMode;
     },
   ): Promise<Room> {
     const res = await request<{ room: Room }>(`/api/v1/rooms/${encodeURIComponent(slug)}`, {

@@ -22,6 +22,7 @@ import {
   type Question,
   type QuestionItemAnswer,
   type RoadmapItem,
+  type ReplyMode,
   type Room,
   type ServerMeta,
   type ThemeMode,
@@ -35,6 +36,7 @@ import { DeliveryContext } from "./components/DeliveryApproval";
 import { TaskDesk, TaskForm, type TaskOrigin } from "./components/TaskDesk";
 import { Navigation, Header, Editor, type MemberListPosition, type Panel, type View, type Present } from "./components/Workspace";
 import { RoadmapView } from "./components/RoadmapView";
+import { replyMode, replyModeText } from "./replyMode";
 import { CaptureRequest } from "./components/CaptureRequest";
 import { AppSettings } from "./components/AppSettings";
 import { StartAgent } from "./components/StartAgent";
@@ -1235,6 +1237,16 @@ export const App: React.FC = () => {
     }
   }, [activeRoom.slug, activeRoom.archived, notify]);
 
+  const handleReplyMode = useCallback(async (reply_mode: ReplyMode) => {
+    try {
+      const updated = await api.updateRoom(activeRoom.slug, { reply_mode });
+      setRooms((prev) => upsertRoom(prev, updated));
+      notify(`Unaddressed messages in #${updated.slug}: ${replyModeText[replyMode(updated)].label}`);
+    } catch (err: unknown) {
+      notify(err instanceof Error ? err.message : "Failed to change unaddressed messages");
+    }
+  }, [activeRoom.slug, notify]);
+
   const handleResetTurns = useCallback(async () => {
     try {
       const updated = await api.updateRoom(activeRoom.slug, { reset_auto_turns: true });
@@ -1638,6 +1650,7 @@ export const App: React.FC = () => {
           decisions={decisionCount}
           download={handleExportMarkdown}
           pause={handleTogglePause}
+          setReplyMode={handleReplyMode}
           startAgent={() => setShowStartAgent(true)}
         />
         <TurnNotice
