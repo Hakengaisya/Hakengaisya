@@ -41,12 +41,52 @@ export type Task = {
   worker: string; replacement?: string; reviewer: string; peer_review?: boolean;
   from: string; depends_on: string[]; waiting_for?: string[]; blocked_by?: string;
   duplicate_of?: string; wait?: WaitReason;
-  retired_inputs?: { id: string; reason: "stopping" | "cancelled" | "missing"; replacement?: string }[];
+  retired_inputs?: { id: string; reason: "stopping" | "cancelled" | "missing"; stopping_task?: string; replacement?: string }[];
 };
 export type Project = {
   room: string; title: string; held: boolean; director: string;
   departments: Department[]; tasks: Task[];
 };
+export type ReportingStep = { member: string; team?: Department; role: "Employee" | "Lead" | "Director" };
+
+export function reportingLine(p: Project, department: string, employee = "") {
+  const steps: ReportingStep[] = [];
+  const teams = new Map(p.departments.map(team => [team.id,team]));
+  const seen = new Set<string>();
+  const members = new Set<string>();
+  let t = teams.get(department);
+  if (!t) return { steps, complete:false };
+  if (employee && employee !== t.lead) {
+    if (!t.staff.includes(employee)) return { steps, complete:false };
+    steps.push({member:employee,team:t,role:"Employee"});
+    members.add(employee);
+  }
+  while (t) {
+    if (!t.lead || seen.has(t.id) || members.has(t.lead)) return {steps,complete:false};
+    seen.add(t.id);
+    members.add(t.lead);
+    const director = p.director === t.lead;
+    steps.push({member:t.lead,team:t,role:director ? "Director" : "Lead"});
+    if (director) return {steps,complete:!t.parent};
+    if (!t.parent) {
+      if (!p.director || members.has(p.director)) return {steps,complete:false};
+      steps.push({member:p.director,role:"Director"});
+      return {steps,complete:true};
+    }
+    t = teams.get(t.parent);
+  }
+  return { steps, complete:false };
+}
+
+export function handoffTeams(p: Project,t: Task) {
+  if (!t.from) return;
+  const source = p.tasks.find(job => job.id === t.from && job.state === "accepted");
+  const from = p.departments.find(d => d.id === source?.department);
+  const to = p.departments.find(d => d.id === t.department);
+  if (from && to && from.id !== to.id) return {from,to};
+  return undefined;
+}
+
 export type Snapshot = { projects?: ProjectView[]; server_id: string; rooms: Project[]; people: Person[] };
 export type Job = { project: Project; task: Task; blocked: boolean; missingExecution: boolean };
 export const statusText = {
@@ -127,7 +167,7 @@ export function dependencies(jobs: Job[]) {
     add(t.blocked_by, "conflict");
     add(t.duplicate_of, "duplicate");
     for (const ref of t.retired_inputs ?? []) {
-      if (!ref.replacement || !t.depends_on.includes(ref.id) || !ids.has(ref.id) || !ids.has(ref.replacement)) continue;
+      if (ref.reason !== "cancelled" || !ref.replacement || !t.depends_on.includes(ref.id) || !ids.has(ref.id) || !ids.has(ref.replacement)) continue;
       const key = ref.id + "/" + ref.replacement;
       if (suggestions.has(key)) continue;
       suggestions.add(key);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ahead, deliveryMatches, listenerState, dependencies, jobKey, summarize, type Project, type Seat, type Task } from "../src/workTopology.ts";
+import { ahead, deliveryMatches, listenerState, dependencies, handoffTeams, jobKey, reportingLine, summarize, type Project, type Seat, type Task } from "../src/workTopology.ts";
 
 function seat(room: string, extra: Partial<Seat> = {}): Seat {
   return { room, member_id: room + "-member", status: "online", listener_active: true,
@@ -96,6 +96,38 @@ test("review obligations are separate and peer decisions do not reserve an indiv
   assert.equal(inspect([p]).people[0].reviews.length,0);
 });
 
+test("reporting lines keep each seat within its project and collapse a director who also leads", () => {
+  const p = room("one");
+  p.director = "director";
+  p.departments = [
+    {id:"D1",name:"Research",lead:"director",staff:[],parent:""},
+    {id:"D2",name:"Analysis",lead:"lead",staff:["worker"],parent:"D1"},
+  ];
+  const chain = reportingLine(p,"D2","worker");
+  assert.equal(chain.complete,true);
+  assert.deepEqual(chain.steps.map(s=>s.member),["worker","lead","director"]);
+  assert.deepEqual(reportingLine(p,"D2","lead").steps.map(s=>s.role),["Lead","Director"]);
+  assert.equal(reportingLine(p,"D2","unrelated").complete,false);
+  assert.equal(reportingLine(room("two"),"D2","worker").steps.length,0);
+  p.departments[0].lead = "parent";
+  assert.equal(reportingLine(p,"D2","worker").steps.length,4);
+  p.departments[0].parent = "D2";
+  assert.equal(reportingLine(p,"D2","worker").complete,false);
+  p.departments[0].parent = "gone";
+  assert.equal(reportingLine(p,"D2","worker").complete,false);
+});
+
+test("handoff responsibility requires an accepted source and separate current teams", () => {
+  const p = room("dev",task("T1",{state:"accepted",department:"A"}));
+  const next = task("T2",{from:"T1",department:"B"});
+  p.departments = ["A","B"].map(id=>({id,name:"Same label",lead:"lead-"+id,staff:[],parent:""}));
+  assert.equal(handoffTeams(p,next)?.from.lead,"lead-A");
+  assert.equal(handoffTeams(p,next)?.to.lead,"lead-B");
+  assert.equal(handoffTeams(p,{...next,department:"A"}),undefined);
+  p.tasks[0].state="review";
+  assert.equal(handoffTeams(p,next),undefined);
+});
+
 test("retired dependencies remain blocked with one distinct replacement edge", () => {
   const previous = task("T1",{state:"cancelled"});
   const candidate = task("T2",{state:"accepted"});
@@ -106,6 +138,15 @@ test("retired dependencies remain blocked with one distinct replacement edge", (
   assert.deepEqual(graph.links.filter(edge=>edge.type==="input").map(e=>[e.from,e.to]),[["T1","T3"],["T1","T4"]]);
   assert.deepEqual(jobs.map(j=>j.blocked),[false,false,true,true]);
   assert.equal(dependencies(jobs.filter(j=>j.task.id!=="T2")).links.length,2);
+});
+
+test("a stop further down the chain keeps the old input without a replacement line", () => {
+  const previous = task("T1",{state:"cancelled"});
+  const stopping = task("T2",{state:"stopping"});
+  const dependent = task("T3",{depends_on:["T1"],retired_inputs:[{id:"T1",reason:"stopping",stopping_task:"T2"}]});
+  const {jobs} = inspect([room("main",previous,stopping,dependent)]);
+  assert.deepEqual(dependencies(jobs).links,[{from:"T1",to:"T3",type:"input"}]);
+  assert.equal(jobs[2].blocked,true);
 });
 
 test("handoffs, inputs and write conflicts retain their own edge type and order", () => {

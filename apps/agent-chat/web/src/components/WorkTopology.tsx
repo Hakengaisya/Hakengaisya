@@ -8,7 +8,7 @@ import { waitDescription } from "../taskWait";
 import { messageAge } from "../messageTime";
 import type { Server } from "../types/domain";
 import {
-  ahead, box, closed, deliveryMatches, dependencies, jobKey, listenerState, seatKey, statusText, summarize, taskState,
+  ahead, box, closed, deliveryMatches, dependencies, handoffTeams, jobKey, listenerState, reportingLine, seatKey, statusText, summarize, taskState,
   type Department, type Employee, type Job, type Model, type Project, type Snapshot, type State,
 } from "../workTopology";
 import "../styles/work-topology.css";
@@ -247,6 +247,21 @@ function Inspector({ model, data, selected, pick, openWork }: {
     const employee = model.lookup(project,id);
     return <button disabled={!employee} onClick={() => employee && pick(personKey(employee))}>{model.name(project,id)}</button>;
   };
+  const reporting = (p: Project, team: string, member?: string) => {
+    const {steps,complete} = reportingLine(p,team,member);
+    return <div className="wt-reporting">
+      <h4>Reporting line</h4>
+      <ol className="wt-reporting-line">
+        {steps.map((step,index) => <li key={step.member}>
+          <small>{step.role}{step.team ? " · " + step.team.name : ""}
+            {index === 1 && member && " · Direct supervisor"}</small>
+          {seatLink(p,step.member)}
+        </li>)}
+      </ol>
+      {!complete && <small>Current reporting line unavailable beyond this point.</small>}
+    </div>;
+  };
+  const handoff = room && task && handoffTeams(room,task);
   if (!person && !room) return null;
   const local = model.jobs.filter(j => j.project === room);
   const active = local.filter(j => !closed(j.task) && (!dept || j.task.department === dept.id));
@@ -279,9 +294,10 @@ function Inspector({ model, data, selected, pick, openWork }: {
             {ahead(s) && <small>Delivery is ahead of reading. Check for a reply or a Work receipt before retrying.</small>}
           </div>}
           {p.director === s.member_id && <p>Director</p>}
-          {roles.map(d => <button key={d.id} onClick={() => pick(teamKey(p,d))}>
-            {d.name} · {d.lead === s.member_id ? "Lead" : "Staff"}
-          </button>)}
+          {roles.map(d => <div key={d.id}>
+            <button onClick={() => pick(teamKey(p,d))}>{d.name} · {d.lead === s.member_id ? "Lead" : "Staff"}</button>
+            {reporting(p,d.id,s.member_id)}
+          </div>)}
         </div>;
       })}
     </>}
@@ -302,19 +318,31 @@ function Inspector({ model, data, selected, pick, openWork }: {
           {task.wait?.notice && <small>{waitDescription(task.wait).notice}</small>}
         </div>}
         {task.retired_inputs?.map(ref => {
-          const candidate = ref.replacement ? local.find(item => item.task.id === ref.replacement &&
+          const stopping = ref.reason === "stopping" ? local.find(item => item.task.id === (ref.stopping_task ?? ref.id) &&
+            item.task.department === task.department && item.task.state === "stopping") : undefined;
+          const candidate = ref.reason === "cancelled" && ref.replacement ? local.find(item => item.task.id === ref.replacement &&
             item.task.department === task.department && !["cancelled","stopping"].includes(item.task.state)) : undefined;
           return <div className="wt-retired" key={ref.id}>
-            <strong>{ref.id} · {ref.reason === "stopping" ? "Stop pending" :
+            <strong>{stopping?.task.id ?? ref.id} · {ref.reason === "stopping" ? "Stop pending" :
               ref.reason === "missing" ? "Input unavailable" : "Cancelled input"}</strong>
+            {stopping && stopping.task.id !== ref.id && <p>Original input {ref.id} was cancelled.</p>}
             <p>{ref.reason === "stopping" ? "Wait for the employee to confirm the stop." :
               candidate ? "The original dependency remains in place. Review the replacement before changing this task in Work."
               : "A lead must replace or remove this input in Work."}</p>
+            {stopping && <button onClick={() => pick(taskKey(stopping))}>Inspect {stopping.task.id}<ChevronRight size={14}/></button>}
             {candidate && <button onClick={() => pick(taskKey(candidate))}>
               Review replacement {candidate.task.id}<ChevronRight size={14} />
             </button>}
           </div>;
         })}
+        {reporting(room,task.department,task.worker)}
+        {handoff && <div className="wt-handoff">
+          <h4>Handoff responsibility</h4>
+          <small>Current team leads</small>
+          <p>From {handoff.from.name} · {seatLink(room,handoff.from.lead)}</p>
+          <p>To {handoff.to.name} · {seatLink(room,handoff.to.lead)}</p>
+          {task.state === "queued" && <small>The receiving lead manages assignment.</small>}
+        </div>}
         {section("Inputs", local.filter(j => task.depends_on.includes(j.task.id)))}
         {section("Handed off from", inputs(task.from))}
         {section("Write conflict", inputs(task.blocked_by ?? ""))}
@@ -322,6 +350,7 @@ function Inspector({ model, data, selected, pick, openWork }: {
         {section("Downstream", local.filter(j => j.task.depends_on.includes(task.id) || j.task.from === task.id))}
       </> : <>
         <p>{dept ? "Lead" : "Director"} · {seatLink(room, dept?.lead ?? room.director)}</p>
+        {dept && reporting(room,dept.id,dept.lead)}
         {dept && dept.staff.length > 0 && <><h4>Staff</h4>
           {dept.staff.map(id => <p key={id}>{seatLink(room,id)}</p>)}</>}
         {room.departments.filter(d => d.parent === (dept?.id ?? "")).map(d =>
@@ -401,7 +430,7 @@ function TopologyBody({ data: snapshot, openWork, openHistory, openUsage, owner,
     const focus = tasks.filter(j => matchesJob(j) && (!filter || (filter === "blocked" ? j.blocked :
       filter === j.task.state && (filter !== "working" || !j.blocked))));
     if (!focus.length) return [];
-    const adjacent = new Set(focus.flatMap(({ task:t }) => [t.id,...t.depends_on,t.from,t.blocked_by,t.duplicate_of,...(t.retired_inputs ?? []).map(ref => ref.replacement)]));
+    const adjacent = new Set(focus.flatMap(({ task:t }) => [t.id,...t.depends_on,t.from,t.blocked_by,t.duplicate_of,...(t.retired_inputs ?? []).map(ref => ref.stopping_task ?? ref.replacement)]));
     return [{project:p, jobs:tasks.filter(j => adjacent.has(j.task.id))}];
   });
   const changeView = (v: View) => {

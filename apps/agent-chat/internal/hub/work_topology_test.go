@@ -155,6 +155,17 @@ func TestWorkTopologyDistinguishesRetiredInputAndConfirmedReplacement(t *testing
 	if result.Tasks[3].DependsOn[0] != "T1" || result.Tasks[3].WaitingFor[0] != "T1" || tb.Jobs[4].DependsOn[0] != "T1" {
 		t.Fatal("dependency silently redirected")
 	}
+	tb.Jobs[2].State = "stopping"
+	stopped := view()
+	if len(stopped.Tasks) != 5 || len(stopped.Tasks[3].Retired) != 3 {
+		t.Fatalf("missing stop reference: %+v", stopped)
+	}
+	prior := stopped.Tasks[3].Retired
+	if prior[0].ID != "T1" || prior[0].Reason != "stopping" || prior[0].StoppingTask != "T3" || prior[0].Replacement != "" ||
+		prior[1].StoppingTask != "T4" || stopped.Tasks[0].State != "cancelled" || stopped.Tasks[1].State != "stopping" {
+		t.Fatalf("incorrect stop target: %+v", prior)
+	}
+	tb.Jobs[2].State = "accepted"
 	tb.Jobs[2].Department = "D2"
 	if got := view(); got.Tasks[2].Retired[0].Replacement != "" {
 		t.Fatal("cross-team candidate")

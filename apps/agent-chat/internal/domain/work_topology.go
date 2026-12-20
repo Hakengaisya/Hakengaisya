@@ -50,9 +50,10 @@ type TopologyDepartment struct {
 }
 
 type RetiredInput struct {
-	ID          string `json:"id"`
-	Reason      string `json:"reason"`
-	Replacement string `json:"replacement,omitempty"`
+	StoppingTask string `json:"stopping_task,omitempty"`
+	ID           string `json:"id"`
+	Reason       string `json:"reason"`
+	Replacement  string `json:"replacement,omitempty"`
 }
 
 type TopologyTask struct {

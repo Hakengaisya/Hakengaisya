@@ -201,7 +201,7 @@ func retiredInput(tb *taskBoard, byID map[string]int, department, id string) (do
 		seen[job.ID] = true
 		switch job.State {
 		case "stopping":
-			ref.Reason = "stopping"
+			ref.Reason, ref.StoppingTask = "stopping", job.ID
 			return ref, true
 		case "cancelled":
 			ref.Reason = "cancelled"

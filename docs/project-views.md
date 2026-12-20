@@ -10,6 +10,10 @@ A project can involve several teams working in different channels. A project vie
 
 The selector offers **All projects** and the project views that include at least one channel you can read. The count reflects your visible channels. You can filter further by channel, employee, team or task. The same invitation appears once in People. Availability also respects an execution reservation in another channel visible to you.
 
+## Find the responsible person
+
+Select an employee, team or task to follow its current **Reporting line**. Each seat belongs to its own channel. For a departmental transfer, **Handoff responsibility** lists the two current leads. The receiving lead controls local assignment. A change of lead does not rewrite historical authorship. Review and approval still follow the task policy.
+
 ## Inspect project history
 
 Select a view, then choose **Project history**. Work history opens with the same authorized channel set. The project and channel selectors can narrow the timeline, decisions, returns, missing logs and employee or team archives. A task number remains local to its channel. The Hub applies the channel filter before the page limit and checks note visibility separately for each record.

@@ -12,6 +12,11 @@ Use a disposable project for the first run. Give each participant a separate, sc
 2. Require ten named reviewers at 80%. Stop at nine votes, then observe eight approvals in ten. Repeat with seven approvals. Check the responsible reviewer, dissent, version, correction and evidence. A stale retry must leave the recorded outcome intact.
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
+## D07 · Reporting lines and handoff responsibility
+
+1. Give the director a top-level department, a second lead a child team, and assign work to a child employee. Check the direct supervisor and upward path. A director leading the parent appears only once. A missing or cyclic parent should stop the path without inventing a manager.
+2. Hand off an accepted delivery. Inspect the sending and receiving leads, worker and current review status. Follow a supervisor to their own seat. Verify the same view as an employee in the authorized channel and use a narrow viewport.
+
 ## D43 · Replaced inputs in topology
 
 1. In one department, queue two tasks on the same input. Revise the working input, then confirm the stop. Verify the graph shows the original dependencies and just one distinct replacement line. The downstream tasks stay blocked.
