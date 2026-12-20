@@ -230,6 +230,12 @@ The test opens a private temporary database and five invited MCP sessions. The o
 
 This exercises actual Hub requests, policy decisions, SQLite persistence and file checks. The driver stands in for model clients. A passing run supplies no model timing, token savings or human approval.
 
+## D44 · Recover a missed Work notice
+
+Use a disposable Hub and simulated runners. Lose a timer after committing an assignment. Check that a disabled loop leaves it untouched and concurrent checks claim one undelivered notice. Reopen the store, inspect the receipt and compare the worker's task version and read positions. A simulated process start alone does not complete work.
+
+Check separately for an active listener, sibling turn, live or unknown MCP connection, pending timer, conflict backoff, cooldown, revoked work role, muted or offline member, exhausted room, pause, cancellation, shutdown, unrelated chat and a notice that was already delivered. Check stop and direct-review targets. A failed attempt, silent exit or unknown outcome must produce no second launch.
+
 ## D44 · Check a resume after restart
 
 Use disposable Hub stores with a fake runner. Restart after a failed start, a nonzero exit, an interrupted attempt and an exit without a read receipt. Check the notice ID, wait reason and unread cursor. A restart or pause toggle must not start the same notice again. A fresh eligible notice must still reach one client. Race two attempts on the same trigger and try a late result after a rebind. An unattempted trigger should still recover. Confirm that raw diagnostics and client prompts never enter the attempt record.

@@ -382,6 +382,14 @@ To recover an interrupted attempt, first verify that the previous client process
 
 A later eligible notice received during a failed run can still start its own attempt. A late process exit cannot set a replacement conversation to idle. A client that takes messages already waiting for it is marked `working`, as one woken by a wait is, so a wake queued for the same message does not resume its conversation a second time. If it then stays silent, it becomes idle after the presence timeout and the queued wake runs.
 
+### Recover a missed Work notice
+
+The periodic Hub check is **off by default**. An owner who has approved the cost of resuming local clients can set `serve --work-recovery 60s` at startup. The interval must be between 15 seconds and one hour. Omit the flag or use zero to disable it. Each check can start one client and may incur provider charges. A notice must be at least one interval old.
+
+The check covers an existing unattempted, undelivered notice for an assignment, a direct review or a required stop. It requires an idle invited CLI seat with auto-wake enabled, its original conversation, current channel access and the applicable Work role. The employee can still confirm a stop after losing execution rights. The Hub checks the current board, notice, room budget and other seats for that conversation. It defers to active listeners, live MCP sessions, normal wake timers, running attempts and cooldowns. It skips ordinary chat, checklist prose, general claims, peer ballots and proposal work.
+
+Recovery leaves the task and read positions alone. Inspect the notice and actual client response in Work. An interrupted attempt requires the existing owner check. A failed or silent attempt is never automatically retried by this check. The Hub cannot attest that an external desktop process is idle or that a model actually resumed.
+
 ## Change one task in flight
 
 Select **Change task** or **Cancel task**. Changes to queued or assigned work take effect immediately. For a working employee these operations first send a targeted stop request and retire the old task version. Other tasks keep their versions. When the worker reaches a safe point it confirms outstanding writes have stopped, and the replacement can use the same seat. If the worker disconnects, the owner can supply independent stop evidence with **Verify stop**. Until that confirmation, conflicting writes stay blocked. There is no hard interrupt of arbitrary provider inference.

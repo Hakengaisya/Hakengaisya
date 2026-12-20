@@ -139,7 +139,7 @@ func printUsage() {
 
 Usage:
   %[3]s license    Show copyright notices and the GNU GPL version 3 [--notice] [--license]
-  %[3]s serve      [--addr %[4]s] [--db <path>] [--token <secret>] [--allow-non-loopback] [--allowed-origins <list>] [--tunnel-interface <name>] [--open]
+  %[3]s serve      [--addr %[4]s] [--db <path>] [--token <secret>] [--allow-non-loopback] [--allowed-origins <list>] [--tunnel-interface <name>] [--work-recovery 60s] [--open]
   %[3]s mcp-stdio  [--hub %[5]s] [--client <name> | --token <secret>] [--auto-start] [--db <path>]
   %[3]s install    [--clients agy,claude,codex,omp,cursor|all|installed|none] [--dry-run]   Install app and selected /%[6]s integrations
   %[3]s rollback   Activate the previous verified Windows build on the next launch
@@ -216,11 +216,15 @@ func serveWithBrowser(args []string, openBrowserURL func(string)) error {
 	allowNonLoopback := fs.Bool("allow-non-loopback", false, "Allow binding and requests from non-loopback hosts")
 	tunnel := fs.String("tunnel-interface", "", "Require the listen IP to belong to an existing tunnel adapter at startup")
 	origins := fs.String("allowed-origins", envOr(profile.Current.EnvKeys("ALLOWED_ORIGINS"), ""), "Comma-separated browser origins for a non-loopback Hub")
+	recovery := fs.Duration("work-recovery", 0, "Check undelivered Work notices for idle auto-wake seats (0 disables, 15s to 1h, may incur provider charges)")
 	openBrowser := fs.Bool("open", false, "Open the Web UI in your default browser on startup")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
+	if *recovery != 0 && (*recovery < 15*time.Second || *recovery > time.Hour) {
+		return errors.New("--work-recovery requires 0 or a duration between 15s and 1h")
+	}
 	host, _, err := net.SplitHostPort(*addr)
 	if err != nil {
 		return fmt.Errorf("invalid --addr %q: %w", *addr, err)
@@ -349,6 +353,16 @@ func serveWithBrowser(args []string, openBrowserURL func(string)) error {
 	}()
 	if err := svc.RestorePendingWakes(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "%s pending wake recovery failed: %v\n", profile.Current.AppName, err)
+	}
+
+	if *recovery > 0 {
+		recoveryCtx, stopRecovery := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			svc.RunWorkRecovery(recoveryCtx, *recovery)
+		}()
+		defer func() { stopRecovery(); <-done }()
 	}
 
 	select {

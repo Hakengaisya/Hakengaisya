@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
@@ -39,7 +40,13 @@ func (s *Store) BeginWakeAttempt(ctx context.Context, m domain.Member, seq int64
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	res, err := s.writer.ExecContext(ctx, `INSERT INTO wake_attempts(member_id,seq,attempt,state,recorded_at)
+	return claimWake(ctx, s.writer, m, seq, attempt, retry, manual)
+}
+
+func claimWake(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, m domain.Member, seq int64, attempt, retry string, manual bool) (bool, error) {
+	res, err := db.ExecContext(ctx, `INSERT INTO wake_attempts(member_id,seq,attempt,state,recorded_at)
         SELECT m.member_id,w.pending_seq,?,'running',? FROM members m
         JOIN member_wakes w USING(member_id)
         JOIN rooms r ON r.slug=m.room_slug

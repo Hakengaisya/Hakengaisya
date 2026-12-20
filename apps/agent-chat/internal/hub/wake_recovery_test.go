@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"sync/atomic"
@@ -11,6 +12,62 @@ import (
 	"github.com/agent-chat/agent-chat/internal/domain"
 	"github.com/agent-chat/agent-chat/internal/store"
 )
+
+func TestWorkRecoveryActionAndGates(t *testing.T) {
+	var board taskBoard
+	if err := json.Unmarshal([]byte(`{"jobs":[
+		{"id":"T1","state":"assigned","worker":"employee"},
+		{"id":"T2","state":"review","worker":"employee","reviewer":"lead"},
+		{"id":"T3","state":"stopping","worker":"employee"},
+		{"id":"T4","state":"review","reviewer":"peer_review","review_policy":{"mode":"cross_review"}},
+		{"id":"T5","state":"working","worker":"employee"},
+		{"id":"T6","state":"assigned","worker":"employee","dispute":"D1"}]}`), &board); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, entry := range []struct{ job, member, want string }{
+		{"T1", "employee", domain.WorkExecute}, {"T1", "lead", ""}, {"T2", "employee", ""}, {"T2", "lead", domain.WorkReview},
+		{"T3", "employee", "stop"}, {"T4", "peer_review", ""}, {"T5", "employee", ""}, {"T6", "employee", ""},
+	} {
+		notices := map[string]store.TaskNotice{entry.job: {Seq: 6, At: now.Add(-time.Minute)}}
+		row := store.PendingWake{MemberID: entry.member, Room: "delivery", Seq: 6}
+		if got := recoveryRole(&board, notices, row, now); got != entry.want {
+			t.Errorf("%s %s: %s", entry.job, entry.member, got)
+		}
+		if recoveryRole(&board, notices, row, now.Add(-time.Hour)) != "" {
+			t.Error("premature retry")
+		}
+		row.Seq++
+		if recoveryRole(&board, notices, row, now) != "" {
+			t.Error("notice mismatch")
+		}
+	}
+	svc := NewService(nil, WithWakeTimings(time.Minute, time.Minute))
+	defer svc.CloseWakeWorkers()
+	const key = "codex:fixture"
+	if svc.recoveryBusy(key) {
+		t.Fatal("idle session unavailable")
+	}
+	svc.wakeLastRun[key] = now
+	if !svc.recoveryBusy(key) {
+		t.Fatal("cooldown")
+	}
+	delete(svc.wakeLastRun, key)
+	svc.wakeInFlight[key] = true
+	if !svc.recoveryBusy(key) {
+		t.Fatal("in flight")
+	}
+	delete(svc.wakeInFlight, key)
+	svc.wakeConflictRetries[key] = 1
+	if !svc.recoveryBusy(key) {
+		t.Fatal("backoff")
+	}
+	delete(svc.wakeConflictRetries, key)
+	svc.wakeTimers[key] = time.NewTimer(time.Hour)
+	if !svc.recoveryBusy(key) {
+		t.Fatal("normal timer")
+	}
+}
 
 func TestInterruptedWorkerRequiresConfirmedRecovery(t *testing.T) {
 	ctx := context.Background()

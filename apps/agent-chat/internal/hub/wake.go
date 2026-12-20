@@ -723,6 +723,7 @@ func (s *Service) emitWakeFailed(roomSlug string, member domain.Member, normHarn
 }
 
 type resumeOptions struct {
+	recovery               *workRecovery
 	manual, force, initial bool
 	confirm                string
 }
@@ -751,6 +752,10 @@ func (s *Service) launchResume(ctx context.Context, room domain.Room, member dom
 	if s.stopping {
 		s.wakeMu.Unlock()
 		return domain.WakeMemberResult{}, errors.New(profile.Current.AppName + " is stopping")
+	}
+	if opts.recovery != nil && (trigger == nil || trigger.Seq <= 0 || s.recoveryBusyLocked(lockKey)) {
+		s.wakeMu.Unlock()
+		return domain.WakeMemberResult{MemberID: member.MemberID, Status: "skipped"}, nil
 	}
 	if s.wakeInFlight[lockKey] {
 		if trigger != nil && trigger.Seq > s.wakePendingSeq[member.MemberID] {
@@ -790,7 +795,7 @@ func (s *Service) launchResume(ctx context.Context, room domain.Room, member dom
 	}
 	s.wakeInFlight[lockKey] = true
 	previous := s.wakeNotes[member.MemberID]
-	if trigger != nil && s.wakePendingSeq[member.MemberID] <= trigger.Seq {
+	if opts.recovery == nil && trigger != nil && s.wakePendingSeq[member.MemberID] <= trigger.Seq {
 		delete(s.wakePendingSeq, member.MemberID)
 	}
 	s.wakeMu.Unlock()
@@ -809,13 +814,19 @@ func (s *Service) launchResume(ctx context.Context, room domain.Room, member dom
 		if (!opts.manual || opts.confirm != "") && s.isWaiting(member.MemberID) {
 			s.wakeMu.Lock()
 			delete(s.wakeInFlight, lockKey)
-			if !opts.manual {
+			if !opts.manual && opts.recovery == nil {
 				s.wakePendingSeq[member.MemberID] = max(s.wakePendingSeq[member.MemberID], triggerSeq)
 			}
 			s.wakeMu.Unlock()
 			return domain.WakeMemberResult{MemberID: member.MemberID, Status: "already_active"}, nil
 		}
-		claimed, err := s.store.BeginWakeAttempt(ctx, member, triggerSeq, wakeID, retry, opts.manual)
+		var claimed bool
+		var err error
+		if opts.recovery != nil {
+			claimed, err = s.claimRecovery(ctx, member, triggerSeq, wakeID, opts.recovery)
+		} else {
+			claimed, err = s.store.BeginWakeAttempt(ctx, member, triggerSeq, wakeID, retry, opts.manual)
+		}
 		if err != nil || !claimed {
 			s.wakeMu.Lock()
 			delete(s.wakeInFlight, lockKey)
@@ -828,6 +839,9 @@ func (s *Service) launchResume(ctx context.Context, room domain.Room, member dom
 	}
 	note.Attempt = wakeID
 	s.wakeMu.Lock()
+	if opts.recovery != nil && s.wakePendingSeq[member.MemberID] <= triggerSeq {
+		delete(s.wakePendingSeq, member.MemberID)
+	}
 	s.wakeLastRun[lockKey] = now
 	s.wakeNotes[member.MemberID] = note
 	s.wakeMu.Unlock()
@@ -848,7 +862,7 @@ func (s *Service) launchResume(ctx context.Context, room domain.Room, member dom
 		note.State, note.At = wakeFinished, time.Now()
 		if err != nil {
 			note.State, note.Err = wakeFailed, err.Error()
-			note.Retryable = isCodexThreadStoreConflict(err)
+			note.Retryable = opts.recovery == nil && isCodexThreadStoreConflict(err)
 		}
 		s.wakeMu.Lock()
 		delete(s.wakeInFlight, lockKey)
@@ -966,7 +980,7 @@ func (s *Service) launchResume(ctx context.Context, room domain.Room, member dom
 			return
 		}
 
-		if isCodexThreadStoreConflict(waitErr) {
+		if opts.recovery == nil && isCodexThreadStoreConflict(waitErr) {
 			if trigger != nil {
 				freshMember, mErr := s.store.GetMember(finishCtx, room.Slug, member.MemberID)
 				if mErr != nil || freshMember.Removed || freshMember.Muted || !freshMember.AutoWake ||
