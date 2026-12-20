@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ahead, deliveryMatches, listenerState, dependencies, earlierGoal, handoffTeams, jobKey, matchesRevision, reportingLine, revisionIntent, staffCapacity, summarize, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
+import { ahead, deliveryMatches, listenerState, dependencies, earlierGoal, handoffTeams, jobKey, matchesRevision, reportingLine, revisionIntent, sourceLinks, staffCapacity, summarize, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
 
 function seat(room: string, extra: Partial<Seat> = {}): Seat {
   return { room, member_id: room + "-member", status: "online", listener_active: true,
@@ -70,6 +70,19 @@ test("same ticket number in two channels keeps reviews separate from execution",
   assert.equal(jobKey(people[0].execution[0]),"beta/T1");
   assert.equal(jobs.length,2);
   assert.equal(inspect([one]).people[0].state,"idle");
+});
+
+test("a task source is independent from notices, questions and a private checklist", () => {
+  const checklist = {room:"todo-list",item:"rm_example1"};
+  const j = task("T1",{message_seq:9,message_changed:true,checklist});
+  assert.deepEqual(sourceLinks(j),{message:{seq:9,changed:true},checklist});
+  assert.deepEqual(waitLinks(j),{});
+  assert.equal(sourceLinks({...j,checklist:undefined}).message?.seq,9);
+  for (const message_seq of [undefined,0,-2,1.5,Number.MAX_SAFE_INTEGER+1]) {
+    assert.deepEqual(sourceLinks({...j,message_seq}),{message:undefined,checklist});
+  }
+  for (const bad of [{room:""}, {room:"other/room"}, {item:""}, {item:"not-an-item"}])
+    assert.equal(sourceLinks({...j,checklist:{...checklist,...bad}}).checklist,undefined);
 });
 
 test("live room questions and task notices use distinct verified sequence numbers", () => {

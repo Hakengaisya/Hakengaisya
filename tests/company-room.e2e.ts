@@ -348,6 +348,29 @@ test('chat intake queues a same-room task with an exact source version and no co
   assert.equal(sourceTask.message_seq, ref.seq);
   assert.equal(Object.hasOwn(sourceTask, 'message_source'), false);
   assert.equal(JSON.stringify(sourceTask).includes(message.content), false);
+  const fromTopology = async () => {
+    type Entry = { id: string; message_seq?: number; message_changed?: boolean };
+    const view = await hub.request<{ rooms: { room: string; tasks: Entry[] }[] }>(
+      'work-topology?server_id=home',
+      'GET',
+      undefined,
+      worker.token,
+    );
+    const tasks = view.rooms.find((r) => r.room === 'general')?.tasks;
+    assert.ok(tasks);
+    for (const hidden of [
+      'message_source',
+      message.content,
+      'A different request',
+      ref.created_at,
+    ]) {
+      assert.equal(JSON.stringify(tasks).includes(hidden), false);
+    }
+    return tasks;
+  };
+  const initial = await fromTopology();
+  assert.equal(initial[0].message_seq, ref.seq);
+  assert.equal(initial[0].message_changed, undefined);
   const edited = (
     await worker.tool('edit_message', {
       member_id: worker.member,
@@ -366,8 +389,21 @@ test('chat intake queues a same-room task with an exact source version and no co
   assert.equal(revised.board.jobs.length, 2);
   assert.equal(revised.board.jobs[1].message_source?.edited_at, edited.edited_at);
   assert.deepEqual(revised.board.jobs[0].message_source, ref);
+  const afterEdit = await fromTopology();
+  assert.deepEqual(
+    afterEdit.map((j) => [j.id, j.message_seq, j.message_changed]),
+    [
+      [job.id, ref.seq, true],
+      [revised.board.jobs[1].id, ref.seq, undefined],
+    ],
+  );
   await worker.tool('recall_message', { member_id: worker.member, seq: ref.seq });
   await assert.rejects(lead.act(next), /source message changed/);
+  const afterRecall = await fromTopology();
+  assert.equal(afterRecall.length, 2);
+  assert.ok(
+    afterRecall.every((j) => j.message_seq === undefined && j.message_changed === undefined),
+  );
   const final = await hub.owner();
   assert.equal(final.board.jobs.length, 2);
   assert.equal(JSON.stringify(final.board).includes('A different request'), false);
@@ -4175,7 +4211,13 @@ test('a revised chat request survives a restart and passes a checked artifact be
   assert.equal(updated.board.jobs.length, 2);
   assert.equal(updated.board.goal_version, 2);
   const topologyGoals = async () => {
-    type Brief = { id: string; state: string; goal_version: number; next_goal_version?: number };
+    type Brief = {
+      id: string;
+      state: string;
+      goal_version: number;
+      next_goal_version?: number;
+      message_seq?: number;
+    };
     type Room = { room: string; goal_version: number; tasks: Brief[] };
     const graph = await hub.request<{ rooms: Room[] }>(
       'work-topology?server_id=home',
@@ -4204,6 +4246,7 @@ test('a revised chat request survives a restart and passes a checked artifact be
     assert.equal(pending?.state, 'stopping');
     assert.equal(pending.goal_version, 1);
     assert.equal(pending.next_goal_version, 2);
+    assert.equal(pending.message_seq, source.seq);
   };
   await pendingGoal();
   assert.equal(updated.board.goals?.[0].actor, 'human_general');
@@ -4278,6 +4321,7 @@ test('a revised chat request survives a restart and passes a checked artifact be
   const replacement = (await topologyGoals()).find((job) => job.id === next.id);
   assert.equal(replacement?.goal_version, 2);
   assert.equal(replacement.next_goal_version, undefined);
+  assert.equal(replacement.message_seq, source.seq);
   assert.equal(next.reuse, true);
   assert.deepEqual(next.message_source, source);
   assert.deepEqual(next.supersedes, { id: original.id, version: 3, revision: updated.revision });
@@ -5189,6 +5233,22 @@ test('two workers race for one list task, one starts it, and rework keeps its so
     tasks: { id: string; blocked_by?: string; can_claim: boolean; roadmap?: unknown }[];
   }>('tasks', 'GET', undefined, remaining.token);
   assert.equal(tasks.tasks[0].roadmap, undefined);
+  const checklist = async (token: string) => {
+    type Entry = { id: string; checklist?: { room: string; item: string } };
+    const graph = await hub.request<{ rooms: { room: string; tasks: Entry[] }[] }>(
+      'work-topology?server_id=home',
+      'GET',
+      undefined,
+      token,
+    );
+    const entries = graph.rooms.find((r) => r.room === 'general')?.tasks;
+    const linked = entries?.find((j) => j.id === task.id);
+    assert.ok(linked);
+    assert.equal(entries?.find((j) => j.id === blocked.receipt?.id)?.checklist, undefined);
+    return linked.checklist;
+  };
+  assert.deepEqual(await checklist(lead.token), { room: slug, item: source.id });
+  assert.equal(await checklist(remaining.token), undefined);
   assert.equal(tasks.tasks[1].blocked_by, task.id);
   assert.equal(tasks.tasks[1].can_claim, false);
   assert.equal(blocked.board.jobs[1].blocked_by, task.id);

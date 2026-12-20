@@ -646,9 +646,11 @@ export const App: React.FC = () => {
           break;
         case "room.created":
         case "room.updated":
+          refreshTopology.current?.();
           setRooms((prev) => upsertRoom(prev, ev.payload));
           break;
         case "room.deleted":
+          refreshTopology.current?.();
           delete lastSyncedReadRef.current[ev.payload.slug];
           drafts.current.delete(ev.payload.slug);
           for (const key of drafts.current.keys()) {
@@ -738,6 +740,7 @@ export const App: React.FC = () => {
           }
           break;
         case "message.updated":
+          refreshTopology.current?.();
           if (ev.payload.reply_to_seq || ev.payload.recalled_at)
             setReplyRefresh((n) => n + 1);
           if (ev.room_slug !== activeSlugRef.current) {
@@ -1577,6 +1580,7 @@ export const App: React.FC = () => {
       return;
     }
     handleSelectRoom(slug);
+    setWorkspacePage(null);
     setRoadmapFocus(id);
   };
   const showPeople = () => {
@@ -1695,7 +1699,7 @@ export const App: React.FC = () => {
           </React.Suspense>
         ) : workspacePage === "topology" ? (
           <React.Suspense fallback={<p role="status">Loading work topology…</p>}>
-            <WorkTopology target={topologyTarget} openMessage={openChatMessage} openUsage={project => { setUsageProject(project); setWorkspacePage("usage"); }}
+            <WorkTopology target={topologyTarget} openChecklist={visitRoadmap} openMessage={openChatMessage} openUsage={project => { setUsageProject(project); setWorkspacePage("usage"); }}
               openHistory={project => { setHistoryProject(project); setWorkspacePage("history"); }}
               owner={owner && !!meta?.token_required} key={JSON.stringify([server.id, self?.id, self?.role, self?.seats, self?.work])}
               server={server} revision={boardRefresh + roadmapReconnect} refresh={refreshTopology}

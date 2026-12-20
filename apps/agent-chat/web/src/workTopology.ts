@@ -60,14 +60,24 @@ export function deliveryMatches(seats: Seat[], channel: string, filter: string) 
 export type Person = { id: string; name: string; seats: Seat[] };
 export type Department = { capacity?: number; requested_capacity?: number; id: string; name: string; lead: string; staff: string[]; parent: string };
 export type TopologyTarget = { room: string; id: string; project?: string; channel?: string };
+const validSequence = (seq?: number) => seq && Number.isSafeInteger(seq) && seq > 0 ? seq : undefined;
+
+export function sourceLinks(task: Task) {
+  const seq = validSequence(task.message_seq);
+  const ref = task.checklist;
+  return {
+    message: seq ? {seq, changed:task.message_changed === true} : undefined,
+    checklist: ref && /^[a-z0-9][a-z0-9-]{0,47}$/.test(ref.room) && /^rm_[a-z0-9]+$/.test(ref.item) ? ref : undefined,
+  };
+}
+
 export function waitLinks(task: Task) {
   const wait = task.wait;
   if (!wait || closed(task)) return {};
-  const valid = (seq?: number) => seq && Number.isSafeInteger(seq) && seq > 0 ? seq : undefined;
   return {
     question: wait.reason === "question_wait" && task.state !== "stopping" && wait.for !== "stop"
-      ? valid(wait.question_seq) : undefined,
-    notice: wait.notice ? valid(wait.notice_seq) : undefined,
+      ? validSequence(wait.question_seq) : undefined,
+    notice: wait.notice ? validSequence(wait.notice_seq) : undefined,
   };
 }
 
@@ -77,6 +87,7 @@ export type RevisionIntent = TopologyTarget & {
   department: string; worker: string;
 };
 export type Task = {
+  message_seq?: number; message_changed?: boolean; checklist?: {room:string;item:string};
   goal_version?: number; next_goal_version?: number;
   can_revise?: boolean; change_pending?: boolean;
   prior?: { id: string; version: number; revision: number; worker?: string; stop_revision?: number; same_conversation?: boolean };

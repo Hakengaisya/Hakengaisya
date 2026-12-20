@@ -227,6 +227,8 @@
 .wt-questions, .wt-earlier { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px;
   color: var(--signal-accent); font-size: 12px; font-weight: 560; }
 .wt-questions:hover, .wt-questions[aria-pressed="true"], .wt-earlier:hover, .wt-earlier[aria-pressed="true"] { background: var(--signal-accent-soft); }
+.wt-sources { display: grid; justify-items: start; gap: 3px; border-top: 1px solid var(--hairline); margin: 10px 0; padding-top: 7px; }
+.wt-sources small { color: var(--gold); }
 .wt-wait-next { display: grid; justify-items: start; border-top: 1px solid var(--hairline); margin-top: 9px; padding-top: 6px; }
 .wt-wait-next > button { padding-block: 5px; }
 .wt-hint { padding: 12px; background: var(--soft); border-radius: 8px; margin-top: 12px; }

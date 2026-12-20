@@ -140,7 +140,11 @@ func (s *Service) WorkTopology(ctx context.Context, serverID string) (domain.Wor
 				return domain.WorkTopology{}, err
 			}
 		}
-		out.Rooms = append(out.Rooms, projectTopology(room, &board, waits, a))
+		project := projectTopology(room, &board, waits, a)
+		if err := s.store.AttachTopologySources(ctx, room, view.Revision, project.Tasks); err != nil {
+			return domain.WorkTopology{}, err
+		}
+		out.Rooms = append(out.Rooms, project)
 	}
 	out.Projects, err = s.store.ProjectViews(ctx, serverID)
 	if err != nil {

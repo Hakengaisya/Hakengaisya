@@ -9,7 +9,7 @@ import { messageAge } from "../messageTime";
 import { workRoles } from "../workRoles";
 import type { Server } from "../types/domain";
 import {
-  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, handoffTeams, jobKey, listenerState, reportingLine, revisionIntent, seatKey, staffCapacity, statusText, summarize, taskState, waitLinks, wakeReceipt,
+  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, handoffTeams, jobKey, listenerState, reportingLine, revisionIntent, seatKey, sourceLinks, staffCapacity, statusText, summarize, taskState, waitLinks, wakeReceipt,
   type Department, type Employee, type Job, type Model, type Project, type RevisionIntent, type Snapshot, type State, type TopologyTarget,
 } from "../workTopology";
 import "../styles/work-topology.css";
@@ -19,6 +19,7 @@ import { projectSnapshot, type ProjectView } from "../projectViews";
 type Props = {
   target?: TopologyTarget;
   openMessage: (room: string, seq: number) => void;
+  openChecklist: (room: string, item: string) => void;
   openUsage: (project: string) => void;
   openHistory: (project: string) => void;
   owner: boolean;
@@ -233,7 +234,8 @@ function TaskMap({ project, model, jobs, pick, selected }: Plot) {
   </>;
 }
 
-function Inspector({ model, data, selected, pick, openWork, openMessage, owner }: {
+function Inspector({ model, data, selected, pick, openWork, openMessage, openChecklist, owner }: {
+  openChecklist: Props["openChecklist"];
   openMessage: Props["openMessage"];
   owner: boolean;
   model: Model; data: Snapshot; selected: string; pick: PickNode; openWork: Props["openWork"];
@@ -245,6 +247,7 @@ function Inspector({ model, data, selected, pick, openWork, openMessage, owner }
   const dept = room?.departments.find(d => teamKey(room,d) === selected);
   const task = job?.task;
   const {question,notice} = task ? waitLinks(task) : {};
+  const {message,checklist} = task ? sourceLinks(task) : {};
   const section = (label: string, jobs: Job[]) => jobs.length > 0 && <>
     <h4>{label} · {jobs.length}</h4>
     {jobs.map(j => <div className="wt-detail-item" key={jobKey(j)}>
@@ -364,6 +367,15 @@ function Inspector({ model, data, selected, pick, openWork, openMessage, owner }
         {task.state === "review" && <p>Review · {task.peer_review ? "Independent peers" : seatLink(room,task.reviewer)}</p>}
         {room.departments.filter(d => d.id === task.department).map(d =>
           <button key={d.id} onClick={() => pick(teamKey(room,d))}>{d.name}<ChevronRight size={14} /></button>)}
+        {(message || checklist) && <section className="wt-sources" aria-label="Task sources">
+          {message && <button onClick={() => openMessage(room.room,message.seq)}>
+            Source message #{message.seq}<ArrowUpRight size={14}/>
+          </button>}
+          {message?.changed && <small>Edited after capture. Check the assigned brief in Work.</small>}
+          {checklist && <button onClick={() => openChecklist(checklist.room,checklist.item)}>
+            Open checklist item<ArrowUpRight size={14}/>
+          </button>}
+        </section>}
         {reason(job) && <div className="wt-hint">
           <strong>{reason(job)}</strong>
           {task.wait?.since && <p title={task.wait.since}>{messageAge(task.wait.since, Date.now())}</p>}
@@ -444,7 +456,8 @@ function Inspector({ model, data, selected, pick, openWork, openMessage, owner }
   </aside>;
 }
 
-function TopologyBody({ data: snapshot, target, openWork, openMessage, openHistory, openUsage, owner, applyView }: {
+function TopologyBody({ data: snapshot, target, openWork, openMessage, openChecklist, openHistory, openUsage, owner, applyView }: {
+  openChecklist: Props["openChecklist"];
   openMessage: Props["openMessage"];
   target: Props["target"];
   openHistory: Props["openHistory"];
@@ -629,7 +642,7 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openHisto
           {(filter || search || channel || delivery || attention) && <button onClick={() => {setSearch(""); setChannel(""); setFilter(""); setDelivery(""); setAttention("");pick("");}}>Clear filters</button>}
         </div>}
       </div>
-      <Inspector key={selected} openMessage={openMessage} owner={owner} model={model} data={data} selected={selected} pick={choose}
+      <Inspector key={selected} openChecklist={openChecklist} openMessage={openMessage} owner={owner} model={model} data={data} selected={selected} pick={choose}
         openWork={(room,id,change) => openWork(room,id,change && {...change,project,channel})} />
     </div>
   </div>;
@@ -648,6 +661,6 @@ export default function WorkTopology(props: Props) {
     </header>
     {error && <p className="wt-error" role="alert">{error}</p>}
     {!error && !data && <p className="wt-error" role="status">Loading work topology…</p>}
-    {data && <TopologyBody data={data} target={props.target} openMessage={props.openMessage} openWork={props.openWork} openHistory={props.openHistory} openUsage={props.openUsage} owner={props.owner} applyView={applyView} />}
+    {data && <TopologyBody data={data} target={props.target} openChecklist={props.openChecklist} openMessage={props.openMessage} openWork={props.openWork} openHistory={props.openHistory} openUsage={props.openUsage} owner={props.owner} applyView={applyView} />}
   </section>;
 }

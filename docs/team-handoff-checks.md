@@ -13,6 +13,12 @@ Use a disposable project for the first run. Give each participant a separate, sc
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
 
+## D03 · Trace a request from topology
+
+1. Queue a task from a chat message. Attach it to the second item on a list that a worker cannot see. The owner should see both links and the worker should see only the chat link. Check that inspecting the task leaves the worker's read position unchanged.
+2. Edit the message and create another task from the new version. Only the first task should show the edit warning. Verify the jump selects the correct message after a restart and task replacement. Recall the message and confirm both links to it disappear.
+3. Use **Open checklist item** on a narrow display. Confirm that the exact entry expands, even when the list was the last active channel. Verify that reopening the entry for another round hides the old link.
+
 ## D13 · Goal versions across teams
 
 1. Start both teams on v1. Change packaging and the channel goal together. In topology, confirm both original tasks still show v1, the channel shows v2 and only packaging has a proposed v2 replacement. Check that the worker projection contains no goal text.

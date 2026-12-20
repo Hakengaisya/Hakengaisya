@@ -77,7 +77,16 @@ type TopologyRevision struct {
 	SameConversation bool   `json:"same_conversation,omitempty"`
 }
 
+type TopologyChecklist struct {
+	Room string `json:"room"`
+	Item string `json:"item"`
+}
+
 type TopologyTask struct {
+	MessageSeq     int64              `json:"message_seq,omitempty"`
+	MessageChanged bool               `json:"message_changed,omitempty"`
+	Checklist      *TopologyChecklist `json:"checklist,omitempty"`
+
 	GoalVersion   int               `json:"goal_version"`
 	NextGoal      int               `json:"next_goal_version,omitempty"`
 	Prior         *TopologyRevision `json:"prior,omitempty"`

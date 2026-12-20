@@ -32,6 +32,12 @@ Owners and leads can select **tasks awaiting answers** to show the matching task
 
 Use **Open question** to read the original card or **Notice** to check the separate Work event and its delivery status. Both links open the source channel. Inspecting the graph leaves chat cursors and assignments alone. A wait can end when a client stops waiting, even if the question remains open. Check Decisions for outstanding cards. A required stop takes precedence.
 
+## Trace a request
+
+Select a task and choose **Source message** to open the request in the task's channel. **Edited after capture** means the current message differs from the version used to draft the task. Read the assigned brief in Work before changing its scope. A recalled, hidden or cleared message loses its link.
+
+**Open checklist item** reveals the linked Roadmap or Todo entry, including a completed item in the archive. The link requires access to the list and a match to the current round. A new round leaves the old task out. The two links are independent. Viewing details leaves chat read positions alone. Following a link opens the destination with its usual read behavior.
+
 ## Find work on an earlier goal
 
 Select **tasks on earlier goals** to see open tasks whose assigned goal predates their channel's current goal. The count follows the project, channel and search. Each channel numbers its own goals. Linked inputs may appear for context. A single match opens directly.
