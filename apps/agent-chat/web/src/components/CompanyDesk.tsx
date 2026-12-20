@@ -811,7 +811,7 @@ export function CompanyDesk({
                   </div>
                 )}
               </dl>
-              <TaskWait wait={currentWait(room.slug, j, listed.get(j.id))}
+              <TaskWait wait={currentWait(room.slug, j, listed.get(j.id), labelsBySeat)}
                 open={seq => openChat(room.slug, seq)} />
               {j.duplicate_of && <p className="company-note">Duplicate of {j.duplicate_of}. Use the original task or revise this one.</p>}
               {j.blocked_by && <p className="company-note">Waiting on {j.blocked_by} to release its write scope.</p>}

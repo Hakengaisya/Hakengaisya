@@ -74,11 +74,13 @@ export function waitDescription(wait: WaitReason) {
 }
 
 // The task list and Work can arrive in either order during a change.
-export function currentWait(room: string, job: Job, row?: ListedJob) {
+export function currentWait(room: string, job: Job, row?: ListedJob, labels?: ReadonlyMap<string,string>) {
   if (!row || row.room !== room || row.id !== job.id || row.version !== job.version ||
     row.state !== job.state || row.department !== job.department ||
     (row.goal_version ?? 1) !== (job.goal_version ?? 1) ||
     (row.worker ?? "") !== (job.worker ?? "") || (row.reviewer ?? "") !== (job.reviewer ?? "") ||
     job.state === "accepted" || job.state === "cancelled") return;
-  return row.wait;
+  const wait = row.wait;
+  const label = wait?.on && labels?.get(wait.on);
+  return wait && label && label !== wait.on_name ? { ...wait, on_name: label } : wait;
 }

@@ -110,6 +110,25 @@ test("work uses the wait for the current assignment only", () => {
   }
 });
 
+test("Work labels the current waiting seat without changing server evidence", () => {
+  const names = new Map([["worker","Morgan · 123456 (2)"],["lead","Morgan · 654321"]]);
+  const row: ListedJob = {
+    room:"proof",id:"T3",version:1,department:"D2",state:"assigned",worker:"worker",reviewer:"lead",
+    wait:{for:"start",reason:"listening",on:"worker",on_name:"Morgan",next:"Check Work.",notice_seq:11,notice:"delivered"},
+  };
+  const before = structuredClone(row);
+  assert.deepEqual(currentWait("proof",row,row,names),{...row.wait,on_name:names.get("worker")});
+  assert.equal(currentWait("proof",row,row,new Map()),row.wait);
+  assert.equal(currentWait("other",row,row,names),undefined);
+  assert.equal(currentWait("proof",{...row,version:2},row,names),undefined);
+  assert.equal(currentWait("proof",{...row,worker:"new"},row,names),undefined);
+  assert.deepEqual(row,before);
+  const review = {...row,state:"review",wait:{...row.wait!,for:"review",on:"lead"}};
+  assert.equal(currentWait("proof",review,review,names)?.on_name,names.get("lead"));
+  const missing = {...row,wait:{...row.wait!,on:undefined}};
+  assert.equal(currentWait("proof",missing,missing,names)?.on_name,"Morgan");
+});
+
 test("the blocked filter keeps ordinary waits and delivery receipts separate", () => {
   const describe = (reason: string) => waitDescription({ for: "start", reason, next: "Check progress." });
   for (const reason of ["channel_paused", "turn_limit", "seat_offline", "no_listener",
