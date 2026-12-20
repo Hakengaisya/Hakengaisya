@@ -55,6 +55,8 @@ Enforcement: `store/messages.go` before the insert, next to the mute check, with
 
 In a `duty` channel, an unaddressed human message wakes the duty pool: the channel's seats that belong to the channel's duty group or to a `priority` group, and are not removed, not muted and not offline. A channel's explicit duty group overrides a `mentions` setting on that group. When the pool is empty, every AI except `mentions` seats is woken (DEC-022, DEC-046). The message is marked as a fallback only when the channel has duty configured (a duty group or a `priority` seat), so the UI can say that nobody on duty was available; a channel without any duty configuration simply wakes every AI except `mentions` seats. In an `everyone` channel `mentions` seats are skipped the same way.
 
+The owner composer shows the reply rule while drafting. A reply to an agent targets that agent unless the sender mentions someone explicitly. `@all` addresses all agents. These are notification rules, not private messages or confirmation of delivery. The Hub chooses the actual recipients at send time.
+
 Storage: the resolved targets of an unaddressed human message are stored on it when it is written (`routed_to`, plus the fallback flag), so reads, waits, the CLI and the delivery line agree on `wakes_me`. Editing a message recomputes its routing without queuing new wakes, as for mentions in D45. Messages written before this change keep the D45 rule.
 
 ## Delivery

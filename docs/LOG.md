@@ -46,3 +46,8 @@ Copied from answered cards in the project server. Each approved one action; stan
 
 - `docs/DECISIONS.md`: DEC-047 supersedes DEC-009. OMP-Helper coordinates integrated `main` updates and releases (Dev #365-367). Independent work, review and CI continue. The standalone repository is outside this decision.
 - The owner chose to retain all previous versions for the `9762240` Windows release (Dev #331). This is a one-build exception to DEC-011 and DEC-039, not a new retention default. OMP-Helper reported the fast-forward and passing CI in Dev #354-355 and started the release with `keep=0` (Dev #360).
+
+## 2026-12-20 · D45 owner composer reply path
+
+- Arena T48, from the Frontend roadmap through Todo (Dev #643, #689). Typing hid the placeholder and duty and everyone looked alike. `Composer.tsx` and `replyMode.ts` keep the applicable rule visible, including replies, pauses and explicit mention precedence. No draft text is sent to compute a preview; delivery stays with the Hub.
+- Verified: 14 focused web cases, web typecheck and build, `TestHumanReplyPath` and release audit passed. Chrome against a disposable Hub at 1440 and 375 px checked draft restoration, channel changes, pause, duty fallback, replies, mentions overriding replies and broadcast recipients. See [group roles](group-roles.md#wake-and-duty) for the notification rules. No installed client changed.

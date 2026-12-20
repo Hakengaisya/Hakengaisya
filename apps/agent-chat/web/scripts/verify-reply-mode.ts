@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { composerHint, dutyGroupName, replyMode, replyModeText, replyModes } from "../src/replyMode.ts";
+import { composerHint, dutyGroupName, replyGuidance, replyMode, replyModeText, replyModes } from "../src/replyMode.ts";
 
 test("missing or empty reply mode is treated as the duty default", () => {
   assert.equal(replyMode({}), "duty");
@@ -43,4 +43,25 @@ test("only mentions-only channels warn that unaddressed messages wake nobody", (
   for (const room of [{}, { reply_mode: "" as const }, { reply_mode: "duty" as const }, { reply_mode: "everyone" as const }]) {
     assert.equal(composerHint(room), "@ to mention");
   }
+});
+
+test("the owner sees the current default path, including fallback and mentions-only exceptions", () => {
+  const room = { slug: "dev", paused: false, duty_group: "g1", duty_group_name: "Build team" };
+  assert.match(replyGuidance(room, null, []), /Build team and priority agents.*unavailable.*except Mentions only/);
+  assert.match(replyGuidance({ ...room, duty_group: "" }, null, []), /on-duty agents and priority agents/);
+  assert.match(replyGuidance({ ...room, reply_mode: "everyone" }, null, []), /all agents except.*Mentions only/);
+  assert.match(replyGuidance({ ...room, reply_mode: "mentions" }, null, []), /no agent.*still read/);
+});
+
+test("only a current agent reply overrides the default; it cannot leak into another channel", () => {
+  const room = { slug: "dev", paused: false, reply_mode: "mentions" as const };
+  const reply = { room_slug: room.slug, member_id: "worker" };
+  const member = { member_id: "worker", display_name: "Builder", is_human: false, removed: false, client_type: "cli" };
+  assert.match(replyGuidance(room, reply, [member]), /Without mentions: Builder only/);
+  assert.match(replyGuidance({ ...room, paused: true }, reply, [member]), /paused/);
+  for (const other of [{ is_human: true }, { removed: true }, { client_type: "system" }, { member_id: "different" }]) {
+    assert.match(replyGuidance(room, reply, [{ ...member, ...other }]), /no agent/);
+  }
+  assert.match(replyGuidance(room, { ...reply, recalled_at: "2026-12-20" }, [member]), /no agent/);
+  assert.match(replyGuidance({ ...room, slug: "elsewhere" }, reply, [member]), /no agent/);
 });

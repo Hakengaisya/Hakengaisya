@@ -22,7 +22,7 @@ import {
   getClientVisual,
 } from "../types/domain";
 import { queryBeforeCursor } from "../mentions";
-import { composerHint } from "../replyMode";
+import { composerHint, replyGuidance } from "../replyMode";
 import { turnsExhausted, useMessageCheck } from "./ChannelSafety";
 
 import { FileSource } from "./FileSource";
@@ -85,6 +85,7 @@ export const Composer: React.FC<ComposerProps> = React.memo(
   }) => {
     const { check, warning } = useMessageCheck();
     const capped = !owner && turnsExhausted(room);
+    const guidance = owner ? replyGuidance(room, replyTo, members) : "";
     const [text, setText] = useState(() => drafts.get(room.slug) ?? "");
     useEffect(() => {
       drafts.set(room.slug, text);
@@ -562,11 +563,12 @@ export const Composer: React.FC<ComposerProps> = React.memo(
             onKeyDown={handleKeyDown}
             readOnly={sending}
             aria-label="Message"
+            aria-describedby={guidance ? "composer-reply-path" : undefined}
             placeholder={
               (room.channel_type === "announcement" ? "Publish to " : "Message ") +
               room.title +
               "  ·  " +
-              composerHint(room)
+              (owner ? "@ to mention" : composerHint(room))
             }
           />
           <button
@@ -580,6 +582,12 @@ export const Composer: React.FC<ComposerProps> = React.memo(
             <span>Send</span>
           </button>
         </div>
+        {guidance && (
+          <small id="composer-reply-path" style={{ color: "var(--ink-secondary)", fontSize: 12, overflowWrap: "anywhere" }}>
+            {!room.paused && text.includes("@") && <strong>@mentions take priority. @all targets all agents. </strong>}
+            {guidance}
+          </small>
+        )}
       </div>
     );
   },
