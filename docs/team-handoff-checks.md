@@ -13,6 +13,12 @@ Use a disposable project for the first run. Give each participant a separate, sc
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
 
+## D50 · Channel roles in topology
+
+1. Check an employee, a lead, a seat with no explicit grant and a chat-only client. Compare owner, lead and employee views. Verify an explicitly empty group differs from a role set hidden from the viewer. Switch between projects and check that no grant from another channel appears.
+2. Submit a delivery and remove Review from the assigned supervisor in the fixture. Confirm the ticket is blocked without losing its producer, evidence or version. Restore Review and check that the warning clears. A peer ballot and an owner decision should not report this warning.
+3. Change Execute after work starts and verify submission and stop acknowledgement still work. Test the role display at phone width. Inspecting roles must not change them.
+
 ## D49 · Answer a waiting participant
 
 1. Give two channels matching task IDs and notice sequences. Have both employees wait for different questions. Check the count, search and channel filters as the owner. Select the only match on a phone. Verify that the notice and question links highlight different messages in the right channel.

@@ -72,8 +72,8 @@ func TestWorkTopologyUsesOnlyVisibleSeatsAndTasks(t *testing.T) {
 	}
 	for _, p := range full.People {
 		for _, seat := range p.Seats {
-			if seat.Delivery == nil {
-				t.Fatal("lead missing authorized delivery positions")
+			if seat.Delivery == nil || seat.WorkRoles == nil {
+				t.Fatal("lead missing authorized delivery positions or roles")
 			}
 		}
 		if p.Name == "Riley" && (len(p.Seats) != 2 || !p.Seats[0].CanExecute) {
@@ -98,12 +98,12 @@ func TestWorkTopologyUsesOnlyVisibleSeatsAndTasks(t *testing.T) {
 	for _, p := range narrow.People {
 		for _, seat := range p.Seats {
 			if seat.MemberID == limited.Seats[seat.Room] {
-				if seat.Delivery == nil {
-					t.Fatal("own delivery position missing")
+				if seat.Delivery == nil || seat.WorkRoles == nil || strings.Join(*seat.WorkRoles, ",") != "execute,review" {
+					t.Fatal("own delivery position or roles missing")
 				}
 				own++
-			} else if seat.Delivery != nil {
-				t.Fatal("another employee's receipts were exposed")
+			} else if seat.Delivery != nil || seat.WorkRoles != nil {
+				t.Fatal("another employee's receipts or roles were exposed")
 			}
 		}
 	}

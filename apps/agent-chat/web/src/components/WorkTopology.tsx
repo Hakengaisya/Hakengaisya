@@ -6,6 +6,7 @@ import {
 import { request } from "../api/client";
 import { waitDescription } from "../taskWait";
 import { messageAge } from "../messageTime";
+import { workRoles } from "../workRoles";
 import type { Server } from "../types/domain";
 import {
   accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, handoffTeams, jobKey, listenerState, reportingLine, revisionIntent, seatKey, staffCapacity, statusText, summarize, taskState, waitLinks,
@@ -96,6 +97,7 @@ const roomKey = (p: Project) => "room:" + p.room;
 const reason = (j: Job) => {
   const t = j.task;
   if (j.missingExecution) return "Execution role required to start";
+  if (j.missingReview) return "Reviewer lacks review access";
   if (t.retired_inputs?.length && (!t.wait || t.wait.reason === "inputs_pending")) {
     return t.retired_inputs.some(ref => ref.reason === "stopping") ? "Stop pending" : "Retired input";
   }
@@ -300,6 +302,15 @@ function Inspector({ model, data, selected, pick, openWork, openMessage, owner }
           <small>{listenerState(s)}
             {p.held && " · On hold"}{s.muted && s.status === "offline" && " · Muted"}{s.muted && s.listener_active && " · Listening"}
             {s.chat_only ? " · Chat only" : !s.can_execute && " · No execution role"}</small>
+          {s.work_roles && !s.chat_only && <div className="wt-roles">
+            <small>Work roles</small>
+            {s.work_roles.length ? <ul aria-label={"Work roles in " + p.title}>
+              {workRoles.map(({role,label,hint}) => <li key={role} data-granted={s.work_roles?.includes(role)} title={hint}>
+                <span>{label}</span><small>{s.work_roles?.includes(role) ? "Granted" : "None"}</small>
+              </li>)}
+            </ul> : <span>No Work roles</span>}
+            <small>Team position and task policy still apply.</small>
+          </div>}
           {s.delivery && <div className="wt-delivery" data-gap={ahead(s)}>
             <span>Delivered #{s.delivery.delivered} · Read #{s.delivery.read}</span>
             {ahead(s) && <small>Delivery is ahead of reading. Check for a reply or a Work receipt before retrying.</small>}
@@ -339,7 +350,8 @@ function Inspector({ model, data, selected, pick, openWork, openMessage, owner }
         {reason(job) && <div className="wt-hint">
           <strong>{reason(job)}</strong>
           {task.wait?.since && <p title={task.wait.since}>{messageAge(task.wait.since, Date.now())}</p>}
-          {job.missingExecution ? <p>Restore the execution role or reassign this task to an eligible employee.</p>
+          {job.missingReview ? <p>Check the assigned reviewer's Work roles with the owner. This delivery still needs a decision.</p>
+            : job.missingExecution ? <p>Restore the execution role or reassign this task to an eligible employee.</p>
             : task.wait?.next && !(task.retired_inputs?.length && task.wait.reason === "inputs_pending") && <p>{task.wait.next}</p>}
           {task.wait && <div className="wt-wait-next">
             <small>{waitDescription(task.wait).step}

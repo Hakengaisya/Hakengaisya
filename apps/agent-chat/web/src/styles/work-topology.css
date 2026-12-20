@@ -208,6 +208,10 @@
 .wt-revision strong { font-size: 13px; }
 .wt-detail-item { display: grid; gap: 2px; padding: 9px 0; border-top: 1px solid var(--hairline); }
 .wt-detail-item button { justify-content: space-between; }
+.wt-roles { display: grid; gap: 5px; margin: 7px 0; }
+.wt-roles ul { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5px; }
+.wt-roles li { padding: 6px 9px; display: grid; gap: 2px; background: var(--soft); border-radius: 6px; font-size: 12px; }
+.wt-roles li[data-granted="true"] small { color: var(--mint); }
 .wt-delivery { display: grid; gap: 4px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink-secondary); }
 .wt-delivery[data-gap="true"] span, .wt-body .wt-gap-label { color: var(--gold); }
 .wt-body .task-tools:has(select[aria-label="Delivery status"]) label:not(:first-child) { flex: 1 1 124px; }

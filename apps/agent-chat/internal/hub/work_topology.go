@@ -70,16 +70,24 @@ func (s *Service) WorkTopology(ctx context.Context, serverID string) (domain.Wor
 				out.People = append(out.People, domain.TopologyPerson{ID: id, Name: m.DisplayName})
 			}
 			roles, invited := view.WorkRoles[m.MemberID]
+			chatOnly := managedClient(m.ClientType)
+			if chatOnly {
+				roles = nil
+			} else if !invited {
+				roles = domain.WorkRoles
+			}
 			m = s.withListener(m)
 			var delivery *domain.TopologyDelivery
+			var workRoles *[]string
 			if a == nil || a.Role == "lead" || a.Seats[room.Slug] == m.MemberID {
+				visible := append([]string{}, roles...)
+				workRoles = &visible
 				delivery = &domain.TopologyDelivery{Read: m.LastReadSeq, Delivered: m.LastDeliveredSeq, ListenerStarted: m.ListenerStarted, AutoWake: m.AutoWake}
 			}
-			chatOnly := managedClient(m.ClientType)
 			out.People[i].Seats = append(out.People[i].Seats, domain.TopologySeat{
 				Room: room.Slug, MemberID: m.MemberID, Status: m.Status, Muted: m.Muted, ChatOnly: chatOnly,
-				ListenerActive: m.ListenerActive, Delivery: delivery,
-				CanExecute: !chatOnly && (!invited || slices.Contains(roles, domain.WorkExecute)),
+				ListenerActive: m.ListenerActive, Delivery: delivery, WorkRoles: workRoles,
+				CanExecute: slices.Contains(roles, domain.WorkExecute),
 			})
 		}
 		var board taskBoard

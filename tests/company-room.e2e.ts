@@ -2383,6 +2383,26 @@ test('assignment evidence compares only the direct team and the same declared wo
   const producerAccess = (
     await hub.request<{ self: { id: string } }>('directory', 'GET', undefined, producer.token)
   ).self;
+  const topologySeat = async (token?: string) => {
+    type Seat = { room: string; member_id: string; work_roles?: string[]; can_execute: boolean };
+    const report = await hub.request<{ people: { seats: Seat[] }[] }>(
+      'work-topology?server_id=home',
+      'GET',
+      undefined,
+      token,
+    );
+    assert.doesNotMatch(
+      JSON.stringify(report),
+      /Review observers|private-file|conversation_ref|access_ids/,
+    );
+    const seat = report.people
+      .flatMap((p) => p.seats)
+      .find((s) => s.room === 'general' && s.member_id === producer.member);
+    assert.ok(seat);
+    return seat;
+  };
+  assert.deepEqual((await topologySeat()).work_roles, ['execute', 'review']);
+  assert.equal((await topologySeat(other.token)).work_roles, undefined);
   const restricted = await hub.request<{ id: string; revision: number }>('groups', 'POST', {
     server_id: 'home',
     name: 'Review observers',
@@ -2394,6 +2414,11 @@ test('assignment evidence compares only the direct team and the same declared wo
     (await lead.tool('company_board', compare)).members.find(
       (r: { member: string }) => r.member === producer.member,
     );
+  for (const viewer of [undefined, lead.token, producer.token]) {
+    const seat = await topologySeat(viewer);
+    assert.deepEqual(seat.work_roles, ['review']);
+    assert.equal(seat.can_execute, false);
+  }
   const unavailable = await currentRow();
   assert.deepEqual(unavailable, { ...row, availability: 'no_execute' });
   await assert.rejects(
@@ -2401,7 +2426,15 @@ test('assignment evidence compares only the direct team and the same declared wo
     /allow taking work/,
   );
   await assert.rejects(producer.tool('company_board', compare), /department lead/);
-  await hub.request(`groups/${restricted.id}`, 'PATCH', { ...restricted, work: ['execute'] });
+  const empty = await hub.request<{ id: string; revision: number }>(
+    `groups/${restricted.id}`,
+    'PATCH',
+    { ...restricted, work: [] },
+  );
+  assert.deepEqual((await topologySeat(lead.token)).work_roles, []);
+  assert.equal((await topologySeat(other.token)).work_roles, undefined);
+  await hub.request(`groups/${restricted.id}`, 'PATCH', { ...empty, work: ['execute'] });
+  assert.deepEqual((await topologySeat()).work_roles, ['execute']);
   assert.deepEqual(await currentRow(), row);
   assert.equal((await hub.owner()).revision, queued.revision);
   assert.equal((await producer.inbox()).items[0].action, 'claim');

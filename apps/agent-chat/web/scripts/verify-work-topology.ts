@@ -140,6 +140,24 @@ test("losing execution authority blocks starting, but permits finishing and stop
   }
 });
 
+test("missing review access only blocks a known direct reviewer in the source channel", () => {
+  const p = room("a",task("T1",{state:"review",worker:"other",reviewer:"a-member"}));
+  const sameID = seat("b",{member_id:"a-member",work_roles:["review"]});
+  for (const restricted of [seat("a",{work_roles:[]}),seat("a",{work_roles:["execute"]}),seat("a",{chat_only:true})]) {
+    const model=inspect([p,room("b")],[sameID,restricted]);
+    assert.equal(model.jobs[0].missingReview,true);
+    assert.equal(model.jobs[0].blocked,true);
+    assert.equal(model.people[0].execution.length,0);
+  }
+  for (const visible of [seat("a"),seat("a",{work_roles:["review"]})])
+    assert.equal(inspect([p],[visible]).jobs[0].missingReview,false);
+  p.tasks[0].peer_review=true;
+  assert.equal(inspect([p],[seat("a",{work_roles:[]})]).jobs[0].missingReview,false);
+  p.tasks[0].peer_review=false;
+  p.tasks[0].reviewer="human_a";
+  assert.equal(inspect([p],[seat("a",{work_roles:[]})]).jobs[0].missingReview,false);
+});
+
 test("review obligations are separate and peer decisions do not reserve an individual", () => {
   const p = room("a",task("T1",{state:"review",worker:"other",reviewer:"a-member"}));
   assert.equal(inspect([p]).people[0].reviews.length,1);

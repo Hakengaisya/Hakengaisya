@@ -1,7 +1,9 @@
 import type { WaitReason } from "./taskWait";
+import type { WorkRole } from "./types/domain";
 import type { ProjectView } from "./projectViews";
 
 export type Seat = {
+  work_roles?: WorkRole[];
   room: string; member_id: string; status: string; listener_active: boolean;
   can_execute: boolean; muted: boolean; chat_only: boolean;
   delivery?: {read: number; delivered: number; listener_started: boolean; auto_wake: boolean};
@@ -120,7 +122,7 @@ export function handoffTeams(p: Project,t: Task) {
 }
 
 export type Snapshot = { projects?: ProjectView[]; server_id: string; rooms: Project[]; people: Person[] };
-export type Job = { project: Project; task: Task; blocked: boolean; missingExecution: boolean };
+export type Job = { project: Project; task: Task; blocked: boolean; missingExecution: boolean; missingReview: boolean };
 export const statusText = {
   working: "Working", assigned: "Not started", queued: "Unassigned", review: "In review",
   stopping: "Stopping", accepted: "Accepted", cancelled: "Cancelled",
@@ -154,17 +156,20 @@ export function summarize(data: Snapshot, blockedWait: (wait: WaitReason) => boo
       const seat = worker?.seats.find(s => s.room === project.room);
       const executing = ["working", "assigned", "stopping"].includes(task.state);
       const missingExecution = task.state === "assigned" && !!seat && !seat.can_execute;
-      const blocked = !closed(task) && Boolean(missingExecution || project.held || task.retired_inputs?.length || task.waiting_for?.length || task.blocked_by ||
+      const reviewer = task.state === "review" && !task.peer_review ? lookup(project, task.reviewer) : undefined;
+      const reviewSeat = reviewer?.seats.find(s => s.room === project.room && s.member_id === task.reviewer);
+      const missingReview = !!reviewSeat && (reviewSeat.chat_only || reviewSeat.work_roles?.includes("review") === false);
+      const blocked = !closed(task) && Boolean(missingExecution || missingReview || project.held || task.retired_inputs?.length || task.waiting_for?.length || task.blocked_by ||
         task.duplicate_of || (task.wait && (blockedWait(task.wait) || task.wait.reason === "question_wait")) ||
         (executing && (seat?.muted || seat?.status === "offline")));
-      const job = { project, task, blocked, missingExecution };
+      const job = { project, task, blocked, missingExecution, missingReview };
       jobs.push(job);
       if (executing) {
         worker?.execution.push(job);
         if (task.replacement && task.replacement !== task.worker) lookup(project, task.replacement)?.execution.push(job);
       } else if (task.state === "review") {
         worker?.submitted.push(job);
-        if (!task.peer_review) lookup(project, task.reviewer)?.reviews.push(job);
+        reviewer?.reviews.push(job);
       }
     }
   }

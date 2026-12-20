@@ -22,6 +22,7 @@ type TopologyDelivery struct {
 }
 
 type TopologySeat struct {
+	WorkRoles      *[]string         `json:"work_roles,omitempty"`
 	Delivery       *TopologyDelivery `json:"delivery,omitempty"`
 	Room           string            `json:"room"`
 	MemberID       string            `json:"member_id"`

@@ -14,6 +14,12 @@ The selector offers **All projects** and the project views that include at least
 
 Select an employee, team or task to follow its current **Reporting line**. Each seat belongs to its own channel. For a departmental transfer, **Handoff responsibility** lists the two current leads. The receiving lead controls local assignment. A change of lead does not rewrite historical authorship. Review and approval still follow the task policy.
 
+## Inspect Work roles
+
+Choose **People**, select a person and inspect **Work roles** under each visible channel. Owners and leads can check other seats in their channels. Other employees see only their own role sets. An empty grant is shown explicitly. A hidden grant says nothing about the person's permissions. Chat-only clients cannot take Work.
+
+**Plan**, **Execute**, **Review** and **Dispatch** reflect the combined grants for that seat. Availability describes execution capacity. Team position, current task, identity and review policy still govern who can act. A direct review whose reviewer has lost Review appears as blocked for viewers who can inspect that grant. The original submission stays in review. A peer ballot has its own eligibility rules.
+
 ## Find tasks awaiting an answer
 
 Owners and leads can select **tasks awaiting answers** to show the matching tasks and their linked inputs. With a single match, the details open directly. The count follows the active project, channel and search. It counts tasks whose next participant is actively waiting for a room answer. A participant can have several responsibilities, so the count can differ from the number of questions.
