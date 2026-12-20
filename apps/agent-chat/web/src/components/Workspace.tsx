@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AtSign,
   ArrowUpRight,
+  BookOpen,
   ChartNoAxesColumn,
   Check,
   ChevronDown,
@@ -123,6 +124,8 @@ export function Navigation({
   reveal,
   tasks,
   usage,
+  history,
+  onHistory,
   onTasks,
   onUsage,
   onAppSettings,
@@ -137,6 +140,8 @@ export function Navigation({
   reveal: (slug: string) => void;
   tasks: boolean;
   usage: boolean;
+  history: boolean;
+  onHistory: () => void;
   onTasks: () => void;
   onUsage: () => void;
   onAppSettings: () => void;
@@ -303,6 +308,11 @@ export function Navigation({
             <ChartNoAxesColumn size={17} />
             Usage
           </button>
+          <button className={"task-link history-nav" + (history ? " tasks-active" : "")} aria-current={history ? "page" : undefined}
+            onClick={() => { setFilter(""); close(); onHistory(); }}>
+            <BookOpen size={17} />
+            Work history
+          </button>
           {owner && (
             <button className="manage-link" onClick={() => present("access")}>
               <ShieldCheck size={17} />
@@ -342,7 +352,7 @@ export function Navigation({
                       key={r.slug}
                       className="channel-link"
                       data-unread={!!activity(r).conversations || undefined}
-                      aria-current={!tasks && !usage && r.slug === room.slug}
+                      aria-current={!tasks && !usage && !history && r.slug === room.slug}
                       title={r.title + " · " + kinds[r.channel_type].title}
                       onClick={() => choose(r.slug)}
                     >

@@ -50,6 +50,7 @@ import { ConnectModal } from "./components/ConnectModal";
 import { DivergenceModal } from "./components/DivergenceModal";
 import { TokenGateModal } from "./components/TokenGateModal";
 
+const WorkHistory = React.lazy(() => import("./components/WorkHistory"));
 const UsageDesk = React.lazy(() => import("./components/UsageDesk"));
 
 function upsertRoom(rooms: Room[], updated: Room): Room[] {
@@ -206,7 +207,7 @@ export const App: React.FC = () => {
   const [navOpen, setNavOpen] = useState(false);
   const [hidePeople, setHidePeople] = useState(false);
   const [work, setWork] = useState(false);
-  const [workspacePage, setWorkspacePage] = useState<"tasks" | "usage" | null>(null);
+  const [workspacePage, setWorkspacePage] = useState<"tasks" | "usage" | "history" | null>(null);
   const showServerPage = workspacePage !== null;
   const [taskFocus, setTaskFocus] = useState<string>();
   const [roadmapFocus, setRoadmapFocus] = useState<string>();
@@ -591,6 +592,7 @@ export const App: React.FC = () => {
         }
       }
       switch (ev.type) {
+        case "work_history.updated":
         case "company.updated":
           setBoardRefresh((r) => r + 1);
           break;
@@ -1579,6 +1581,8 @@ export const App: React.FC = () => {
         key={"nav-" + server.id}
         tasks={workspacePage === "tasks"}
         usage={workspacePage === "usage"}
+        history={workspacePage === "history"}
+        onHistory={() => setWorkspacePage("history")}
         onTasks={() => setWorkspacePage("tasks")}
         onUsage={() => setWorkspacePage("usage")}
         onAppSettings={() => setShowAppSettings(true)}
@@ -1653,7 +1657,14 @@ export const App: React.FC = () => {
             </div>
           </div>
         )}
-        {workspacePage === "usage" ? (
+        {workspacePage === "history" ? (
+          <React.Suspense fallback={<p role="status">Loading work history…</p>}>
+            <WorkHistory key={JSON.stringify([server.id, self?.id, self?.role, self?.seats, self?.work])}
+              server={server} rooms={rooms} self={self} revision={boardRefresh + roadmapReconnect}
+              nav={() => setNavOpen(true)} close={() => setWorkspacePage(null)} openWork={openProjectTask}
+              openMessage={openChatMessage} />
+          </React.Suspense>
+        ) : workspacePage === "usage" ? (
           <React.Suspense fallback={<p role="status" className="usage-loading">Loading usage…</p>}>
             <UsageDesk key={JSON.stringify([server.id, self?.id, self?.role, self?.seats])}
               server={server} rooms={rooms} self={self} revision={boardRefresh + roadmapReconnect}

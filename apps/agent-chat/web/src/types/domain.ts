@@ -449,6 +449,7 @@ export type WSEvent =
   | { type: "channels.added"; ts: string }
   | { type: "workspace.changed"; ts: string }
   | { type: "company.updated"; room_slug: string; ts: string; payload: {revision: number} }
+  | { type: "work_history.updated"; room_slug: string; ts: string }
   | { type: "roadmap.updated"; room_slug: string; ts: string; payload: RoadmapItem[] }
   | { type: "snapshot"; ts: string; payload: { rooms: Room[]; boot_id?: string; event_seq?: number; resync?: boolean } }
   | { type: "resumed"; ts: string; payload: { boot_id: string; event_seq: number; replayed: number } }
@@ -602,6 +603,8 @@ export function parseWSEvent(raw: unknown): WSEvent | null {
     case "server.updated": return { type: "server.updated", ts: raw.ts };
     case "groups.changed": return {type: "groups.changed", ts:raw.ts};
     case "workspace.changed": return {type: "workspace.changed", ts:raw.ts};
+    case "work_history.updated":
+      return roomSlug ? { type: "work_history.updated", room_slug: roomSlug, ts: raw.ts } : null;
     case "company.updated":
       return isRecord(payload) && typeof payload.revision === "number" ? { type: "company.updated", room_slug: roomSlug, ts: raw.ts, payload: { revision: payload.revision } } : null;
     case "roadmap.updated":

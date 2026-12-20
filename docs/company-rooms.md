@@ -542,6 +542,12 @@ The delivery item links back to the source. Only viewers with access to both cha
 
 MCP clients use `update_roadmap` with `op: "route"`, the source `id` and `expected_updated_at`, the destination `target_room`, a new `title`, `details`, `acceptance` and optional `phase`. A batch commits together. An identical retry returns the same linked item. A conflicting brief for that source, round and destination must be resolved on the existing item. Reopening the source starts another round without rewriting the previous delivery. Routing creates no assignments and grants no channel access.
 
+### Work history
+
+Open **Work history** to trace work across the server's project channels. Expand a milestone to browse that employee, department or task, read the source, open Work or add an entry. **Missing logs** lists outstanding employee and department entries. Corrections preserve the original evidence.
+
+Check `work_log_due` in `company_inbox` after a submission or review. Record your own finding, evidence and next step with `write_work_note`. When assigned similar work, examine the source of each `prior_lessons` suggestion. These are scoped observations and confer no authority. See [server work history](server-history.md) for access, retrieval and evaluation limits.
+
 ### Decisions in Tasks
 
 In **Tasks**, the **Open** view shows up to three requests that need your response above ordinary work. **For you** shows the full list. Filter by the source or project channel. Search by author, title, task ID, type or message number. A blocking question comes before other cards. Open a row to answer the original question or inspect the decision card. The task ID on a linked delivery goes directly to the matching task in Work. An assigned review without a card opens Work directly.

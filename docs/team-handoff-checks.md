@@ -12,6 +12,14 @@ Use a disposable project for the first run. Give each participant a separate, sc
 2. Require ten named reviewers at 80%. Stop at nine votes, then observe eight approvals in ten. Repeat with seven approvals. Check the responsible reviewer, dissent, version, correction and evidence. A stale retry must leave the recorded outcome intact.
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
+## D53 · Work history across iterations
+
+1. Create two departments and two employees in one team. Submit a proof with one missing row. Confirm the submitter sees a reminder and writes an employee log. Check the lead can read it while the other employee and the unrelated department cannot.
+2. Return the proof, correct it and accept the new version. Add a department entry to the acceptance and correct the entry. Check source messages, both versions, the original team name and the two submission attempts. Repeat the same request and verify only one entry exists.
+3. Rename the team, assign the same type and difficulty to the second employee and restart the disposable Hub. Check the inbox contains the corrected team suggestion, evidence and source. Check that no personal note or obsolete advice traveled with it.
+4. Accept the second task without rework. Check that the comparison shows one return then zero. A different task type should receive no suggestion. Remove lead authority and verify that private employee entries and writes are no longer available to the former lead.
+5. Repeat with the offline and revoked reviewer cases in [server work history](server-history.md). Keep live observations and owner acceptance separate from fixture results.
+
 ## D47 · Check who needs to act
 
 1. Create a question, a blocking clarification, an approval and a ranking. Check the first three in Open, the full set in For you and search by author and channel. Loading the list must leave read cursors intact. Answer one card and cancel another. Restart and find only the remaining cards.

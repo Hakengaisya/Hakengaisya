@@ -364,6 +364,268 @@ test('chat intake queues a same-room task with an exact source version and no co
   assert.equal(JSON.stringify(final.board).includes('A different request'), false);
 });
 
+type RecordItem = {
+  id: number;
+  room: string;
+  task?: string;
+  version?: number;
+  goal_version?: number;
+  revision: number;
+  seq: number;
+  action: string;
+  actor: string;
+  worker?: string;
+  employee?: string;
+  team?: string;
+  title: string;
+  historical?: boolean;
+  previous?: string;
+  attempt?: number;
+  missing_note?: string;
+  comparison?: { task: string; seq: number; earlier_returns: number; current_returns: number };
+  can_write?: string[];
+  notes?: {
+    id: number;
+    actor: string;
+    finding: string;
+    next: string;
+    replaced?: boolean;
+    supersedes?: number;
+  }[];
+};
+
+test('server work history preserves scoped employee and team notes through rework, restart and reassignment', async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'server-history-')), 'hub.db');
+  let h = await launch(db);
+  t.after(() => h.stop());
+  const director = await h.invite('Director');
+  const lead = await h.invite('Publishing');
+  const staff = await h.invite('First writer', 'worker');
+  const next = await h.invite('Second writer', 'worker');
+  const other = await h.invite('Other lead');
+  const general = await director.act({ op: 'open', title: 'Catalog delivery' });
+  const department = (
+    await director.act({ op: 'department', title: 'Print', member: lead.member, capacity: 2 })
+  ).receipt?.id;
+  assert.ok(department);
+  await director.act({ op: 'department', title: 'Support', member: other.member, capacity: 1 });
+  for (const member of [staff.member, next.member])
+    await lead.act({ op: 'staff', member, department });
+  const make = (worker: string, title: string, writes: string[], difficulty = 'standard') =>
+    lead.act({
+      op: 'create',
+      department,
+      title,
+      writes,
+      acceptance: 'All catalog entries present',
+      worker,
+      requirements: { task_type: 'testing', difficulty },
+    });
+  const id = (await make(staff.member, 'First proof', ['proof'])).receipt?.id;
+  assert.ok(id);
+  await staff.act({ op: 'start', id, version: 1 });
+  await staff.act({ op: 'submit', id, version: 2, result: 'Output 1', evidence: '41 entries' });
+  const history = (token?: string, filter = '') =>
+    h.request<{ records: RecordItem[]; next_before?: number }>(
+      `work-history?server_id=home${filter}`,
+      'GET',
+      undefined,
+      token,
+    );
+  const read = async (who: Pick<typeof lead, 'member' | 'tool'>) =>
+    (await who.tool('work_history', { member_id: who.member, task: id })).records as RecordItem[];
+  await assert.rejects(h.request('work-history?room=general&server_id=another'), /ROOM_MISMATCH/);
+  await assert.rejects(
+    h.request('work-history?server_id=another', 'GET', undefined, staff.token),
+    /PERMISSION_DENIED/,
+  );
+  assert.deepEqual((await history(next.token, '&notes_only=true')).records, []);
+  const archive = await history(undefined, `&room=general&member=${staff.member}`);
+  assert.ok(archive.records.some((r) => r.action === 'staff' && r.worker === staff.member));
+  assert.ok(archive.records.every((r) => r.actor === staff.member || r.worker === staff.member));
+  const forLead = await lead.tool('work_history', {
+    member_id: lead.member,
+    employee: staff.member,
+    department,
+  });
+  assert.deepEqual(
+    forLead.records.map((r: RecordItem) => r.id),
+    archive.records.map((r) => r.id),
+  );
+  const [submitted] = await read(staff);
+  assert.equal(submitted.action, 'submit');
+  assert.equal(submitted.version, 3);
+  assert.equal(submitted.goal_version, 1);
+  assert.equal(submitted.attempt, 1);
+  assert.equal(submitted.worker, staff.member);
+  assert.deepEqual(submitted.can_write, ['employee']);
+  assert.equal(submitted.team, 'Print');
+  assert.equal(submitted.missing_note, 'employee');
+  assert.equal((await staff.inbox()).work_log_due[0].record_id, submitted.id);
+  assert.equal((await next.inbox()).work_log_due, undefined);
+  const note = {
+    scope: 'employee',
+    record_id: submitted.id,
+    request_id: 'proof-1-log',
+    finding: 'A missing footer hid the last row',
+    evidence: 'Fixture 41/42',
+    next: 'Try rendering the footer first',
+  };
+  const write = (who: typeof lead, args: object) =>
+    who.tool('write_work_note', { member_id: who.member, ...args });
+  await assert.rejects(write(next, note), /responsibility/);
+  await assert.rejects(write(staff, { ...note, scope: 'department' }), /responsibility/);
+  await assert.rejects(write(staff, { ...note, evidence: ' ' }), /evidence/);
+  await assert.rejects(
+    write(staff, { ...note, member_id: lead.member }),
+    /outside this invitation|own seat/,
+  );
+  const [a, b] = await Promise.all([write(staff, note), write(staff, note)]);
+  assert.equal(a.id, b.id);
+  assert.notEqual(!!a.reused, !!b.reused);
+  await assert.rejects(write(staff, { ...note, next: 'Other' }), /different entry/);
+  assert.equal((await read(lead))[0].notes?.length, 1);
+  assert.equal((await staff.inbox()).work_log_due, undefined);
+  assert.equal((await read(staff))[0].missing_note, undefined);
+  assert.equal((await read(next))[0].notes, undefined);
+  assert.deepEqual((await history(next.token, '&notes_only=true')).records, []);
+  assert.equal((await read(director))[0].notes, undefined);
+  assert.deepEqual(await read(other), []);
+  assert.equal(
+    (await history(other.token)).records.some((r) => r.task === id),
+    false,
+  );
+  assert.equal((await history(undefined, '&notes_only=true')).records.length, 1);
+  assert.equal((await h.owner()).revision, submitted.revision);
+  await lead.act({ op: 'return', id, version: 3, note: 'Missing row', evidence: 'Failed sample' });
+  await lead.act({ op: 'assign', id, version: 4, worker: staff.member });
+  await staff.act({ op: 'start', id, version: 5 });
+  await staff.act({ op: 'submit', id, version: 6, result: 'Output 2', evidence: '42 entries' });
+  await lead.act({ op: 'accept', id, version: 7, note: 'All rows', evidence: 'Compared totals' });
+  const records = await read(lead);
+  const accepted = records[0];
+  assert.equal(accepted.action, 'accept');
+  assert.equal(accepted.version, 7);
+  assert.equal(accepted.worker, staff.member);
+  assert.deepEqual(
+    records.filter((r) => r.action === 'submit').map((r) => r.attempt),
+    [2, 1],
+  );
+  assert.equal(records.find((r) => r.action === 'return')?.worker, staff.member);
+  assert.equal((await read(lead)).length, records.length);
+  const team = {
+    ...note,
+    record_id: accepted.id,
+    scope: 'department',
+    request_id: 'team-report',
+    finding: 'Row count changed',
+    evidence: 'Proof 2 passed',
+    next: 'Compare the printed totals',
+  };
+  assert.equal(accepted.missing_note, 'department');
+  assert.equal((await lead.inbox()).work_log_due[0].record_id, accepted.id);
+  const original = await write(lead, team);
+  assert.equal((await read(lead))[0].missing_note, undefined);
+  const corrected = await write(lead, {
+    ...team,
+    request_id: 'team-erratum',
+    supersedes: original.id,
+    next: 'Verify all 42 rows and footer',
+  });
+  await assert.rejects(
+    write(lead, { ...team, request_id: 'team-duplicate', supersedes: original.id }),
+    /latest entry/,
+  );
+  assert.equal(corrected.supersedes, original.id);
+  await assert.rejects(
+    write(director, { ...team, scope: 'project', supersedes: corrected.id, request_id: 'forged' }),
+    /author/,
+  );
+  const project = await h.request<{ id: number; actor: string }>(
+    'rooms/general/work-notes',
+    'POST',
+    { ...team, scope: 'project', request_id: 'owner-note', finding: 'Release the verified proof' },
+    undefined,
+    'X-Hakengaisya-Owner',
+  );
+  assert.equal(project.actor, 'human_general');
+  const nextId = (await make(next.member, 'Next catalog', ['next'])).receipt?.id;
+  assert.ok(nextId);
+  await lead.act({ op: 'rename_department', department, title: 'Editorial' });
+  assert.ok(general.revision);
+  const snapshot = await history(undefined, `&task=${id}`);
+  const page = await history(undefined, `&task=${id}&limit=2`);
+  assert.equal(page.records.length, 2);
+  const later = await history(undefined, `&task=${id}&before=${page.next_before}`);
+  assert.deepEqual([...page.records, ...later.records], snapshot.records);
+  await h.stop();
+  h = await launch(db);
+  const restored = await h.join('Second writer', next.token);
+  const old = await history(undefined, `&task=${id}`);
+  assert.equal(old.records[0].team, 'Print');
+  assert.equal(old.records[0].notes?.find((r) => r.id === original.id)?.replaced, true);
+  assert.equal(old.records[0].notes?.find((r) => r.id === corrected.id)?.supersedes, original.id);
+  assert.equal(old.records.length, records.length);
+  const inbox = await restored.inbox();
+  assert.equal(inbox.items[0].id, nextId);
+  assert.equal(inbox.prior_lessons.length, 1);
+  assert.equal(inbox.prior_lessons[0].note_id, corrected.id);
+  assert.equal(inbox.prior_lessons[0].next, 'Verify all 42 rows and footer');
+  assert.equal(inbox.prior_lessons[0].source_seq, accepted.seq);
+  assert.doesNotMatch(JSON.stringify(inbox), /missing footer|printed totals|Release the verified/);
+  const back = await h.join('Publishing', lead.token);
+  await restored.act({ op: 'start', id: nextId, version: 1 });
+  assert.equal((await restored.inbox()).prior_lessons[0].note_id, corrected.id);
+  await restored.act({
+    op: 'submit',
+    id: nextId,
+    version: 2,
+    result: 'New proof',
+    evidence: 'Counted rows',
+  });
+  await back.act({ op: 'accept', id: nextId, version: 3, note: 'OK', evidence: '42 entries' });
+  const follow = (await history(undefined, `&task=${nextId}`)).records[0];
+  assert.deepEqual(follow.comparison, {
+    task: id,
+    seq: accepted.seq,
+    earlier_returns: 1,
+    current_returns: 0,
+  });
+  const worker = await h.join('First writer', staff.token);
+  const different = await back.act({
+    op: 'create',
+    department,
+    worker: worker.member,
+    title: 'Not a match',
+    writes: ['different'],
+    acceptance: 'Check',
+    requirements: { task_type: 'research', difficulty: 'standard' },
+  });
+  assert.ok(different.receipt?.id);
+  assert.equal((await worker.inbox()).prior_lessons, undefined);
+  const dir = await h.request<{ self: { id: string } }>('directory', 'GET', undefined, lead.token);
+  await h.request('groups', 'POST', {
+    name: 'No management',
+    server_id: 'home',
+    color: 'green',
+    access_ids: [dir.self.id],
+    work: ['execute'],
+  });
+  await assert.rejects(
+    back.tool('write_work_note', { ...team, member_id: back.member, request_id: 'not-allowed' }),
+    /responsibility/,
+  );
+  assert.doesNotMatch(JSON.stringify(await history(lead.token)), /missing footer/);
+  await assert.rejects(
+    h.request('rooms/general/work-notes', 'POST', { ...team, scope: 'project' }, staff.token),
+    /PERMISSION_DENIED/,
+  );
+  await h.request(`access/${dir.self.id}`, 'DELETE');
+  await assert.rejects(history(lead.token));
+  await assert.rejects(read(back));
+  assert.ok((await history(undefined, '&notes_only=true')).records.length >= 2);
+});
+
 test('a waiting employee links to the room question and keeps the original assignment', async (t) => {
   const hub = await launch(':memory:');
   t.after(() => hub.stop());
@@ -1884,7 +2146,7 @@ test('the Hub removes peer eligibility when an access group takes review away', 
 test('a group change after a vote lets replacement peers finish a linked director ballot', async (t) => {
   const hub = await launch(':memory:');
   t.after(() => hub.stop());
-  const { id, lead, read } = await submittedDelivery(hub, false, {
+  const { id, lead, read, director } = await submittedDelivery(hub, false, {
     mode: 'cross_review',
     required_count: 2,
     pass_ratio: 100,
@@ -1937,6 +2199,49 @@ test('a group change after a vote lets replacement peers finish a linked directo
     last.excluded_votes?.map((v) => v.member),
     [lead.member],
   );
+
+  const previous = await hub.request<{ records: RecordItem[] }>(
+    `work-history?room=general&task=${id}`,
+  );
+  const accepted = previous.records[0];
+  assert.equal(accepted.action, 'accept');
+  assert.equal(accepted.worker, director.member);
+  assert.equal(accepted.version, 3);
+  assert.equal(accepted.seq, card.review?.seq);
+  const entry = await director.tool('write_work_note', {
+    member_id: director.member,
+    record_id: accepted.id,
+    scope: 'department',
+    finding: 'A reviewer lost eligibility after voting.',
+    evidence: `General #${accepted.seq}, excluded vote and two eligible votes`,
+    next: 'Replace a revoked voter. Keep a vote when the reviewer is only offline.',
+    request_id: 'review-regression',
+  });
+  const repeat = await director.act({
+    ...intake,
+    title: 'Verify reviewer availability',
+    request_id: 'offline-check',
+    review_policy: { mode: 'cross_review', required_count: 2, pass_ratio: 100 },
+  });
+  const retry = repeat.receipt?.id;
+  assert.ok(retry && retry !== id);
+  assert.equal((await director.inbox()).prior_lessons[0].note_id, entry.id);
+  await director.act({ op: 'start', id: retry, version: 1 });
+  await director.act({
+    op: 'submit',
+    id: retry,
+    version: 2,
+    result: 'Reviewed',
+    evidence: 'Test offline retention',
+  });
+  await second.act({ ...vote, id: retry });
+  await second.tool('set_status', { member_id: second.member, status: 'offline' });
+  const verified = await alternate.web({ ...vote, id: retry });
+  assert.equal(verified.receipt?.state, 'accepted');
+  const current = await hub.request<{ records: RecordItem[] }>(
+    `work-history?room=general&task=${retry}`,
+  );
+  assert.equal(current.records[0].comparison?.seq, accepted.seq);
 });
 
 type PendingCard = {

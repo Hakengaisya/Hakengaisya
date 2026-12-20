@@ -310,6 +310,36 @@ func (s *Service) readCompanyInbox(ctx context.Context, slug, id, session string
 	if err != nil {
 		return nil, err
 	}
+	if !held && view.Revision > 0 {
+		lessons, lookupErr := s.store.WorkLessons(ctx, room.Slug, id, session, view.Revision)
+		reminders, noteErr := s.store.WorkNoteReminders(ctx, room.Slug, id, session, view.Revision)
+		if lookupErr != nil || noteErr != nil || len(lessons) > 0 || len(reminders) > 0 {
+			var body map[string]json.RawMessage
+			if err = json.Unmarshal(inbox, &body); err != nil {
+				return nil, err
+			}
+			if noteErr != nil {
+				body["reminders_unavailable"] = json.RawMessage("true")
+			} else if len(reminders) > 0 {
+				body["work_log_due"], err = json.Marshal(reminders)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if lookupErr != nil {
+				body["lessons_unavailable"] = json.RawMessage("true")
+			} else if len(lessons) > 0 {
+				body["prior_lessons"], err = json.Marshal(lessons)
+				if err != nil {
+					return nil, err
+				}
+			}
+			inbox, err = json.Marshal(body)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	questions, queryErr := s.store.RoomQuestions(ctx, room.Slug, id, session)
 	if len(questions) > 0 || queryErr != nil {
 		var body map[string]json.RawMessage

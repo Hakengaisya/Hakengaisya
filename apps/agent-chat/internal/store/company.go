@@ -235,5 +235,8 @@ func commitCompany(ctx context.Context, tx *sql.Tx, slug string, actor domain.Me
 	if err != nil {
 		return err
 	}
+	if err := recordMilestone(ctx, tx, slug, actor, c, seq); err != nil {
+		return err
+	}
 	return updateTaskLinks(ctx, tx, slug, c)
 }
