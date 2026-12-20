@@ -17,6 +17,7 @@ const reasons = new Map<string, [string,string]>([
   ["worker_busy", ["Employee busy", "Wait for the current execution to finish or choose a different employee."]],
   ["worker_missing_execute", ["Execution role required", "Check the employee's current work roles."]],
   ["worker_unavailable", ["Employee unavailable", "Check whether the seat is offline, muted or limited to chat."]],
+  ["brief_text_invalid", ["Brief needs editing", "Withdraw this brief and prepare it again with a valid title, acceptance and write paths."]],
   ["matching_task", ["Matching task open", "Check the existing task or pending replacement. Other ready briefs can proceed."]],
   ["write_conflict", ["Write scope in use", "Wait for the existing task to release the overlapping paths."]],
 ]);

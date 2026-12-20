@@ -11,6 +11,10 @@ test("incoming briefs separate readiness from listening and start authority", ()
     assert.equal(description.ready,false);
     assert.ok(description.hint);
   }
+  const invalid = describePlan({...plan,reason:"brief_text_invalid"});
+  assert.equal(invalid.ready,false);
+  assert.equal(invalid.label,"Brief needs editing");
+  assert.match(invalid.hint,/Withdraw/);
   const match = describePlan({...plan,reason:"matching_task",task:"T3"});
   assert.equal(match.ready,false);
   assert.equal(match.label,"Matching task open");

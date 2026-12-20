@@ -2840,6 +2840,44 @@ test('prepared paths agree with the controller on matching, overlapping and dist
   assert.equal((await h.owner()).board.jobs[0].state, 'review');
 });
 
+test('prepared text must fit both the checklist and controller before a quiet delivery', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-text-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const { lead, worker, prepare, wait, todo } = await continuationProject(hub);
+  const limit = '\u{1f4c4}'.repeat(250);
+  for (const extra of [
+    { title: '\ufeff' },
+    { acceptance: '\ufeff\u2029' },
+    { acceptance: `${limit}x` },
+    { writes: ['\ufeff/'] },
+  ]) {
+    await assert.rejects(lead.tool('continue_work', { ...prepare, ...extra }));
+  }
+  assert.deepEqual(
+    (await hub.request<{ items: unknown[] }>('rooms/general/upcoming-work')).items,
+    [],
+  );
+  const input = { ...prepare, acceptance: `  ${limit} `, details: '\u{1f4c4}'.repeat(2400) };
+  const ready = await lead.tool('continue_work', input);
+  await hub.stop();
+  hub = await launch(db);
+  const planner = await hub.join('Planner', lead.token);
+  const employee = await hub.join('Reviewer', worker.token);
+  const step = (await wait(planner, true)).continuation;
+  assert.equal(step.action, 'assigned');
+  assert.equal(step.plan_id, ready.plan_id);
+  const row = (await employee.inbox()).items[0];
+  assert.equal(row.acceptance, limit);
+  const deliveries = (await planner.tool('read_roadmap', { room: todo })).items;
+  assert.equal(deliveries.length, 1);
+  assert.equal(deliveries[0].delivery_check, limit);
+  assert.equal(deliveries[0].details, input.details);
+  assert.equal((await hub.owner()).board.jobs.length, 1);
+});
+
 test('a full Todo list holds its own plan across restart without losing completed history', {
   timeout: 30000,
 }, async (t) => {

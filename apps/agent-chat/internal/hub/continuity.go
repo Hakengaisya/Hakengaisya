@@ -61,7 +61,24 @@ func workPolicySpace(r rune) bool {
 	return (r >= '\t' && r <= '\r') || r == '\ufeff' || r == '\u2028' || r == '\u2029' || unicode.Is(unicode.Zs, r)
 }
 
-// Match taskConstraints in the Work policy, including JavaScript trim and UTF-16 length.
+// The controller measures trimmed labels in UTF-16 units. Roadmap fields also have rune limits.
+func validWorkLabel(value string) bool {
+	text := strings.TrimFunc(value, workPolicySpace)
+	return text != "" && len(utf16.Encode([]rune(text))) <= 500
+}
+
+func deliverableText(brief domain.WorkBrief) bool {
+	if !validWorkLabel(brief.Title) || !validWorkLabel(brief.Acceptance) {
+		return false
+	}
+	for _, path := range brief.Writes {
+		if strings.TrimFunc(path, workPolicySpace) == "" {
+			return false
+		}
+	}
+	return true
+}
+
 func normalizeBriefConstraints(values []string) ([]string, error) {
 	if len(values) > 12 {
 		return nil, planProblem("Supply up to 12 task constraints.")
@@ -69,7 +86,7 @@ func normalizeBriefConstraints(values []string) ([]string, error) {
 	var out []string
 	for _, value := range values {
 		rule := strings.TrimFunc(value, workPolicySpace)
-		if rule == "" || len(utf16.Encode([]rune(rule))) > 500 {
+		if !validWorkLabel(rule) {
 			return nil, planProblem("Supply a task constraint of up to 500 characters.")
 		}
 		if slices.Contains(out, rule) {
@@ -135,6 +152,9 @@ func (s *Service) PrepareWork(ctx context.Context, b domain.WorkBrief, session s
 	b.Writes, err = normalizeBriefPaths(b.Writes)
 	if err != nil {
 		return result, err
+	}
+	if !deliverableText(b) {
+		return result, planProblem("Use nonblank task labels and write paths. Acceptance must fit 500 UTF-16 units.")
 	}
 	items, err := s.store.Roadmap(ctx, b.SourceRoom)
 	if err != nil {
@@ -361,6 +381,9 @@ func matchingDelivery(tb *taskBoard, p domain.PreparedWork) string {
 }
 
 func workerHold(tb *taskBoard, p domain.PreparedWork, worker domain.Member, roles map[string][]string) (string, string) {
+	if !deliverableText(p.WorkBrief) {
+		return "brief_text_invalid", ""
+	}
 	if tb.occupiedSeats()[p.Worker] {
 		return "worker_busy", ""
 	}

@@ -204,6 +204,7 @@ Hold a disposable staging directory open without delete sharing. Release it duri
 11. Put a read-only task in review. Prepare matching work and verify the hold shows the original task ID in Work and topology. Add a different brief for the same Todo list and restart. Check a quiet wait and a delivery separately. Only the independent brief should get a Todo and assignment. The review and the held source must remain unchanged. Repeat with a pending replacement, whitespace differences and reordered write paths.
 12. Fill a disposable Todo list with 499 completed rows. Check that the list can still take one delivery. At 500 rows a pending entry comes first. Once every entry is complete, verify the full list holds its plan, another list can advance and all completed rows remain intact across restart.
 13. Compare paths using the same lowercasing as the controller. Test dotted capital I, final and nonfinal Greek sigma, and combining marks. An equivalent path must hold a duplicate task or an overlapping directory. Check that a distinct spelling still dispatches, an original review remains unchanged and the worker sees the exact requested paths.
+14. Reject blank controller labels and acceptance text above 500 UTF-16 units before saving. Verify a valid boundary delivery after restart. Load an older brief that exceeds the limit, check its hold in Work and verify that the next independent plan still dispatches without rewriting the older one.
 
 ## D04 · Project views
 

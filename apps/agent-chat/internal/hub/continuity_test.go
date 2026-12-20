@@ -784,6 +784,66 @@ func TestContinuationRespectsExistingBoardWorkBeforeRefill(t *testing.T) {
 	}
 }
 
+func TestContinuationSkipsLegacyUndeliverableText(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	b.Acceptance = strings.Repeat("\U0001f4c4", 251)
+	if _, err := h.svc.PrepareWork(ctx, b, "lead"); err == nil {
+		t.Fatal("new plan accepted text that the controller cannot dispatch")
+	}
+	old := domain.PreparedWork{WorkBrief: b, GoalVersion: 1}
+	raw, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.PlanID = "plan_" + domain.KeyHash(string(raw))[:32]
+	if err = h.st.PrepareWork(ctx, old, "lead"); err != nil {
+		t.Fatal(err)
+	}
+	check := func(reason string) {
+		t.Helper()
+		next, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", true)
+		if err != nil || next.PlanID != old.PlanID || next.Reason != reason {
+			t.Fatalf("unexpected result: %+v %v", next, err)
+		}
+		rows, err := h.svc.UpcomingWork(ctx, b.Room)
+		if err != nil || len(rows) != 1 || rows[0].Reason != reason {
+			t.Fatalf("preview: %+v %v", rows, err)
+		}
+	}
+	check("brief_text_invalid")
+	list, err := h.svc.UpdateRoadmap(ctx, b.TodoRoom, []domain.RoadmapChange{{Op: "add", Title: new("Prior entry")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("todo_pending")
+	if _, err = h.svc.UpdateRoadmap(ctx, b.TodoRoom, []domain.RoadmapChange{{Op: "update", ID: list[0].ID, Status: new(domain.RoadmapDone)}}); err != nil {
+		t.Fatal(err)
+	}
+	check("brief_text_invalid")
+	items, err := h.svc.UpdateRoadmap(ctx, b.SourceRoom, []domain.RoadmapChange{{Op: "add", Title: new("Index")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Item = items[1].ID
+	b.ExpectedUpdatedAt = items[1].UpdatedAt.Format(time.RFC3339Nano)
+	b.Title = "Independent pages"
+	b.Acceptance = strings.Repeat("\U0001f4c4", 250)
+	valid, err := h.svc.PrepareWork(ctx, b, "lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, advance := range []bool{false, true} {
+		next, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", advance)
+		if err != nil || next.PlanID != valid.PlanID || (advance && next.Action != "assigned") {
+			t.Fatalf("independent plan did not progress: %+v %v", next, err)
+		}
+	}
+	remaining, err := h.st.WorkPlans(ctx, b.Room)
+	if err != nil || len(remaining) != 1 || remaining[0].PlanID != old.PlanID || remaining[0].Acceptance != old.Acceptance {
+		t.Fatal("legacy plan was consumed or rewritten")
+	}
+}
+
 func TestPreparedTodoCapacityKeepsPendingRowsFirst(t *testing.T) {
 	h, ctx, b := workPlanFixture(t)
 	planned, err := h.svc.PrepareWork(ctx, b, "lead")
