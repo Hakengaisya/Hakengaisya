@@ -216,6 +216,11 @@ try {
   const ws7 = FakeWebSocket.instances[7]!;
   assert.equal(new URL(ws7.url).searchParams.get("boot_id"), null);
   ws7.emitJSON({ type: "snapshot", ts, payload: { rooms: [] } });
+  const initial = seenTypes.length;
+  ws7.emitJSON({ type: "roster.changed", ts, payload: {} });
+  ws5.emitJSON({ type: "roster.changed", room_slug: "other", ts, payload: {} });
+  ws7.emitJSON({ type: "roster.changed", room_slug: "general", ts, payload: {} });
+  assert.deepEqual(seenTypes.slice(initial),["roster.changed"]);
   ws7.emitClose();
   flushReconnectTimer();
   assert.equal(new URL(FakeWebSocket.instances[8]!.url).searchParams.get("after_event_seq"), null);

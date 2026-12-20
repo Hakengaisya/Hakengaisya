@@ -270,6 +270,30 @@ export interface Member {
   last_seen_at: string;
 }
 
+// Keep presence changes that arrived while the channel roster was loading.
+export function mergeRoster<T extends Pick<Member,"member_id" | "room_slug" | "removed">>(
+  room: string, start: T[], current: T[], snapshot: T[],
+) {
+  const visible = (m: T) => m.room_slug === room && !m.removed;
+  const before = new Map(start.filter(visible).map(m => [m.member_id,m]));
+  const live = new Map(current.filter(visible).map(m => [m.member_id,m]));
+  const next = new Map(snapshot.filter(visible).map(m => [m.member_id,m]));
+  for (const id of before.keys()) if (!live.has(id)) next.delete(id);
+  for (const [id,member] of live) {
+    const prior = before.get(id), fresh = next.get(id);
+    if (!prior) {
+      next.set(id,member);
+    } else if (fresh && prior !== member) {
+      const merged = { ...fresh };
+      for (const key of Object.keys(member) as (keyof T)[]) {
+        if (prior[key] !== member[key]) merged[key] = member[key];
+      }
+      next.set(id,merged);
+    }
+  }
+  return [...next.values()];
+}
+
 export interface Attachment {
   id: string;
   room_slug: string;
@@ -448,6 +472,7 @@ export type WSEvent =
   | { type: "server.updated"; ts: string }
   | { type: "groups.changed"; ts: string }
   | { type: "channels.added"; ts: string }
+  | { type: "roster.changed"; room_slug: string; ts: string }
   | { type: "workspace.changed"; ts: string }
   | { type: "company.updated"; room_slug: string; ts: string; payload: {revision: number} }
   | { type: "work_history.updated"; room_slug: string; ts: string }
@@ -601,6 +626,7 @@ export function parseWSEvent(raw: unknown): WSEvent | null {
   const roomSlug = typeof raw.room_slug === "string" ? raw.room_slug : "";
   switch (raw.type) {
     case "channels.added": return { type: "channels.added", ts: raw.ts };
+    case "roster.changed": return roomSlug ? {type:"roster.changed",room_slug:roomSlug,ts:raw.ts} : null;
     case "server.updated": return { type: "server.updated", ts: raw.ts };
     case "groups.changed": return {type: "groups.changed", ts:raw.ts};
     case "workspace.changed": return {type: "workspace.changed", ts:raw.ts};

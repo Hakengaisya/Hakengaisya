@@ -30,6 +30,7 @@ import {
   type TypingEvent,
   type WSEvent,
   isMessageMentioningHuman,
+  mergeRoster,
 } from "./types/domain";
 import { CompanyDesk } from "./components/CompanyDesk";
 import { workAccess } from "./workRoles";
@@ -178,6 +179,10 @@ export const App: React.FC = () => {
   const [loadedRoom, setLoadedRoom] = useState("");
   const [openQuestions, setOpenQuestions] = useState<Question[]>([]);
   const historyLoad = useRef(0);
+  const rosterLoad = useRef(0);
+  const rosterRequest = useRef<AbortController | undefined>(undefined);
+  const membersRef = useRef(members);
+  membersRef.current = members;
   const readyHistory = useRef("");
   const loadedRevision = useRef(0);
   const questionChanges = useRef<Map<string, Question> | null>(null);
@@ -349,9 +354,47 @@ export const App: React.FC = () => {
     };
   }, [activeSlug, work, showServerPage, onlyDecisions, searchQuery, scheduleMarkHumanRead]);
 
+  const cancelRoster = useCallback(() => {
+    rosterLoad.current++;
+    rosterRequest.current?.abort();
+    rosterRequest.current = undefined;
+  }, []);
+  const refreshRoster = useCallback(async () => {
+    const slug = activeSlugRef.current;
+    const scope = directoryRef.current;
+    if (!slug || !scope || (scope.self && !scope.self.seats[slug])) return;
+    cancelRoster();
+    const load = rosterLoad.current;
+    const initial = membersRef.current;
+    const controller = new AbortController();
+    rosterRequest.current = controller;
+    const current = () => !controller.signal.aborted && load === rosterLoad.current &&
+      activeSlugRef.current === slug && directoryRef.current === scope;
+    try {
+      const result = await api.listMembers(slug,controller.signal);
+      if (!current() || result.room.slug !== slug || !Array.isArray(result.members) ||
+          (scope.self && result.room.server_id !== scope.self.server_id)) return;
+      setMembers(prev => mergeRoster(slug,initial,prev,result.members));
+    } catch (err) {
+      if (!current()) return;
+      if (err instanceof APIError && [401,403,404].includes(err.status)) setMembers([]);
+      notify("Could not refresh channel members. Refresh Work to try again.");
+    } finally {
+      if (rosterRequest.current === controller) rosterRequest.current = undefined;
+    }
+  }, [cancelRoster, notify]);
+
+  useEffect(() => {
+    if (!work || showServerPage || !loadedRoom || activeSlug !== loadedRoom) return;
+    void refreshRoster();
+  }, [activeSlug, loadedRoom, work, showServerPage, refreshRoster]);
+
   const loadRoomData = useCallback(
     async (slug: string) => {
       const load = ++historyLoad.current;
+      cancelRoster();
+      const roster = rosterLoad.current;
+      const initial = membersRef.current;
       questionChanges.current = new Map();
       try {
         const [{ room, members: roomMembers, typing: activeTyping }, msgRes, openQList] = await Promise.all(
@@ -371,7 +414,9 @@ export const App: React.FC = () => {
           const newer = prev.find((r) => r.slug === slug);
           return newer && (newer.latest_seq > room.latest_seq || (newer.history_revision ?? 0) > revision) ? prev : upsertRoom(prev, room);
         });
-        setMembers(roomMembers);
+        if (roster === rosterLoad.current) {
+          setMembers(prev => mergeRoster(slug,initial,prev,roomMembers ?? []));
+        }
         const updates = questionChanges.current ?? new Map<string, Question>();
         questionChanges.current = null;
         const questions = new Map(openQList.map((q) => [q.id, q]));
@@ -444,7 +489,7 @@ export const App: React.FC = () => {
         }
       }
     },
-    [memberKey, scheduleMarkHumanRead, notify],
+    [memberKey, scheduleMarkHumanRead, notify, cancelRoster],
   );
 
   const handleLoadOlderMessages = useCallback(async (): Promise<number> => {
@@ -525,6 +570,8 @@ export const App: React.FC = () => {
   }, [activeSlug, messages, openQuestions]);
 
   const clearChannel = useCallback(() => {
+    cancelRoster();
+    membersRef.current = [];
     historyLoad.current++;
     setRoadmapUpdate(undefined);
     readyHistory.current = "";
@@ -550,7 +597,7 @@ export const App: React.FC = () => {
     setDesignMessage(undefined);
     setTypingMap({});
     setHasOlderMessages(false);
-  }, []);
+  }, [cancelRoster]);
   const bootstrap = useCallback(
     async (preferred?: string) => {
       const seq = ++sequence.current;
@@ -610,6 +657,12 @@ export const App: React.FC = () => {
         }
       }
       switch (ev.type) {
+        case "roster.changed":
+          if (memberKey) {
+            setBoardRefresh(r => r + 1);
+            if (ev.room_slug === activeSlugRef.current) void refreshRoster();
+          }
+          break;
         case "work_history.updated":
         case "company.updated":
           setBoardRefresh((r) => r + 1);
@@ -799,12 +852,13 @@ export const App: React.FC = () => {
 
     return () => {
       window.clearTimeout(fallback);
+      cancelRoster();
       socket.close();
       socketRef.current = null;
       for (const timer of markReadTimers.current.values()) window.clearTimeout(timer);
       markReadTimers.current.clear();
     };
-  }, [bootstrap, loadRoomData, notify, scheduleMarkHumanRead]);
+  }, [bootstrap, loadRoomData, notify, scheduleMarkHumanRead, memberKey, refreshRoster, cancelRoster]);
 
   useEffect(() => {
     setTypingMap({});
@@ -1811,6 +1865,7 @@ export const App: React.FC = () => {
               setWorkspacePage("topology");
             }}
             members={roster}
+            refreshRoster={refreshRoster}
             onInvite={invite}
             owner={owner}
             self={self}

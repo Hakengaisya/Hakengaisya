@@ -258,9 +258,9 @@ export const api = {
   },
 
   async listMembers(
-    slug: string,
+    slug: string, signal?: AbortSignal,
   ): Promise<{ room: Room; members: Member[]; typing?: import("../types/domain").TypingEvent[] }> {
-    return request(`/api/v1/rooms/${encodeURIComponent(slug)}/members`);
+    return request(`/api/v1/rooms/${encodeURIComponent(slug)}/members`, {cache:"no-store",signal});
   },
 
   async setTyping(

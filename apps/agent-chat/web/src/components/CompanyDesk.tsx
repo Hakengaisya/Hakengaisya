@@ -208,6 +208,7 @@ export function CompanyDesk({
   change,
   clearChange,
   returnToTopology,
+  refreshRoster,
   members,
   onInvite,
   owner,
@@ -223,6 +224,7 @@ export function CompanyDesk({
   change?: TopologyIntent;
   clearChange: () => void;
   returnToTopology: (id: string, receipt?: string) => void;
+  refreshRoster: () => void;
   members: Member[];
   onInvite: () => void;
 }) {
@@ -1151,9 +1153,9 @@ export function CompanyDesk({
             </button>
           </>
         )}
-        {inspect && (
+        {show && (
           <button type="button" className="icon-btn" title="Refresh work status" aria-label="Refresh work status"
-            onClick={() => setRetry(n => n + 1)}>
+            onClick={() => { refreshRoster(); setRetry(n => n + 1); }}>
             <RefreshCw size={15} />
           </button>
         )}

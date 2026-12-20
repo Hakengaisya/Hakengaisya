@@ -52,9 +52,31 @@ func (s *Service) ConfigureServer(ctx context.Context, id string, in domain.Serv
 }
 
 func (s *Service) SaveAccess(ctx context.Context, id string, in domain.Access, revoke bool) (string, error) {
+	// A removal has no new channel list. Notify the former rooms as well as the new ones.
+	rooms := make(map[string]bool)
+	if id != "" && domain.Scope(ctx) == nil {
+		if directory, err := s.store.Directory(ctx); err == nil {
+			for _, person := range directory.People {
+				if person.ID == id {
+					for _, slug := range person.Channels {
+						rooms[slug] = true
+					}
+					break
+				}
+			}
+		}
+	}
 	token, err := s.store.SaveAccess(ctx, id, in, revoke)
 	if err == nil {
 		s.emit("workspace.changed", "", struct{}{})
+		if !revoke {
+			for _, slug := range in.Channels {
+				rooms[slug] = true
+			}
+		}
+		for slug := range rooms {
+			s.emit("roster.changed", slug, struct{}{})
+		}
 		if len(in.GroupChanges) > 0 {
 			s.emit("groups.changed", "", in.ServerID)
 		}

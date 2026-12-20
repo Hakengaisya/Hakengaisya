@@ -24,9 +24,30 @@ test("message age steps through minutes, hours, days and months with the origina
 import { currentWait, taskLabels, waitDescription, type ListedJob } from "../src/taskWait.ts";
 import { staffLabels } from "../src/workTopology.ts";
 import { ringFrames, serverActivity } from "../src/serverActivity.ts";
-import type { Attention, Room } from "../src/types/domain.ts";
+import { mergeRoster, parseWSEvent, type Attention, type Room } from "../src/types/domain.ts";
 import { deliveryGap, listenerLabel } from "../src/listener.ts";
 import { visibleDecisions, type PendingDecision } from "../src/decisions.ts";
+
+test("new member snapshots preserve intervening presence, joins and removals within one room", () => {
+  const ts = "2026-10-01T10:00:00Z";
+  assert.deepEqual(parseWSEvent({type:"roster.changed",room_slug:"art",ts,payload:{}}),
+    {type:"roster.changed",room_slug:"art",ts});
+  assert.equal(parseWSEvent({type:"roster.changed",ts}),null);
+  const person = (id:string) => ({room_slug:"art",member_id:id,removed:false,status:"idle"});
+  const a = person("a"), b = person("b"), retired = person("removed");
+  const joined = person("new"), active = {...a,status:"working"};
+  const initial = [a,b,retired];
+  const snapshot = [a,b,{...retired,removed:true},{...a,room_slug:"elsewhere"}];
+  assert.deepEqual(mergeRoster("art",initial,[active,joined],snapshot),[active,joined]);
+  assert.deepEqual(mergeRoster("art",initial,initial,[a,b]),[a,b]);
+  assert.deepEqual(mergeRoster("art",initial,[active,b],[]),[]);
+  const prior = {...a,display_name:"First"};
+  const renamed = {...prior,display_name:"Second"};
+  const online = {...prior,status:"online"};
+  assert.deepEqual(mergeRoster("art",[prior],[online],[renamed]),[{...renamed,status:"online"}]);
+  assert.deepEqual(mergeRoster("art",[],[joined],[a,b]),[a,b,joined]);
+  assert.deepEqual(mergeRoster("art",initial,initial,[a,{...b,status:"offline"}]),[a,{...b,status:"offline"}]);
+});
 
 test("personal decisions respect both room grants and match the task, author or source channel", () => {
   const card: PendingDecision = {

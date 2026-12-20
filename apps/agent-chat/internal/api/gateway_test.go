@@ -232,6 +232,94 @@ func (f blockedFrame) MarshalJSON() ([]byte, error) {
 	return []byte("{}"), nil
 }
 
+func TestWebSocketRosterChangesReachOnlyVisibleChannels(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	st, err := store.OpenWorkspace(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	svc := hub.NewService(st)
+	defer svc.CloseWakeWorkers()
+	ts := httptest.NewServer(api.NewRouter(svc, mcpserver.NewServer(svc), api.ServerMeta{}, api.SecurityConfig{Token: "fixture-owner"}))
+	defer ts.Close()
+	save := func(id, name, room string) string {
+		t.Helper()
+		key, err := svc.SaveAccess(ctx, id, domain.Access{Name: name, ServerID: "home", Role: "worker", Channels: []string{room}}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	key := save("", "Reader", "general")
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + key}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	read := func() domain.WSEvent {
+		t.Helper()
+		_, raw, err := ws.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ev domain.WSEvent
+		if err := json.Unmarshal(raw, &ev); err != nil {
+			t.Fatal(err)
+		}
+		if ev.Seq != 0 || ev.RoomSlug == "delivery" || bytes.Contains(raw, []byte("Private employee")) {
+			t.Fatal("unexpected channel data")
+		}
+		return ev
+	}
+	if ev := read(); ev.Type != "snapshot" {
+		t.Fatal("no snapshot")
+	}
+	check := func(n int) {
+		t.Helper()
+		svc.EmitEvent("fixture.end", "general", struct{}{})
+		for {
+			ev := read()
+			if ev.Type == "fixture.end" {
+				break
+			}
+			if ev.Type != "roster.changed" {
+				t.Fatalf("unexpected frame %s", ev.Type)
+			}
+			if payload, ok := ev.Payload.(map[string]any); !ok || len(payload) != 0 {
+				t.Fatal("unexpected roster payload")
+			}
+			if ev.RoomSlug == "general" {
+				n--
+			}
+		}
+		if n != 0 {
+			t.Fatalf("wrong number of changes, difference %d", n)
+		}
+	}
+	other := save("", "Private employee", "delivery")
+	check(0)
+	invitation, err := svc.ResolveAccess(ctx, domain.KeyHash(other))
+	if err != nil {
+		t.Fatal(err)
+	}
+	save(invitation.ID, "Another employee", "general")
+	check(1)
+	save(invitation.ID, "Renamed", "general")
+	check(1)
+	save(invitation.ID, "Private employee", "delivery")
+	check(1)
+	save(invitation.ID, "Another employee", "general")
+	check(1)
+	if _, err := svc.SaveAccess(ctx, invitation.ID, domain.Access{}, true); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
+}
+
 func TestWebSocketOverflowSendsFreshSnapshot(t *testing.T) {
 	ts, svc := newGatewayTestServer(t, "", false, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
