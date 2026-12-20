@@ -205,6 +205,15 @@ func (s *Store) UpdateRoadmap(ctx context.Context, slug, actor string, changes [
 	nowTime := time.Now().UTC()
 	now := formatTime(nowTime)
 	for i, c := range changes {
+		if c.Op == "move" {
+			if err := moveRoadmapItem(ctx, tx, slug, actor, nowTime, c); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if c.BeforeID != nil || c.ExpectedOrder != nil {
+			return nil, badInput("Use before_id and expected_order only with move.")
+		}
 		if c.Op == "capture" {
 			if err := captureRequest(ctx, tx, slug, actor, now, c); err != nil {
 				return nil, err
@@ -537,7 +546,7 @@ func applyRoadmapChange(ctx context.Context, tx *sql.Tx, slug, actor, actorKey s
 		return nil
 
 	default:
-		return domain.NewError(domain.ErrInvalidArgument, "A roadmap change op must be add, capture, route, update, reopen, undo, or remove.", "")
+		return domain.NewError(domain.ErrInvalidArgument, "A roadmap change op must be add, capture, route, update, move, reopen, undo, or remove.", "")
 	}
 }
 

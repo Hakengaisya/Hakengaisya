@@ -561,6 +561,8 @@ type RoadmapItem struct {
 
 // RoadmapChange is one batch edit against a roadmap channel's items.
 type RoadmapChange struct {
+	BeforeID            *string        `json:"before_id,omitempty"`
+	ExpectedOrder       []string       `json:"expected_order,omitempty"`
 	MessageSource       *MessageSource `json:"message_source,omitempty"`
 	TargetRoom          string         `json:"target_room,omitempty"`
 	Acceptance          string         `json:"acceptance,omitempty"`

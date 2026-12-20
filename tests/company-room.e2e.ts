@@ -4555,6 +4555,118 @@ test('a real file crosses joined seats through dispatch, independent review, res
   assert.deepEqual((await finalReviewer.inbox()).items, []);
 });
 
+test('roadmap moves preserve active order and archived positions across a restart', async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'roadmap-move-')), 'room.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Planner');
+  const employee = await hub.invite('Reporter', 'worker');
+  const room = (
+    await hub.request<{ room: { slug: string } }>('channels', 'POST', {
+      channel_type: 'roadmap',
+      title: 'Design',
+      key: 'design',
+      members: [lead.member, employee.member],
+    })
+  ).room.slug;
+  const endpoint = `rooms/${room}/roadmap`;
+  type Entry = {
+    id: string;
+    phase: string;
+    updated_at: string;
+    position: number;
+    status: string;
+    title: string;
+  };
+  const read = async () => (await hub.request<{ items: Entry[] }>(endpoint)).items;
+  const apply = async (changes: object[], token = lead.token) =>
+    (await hub.request<{ items: Entry[] }>(endpoint, 'POST', { changes }, token)).items;
+  const [one, archived, two, three, last] = await apply([
+    { op: 'add', title: 'First', phase: 'Alpha' },
+    { op: 'add', title: 'History', phase: 'Alpha', status: 'done' },
+    { op: 'add', title: 'Second', phase: 'Beta' },
+    {
+      op: 'add',
+      title: 'Third',
+      phase: 'Alpha',
+      details: 'Keep these notes',
+      status: 'in_progress',
+    },
+    { op: 'add', title: 'Last' },
+  ]);
+  assert.ok(one && archived && two && three && last);
+  const move = {
+    op: 'move',
+    id: three.id,
+    phase: 'Alpha',
+    expected_updated_at: three.updated_at,
+    before_id: one.id,
+    expected_order: [one.id, two.id, three.id, last.id],
+  };
+  await assert.rejects(apply([move], employee.token));
+  const untouched = await read();
+  assert.deepEqual(await apply([{ ...move, before_id: '' }]), untouched);
+  for (const extra of [
+    { before_id: two.id },
+    { phase: 'Unknown' },
+    { id: archived.id },
+    { before_id: archived.id },
+    { id: 'missing' },
+    { status: 'done' },
+    { details: 'Overwrite' },
+    { before_id: three.id },
+    { expected_order: [] },
+    { expected_updated_at: null },
+  ]) {
+    await assert.rejects(apply([{ ...move, ...extra }]));
+  }
+  await assert.rejects(apply([move, { op: 'remove', id: 'absent' }]));
+  assert.deepEqual(await read(), [one, archived, two, three, last]);
+  const outcomes = await Promise.allSettled([apply([move]), apply([move])]);
+  assert.equal(outcomes.filter((o) => o.status === 'fulfilled').length, 1);
+  const sorted = await read();
+  assert.deepEqual(
+    sorted.map((it) => it.id),
+    [three.id, archived.id, one.id, two.id, last.id],
+  );
+  assert.deepEqual(sorted[1], archived);
+  assert.deepEqual(sorted[2], { ...one, position: two.position });
+  assert.equal(sorted[0]?.status, 'in_progress');
+  const cross = {
+    ...move,
+    id: one.id,
+    phase: 'Beta',
+    before_id: '',
+    expected_updated_at: one.updated_at,
+    expected_order: [three.id, one.id, two.id, last.id],
+  };
+  await assert.rejects(apply([{ ...cross, expected_order: move.expected_order }]));
+  const result = await lead.tool('update_roadmap', { room, changes: [cross] });
+  const changed = await read();
+  assert.deepEqual(changed, result.items);
+  assert.deepEqual(
+    changed.map((it) => it.title),
+    ['Third', 'History', 'Second', 'First', 'Last'],
+  );
+  assert.equal(changed[3]?.phase, 'Beta');
+  const moved = changed[3];
+  assert.ok(moved);
+  const latest = await apply([
+    {
+      ...cross,
+      phase: '',
+      before_id: last.id,
+      expected_updated_at: moved.updated_at,
+      expected_order: [three.id, two.id, one.id, last.id],
+    },
+  ]);
+  assert.equal(latest[3]?.phase, '');
+  assert.deepEqual(latest[1], archived);
+  await hub.stop();
+  hub = await launch(db);
+  assert.deepEqual(await read(), latest);
+});
+
 test('direct Work tasks link in place with structured hints and no extra chat receipts', async (t) => {
   const hub = await launch(':memory:');
   t.after(() => hub.stop());
@@ -4655,6 +4767,29 @@ test('direct Work tasks link in place with structured hints and no extra chat re
       (x) => x.id === id && x.item.status === 'in_progress' && x.item.tasks.length === 1,
     ),
   );
+  const activeOrder = [item.id, second.id];
+  for (const [beforeID, order] of [
+    ['', activeOrder],
+    [second.id, [...activeOrder].reverse()],
+  ] as const) {
+    const linkedItem = read().find((entry: { id: string }) => entry.id === item.id);
+    await lead.tool('update_roadmap', {
+      room,
+      changes: [
+        {
+          op: 'move',
+          id: item.id,
+          phase: '',
+          before_id: beforeID,
+          expected_order: order,
+          expected_updated_at: linkedItem.updated_at,
+        },
+      ],
+    });
+    const afterMove = read().find((entry: { id: string }) => entry.id === item.id);
+    assert.deepEqual(afterMove.tasks, linkedItem.tasks);
+    assert.equal(afterMove.status, 'in_progress');
+  }
   assert.equal(await cursor(), before);
   assert.equal((await lead.inbox()).roadmap_sync_hint, undefined);
   assert.equal((await hub.owner()).revision, updated.revision);

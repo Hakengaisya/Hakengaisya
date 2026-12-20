@@ -201,6 +201,7 @@ if (action === 'build' || action === 'test' || action === 'package' || action ==
         'scripts/verify-work-comparison.ts',
         'scripts/verify-upcoming-work.ts',
         'scripts/verify-roadmap-checks.ts',
+        'scripts/verify-roadmap-move.ts',
         'scripts/verify-message-privacy.ts',
         'scripts/verify-disputes.ts',
         'scripts/verify-usage.ts',

@@ -15,6 +15,8 @@ import { api } from "../api/client";
 import type { RoadmapChange, RoadmapItem, RoadmapStatus, Room } from "../types/domain";
 import { currentTasks, itemProgress } from "../roadmapChecks";
 import { ProgressIcon, RoadmapDetails, RoadmapStats } from "./RoadmapDetails";
+import { RoadmapMove } from "./RoadmapMove";
+import type { Slot } from "../roadmapMove";
 import { RoadmapLinks, RouteForm } from "./RoadmapLinks";
 import "../styles/roadmap.css";
 
@@ -96,6 +98,7 @@ export function RoadmapView({
   const version = useRef(0);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<RoadmapItem | null>(null);
+  const moveFocus = useRef("");
   const [routing, setRouting] = useState<RoadmapItem>();
   const [refresh, reload] = useState(0);
   const choices = (item: RoadmapItem) => targets.filter(
@@ -219,6 +222,19 @@ export function RoadmapView({
       const request = version.current;
       const saved = await api.updateRoadmap(room.slug, changes);
       const first = changes[0];
+      if (first?.op === "move") {
+        const moved = saved.find(it => it.id === first.id);
+        if (moved) {
+          moveFocus.current = moved.id;
+          const old = items?.find(i => i.id === moved.id);
+          setEditing(draft => draft?.id === moved.id && draft.updated_at === first.expected_updated_at ? {
+            ...draft,
+            phase: old?.phase === moved.phase ? draft.phase : moved.phase,
+            updated_at: moved.updated_at,
+            position: moved.position,
+          } : draft);
+        }
+      }
       if (first?.op === "update" && first.status === "done") {
         const completed = saved.find((it) => it.id === first.id);
         if (completed?.completed_at)
@@ -239,6 +255,25 @@ export function RoadmapView({
     } finally {
       setBusy(false);
     }
+  };
+  useEffect(() => {
+    if (!moveFocus.current || busy) return;
+    const row = document.querySelector<HTMLElement>(".roadmap-phase [data-item-id='" + CSS.escape(moveFocus.current) + "']");
+    row?.scrollIntoView({ block: "nearest" });
+    row?.querySelector<HTMLButtonElement>(".roadmap-move")?.focus({ preventScroll: true });
+    moveFocus.current = "";
+  }, [items, busy]);
+
+  const handle = (it: RoadmapItem) => {
+    const move = (slot: Slot) => {
+      if (!items || busy) return;
+      const active = items.filter(i => i.status !== "done" && !i.archived_at);
+      void apply([{
+        op: "move", id: it.id, expected_updated_at: it.updated_at, phase: slot.phase,
+        before_id: slot.before, expected_order: active.map(i => i.id),
+      }]);
+    };
+    return <RoadmapMove item={it} groups={phases} move={move} disabled={busy} />;
   };
   const toggle = (id: string) =>
     setOpen((prev) => {
@@ -263,15 +298,19 @@ export function RoadmapView({
         name="title"
         required
         maxLength={200}
-        defaultValue={it?.title}
+        value={it?.title}
+        onChange={it ? e => setEditing({ ...it, title: e.currentTarget.value }) : undefined}
         placeholder="Item"
-        autoFocus
+        autoFocus={!moveFocus.current}
       />
       <input
         aria-label="Phase"
         name="phase"
         maxLength={80}
-        defaultValue={it?.phase ?? phase}
+        value={it?.phase}
+        defaultValue={it ? undefined : phase}
+        readOnly={!!it && busy}
+        onChange={it ? e => setEditing({ ...it, phase: e.currentTarget.value }) : undefined}
         placeholder="Phase"
       />
       <textarea
@@ -279,7 +318,8 @@ export function RoadmapView({
         name="details"
         maxLength={4000}
         rows={3}
-        defaultValue={it?.details}
+        value={it ? it.details ?? "" : undefined}
+        onChange={it ? e => setEditing({ ...it, details: e.currentTarget.value }) : undefined}
         placeholder="Details and checks, one per line. Use [ ] for open and [x] for complete."
       />
       <div>
@@ -297,6 +337,7 @@ export function RoadmapView({
         >
           Cancel
         </button>
+        {it && handle(it)}
       </div>
     </form>
   );
@@ -341,7 +382,7 @@ export function RoadmapView({
             if (await apply([{ op: "add", ...f }])) setAddingNew(false);
           })}
         {phases.map(([phase, list]) => (
-          <section key={phase} className="roadmap-phase">
+          <section key={phase} className="roadmap-phase" data-phase={phase}>
             <h3>
               {phase || "General"}
               <small>{list.length} active</small>
@@ -349,7 +390,7 @@ export function RoadmapView({
             <ul>
               {list.map((it) =>
                 editable && editing?.id === it.id ? (
-                  <li key={it.id}>
+                  <li key={it.id} data-item-id={it.id}>
                     {editor(async (e) => {
                       const f = fields(e);
                       if (
@@ -426,6 +467,7 @@ export function RoadmapView({
                           >
                             <Trash2 size={14} />
                           </button>
+                          {handle(it)}
                         </span>
                       )}
                     </div>

@@ -13,6 +13,12 @@ Use a disposable project for the first run. Give each participant a separate, sc
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
 
+## Roadmap and Todo ordering
+
+1. Open the same list in two windows. Reorder within a group and move across groups. Include interleaved groups, an archived row, an unnamed group and a linked item. Verify the observer sees the new order and cannot move a row with read-only access.
+2. Drag while drafting a title and details. Confirm the draft survives, the destination is correct and only the position and phase have been saved. Try Escape, touch cancellation, keyboard placement, scrolling at both edges and reopening the list.
+3. Race two moves, then submit a bad anchor or a stale timestamp. Verify only a current request commits, with the same Work links and archive intact. Restart and check the order.
+
 ## D39 · Wake receipts in topology
 
 1. Give a disposable seat an unread wake notice. Inspect as owner, lead, the intended recipient and another employee. Verify no launch or cursor move on inspection. Use a controlled runner to check an active attempt, failure and exit without a read.

@@ -215,7 +215,7 @@ func AllTools() []ToolDefinition {
 		},
 		{
 			Name:        "update_roadmap",
-			Description: "Edit the checklist as owner or Lead. Use add, update or remove on active items. Use capture in the target roadmap with a new title and message_source from an accessible project conversation. The same message version has one item per roadmap. Add only details the destination should see. Use route with id, expected_updated_at, target_room, a delivery title, shareable research in details and an acceptance check. This creates one linked item per destination and source round. Send separate entries for different teams. No Work task starts automatically. Setting status to done archives immediately. Use reopen to retain the original ID and record rework. Only the completing actor can undo with expected_completed_at within five seconds.",
+			Description: "Edit the checklist as owner or Lead. Use add, update, move or remove on active items. To move, send id, expected_updated_at, phase, before_id (empty for the end of the phase) and expected_order (active IDs in the order read). Use capture in the target roadmap with a new title and message_source from an accessible project conversation. The same message version has one item per roadmap. Add only details the destination should see. Use route with id, expected_updated_at, target_room, a delivery title, shareable research in details and an acceptance check. This creates one linked item per destination and source round. Send separate entries for different teams. No Work task starts automatically. Setting status to done archives immediately. Use reopen to retain the original ID and record rework. Only the completing actor can undo with expected_completed_at within five seconds.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -227,9 +227,11 @@ func AllTools() []ToolDefinition {
 						"items": map[string]any{
 							"type": "object",
 							"properties": map[string]any{
-								"op":                    map[string]any{"type": "string", "enum": []string{"add", "capture", "update", "route", "remove", "reopen", "undo"}},
+								"op":                    map[string]any{"type": "string", "enum": []string{"add", "capture", "update", "move", "route", "remove", "reopen", "undo"}},
 								"id":                    map[string]any{"type": "string"},
-								"expected_updated_at":   map[string]any{"type": "string", "description": "Copy updated_at on update and route to avoid stale edits."},
+								"expected_updated_at":   map[string]any{"type": "string", "description": "Copy updated_at on move, update and route to avoid stale edits."},
+								"before_id":             map[string]any{"type": "string", "description": "Active target in the destination phase, or empty to append."},
+								"expected_order":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": domain.MaxRoadmapItems},
 								"message_source":        messageSourceSchema("For capture only. Use the original room, message sequence, ID and timestamps."),
 								"target_room":           map[string]any{"type": "string", "description": "Destination roadmap on the same server. You must be able to edit both lists."},
 								"acceptance":            map[string]any{"type": "string", "description": "Required for route. A check for the receiving team, up to 500 characters."},

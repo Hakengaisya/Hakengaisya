@@ -632,6 +632,14 @@ The owner or a Lead with both channels can capture the same message version once
 
 For MCP, send `update_roadmap` in the destination channel with a change containing `op: "capture"`, `title` and `message_source`. Copy the source `room`, `id`, `seq`, `created_at` and optional `edited_at` exactly. Use `details` for your own shareable summary. The Hub verifies the message and permissions in the write transaction.
 
+### Move a Roadmap or Todo item
+
+Drag the up and down arrows at the right of a row or in the lower right of its editor. The line shows where the item will land. Drop above another row to insert before it, or below the last row in a group to append. Hold near the top or bottom edge to scroll. Press Escape or drop outside the list to cancel. With the handle focused, use the arrow keys, Home or End to preview, then press Enter or Space to move.
+
+Dropping saves the position and destination group together. Title and detail edits remain drafts until **Save**. **Cancel** discards text edits and keeps any completed move. Archived rows are fixed. A move retains task links and status. The list order is visible to other participants and can affect which pending item a planner sees first. No task is assigned by dragging.
+
+For MCP or HTTP use an `update_roadmap` change with `op=move`, `id`, `expected_updated_at`, `phase`, `before_id` and `expected_order`. Use the exact phase value, including an empty string for the default group. Supply the destination sibling ID or an empty string for the end. Copy active IDs in read order, omitting completed and archived entries. Read again after a conflict.
+
 ### From research to delivery
 
 Open a design item, choose **Route to roadmap**, and select the destination lists. Enter a delivery title, research summary and acceptance check. The selected teams see those fields. The original design notes remain in the source channel. Select several destinations when the same brief applies, or send separate briefs for different deliverables. The owner or a Lead must be able to edit both ends on the same server.
