@@ -12,6 +12,17 @@ import (
 	"github.com/agent-chat/agent-chat/internal/store"
 )
 
+func TestContinuationPriorityKeepsActionableResults(t *testing.T) {
+	options := []domain.PlanCandidate{{NeedsScope: true}}
+	order := []*domain.Continuation{nil, {Action: "idle"}, {Action: "held", PlanID: "held"}, {Action: "plan", Candidates: options},
+		{Action: "held", PlanID: "held", Candidates: options}, {Action: "dispatch_existing"}, {Action: "current"}, {Action: "assigned"}}
+	for i := 1; i < len(order); i++ {
+		if continuationPriority(order[i]) <= continuationPriority(order[i-1]) {
+			t.Fatalf("wrong wait preference at %d", i)
+		}
+	}
+}
+
 // Clients that validate arguments against the schema must be able to send a claim.
 func TestCompanyActionSchemaOffersClaim(t *testing.T) {
 	change := companyTool(true).InputSchema["properties"].(map[string]any)["change"].(map[string]any)

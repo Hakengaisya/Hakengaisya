@@ -177,34 +177,6 @@ func (s *Service) ContinueWork(ctx context.Context, room, id, session string, ad
 		current.Room, current.PlanID = room, out.PlanID
 		return current, nil
 	}
-	if len(plans) == 0 {
-		out.Action, out.Reason = "idle", "no_eligible_source"
-		rooms, err := s.store.ListRooms(ctx, false)
-		if err != nil {
-			return out, err
-		}
-		for _, candidate := range rooms {
-			if candidate.ChannelType != "roadmap" || roomHeld(candidate) || !domain.Scope(ctx).CanWrite(candidate) {
-				continue
-			}
-			list, err := s.store.PlanCandidates(ctx, candidate.Slug)
-			if err != nil {
-				return out, err
-			}
-			if len(list) > 0 {
-				out.Action, out.Reason = "plan", "inspect_pending_items"
-				out.Candidates = append(out.Candidates, list...)
-			}
-			if len(out.Candidates) >= 8 {
-				out.Candidates = out.Candidates[:8]
-				break
-			}
-		}
-		if _, _, err = s.planningSeat(ctx, room, id, session); err != nil {
-			return domain.Continuation{}, err
-		}
-		return out, nil
-	}
 	var fallback domain.Continuation
 	pending := make(map[string]bool)
 	for _, p := range plans {
@@ -230,7 +202,49 @@ func (s *Service) ContinueWork(ctx context.Context, room, id, session string, ad
 			return next, nil
 		}
 	}
-	return fallback, nil
+	if fallback.Action == "dispatch_existing" {
+		return fallback, nil
+	}
+	if fallback.Action == "" {
+		fallback = domain.Continuation{Room: room, Action: "idle", Reason: "no_eligible_source"}
+	}
+	return s.withPlanningOptions(ctx, fallback, id, session)
+}
+
+// A held brief keeps its reason and identity. Other candidates still require a separately scoped plan.
+func (s *Service) withPlanningOptions(ctx context.Context, out domain.Continuation, id, session string) (domain.Continuation, error) {
+	rooms, err := s.store.ListRooms(ctx, false)
+	if err != nil {
+		return domain.Continuation{}, err
+	}
+	for _, candidate := range rooms {
+		if candidate.ChannelType != "roadmap" || roomHeld(candidate) || !domain.Scope(ctx).CanWrite(candidate) {
+			continue
+		}
+		list, err := s.store.PlanCandidates(ctx, candidate.Slug)
+		if err != nil {
+			return domain.Continuation{}, err
+		}
+		out.Candidates = append(out.Candidates, list[:min(8-len(out.Candidates), len(list))]...)
+		if len(out.Candidates) == 8 {
+			break
+		}
+	}
+	current, board, err := s.planningSeat(ctx, out.Room, id, session)
+	if err != nil {
+		return domain.Continuation{}, err
+	}
+	if roomHeld(current) {
+		return domain.Continuation{Room: out.Room, Action: "held", Reason: "channel_held"}, nil
+	}
+	if existing, ok := boardPriority(board, id); ok {
+		existing.Room, existing.PlanID = out.Room, out.PlanID
+		return existing, nil
+	}
+	if out.Action == "idle" && len(out.Candidates) > 0 {
+		out.Action, out.Reason = "plan", "inspect_pending_items"
+	}
+	return out, nil
 }
 
 func workerHold(tb *taskBoard, p domain.PreparedWork, worker domain.Member, roles map[string][]string) (string, string) {

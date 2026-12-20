@@ -221,6 +221,16 @@ func TestContinuationSkipsWorkerWithoutExecutionAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, write := range []bool{false, true, true} {
+		step, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", write)
+		if err != nil || step.Action != "held" || step.Reason != "worker_missing_execute" || step.PlanID == "" ||
+			len(step.Candidates) != 1 || step.Candidates[0].Item != list[1].ID || !step.Candidates[0].NeedsScope {
+			t.Fatalf("missing independent planning option: %+v %v", step, err)
+		}
+	}
+	if tasks, err := h.svc.Tasks(ctx, ""); err != nil || len(tasks) != 0 {
+		t.Fatalf("unplanned work dispatched: %+v %v", tasks, err)
+	}
 	b.Worker = b.MemberID
 	b.Item = list[1].ID
 	b.ExpectedUpdatedAt = list[1].UpdatedAt.Format(time.RFC3339Nano)
@@ -230,6 +240,103 @@ func TestContinuationSkipsWorkerWithoutExecutionAuthority(t *testing.T) {
 	}
 	if step := h.svc.ContinueOnDuty(ctx, b.Room, b.MemberID, "lead"); step == nil || step.Action != "assigned" {
 		t.Fatalf("no fallback: %+v", step)
+	}
+}
+
+func TestHeldPlanCandidatesRespectHoldsAndMembership(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	owner := context.Background()
+	a := domain.Scope(ctx)
+	plan, err := h.svc.PrepareWork(ctx, b, "lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := []domain.RoadmapChange{{Op: "update", ID: b.Item, Details: new("The proof changed")}}
+	for _, title := range []string{"A", "B", "C", "D", "E", "F"} {
+		changes = append(changes, domain.RoadmapChange{Op: "add", Title: &title})
+	}
+	if _, err = h.svc.UpdateRoadmap(ctx, b.SourceRoom, changes); err != nil {
+		t.Fatal(err)
+	}
+	check := func(reason string, n int) {
+		t.Helper()
+		next, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", true)
+		if err != nil || next.Action != "held" || next.Reason != reason || len(next.Candidates) != n {
+			t.Fatalf("wrong planning options: %+v %v", next, err)
+		}
+		if reason != "channel_held" && next.PlanID != plan.PlanID {
+			t.Fatalf("lost held brief: %+v", next)
+		}
+		for _, c := range next.Candidates {
+			if c.Room != b.SourceRoom || c.Item == b.Item || !c.NeedsScope {
+				t.Fatalf("invalid candidate: %+v", c)
+			}
+		}
+	}
+	check("source_changed", 4)
+	if _, err = h.svc.UpdateRoom(owner, b.SourceRoom, domain.UpdateRoomInput{Paused: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	check("checklist_held", 0)
+	if rows, err := h.st.PlanCandidates(ctx, b.SourceRoom); err != nil || len(rows) != 0 {
+		t.Fatalf("paused checklist returned planning options: %+v %v", rows, err)
+	}
+	if _, err = h.svc.UpdateRoom(owner, b.SourceRoom, domain.UpdateRoomInput{Paused: new(false)}); err != nil {
+		t.Fatal(err)
+	}
+	check("source_changed", 4)
+	if _, err = h.svc.UpdateRoom(owner, b.Room, domain.UpdateRoomInput{Paused: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	check("channel_held", 0)
+	if _, err = h.svc.UpdateRoom(owner, b.Room, domain.UpdateRoomInput{Paused: new(false)}); err != nil {
+		t.Fatal(err)
+	}
+	h.grant(a.ID, "Planner", "lead", b.Room, b.TodoRoom)
+	if step, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", true); err == nil || len(step.Candidates) > 0 {
+		t.Fatal("stale planner still received candidates")
+	}
+}
+
+func TestHeldPlanCandidatesBoundedAcrossChecklists(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	owner := context.Background()
+	lead := domain.Scope(ctx)
+	if _, err := h.svc.PrepareWork(ctx, b, "lead"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.UpdateRoom(owner, b.SourceRoom, domain.UpdateRoomInput{Paused: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"layout", "printing", "deliverycheck"} {
+		ch, err := h.svc.EnsureChannel(owner, domain.EnsureChannelInput{Channel: domain.Channel{ChannelType: "roadmap"},
+			Key: name, Title: name, Members: []string{b.MemberID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var changes []domain.RoadmapChange
+		for _, title := range []string{"A", "B", "C", "D", "E"} {
+			changes = append(changes, domain.RoadmapChange{Op: "add", Title: &title})
+		}
+		if _, err = h.svc.UpdateRoadmap(owner, ch.Room.Slug, changes); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fresh, err := h.svc.ResolveAccess(owner, lead.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx = domain.WithAccess(owner, fresh)
+	step, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", true)
+	if err != nil || step.Action != "held" || step.Reason != "checklist_held" || len(step.Candidates) != 8 {
+		t.Fatalf("wrong limit across checklists: %+v %v", step, err)
+	}
+	count := map[string]int{}
+	for _, option := range step.Candidates {
+		count[option.Room]++
+		if count[option.Room] > 4 || option.Room == b.SourceRoom || !option.NeedsScope {
+			t.Fatalf("invalid option: %+v", option)
+		}
 	}
 }
 

@@ -702,6 +702,8 @@ A quiet chat can still have work. After a delivery, check **company_inbox** for 
 
 For an eligible pending entry, open **Route to roadmap**. **Open steps** shows unfinished leaf checks with source line numbers and parent context. Selecting one copies its title into an editable draft. Review the title before sharing, choose the destination and supply a research summary and acceptance check. The source notes and parent labels stay in the source view. An edit to the source disables submission until the item is reopened.
 
+When every prepared assignment is blocked and there is no current assignment, actionable queue entry or pending Todo to handle, a lead can get **held** with both the original `plan_id` and a list of `candidates`. For example, if the proofreader is offline, the lead can scope a separate cover check while the proof keeps its place. Check the reason before taking action. A paused project returns no suggestions. Each check lists up to four candidates per accessible checklist and eight in total. Suggestions never create a Todo, change a brief or wake a worker.
+
 The planning result can include up to three draft steps per candidate, with `remaining_steps` for a longer list. Repeated labels and shortened previews are flagged. A completed parent excludes its children. Fenced code examples are ignored. An entry with all its checks complete is skipped. A prose-only candidate stays available for the lead to scope. These hints do not mark the source complete, choose an employee or grant write access.
 
 1. Join the project in the current MCP session. Use `continue_work` with `op=inspect`, `room` and `member_id` to check before dispatching. This and the inbox preview are read-only.

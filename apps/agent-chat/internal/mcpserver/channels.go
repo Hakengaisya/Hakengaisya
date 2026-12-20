@@ -43,6 +43,30 @@ func (s *Server) waitChannels(ctx context.Context, sessionID string, timeoutSec 
 	return toolJSONResult(res, false)
 }
 
+func continuationPriority(step *domain.Continuation) int {
+	if step == nil {
+		return -1
+	}
+	switch step.Action {
+	case "assigned":
+		return 6
+	case "current":
+		return 5
+	case "dispatch_existing":
+		return 4
+	}
+	if len(step.Candidates) > 0 {
+		if step.Action == "held" {
+			return 3
+		}
+		return 2
+	}
+	if step.Action == "held" {
+		return 1
+	}
+	return 0
+}
+
 func (s *Server) continueAfterWait(ctx context.Context, session string, result *domain.WaitForMessagesResult, seats []domain.ChannelSeat) {
 	a := domain.Scope(ctx)
 	if a == nil || !a.May(domain.WorkPlan) || !a.May(domain.WorkDispatch) {
@@ -56,7 +80,7 @@ func (s *Server) continueAfterWait(ctx context.Context, session string, result *
 		if next == nil {
 			continue
 		}
-		if result.Continuation == nil || next.Action == "assigned" || next.PlanID != "" {
+		if continuationPriority(next) > continuationPriority(result.Continuation) {
 			result.Continuation = next
 		}
 		if next.Action == "assigned" {

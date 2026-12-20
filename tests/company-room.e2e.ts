@@ -2204,12 +2204,7 @@ test('only the owner can read model connections and revocation keeps the other s
   );
 });
 
-test('a quiet all-channel wait refills Todo once and preserves the assignment across restarts', {
-  timeout: 30000,
-}, async (t) => {
-  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-continuation-')), 'project.db');
-  let hub = await launch(db);
-  t.after(() => hub.stop());
+async function continuationProject(hub: Awaited<ReturnType<typeof launch>>) {
   const lead = await hub.invite('Planner');
   const worker = await hub.invite('Reviewer', 'worker');
   const checklist = async (title: string) =>
@@ -2268,6 +2263,71 @@ test('a quiet all-channel wait refills Todo once and preserves the assignment ac
       continue_work: advance,
     });
   };
+  return { lead, worker, source, todo, blockedList, item, prepare, wait };
+}
+
+test('a quiet wait surfaces independent planning options without replacing a held brief', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-held-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const { lead, worker, source, todo, prepare, wait } = await continuationProject(hub);
+  const ready = await lead.tool('continue_work', prepare);
+  assert.equal(ready.action, 'prepared');
+  const alternate = (
+    await lead.tool('update_roadmap', {
+      room: source,
+      changes: [
+        {
+          op: 'add',
+          title: 'Cover',
+          details: 'Private notes\n[ ] Layout\n  [ ] Inspect lettering',
+        },
+      ],
+    })
+  ).items[1];
+  await worker.tool('set_status', { member_id: worker.member, status: 'offline' });
+  const held = await lead.tool('continue_work', { op: 'inspect', member_id: lead.member });
+  assert.equal(held.action, 'held');
+  assert.equal(held.reason, 'worker_unavailable');
+  assert.equal(held.plan_id, ready.plan_id);
+  assert.equal(held.candidates.length, 1);
+  const [candidate] = held.candidates;
+  assert.equal(candidate.item, alternate.id);
+  assert.equal(candidate.needs_scope, true);
+  assert.deepEqual(candidate.steps, [{ title: 'Inspect lettering', line: 3, parents: ['Layout'] }]);
+  assert.doesNotMatch(JSON.stringify(held), /Private notes|Source-only research/);
+  assert.deepEqual((await lead.inbox()).continuation, held);
+  const quiet = await wait(lead, true);
+  assert.equal(quiet.timed_out, true);
+  assert.deepEqual(quiet.continuation, held);
+  assert.equal((await hub.owner()).board.jobs.length, 0);
+  await hub.stop();
+  hub = await launch(db);
+  const planner = await hub.join('Planner', lead.token);
+  assert.deepEqual((await wait(planner, true)).continuation, held);
+  assert.equal((await planner.tool('read_roadmap', { room: todo })).items.length, 0);
+  assert.equal((await hub.owner()).board.jobs.length, 0);
+  await hub.join('Reviewer', worker.token);
+  const resumed = await planner.tool('continue_work', { op: 'advance', member_id: planner.member });
+  assert.equal(resumed.action, 'assigned');
+  assert.equal(resumed.plan_id, ready.plan_id);
+  assert.equal(resumed.candidates, undefined);
+  assert.equal((await hub.owner()).board.jobs.length, 1);
+  const entries = (await planner.tool('read_roadmap', { room: todo })).items;
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].source.id, prepare.item);
+});
+
+test('a quiet all-channel wait refills Todo once and preserves the assignment across restarts', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-continuation-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const { lead, worker, source, todo, blockedList, item, prepare, wait } =
+    await continuationProject(hub);
   const candidate = await wait(lead, true);
   assert.equal(candidate.continuation.action, 'plan');
   assert.equal(candidate.continuation.candidates[0].item, item.id);
