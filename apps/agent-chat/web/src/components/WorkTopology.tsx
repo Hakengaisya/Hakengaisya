@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
-  ArrowUpRight, ChevronRight, CircleDashed, GitBranch, Menu, MessageCircleQuestion, Network, Radio,
+  ArrowUpRight, ChevronRight, CircleDashed, Clock3, GitBranch, Menu, MessageCircleQuestion, Network, Radio,
   RefreshCw, Search, UserRound, UsersRound, X,
 } from "lucide-react";
 import { request } from "../api/client";
 import { waitDescription } from "../taskWait";
 import { messageAge } from "../messageTime";
 import { workRoles } from "../workRoles";
+import { describePlan } from "../upcomingWork";
 import type { Server } from "../types/domain";
 import {
-  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, listenerState, pendingFollowUp, queuedIntent, reportingLine, revisionIntent, seatIntent, seatKey, sourceLinks, staffCapacity, staffIntent, statusText, summarize, taskState, waitLinks, wakeReceipt,
+  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, listenerState, pendingFollowUp, queuedIntent, reportingLine, revisionIntent, seatIntent, seatKey, sourceLinks, staffCapacity, staffIntent, statusText, summarize, taskState, upcomingRows, waitLinks, wakeReceipt,
   type Department, type Employee, type Job, type Model, type Project, type TopologyIntent, type Snapshot, type State, type TopologyTarget,
 } from "../workTopology";
 import "../styles/work-topology.css";
@@ -132,6 +133,28 @@ function JobLine({ job, pick, selected }: { job: Job; pick: PickNode; selected?:
 type Plot = {
   project: Project; model: Model; jobs: Job[]; pick: PickNode; selected: string;
 };
+
+function PreparedList({ room, rows, openWork }: {
+  room: string; rows: ReturnType<typeof upcomingRows>; openWork: Props["openWork"];
+}) {
+  if (!rows.length) return null;
+  const ready = rows.filter(row => row.ready).length;
+  return <section className="wt-upcoming" aria-label="Upcoming work">
+    <div><Clock3 size={15}/><strong>Upcoming work</strong>
+      <small>{ready} ready · {rows.length - ready} held</small>
+    </div>
+    {rows.map(({item, team, worker, ready, reservedElsewhere}, index) => {
+      const { label, hint } = describePlan(item);
+      return <button key={index} onClick={() => openWork(room)} title={hint}>
+        <span><strong>{item.title}</strong><small>{team} · {worker}</small>
+          {reservedElsewhere && <small className="wt-reserved">Reserved in another channel</small>}
+        </span>
+        <span data-ready={ready && !reservedElsewhere}>{ready && reservedElsewhere ? "Ready here" : label}{item.task && " · " + item.task}</span>
+        <ArrowUpRight size={15} /><span className="wt-sr">Open in Work</span>
+      </button>;
+    })}
+  </section>;
+}
 
 function ReportingTree({ project: p, model, jobs, pick, selected }: Plot) {
   const jobsByTeam = (id: string) => jobs.filter(j => j.task.department === id);
@@ -501,7 +524,8 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openCheck
   const [channel, setChannel] = useState(() => target?.channel ?? "");
   const [filter, setFilter] = useState<Filter>("");
   const [delivery, setDelivery] = useState("");
-  const [attention, setAttention] = useState<"" | "questions" | "earlier">("");
+  const [attention, setAttention] = useState<"" | "questions" | "earlier" | "ready" | "held">("");
+  const plansOnly = attention === "ready" || attention === "held";
   const questionsOnly = attention === "questions";
   const earlierOnly = attention === "earlier";
   const [search, setSearch] = useState("");
@@ -550,22 +574,31 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openCheck
     (match(p.name, statusText[p.state]) || [...p.execution,...p.submitted,...p.reviews].some(j => (!channel || j.project.room === channel) && matchesJob(j)) ||
       projects.some(r => p.seats.some(s => s.room === r.room && (match(r.title, r.room) ||
         r.departments.some(d => (d.lead === s.member_id || d.staff.includes(s.member_id)) && match(d.name)))))));
-  const plots = projects.flatMap(p => {
+  const upcoming = projects.map(p => ({
+    project:p,
+    rows: view === "teams" ? upcomingRows(p,model).filter(({item, team, worker, ready, reservedElsewhere}) =>
+      match(p.title,p.room,item.title,item.department,team,worker,ready ? "ready" : "held",describePlan(item).label,
+        item.task ?? "",reservedElsewhere ? "Reserved in another channel" : "")) : [],
+  }));
+  const planned = upcoming.flatMap(({rows}) => rows);
+  const readyCount = planned.filter(row => row.ready).length;
+  const plots = upcoming.flatMap(({project:p, rows}) => {
     if (view === "people") return [];
     const tasks = local.filter(j => j.project === p);
     const live = tasks.filter(j => !closed(j.task));
     const seats = people.filter(row => row.seats.some(s => s.room === p.room));
     if (view === "teams") {
-      if (!(project || p.director || p.departments.length || live.length || seats.length) ||
+      const briefs = plansOnly ? rows.filter(row => row.ready === (attention === "ready")) : rows;
+      if (!briefs.length && (plansOnly || !(project || p.director || p.departments.length || live.length || seats.length) ||
         !(match(p.title, p.room) || p.departments.some(d => match(d.name)) ||
-          live.some(matchesJob) || seats.some(row => match(row.name)))) return [];
-      return [{ project:p, jobs:live }];
+          live.some(matchesJob) || seats.some(row => match(row.name))))) return [];
+      return [{ project:p, jobs:live, briefs }];
     }
     const focus = tasks.filter(j => (!questionsOnly || waitLinks(j.task).question) && (!earlierOnly || earlierGoal(p,j.task)) && matchesJob(j) && (!filter || (filter === "blocked" ? j.blocked :
       filter === j.task.state && (filter !== "working" || !j.blocked))));
     if (!focus.length) return [];
     const adjacent = new Set(focus.flatMap(({ task:t }) => [t.id,...t.depends_on,t.from,t.blocked_by,t.duplicate_of,...(t.retired_inputs ?? []).map(ref => ref.stopping_task ?? ref.replacement)]));
-    return [{project:p, jobs:tasks.filter(j => adjacent.has(j.task.id))}];
+    return [{project:p, jobs:tasks.filter(j => adjacent.has(j.task.id)), briefs:[]}];
   });
   const changeView = (v: View) => {
     setView(v);
@@ -590,7 +623,7 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openCheck
     </div>
     <div className="task-tools">
       <label><Search size={15}/><input aria-label="Search work topology" type="search" value={search}
-        placeholder="Find a person, team or task" onChange={e => { setSearch(e.target.value); pick(""); }} /></label>
+        placeholder="Search this view" onChange={e => { setSearch(e.target.value); pick(""); }} /></label>
       {view === "people" && <label><select aria-label="Delivery status" value={delivery}
         onChange={e => {setDelivery(e.target.value);pick("");}}>
         <option value="">All statuses</option>
@@ -612,6 +645,13 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openCheck
     <div className="wt-layout">
       <div className="wt-content">
         <div className="wt-meta"><span>{people.length} {people.length === 1 ? "person" : "people"} · {open.length} open {open.length === 1 ? "task" : "tasks"}</span>
+          {(planned.length > 0 || plansOnly) && <div className="wt-upcoming-filters" role="group" aria-label="Filter upcoming work">
+            <span>Upcoming</span>
+            {(["ready","held"] as const).map(status => <button key={status} aria-pressed={attention === status}
+              onClick={() => { pick(""); setAttention(attention === status ? "" : status); }}>
+              {status === "ready" ? readyCount : planned.length - readyCount} {status}
+            </button>)}
+          </div>}
           {(waiting.length > 0 || questionsOnly) && <button className="wt-questions" aria-pressed={questionsOnly}
             onClick={() => {
               changeView("tasks");
@@ -647,7 +687,7 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openCheck
               {!p.execution.length && !p.submitted.length && !p.reviews.length && <small>{p.reservedElsewhere ? "Reserved outside this view" : "No open assignments"}</small>}
             </span>
             <Badge state={p.state} /><ChevronRight size={15} />
-          </button>) : plots.map(({project:p, jobs}) => {
+          </button>) : plots.map(({project:p, jobs, briefs}) => {
             const props = { project:p, model, jobs, pick:choose, selected };
             const n = jobs.filter(j => !closed(j.task)).length;
             return <section className="wt-room" key={p.room} aria-label={p.title}>
@@ -658,8 +698,9 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openCheck
                 {p.held && <small data-state="blocked">On hold</small>}
                 <small>{n} open</small><ChevronRight size={15} />
               </button>
-              {view === "teams" ? <ReportingTree {...props} /> : <TaskMap {...props} />}
-              {view === "teams" && !p.director && !p.departments.length && !n && <small className="project-no-work">No active board in this channel</small>}
+              <PreparedList room={p.room} rows={briefs} openWork={openWork} />
+              {!plansOnly && (view === "teams" ? <ReportingTree {...props} /> : <TaskMap {...props} />)}
+              {view === "teams" && !briefs.length && !p.director && !p.departments.length && !n && <small className="project-no-work">No active board in this channel</small>}
             </section>;
           })}
         {!(view === "people" ? visible.length : plots.length) && <div className="task-empty">

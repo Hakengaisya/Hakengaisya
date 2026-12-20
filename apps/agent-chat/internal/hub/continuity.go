@@ -281,6 +281,10 @@ func boardPriority(board *taskBoard, id string) (domain.Continuation, bool) {
 	return domain.Continuation{}, false
 }
 
+func canPreviewWork(a *domain.Access, room domain.Room) bool {
+	return !room.Archived && (a == nil || a.Writable[room.Slug] && a.CanWrite(room) && a.May(domain.WorkPlan) && a.May(domain.WorkDispatch))
+}
+
 func (s *Service) UpcomingWork(ctx context.Context, slug string) ([]domain.UpcomingWork, error) {
 	room, err := s.store.GetRoom(ctx, slug)
 	if err != nil {
@@ -290,7 +294,7 @@ func (s *Service) UpcomingWork(ctx context.Context, slug string) ([]domain.Upcom
 		return nil, err
 	}
 	a := domain.Scope(ctx)
-	if room.Archived || a != nil && (!a.CanWrite(room) || !a.May(domain.WorkPlan) || !a.May(domain.WorkDispatch)) {
+	if !canPreviewWork(a, room) {
 		return nil, domain.NewError(domain.ErrPermissionDenied, "Use a project you manage.", "")
 	}
 	view, err := s.store.Company(ctx, slug)
@@ -303,13 +307,32 @@ func (s *Service) UpcomingWork(ctx context.Context, slug string) ([]domain.Upcom
 			return nil, err
 		}
 	}
-	plans, err := s.store.VisibleWorkPlans(ctx, slug)
-	if err != nil {
-		return nil, err
-	}
 	members, err := s.store.ListMembers(ctx, slug, false)
 	if err != nil {
 		return nil, err
+	}
+	out, err := s.upcomingForBoard(ctx, room, view, &board, members)
+	if err != nil {
+		return nil, err
+	}
+	if a != nil {
+		fresh, err := s.ResolveAccess(ctx, a.Digest)
+		if err != nil || fresh.ID != a.ID || fresh.ServerID != a.ServerID || fresh.Role != a.Role || !maps.Equal(fresh.Seats, a.Seats) ||
+			!maps.Equal(fresh.Writable, a.Writable) || !slices.Equal(fresh.Work, a.Work) {
+			return nil, domain.NewError(domain.ErrPermissionDenied, "Your project access changed.", "")
+		}
+	}
+	return out, nil
+}
+
+func (s *Service) upcomingForBoard(ctx context.Context, room domain.Room, view domain.CompanyView, board *taskBoard, members []domain.Member) ([]domain.UpcomingWork, error) {
+	a := domain.Scope(ctx)
+	plans, err := s.store.VisibleWorkPlans(ctx, room.Slug, view.Revision)
+	if err != nil {
+		return nil, err
+	}
+	if len(plans) == 0 {
+		return []domain.UpcomingWork{}, nil
 	}
 	roster := map[string]domain.Member{}
 	for _, m := range members {
@@ -319,7 +342,7 @@ func (s *Service) UpcomingWork(ctx context.Context, slug string) ([]domain.Upcom
 	for _, row := range plans {
 		p := row.Plan
 		lead, _, found := board.department(p.Department)
-		if a != nil && (!found || lead != p.MemberID || lead != a.Seats[slug]) {
+		if a != nil && (!found || lead != p.MemberID || lead != a.Seats[room.Slug]) {
 			continue
 		}
 		planning := roster[p.MemberID]
@@ -331,12 +354,12 @@ func (s *Service) UpcomingWork(ctx context.Context, slug string) ([]domain.Upcom
 			item.Reason = "channel_held"
 		case row.Reason == "planner_access" || !slices.Contains(roles, domain.WorkPlan) || !slices.Contains(roles, domain.WorkDispatch):
 			item.Reason = "planner_access"
-		case !leadCanAssign(&board, p.WorkBrief) || p.GoalVersion != max(1, len(board.Goals)):
+		case !leadCanAssign(board, p.WorkBrief) || p.GoalVersion != max(1, len(board.Goals)):
 			item.Reason = "scope_changed"
 		case planning.MemberID == "" || planning.Muted || planning.Status == domain.StatusOffline || planning.MCPSessionID == "":
 			item.Reason = "planner_offline"
 		default:
-			if prior, ok := boardPriority(&board, p.MemberID); ok {
+			if prior, ok := boardPriority(board, p.MemberID); ok {
 				item.Reason, item.Task = "planner_busy", prior.Task
 				if prior.Action == "dispatch_existing" {
 					item.Reason = "queued"
@@ -344,20 +367,13 @@ func (s *Service) UpcomingWork(ctx context.Context, slug string) ([]domain.Upcom
 			} else if row.Reason != "" {
 				item.Reason = row.Reason
 			} else {
-				item.Reason, item.Task = workerHold(&board, p, worker, view.WorkRoles)
+				item.Reason, item.Task = workerHold(board, p, worker, view.WorkRoles)
 				if item.Reason == "" {
 					item.Reason = "ready"
 				}
 			}
 		}
 		out = append(out, item)
-	}
-	if a != nil {
-		fresh, err := s.ResolveAccess(ctx, a.Digest)
-		if err != nil || fresh.ID != a.ID || fresh.ServerID != a.ServerID || fresh.Role != a.Role || !maps.Equal(fresh.Seats, a.Seats) ||
-			!maps.Equal(fresh.Writable, a.Writable) || !slices.Equal(fresh.Work, a.Work) {
-			return nil, domain.NewError(domain.ErrPermissionDenied, "Your project access changed.", "")
-		}
 	}
 	return out, nil
 }

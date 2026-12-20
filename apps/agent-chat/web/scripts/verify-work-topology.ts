@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ahead, deliveryMatches, listenerState, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, matchesAssignment, matchesSeats, pendingFollowUp, queuedIntent, reportingLine, revisionIntent, seatIntent, sourceLinks, staffCapacity, staffIntent, summarize, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
+import { accountForOtherChannels, ahead, deliveryMatches, listenerState, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, matchesAssignment, matchesSeats, pendingFollowUp, queuedIntent, reportingLine, revisionIntent, seatIntent, sourceLinks, staffCapacity, staffIntent, summarize, upcomingRows, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
 
 function seat(room: string, extra: Partial<Seat> = {}): Seat {
   return { room, member_id: room + "-member", status: "online", listener_active: true,
@@ -17,6 +17,44 @@ function inspect(rooms: Project[], seats = rooms.map(r => seat(r.room))) {
   return summarize({ server_id:"home", rooms, people:[{id:"one",name:"Person",seats}] },
     w => w.reason === "worker_idle");
 }
+
+test("upcoming work uses local seats and departments without reserving an employee", () => {
+  const a = room("catalog");
+  const b = room("proofs");
+  const worker = "local";
+  const team = { id:"D2", name:"Cover", lead:"lead", staff:[worker], parent:"", capacity:1 };
+  a.departments = [team];
+  b.departments = [{...team, name:"Copy"}];
+  const plan = { title:"Prepare", worker, department:"D2", reason:"ready", listening:false };
+  a.upcoming = [plan];
+  b.upcoming = [{...plan, reason:"todo_pending", listening:true}];
+  const model = summarize({server_id:"home", rooms:[a,b], people:[
+    {id:"one",name:"Rory",seats:[seat(a.room,{member_id:worker})]},
+    {id:"two",name:"Jo",seats:[seat(b.room,{member_id:worker})]},
+  ]}, () => false);
+  assert.deepEqual(upcomingRows(a,model),[{item:plan, team:"Cover", worker:"Rory", ready:true, reservedElsewhere:false}]);
+  assert.deepEqual(upcomingRows(b,model),[{item:b.upcoming[0], team:"Copy", worker:"Jo", ready:false, reservedElsewhere:false}]);
+  assert.equal(model.jobs.length,0);
+  assert.equal(staffCapacity(a,team,model).reserved,0);
+  assert.equal(staffCapacity(a,team,model).available,1);
+  assert.deepEqual(upcomingRows(room("private"),model),[]);
+  assert.deepEqual(upcomingRows({...a,upcoming:undefined},model),[]);
+});
+
+test("a channel-ready brief keeps a separate cross-channel reservation warning", () => {
+  const a = room("catalog");
+  const b = room("proofs",task("T1",{worker:"proofs-member",state:"working"}));
+  a.upcoming = [{title:"Prepare",worker:"catalog-member",department:"D2",reason:"ready",listening:false}];
+  const visible = inspect([a,b]);
+  const current = inspect([a]);
+  assert.equal(upcomingRows(a,current)[0].reservedElsewhere,false);
+  assert.equal(upcomingRows(a,visible)[0].reservedElsewhere,true);
+  accountForOtherChannels(current,visible);
+  const [brief] = upcomingRows(a,current);
+  assert.equal(brief.ready,true);
+  assert.equal(brief.reservedElsewhere,true);
+  assert.equal(current.jobs.length,0);
+});
 
 test("wake evidence is local to the seat and disappears on read", () => {
   const make = (state: string,seq=7,read=5) => seat("dev",{delivery:{read,delivered:6,listener_started:true,auto_wake:true,wake:{seq,state}}});

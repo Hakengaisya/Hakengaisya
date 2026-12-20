@@ -1,6 +1,7 @@
 import type { WaitReason } from "./taskWait";
 import type { WorkRole } from "./types/domain";
 import type { ProjectView } from "./projectViews";
+import type { Upcoming } from "./upcomingWork";
 
 const wakeLabels = new Map([
   ["unattempted", "No attempt recorded"],
@@ -158,7 +159,7 @@ export type Task = {
 export type Project = {
   goal_version?: number;
   room: string; title: string; held: boolean; director: string;
-  departments: Department[]; tasks: Task[];
+  departments: Department[]; tasks: Task[]; upcoming?: Upcoming[];
 };
 export function earlierGoal(p: Project, task: Task) {
   const current = p.goal_version;
@@ -317,6 +318,16 @@ export function summarize(data: Snapshot, blockedWait: (wait: WaitReason) => boo
 }
 
 export type Model = ReturnType<typeof summarize>;
+
+export function upcomingRows(project: Project, model: Model) {
+  return (project.upcoming ?? []).map(item => {
+    const person = model.lookup(project,item.worker);
+    const reservedElsewhere = !!person && (!!person.reservedElsewhere ||
+      person.execution.some(job => job.project.room !== project.room));
+    return { item, team: project.departments.find(d => d.id === item.department)?.name ?? item.department,
+      worker: model.name(project,item.worker), ready: item.reason === "ready", reservedElsewhere };
+  });
+}
 
 export function accountForOtherChannels(current: Model, visible: Model) {
   const all = new Map(visible.people.map(person => [person.id,person]));

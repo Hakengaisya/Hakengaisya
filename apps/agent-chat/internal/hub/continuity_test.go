@@ -387,11 +387,31 @@ func TestUpcomingWorkIsScopedAndNeverAdvances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	preview := func(viewer context.Context) []domain.UpcomingWork {
+		t.Helper()
+		graph, err := h.svc.WorkTopology(viewer, "home")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var entries []domain.UpcomingWork
+		for _, project := range graph.Rooms {
+			if len(project.Tasks) > 0 || project.Room != b.Room && len(project.Upcoming) > 0 {
+				t.Fatalf("misplaced brief: %+v", project)
+			}
+			if project.Room == b.Room {
+				entries = project.Upcoming
+			}
+		}
+		return entries
+	}
 	check := func(viewer context.Context, reason string) {
 		t.Helper()
 		rows, err := h.svc.UpcomingWork(viewer, b.Room)
 		if err != nil || len(rows) != 1 || rows[0].Reason != reason || rows[0].Title != b.Title {
 			t.Fatalf("preview: %+v %v", rows, err)
+		}
+		if entries := preview(viewer); len(entries) != 1 || entries[0] != rows[0] {
+			t.Fatalf("topology differs from Work: %+v %+v", entries, rows)
 		}
 		raw, _ := json.Marshal(rows)
 		for _, value := range []string{b.SourceRoom, b.TodoRoom, b.Item, plan.PlanID, b.Details, b.Acceptance, b.Writes[0], "mcp_session", "conversation_ref"} {
@@ -402,6 +422,16 @@ func TestUpcomingWorkIsScopedAndNeverAdvances(t *testing.T) {
 	}
 	check(owner, "ready")
 	check(ctx, "ready")
+	if _, err := h.svc.UpdateRoom(owner, b.Room, domain.UpdateRoomInput{Paused: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	check(ctx, "channel_held")
+	if _, err := h.svc.UpdateRoom(owner, b.Room, domain.UpdateRoomInput{Paused: new(false)}); err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := h.st.VisibleWorkPlans(ctx, b.Room, -1); err != nil || len(stale) != 0 {
+		t.Fatalf("preview returned against the wrong board revision: %+v %v", stale, err)
+	}
 	other, _ := h.grant("", "Unrelated lead", "lead", b.Room, b.SourceRoom, b.TodoRoom)
 	if entries, err := h.svc.UpcomingWork(other, b.Room); err != nil || len(entries) > 0 {
 		t.Fatalf("unrelated manager: %+v %v", entries, err)
@@ -409,6 +439,9 @@ func TestUpcomingWorkIsScopedAndNeverAdvances(t *testing.T) {
 	worker, _ := h.grant("", "Observer", "worker", b.Room)
 	if _, err = h.svc.UpcomingWork(worker, b.Room); err == nil {
 		t.Fatal("worker got a preview")
+	}
+	if len(preview(worker)) != 0 || len(preview(other)) != 0 {
+		t.Fatal("topology disclosed a private plan")
 	}
 	if views, err := h.svc.Tasks(owner, "home"); err != nil || len(views) != 0 {
 		t.Fatal("reading dispatched work")
@@ -430,12 +463,18 @@ func TestUpcomingWorkIsScopedAndNeverAdvances(t *testing.T) {
 	if _, err = h.svc.UpcomingWork(ctx, b.Room); err == nil {
 		t.Fatal("old invitation still works")
 	}
+	if _, err = h.svc.WorkTopology(ctx, "home"); err == nil {
+		t.Fatal("old invitation still reads topology")
+	}
 	fresh, err := h.svc.ResolveAccess(owner, lead.Digest)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if entries, err := h.svc.UpcomingWork(domain.WithAccess(owner, fresh), b.Room); err != nil || len(entries) > 0 {
 		t.Fatal("hidden source disclosed")
+	}
+	if len(preview(domain.WithAccess(owner, fresh))) != 0 {
+		t.Fatal("topology disclosed a plan after source access loss")
 	}
 	check(owner, "planner_access")
 }

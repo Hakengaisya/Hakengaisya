@@ -86,6 +86,24 @@
 }
 .wt-heading > svg:first-child, .wt-dept > svg, .wt-radio { color: var(--signal-accent); }
 .wt-heading strong, .wt-dept strong { margin-right: auto; }
+.wt-upcoming-filters, .wt-upcoming > div { display: flex; align-items: center; gap: 6px; }
+.wt-upcoming-filters button { padding: 5px 9px; border-radius: 6px; color: var(--signal-accent); font-weight: 560; }
+.wt-upcoming-filters button:hover, .wt-upcoming-filters button[aria-pressed="true"] { background: var(--signal-accent-soft); }
+.wt-upcoming { border-block: 1px solid var(--hairline); background: color-mix(in srgb,var(--signal-accent) 3%,transparent); }
+.wt-upcoming:last-child { border-bottom: 0; }
+.wt-upcoming > div { padding: 10px 14px 4px; color: var(--ink-secondary); font-size: 12px; flex-wrap: wrap; }
+.wt-upcoming svg { color: var(--signal-accent); }
+.wt-upcoming > div small { margin-left: auto; }
+.wt-upcoming button {
+  display: grid; width: 100%; grid-template-columns: minmax(0,1fr) auto 15px;
+  gap: 4px 12px; align-items: center; text-align: left; padding: 9px 14px 11px 35px;
+  font-size: 13px; overflow-wrap: anywhere;
+}
+.wt-upcoming button:hover { background: var(--soft); }
+.wt-upcoming button small { display: block; margin-top: 3px; }
+.wt-upcoming button .wt-reserved { color: var(--gold); }
+.wt-upcoming button [data-ready] { font-size: 12px; font-weight: 560; color: var(--gold); }
+.wt-upcoming button [data-ready="true"] { color: var(--mint); }
 .wt-tree { padding: 8px 14px 12px; overflow: auto; }
 .wt-tree ul { padding: 0; margin: 0 0 0 14px; list-style: none; }
 .wt-tree li { position: relative; padding: 3px 0 0 22px; }
@@ -252,6 +270,9 @@
   .wt-body .task-tools { margin: 5px 0 9px; gap: 5px; }
   .wt-body .task-tools label:first-child { flex-basis: 130px; }
   .wt-body .task-tools label:last-child { flex: 0 1 145px; }
+  .wt-upcoming button { grid-template-columns: minmax(0,1fr) 15px; padding-inline: 14px; }
+  .wt-upcoming button [data-ready] { grid-area: 2 / 1; }
+  .wt-upcoming button svg { grid-area: 1 / 2 / 3; }
   .wt-tree { padding-inline: 5px; }
   .wt-tree ul { margin-left: 8px; }
   .wt-tree li { padding-left: 11px; }

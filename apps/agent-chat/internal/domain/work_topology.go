@@ -42,6 +42,7 @@ type TopologySeat struct {
 }
 
 type TopologyRoom struct {
+	Upcoming    []UpcomingWork       `json:"upcoming,omitempty"`
 	GoalVersion int                  `json:"goal_version,omitempty"`
 	Room        string               `json:"room"`
 	Title       string               `json:"title"`

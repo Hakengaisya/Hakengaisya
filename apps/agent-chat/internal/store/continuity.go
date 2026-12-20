@@ -191,7 +191,7 @@ type WorkPlanPreview struct {
 }
 
 // The owner sees the project queue. A planner sees only their own plans while all three seats remain valid.
-func (s *Store) VisibleWorkPlans(ctx context.Context, project string) ([]WorkPlanPreview, error) {
+func (s *Store) VisibleWorkPlans(ctx context.Context, project string, revision int64) ([]WorkPlanPreview, error) {
 	a := domain.Scope(ctx)
 	if a != nil && (!a.May(domain.WorkPlan) || !a.May(domain.WorkDispatch) || !a.Writable[project]) {
 		return nil, domain.NewError(domain.ErrPermissionDenied, "Only a responsible lead can view upcoming work.", "")
@@ -202,7 +202,7 @@ func (s *Store) VisibleWorkPlans(ctx context.Context, project string) ([]WorkPla
 	}
 	defer tx.Rollback()
 	filter := ""
-	params := []any{project}
+	params := []any{project, revision}
 	if a != nil {
 		filter = " AND p.access_id=?"
 		params = append(params, a.ID)
@@ -223,7 +223,7 @@ func (s *Store) VisibleWorkPlans(ctx context.Context, project string) ([]WorkPla
        FROM prepared_work p JOIN roadmap_items i ON p.source_id=i.id
        JOIN workspace_access a ON p.access_id=a.id
        JOIN rooms r ON r.slug=p.project AND r.server_id=a.server_id AND r.archived=0
-       WHERE p.project=?`+filter+" ORDER BY p.rowid", params...)
+       WHERE p.project=? AND EXISTS(SELECT 1 FROM company_rooms c WHERE c.room_slug=p.project AND c.revision=?)`+filter+" ORDER BY p.rowid", params...)
 	if err != nil {
 		return nil, err
 	}

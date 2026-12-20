@@ -141,6 +141,12 @@ func (s *Service) WorkTopology(ctx context.Context, serverID string) (domain.Wor
 			}
 		}
 		project := projectTopology(room, &board, waits, a)
+		if view.Revision > 0 && canPreviewWork(a, room) {
+			project.Upcoming, err = s.upcomingForBoard(ctx, room, view, &board, members)
+			if err != nil {
+				return domain.WorkTopology{}, err
+			}
+		}
 		if err := s.store.AttachTopologySources(ctx, room, view.Revision, project.Tasks); err != nil {
 			return domain.WorkTopology{}, err
 		}

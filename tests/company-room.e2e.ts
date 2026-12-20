@@ -2275,6 +2275,41 @@ test('a quiet wait surfaces independent planning options without replacing a hel
   const { lead, worker, source, todo, prepare, wait } = await continuationProject(hub);
   const ready = await lead.tool('continue_work', prepare);
   assert.equal(ready.action, 'prepared');
+  type Project = {
+    room: string;
+    tasks: { checklist?: { room: string; item: string } }[];
+    upcoming?: { title: string; reason: string }[];
+  };
+  const graph = async (token = 'local-company-owner') => {
+    const { rooms } = await hub.request<{ rooms: Project[] }>(
+      'work-topology?server_id=home',
+      'GET',
+      undefined,
+      token,
+    );
+    assert.ok(rooms.every((room) => room.room === 'general' || room.upcoming === undefined));
+    const project = rooms.find((room) => room.room === 'general');
+    assert.ok(project);
+    for (const value of [
+      ready.plan_id,
+      prepare.details,
+      prepare.acceptance,
+      source,
+      prepare.item,
+    ]) {
+      assert.ok(!JSON.stringify(project).includes(value));
+    }
+    assert.ok(!JSON.stringify(project.upcoming ?? []).includes(todo));
+    return project;
+  };
+  const before = await graph();
+  assert.equal(before.tasks.length, 0);
+  assert.deepEqual(
+    before.upcoming?.map((p) => [p.title, p.reason]),
+    [[prepare.title, 'ready']],
+  );
+  assert.deepEqual((await graph(lead.token)).upcoming, before.upcoming);
+  assert.equal((await graph(worker.token)).upcoming, undefined);
   const alternate = (
     await lead.tool('update_roadmap', {
       room: source,
@@ -2292,6 +2327,7 @@ test('a quiet wait surfaces independent planning options without replacing a hel
   assert.equal(held.action, 'held');
   assert.equal(held.reason, 'worker_unavailable');
   assert.equal(held.plan_id, ready.plan_id);
+  assert.equal((await graph(lead.token)).upcoming?.[0]?.reason, held.reason);
   assert.equal(held.candidates.length, 1);
   const [candidate] = held.candidates;
   assert.equal(candidate.item, alternate.id);
@@ -2307,6 +2343,7 @@ test('a quiet wait surfaces independent planning options without replacing a hel
   hub = await launch(db);
   const planner = await hub.join('Planner', lead.token);
   assert.deepEqual((await wait(planner, true)).continuation, held);
+  assert.equal((await graph()).upcoming?.[0]?.reason, held.reason);
   assert.equal((await planner.tool('read_roadmap', { room: todo })).items.length, 0);
   assert.equal((await hub.owner()).board.jobs.length, 0);
   await hub.join('Reviewer', worker.token);
@@ -2314,10 +2351,14 @@ test('a quiet wait surfaces independent planning options without replacing a hel
   assert.equal(resumed.action, 'assigned');
   assert.equal(resumed.plan_id, ready.plan_id);
   assert.equal(resumed.candidates, undefined);
+  const after = await graph(lead.token);
+  assert.equal(after.upcoming, undefined);
+  assert.equal(after.tasks.length, 1);
   assert.equal((await hub.owner()).board.jobs.length, 1);
   const entries = (await planner.tool('read_roadmap', { room: todo })).items;
   assert.equal(entries.length, 1);
   assert.equal(entries[0].source.id, prepare.item);
+  assert.deepEqual(after.tasks[0].checklist, { room: todo, item: entries[0].id });
 });
 
 test('a quiet all-channel wait refills Todo once and preserves the assignment across restarts', {

@@ -201,6 +201,7 @@ Hold a disposable staging directory open without delete sharing. Release it duri
 2. Give two channels an identically numbered ticket. Submit one, start the other, and open each from its diagram. Check the channel, version and responsible employee. The first submission must remain visible during execution of the second.
 3. Queue a task with an input, another with a write conflict, and a handoff from an accepted ticket. Check edges, status filters, wait reasons and the links to Work. Pause a channel and verify that idle employees there are unavailable unless another visible seat is usable.
 4. With the page open, start a pending assignment and change a listener. Confirm the inspector updates without losing selection. Test a narrow viewport, keyboard controls, reconnect, access removal, a restricted invitation and a second server. Verify hidden seats and client diagnostics never appear in the response.
+5. Prepare two assignments in separate channels for the same employee. Keep one channel free of tasks and reserve the employee in the other. Verify the owner and lead can filter ready and held briefs and see a separate reservation warning, including in a one-channel project view. Check that an unrelated lead and an employee see no briefs. Open the correct Work board on a phone, then withdraw one brief and advance the other. Confirm no duplicate task or staff count.
 
 ## D18 · Usage by project
 
