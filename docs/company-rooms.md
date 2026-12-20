@@ -206,6 +206,8 @@ In Work, choose **Compare handoff** on a receiving task to see the source depart
 
 While the previous worker is stopping, **Preview change** shows the proposal. It grants no permission to edit. The preview closes if the task version changes. After the stop receipt, reopen the comparison on the new task to see the recorded evidence. Each column shows the current department lead, the task version and its own acceptance check. On smaller screens the values are stacked under the same field name.
 
+Choose **Compare usage** to load reported work for each ticket. Employees see their own submissions only. A proposal has no task number yet and cannot have measured work. Retry counts belong to each ticket. A handoff is a separate delivery. The report keeps missing measurements distinct from zero, shows partial coverage and derives cache hits from paired input counts. It makes no estimate of savings. Use **Refresh** to check for later measurements.
+
 The paired view draws on the split panes shown by [Orca](https://orca.dev/). It uses the current channel's existing Work records and requests no repository or filesystem access. A write path describes permission. It does not establish which files changed or what a process ran. Worktree diffs, browser previews and process isolation need separate verification.
 
 ### Working during review

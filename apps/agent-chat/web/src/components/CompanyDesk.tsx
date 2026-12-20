@@ -747,7 +747,7 @@ export function CompanyDesk({
                 </p>
               )}
               {(j.from || j.supersedes || j.replacement) && (
-                <WorkComparison job={j} jobs={jobs} teams={teams} name={name} room={room.slug} />
+                <WorkComparison job={j} jobs={jobs} teams={teams} name={name} room={room.slug} server={room.server_id} self={self} />
               )}
               {j.writes.length > 0 && <p className="company-note mono">{j.writes.join(" · ")}</p>}
               {j.usage && (owner || self?.role === "lead" || (actor && actor === j.worker)) && (

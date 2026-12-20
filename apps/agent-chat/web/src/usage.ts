@@ -256,6 +256,22 @@ export function verifyUsage(
 
 export type AcceptedTaskUsage = { accepted: AcceptedUsage; total: UsageTotals };
 
+export function taskUsage(
+  data: Summary, server: string, room: string, task: string, scope: UsageScope, seat?: string,
+): UsageTotals | undefined {
+  if (!room || !task || (scope !== "owner" && !seat)) return;
+  if (!verifyUsage(data,server,scope,"task",seat ? { [room]:seat } : undefined,room)) return;
+  const rows = data.groups ?? [];
+  if (!rows.length && data.total.submissions === 0) return data.total;
+  const row = rows[0];
+  if (rows.length !== 1 || !row || row.room !== room || row.key !== room + "/" + task) return;
+  const keys: (keyof UsageTotals)[] = ["submissions","rework","input_tokens","input_reported","output_tokens",
+    "output_reported","cost_usd","cost_reported","wall_seconds","wall_reported","cache_input_tokens",
+    "cached_input_tokens","cache_reported","cache_hit_rate","from_session_log"];
+  if (!keys.every(k => row[k] === data.total[k])) return;
+  return data.total;
+}
+
 export function acceptedTaskUsage(
   data: Summary, server: string, room: string, task: string, scope: "owner" | "lead", seat?: string,
 ): AcceptedTaskUsage | undefined {

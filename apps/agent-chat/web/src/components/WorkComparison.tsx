@@ -1,18 +1,20 @@
 import { useState } from "react";
 import { ArrowRight, Columns2 } from "lucide-react";
 import { Dialog } from "./Workspace";
+import type { Access } from "../types/domain";
+import { ComparisonUsage } from "./ComparisonUsage";
 import { compareWork, taskComparisons, type Comparison, type ComparisonKind, type WorkRecord } from "../workComparison";
 import "../styles/work-comparison.css";
 
 type Team = { id: string; name: string; lead: string };
-type Props = { job: WorkRecord; jobs: WorkRecord[]; teams: Team[]; name: (id: string) => string; room: string };
+type Props = { server: string; self?: Access; job: WorkRecord; jobs: WorkRecord[]; teams: Team[]; name: (id: string) => string; room: string };
 const labels = {
   handoff: ["Compare handoff", "Accepted delivery", "Receiving team"],
   revision: ["Compare revision", "Previous task", "Replacement"],
   pending: ["Preview change", "Stopping", "Proposed replacement"],
 } as const;
 
-function ComparisonDialog({ choice, teams, name, close }: Pick<Props,"teams" | "name"> & {
+function ComparisonDialog({ choice, teams, name, close, server, room, self }: Pick<Props,"teams" | "name" | "server" | "room" | "self"> & {
   choice: Comparison; close: () => void;
 }) {
   const [changes, filter] = useState(false);
@@ -41,6 +43,7 @@ function ComparisonDialog({ choice, teams, name, close }: Pick<Props,"teams" | "
         <span>{changed.length} of {rows.length} fields differ</span>
         <button type="button" aria-pressed={changes} onClick={() => filter(!changes)}>Changes only</button>
       </div>
+      <ComparisonUsage server={server} room={room} self={self} earlier={previous.id} current={current.id}/>
       <div className="wc-fields">
         {(changes ? changed : rows).map(row => <section className="wc-block" key={row.label}>
           <h3>{row.label}{row.changed && <span>Changed</span>}</h3>
@@ -65,7 +68,7 @@ function ComparisonDialog({ choice, teams, name, close }: Pick<Props,"teams" | "
   </Dialog>;
 }
 
-export function WorkComparison({ job, jobs, teams, name, room }: Props) {
+export function WorkComparison({ job, jobs, teams, name, room, server, self }: Props) {
   const [selection, setSelection] = useState<{ kind: ComparisonKind; key: string }>();
   const options = taskComparisons(job,jobs);
   if (!options.length) return null;
@@ -75,6 +78,6 @@ export function WorkComparison({ job, jobs, teams, name, room }: Props) {
     {options.map(o => <button type="button" key={o.kind} onClick={() => setSelection({kind:o.kind,key:keyOf(o)})}>
       <Columns2 size={14}/>{labels[o.kind][0]}
     </button>)}
-    {selected && <ComparisonDialog choice={selected} teams={teams} name={name} close={() => setSelection(undefined)} />}
+    {selected && <ComparisonDialog choice={selected} server={server} room={room} self={self} teams={teams} name={name} close={() => setSelection(undefined)} />}
   </div>;
 }

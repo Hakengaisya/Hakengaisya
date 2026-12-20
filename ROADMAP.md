@@ -44,6 +44,7 @@ A project owner should be able to change one assignment while the rest of the te
 | Priority | Item | Observable result |
 | --- | --- | --- |
 | P0 | CLI diagnostics | Keep bearer values outside printable flag metadata. Check help and invalid arguments across token-bearing commands with disposable credentials. See [CLI diagnostics](docs/company-rooms.md#handling-cli-diagnostics). |
+| P0 | D14, handoff and revision usage | [Compare reported usage](docs/company-rooms.md#comparing-handoffs-and-revisions) by ticket. Retain coverage and unknown metrics. No claims of savings or provider-side cache reuse. |
 | P0 | D18, project usage | [Task usage by project](docs/project-views.md#inspect-project-usage) follows current visible channels and reports rework, accepted work, token and cost coverage without allocating whole-session usage to projects. |
 | P0 | D53, project history | [History by project](docs/project-views.md#inspect-project-history) follows the current authorized project membership across pages. Preserve record-level and note-level access in each channel. |
 | P0 | D04, project views | Group active channels in the [Work topology](docs/project-views.md). A viewer only sees their own authorized slice. Board authority, reviews and task IDs stay in each source channel. |

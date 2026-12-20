@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   acceptedTaskUsage,
+  taskUsage,
   collectionStatus,
   cost,
   dollars,
@@ -75,6 +76,22 @@ test("per-task evidence excludes partial attempts and inconsistent cache reports
     { cache_hit_rate: 0.5 }, { cache_tasks: 0 }, { cached_input: 1501 }, { cache_input: 0 },
   ]) assert.equal(valid(bad), false);
 });
+test("work comparisons validate one scoped ticket without assuming it was accepted", () => {
+  const row = { ...total, room:"general", key:"general/T2" };
+  const summary: Summary = { ...result, group_by:"task", groups:[row] };
+  const read = (overrides: Partial<Summary>, seat = "author") =>
+    taskUsage({...summary,...overrides},"home","general","T2","self",seat);
+  assert.equal(read({})?.input_reported,2);
+  assert.equal(read({})?.submissions,3);
+  assert.equal(read({groups:[{...row,key:"general/T3"}]}),undefined);
+  assert.equal(read({groups:[{...row,room:"delivery",key:"delivery/T2"}]}),undefined);
+  assert.equal(read({groups:[{...row,cost_usd:23}]}),undefined);
+  assert.equal(read({scope:"owner"}),undefined);
+  assert.equal(read({},""),undefined);
+  assert.equal(read({project:"p1"}),undefined);
+  assert.equal(taskUsage(summary,"home","general","","self","author"),undefined);
+});
+
 test("a work comparison binds one complete accepted task and keeps partial measures unknown", () => {
   const totals = { ...total, submissions: 2, input_reported: 2, output_reported: 2,
     cost_reported: 1, wall_reported: 2 };
