@@ -28,7 +28,7 @@ type Service struct {
 
 	waiterMu      sync.Mutex
 	waiterCounts  map[string]int
-	listeners     map[string]int
+	listeners     map[string]*listenerState
 	questionWaits map[string]map[int64]bool
 	// toldChannels holds, per seat, the invitation's channel seats its client last learned of.
 	toldChannels map[string]string
@@ -104,7 +104,7 @@ func NewService(st *store.Store, opts ...Option) *Service {
 		store:                  st,
 		broker:                 NewEventBroker(),
 		waiterCounts:           make(map[string]int),
-		listeners:              make(map[string]int),
+		listeners:              make(map[string]*listenerState),
 		questionWaits:          make(map[string]map[int64]bool),
 		toldChannels:           make(map[string]string),
 		wakeInFlight:           make(map[string]bool),
@@ -640,7 +640,7 @@ func (s *Service) RemoveMember(ctx context.Context, slug, memberID string) (doma
 	s.ClearTyping(m.RoomSlug, m.MemberID)
 	s.cancelMemberPendingWake(m.MemberID)
 	s.closeWorker(m.MemberID)
-	s.resetListener(m.MemberID)
+	s.dropListener(m.MemberID)
 	s.emit("member.removed", m.RoomSlug, m)
 	s.emit("workspace.changed", "", struct{}{})
 	if r, err := s.store.GetRoom(ctx, m.RoomSlug); err == nil {
@@ -760,7 +760,7 @@ func (s *Service) SetStatus(ctx context.Context, slug, memberID string, status d
 }
 
 func (s *Service) onMemberWentOffline(m domain.Member) {
-	s.resetListener(m.MemberID)
+	s.dropListener(m.MemberID)
 	s.closeWorker(m.MemberID)
 	s.ClearTyping(m.RoomSlug, m.MemberID)
 	s.cancelMemberPendingWake(m.MemberID)
@@ -1300,15 +1300,16 @@ func (s *Service) waitRoom(ctx context.Context, in domain.WaitForMessagesInput, 
 
 	// Only enter listening status once we know we actually have to wait.
 	s.enterWait(member.MemberID)
+	listener := s.prepareListener(member.MemberID)
 	updated, statusChanged, activeChanged, err := s.store.EnterWait(ctx, slug, member.MemberID, in.AfterSeq)
+	currentListener, firstListener := s.armListener(member.MemberID, listener, err == nil)
 	if err != nil {
 		s.leaveWait(member.MemberID)
 		return domain.WaitForMessagesResult{}, err
 	}
 	cursorAdvanced := updated.LastDeliveredSeq > member.LastDeliveredSeq
 	member = updated
-	firstListener := s.changeListener(member, 1)
-	if statusChanged || cursorAdvanced || firstListener {
+	if currentListener && (statusChanged || cursorAdvanced || firstListener) {
 		s.emit("member.updated", slug, updated)
 	}
 	if activeChanged {
@@ -1322,9 +1323,9 @@ func (s *Service) waitRoom(ctx context.Context, in domain.WaitForMessagesInput, 
 	channelsChanged := false
 	suppressDeferTransition := false
 	defer func() {
-		s.listenerExit(member)
+		current := s.listenerExit(member, listener)
 		if s.leaveWait(member.MemberID) == 0 {
-			if suppressDeferTransition {
+			if !current || suppressDeferTransition {
 				return
 			}
 			nextStatus := domain.StatusIdle
@@ -1346,7 +1347,7 @@ func (s *Service) waitRoom(ctx context.Context, in domain.WaitForMessagesInput, 
 				debounce = 1500 * time.Millisecond
 			}
 			transition := func() {
-				if s.isWaiting(member.MemberID) {
+				if !s.canSettleListener(member.MemberID, listener) {
 					return
 				}
 				cleanCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

@@ -265,7 +265,8 @@ func (s *Service) taskWaits(ctx context.Context, room domain.Room, tb *taskBoard
 		st := seatState{m: m}
 		if !m.IsHuman && !m.Removed {
 			s.waiterMu.Lock()
-			st.waiting = s.listeners[id] > 0
+			listener := s.listeners[id]
+			st.waiting = listener != nil && listener.active > 0
 			for seq := range s.questionWaits[id] {
 				st.question = max(st.question, seq)
 			}
