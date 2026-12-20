@@ -196,6 +196,7 @@ if (action === 'build' || action === 'test' || action === 'package' || action ==
         'scripts/verify-mentions.ts',
         'scripts/verify-server-activity.ts',
         'scripts/verify-work-topology.ts',
+        'scripts/verify-project-views.ts',
         'scripts/verify-model-directory.ts',
         'scripts/verify-work-comparison.ts',
         'scripts/verify-upcoming-work.ts',

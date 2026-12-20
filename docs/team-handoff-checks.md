@@ -37,6 +37,12 @@ Use a disposable project for the first run. Give each participant a separate, sc
 4. In Work, inspect the same prepared brief as owner, planner, another lead and an employee. Only the owner and responsible planner should see it. Confirm listener status is separate from readiness. Move the worker to review, narrow its roles, edit the source and remove checklist access. Check that reading never creates work or advances the chat cursor.
 5. With one-shot CLI duty, deliver a real mention when the work check is due. The mention must win. A quiet check must carry no message text, cursor or seat ID. Test host notification and active-turn resumption separately.
 
+## D04 · Project views
+
+1. Create two servers with same-name channels. As the authenticated local owner, group three eligible channels in one server. Verify that a different server, an announcement, a roadmap and a shared feed cannot be added.
+2. In another browser open a worker invitation for just one channel. Check the project name, count, reporting tree, dependency graph and People details. The worker should see no hidden channel name, task, employee, edit revision or unrelated view.
+3. Edit the view from two clients. Check the second edit is rejected after the first saves. Verify the name update, removal of a channel and loss of access on live clients. Restart the disposable Hub and confirm the retained project ID and membership. Compare assignment state and read cursors before and after.
+
 ## D02 · Work topology
 
 1. In a disposable Hub, give one employee seats in two channels and another employee the same display name. Add a nested department and an employee outside the team. Check the reporting tree, then count invitations in People.

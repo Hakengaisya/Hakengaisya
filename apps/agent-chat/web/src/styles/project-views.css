@@ -1,0 +1,46 @@
+.project-view-bar, .project-view-bar > label, .project-view-bar > button, .project-view-editor footer {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.project-view-bar {
+  flex-wrap: wrap;
+  padding: 12px 0 0;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+.project-view-bar > label {
+  max-width: min(46%, 380px);
+  min-width: 0;
+  font-weight: 600;
+  color: var(--ink-primary);
+  padding: 5px 8px;
+  background: var(--soft);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 7px;
+}
+.project-no-work { display: block; padding: 0 15px 12px; }
+.project-view-bar select { border: none; min-width: 0; padding-right: 8px; color: inherit; background: transparent; font-size: inherit; }
+.project-view-bar option { background: var(--room-surface); }
+.project-view-bar > button { color: var(--signal-accent); padding: 7px 9px; border-radius: 7px; font-size: 12px; }
+.project-view-bar > button:first-of-type { margin-left: auto; }
+.project-view-bar > button:hover { background: var(--signal-accent-soft); }
+.project-view-bar svg { flex: none; }
+.project-view-editor fieldset { border: 1px solid var(--hairline-strong); padding: 9px; border-radius: 9px; min-width: 0; }
+.project-view-editor legend { padding: 0 6px; color: var(--ink-secondary); font-size: 13px; }
+.project-view-editor fieldset > div { max-height: min(32dvh, 340px); overflow-y: auto; }
+.ws-fields.project-view-editor fieldset label {
+  display: flex; flex-direction: row; align-items: center; gap: 10px;
+  padding: 8px; border-radius: 7px; cursor: pointer; overflow-wrap: anywhere;
+}
+.project-view-editor fieldset label:hover { background: var(--soft); }
+.ws-fields.project-view-editor input[type="checkbox"] { width: 16px; height: 16px; min-height: 0; flex: none; accent-color: var(--signal-accent); }
+.project-view-editor small { display: block; color: var(--ink-tertiary); line-height: 1.5; font-size: 12px; font-weight: 450; }
+.project-view-editor footer { justify-content: flex-end; }
+.project-view-editor [role="alert"] { color: var(--gold); overflow-wrap: anywhere; }
+@container (max-width: 630px) {
+  .project-view-bar { padding-top: 7px; gap: 5px; }
+  .project-view-bar > label { max-width: 54%; }
+  .project-view-bar:has(label) > button span { display: none; }
+  .project-view-bar > button { padding-inline: 6px; }
+}

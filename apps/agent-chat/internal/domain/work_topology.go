@@ -2,6 +2,7 @@ package domain
 
 // WorkTopology is a live projection. All task, department and seat references are room-local.
 type WorkTopology struct {
+	Projects []ProjectView    `json:"projects"`
 	ServerID string           `json:"server_id"`
 	People   []TopologyPerson `json:"people"`
 	Rooms    []TopologyRoom   `json:"rooms"`

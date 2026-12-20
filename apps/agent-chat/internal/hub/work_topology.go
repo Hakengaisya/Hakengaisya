@@ -92,6 +92,10 @@ func (s *Service) WorkTopology(ctx context.Context, serverID string) (domain.Wor
 		}
 		out.Rooms = append(out.Rooms, projectTopology(room, &board, waits))
 	}
+	out.Projects, err = s.store.ProjectViews(ctx, serverID)
+	if err != nil {
+		return domain.WorkTopology{}, err
+	}
 	if a != nil {
 		fresh, err := s.ResolveAccess(ctx, a.Digest)
 		if err != nil || fresh.ID != a.ID || fresh.ServerID != a.ServerID || fresh.Role != a.Role ||

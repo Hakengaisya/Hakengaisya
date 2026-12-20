@@ -614,7 +614,7 @@ MCP clients use `update_roadmap` with `op: "route"`, the source `id` and `expect
 
 ### Work topology
 
-Open **Work topology** under Tasks in the server sidebar. The reporting tree follows each channel's director, nested departments, leads and staff. Expand **Outside departments** to see seats awaiting a team. Select a person, team or ticket to inspect its responsibilities. **Open in Work** goes to the selected channel and ticket, even when another channel uses the same ticket number.
+Open **Work topology** under Tasks in the server sidebar. Use **New project view** to [group channels under one project](project-views.md). An invitation can select views that include its current channels. The reporting tree follows each channel's director, nested departments, leads and staff. Expand **Outside departments** to see seats awaiting a team. Select a person, team or ticket to inspect its responsibilities. **Open in Work** goes to the selected channel and ticket, even when another channel uses the same ticket number.
 
 **People** combines seats from the same invitation within visible channels. Equal display names stay separate. Availability describes visible execution reservations and client status. A listening client may be available. A busy client without an executing task is labeled separately. Submitted work and reviews due stay visible without consuming execution capacity. A channel filter limits the displayed projects and people while keeping each person's overall visible workload.
 

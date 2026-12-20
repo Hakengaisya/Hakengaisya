@@ -12,8 +12,11 @@ import {
   type Department, type Employee, type Job, type Model, type Project, type Snapshot, type State,
 } from "../workTopology";
 import "../styles/work-topology.css";
+import { ProjectViews } from "./ProjectViews";
+import { projectSnapshot, type ProjectView } from "../projectViews";
 
 type Props = {
+  owner: boolean;
   server: Server; revision: number; refresh: RefObject<(() => void) | undefined>;
   nav: () => void; close: () => void; openWork: (room: string, id?: string) => void;
 };
@@ -73,7 +76,12 @@ function useTopology({ server, revision, refresh }: Props) {
     };
   }, [server.id, refresh]);
   useEffect(() => { refresh.current?.(); }, [refresh, revision, server.id]);
-  return { data, busy, updated, error, reload };
+  const applyView = (view: ProjectView) => {
+    setData(prev => prev && prev.server_id === view.server_id ? { ...prev,
+      projects:[...(prev.projects ?? []).filter(p => p.id !== view.id),view] } : prev);
+    refresh.current?.();
+  };
+  return { data, busy, updated, error, reload, applyView };
 }
 
 type PickNode = (key: string) => void;
@@ -304,14 +312,36 @@ function Inspector({ model, data, selected, pick, openWork }: {
   </aside>;
 }
 
-function TopologyBody({ data, openWork }: { data: Snapshot; openWork: Props["openWork"] }) {
-  const model = useMemo(() => summarize(data, w => waitDescription(w).blocked), [data]);
+function TopologyBody({ data: snapshot, openWork, owner, applyView }: {
+  data: Snapshot; openWork: Props["openWork"]; owner: boolean; applyView: (view: ProjectView) => void;
+}) {
+  const [project, setProject] = useState("");
+  const selectedView = snapshot.projects?.find(p => p.id === project);
+  const data = useMemo(() => projectSnapshot(snapshot,project), [snapshot,project]);
+  const model = useMemo(() => {
+    const current = summarize(data, w => waitDescription(w).blocked);
+    if (project) {
+      const all = new Map(summarize(snapshot, w => waitDescription(w).blocked).people.map(p => [p.id,p]));
+      for (const row of current.people) {
+        const global = all.get(row.id);
+        if (row.state === "idle" && global && global.state !== "idle") row.state = "unavailable";
+      }
+    }
+    return current;
+  }, [data,snapshot,project]);
   const [view, setView] = useState<View>("teams");
   const [channel, setChannel] = useState("");
   const [filter, setFilter] = useState<Filter>("");
   const [search, setSearch] = useState("");
   const [selected, pick] = useState("");
   const layout = useRef<HTMLDivElement>(null);
+  const selectProject = (id: string) => {
+    setProject(id); setChannel(""); pick(""); setSearch(""); setFilter("");
+  };
+  useEffect(() => {
+    if (project && !selectedView) selectProject("");
+    else if (channel && !data.rooms.some(r => r.room === channel)) { setChannel(""); pick(""); }
+  },[project, selectedView, channel, data.rooms]);
   const choose = (key: string) => {
     pick(key);
     if (key) requestAnimationFrame(() => layout.current?.querySelector(".wt-inspector")?.scrollTo(0,0));
@@ -336,7 +366,7 @@ function TopologyBody({ data, openWork }: { data: Snapshot; openWork: Props["ope
     const live = tasks.filter(j => !closed(j.task));
     const seats = people.filter(row => row.seats.some(s => s.room === p.room));
     if (view === "teams") {
-      if (!(p.director || p.departments.length || live.length || seats.length) ||
+      if (!(project || p.director || p.departments.length || live.length || seats.length) ||
         !(match(p.title, p.room) || p.departments.some(d => match(d.name)) ||
           live.some(matchesJob) || seats.some(row => match(row.name)))) return [];
       return [{ project:p, jobs:live }];
@@ -357,6 +387,8 @@ function TopologyBody({ data, openWork }: { data: Snapshot; openWork: Props["ope
       {(Object.keys(views) as View[]).map(k => <button key={k} aria-pressed={k === view}
         onClick={() => changeView(k)}>{views[k]}</button>)}
     </div>
+    <ProjectViews data={snapshot} owner={owner} active={project} select={selectProject}
+      saved={view => { applyView(view); selectProject(view.id); }} />
     <div className="wt-summary" role="group" aria-label="Filter by work state">
       {flags.map(k => <button key={k} data-state={k} aria-pressed={filter === k}
         title={k === "idle" ? "Employees without an execution reservation" : "Open tasks · " + statusText[k]}
@@ -374,7 +406,7 @@ function TopologyBody({ data, openWork }: { data: Snapshot; openWork: Props["ope
     </div>
     <div className="wt-layout">
       <div className="wt-content">
-        <div className="wt-meta"><span>{people.length} people · {open.length} open tasks</span>
+        <div className="wt-meta"><span>{people.length} {people.length === 1 ? "person" : "people"} · {open.length} open {open.length === 1 ? "task" : "tasks"}</span>
           <small>{view === "tasks" ? "Includes linked inputs" : "Availability across visible channels"}</small></div>
         {view === "people" ? visible.map(p =>
           <button key={p.id} className="wt-person" onClick={() => choose(personKey(p))} aria-pressed={selected === personKey(p)}>
@@ -400,6 +432,7 @@ function TopologyBody({ data, openWork }: { data: Snapshot; openWork: Props["ope
                 <small>{n} open</small><ChevronRight size={15} />
               </button>
               {view === "teams" ? <ReportingTree {...props} /> : <TaskMap {...props} />}
+              {view === "teams" && !p.director && !p.departments.length && !n && <small className="project-no-work">No active board in this channel</small>}
             </section>;
           })}
         {!(view === "people" ? visible.length : plots.length) && <div className="task-empty">
@@ -413,7 +446,7 @@ function TopologyBody({ data, openWork }: { data: Snapshot; openWork: Props["ope
 }
 
 export default function WorkTopology(props: Props) {
-  const { data, busy, updated, error, reload } = useTopology(props);
+  const { data, busy, updated, error, reload, applyView } = useTopology(props);
   return <section className="tasks-desk work-topology" aria-label="Work topology">
     <header>
       <button className="plain small-only" aria-label="Show servers and channels" onClick={props.nav}><Menu /></button>
@@ -425,6 +458,6 @@ export default function WorkTopology(props: Props) {
     </header>
     {error && <p className="wt-error" role="alert">{error}</p>}
     {!error && !data && <p className="wt-error" role="status">Loading work topology…</p>}
-    {data && <TopologyBody data={data} openWork={props.openWork} />}
+    {data && <TopologyBody data={data} openWork={props.openWork} owner={props.owner} applyView={applyView} />}
   </section>;
 }

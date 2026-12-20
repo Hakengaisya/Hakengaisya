@@ -1685,7 +1685,7 @@ export const App: React.FC = () => {
           </React.Suspense>
         ) : workspacePage === "topology" ? (
           <React.Suspense fallback={<p role="status">Loading work topology…</p>}>
-            <WorkTopology key={JSON.stringify([server.id, self?.id, self?.role, self?.seats, self?.work])}
+            <WorkTopology owner={owner && !!meta?.token_required} key={JSON.stringify([server.id, self?.id, self?.role, self?.seats, self?.work])}
               server={server} revision={boardRefresh + roadmapReconnect} refresh={refreshTopology}
               nav={() => setNavOpen(true)} close={() => setWorkspacePage(null)} openWork={openProjectTask} />
           </React.Suspense>

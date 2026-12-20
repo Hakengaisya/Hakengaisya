@@ -1390,6 +1390,37 @@ test('two departments use the real embedded policy, room messages and separate M
   assert.deepEqual(await hub.owner(), latest);
 });
 
+test('project views combine authorized channels without changing the underlying boards', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const worker = await hub.invite('Reader', 'worker');
+  const lead = await hub.invite('Project lead');
+  const project = { server_id: 'home', rooms: ['general', 'delivery', 'leads'], name: 'Catalog' };
+  const owner = 'local-company-owner';
+  const header = 'X-Hakengaisya-Owner';
+  const path = 'project-views';
+  type Project = { id: string; name: string; rooms: string[]; revision?: number };
+  const read = (key: string) =>
+    hub.request<{ projects: Project[] }>('work-topology?server_id=home', 'GET', undefined, key);
+  await assert.rejects(hub.request(path, 'POST', project, lead.token, header), /FORBIDDEN/);
+  await assert.rejects(hub.request(path, 'POST', project), /FORBIDDEN/);
+  const visible = await hub.request<Project>(path, 'POST', project, owner, header);
+  await hub.request(path, 'POST', { ...project, name: 'Private', rooms: ['leads'] }, owner, header);
+  const snapshot = await read(worker.token);
+  assert.equal(snapshot.projects.length, 1);
+  assert.deepEqual(snapshot.projects[0].rooms, ['general']);
+  assert.equal(snapshot.projects[0].revision, undefined);
+  assert.equal((await read(owner)).projects.length, 2);
+  const edit = { ...project, revision: visible.revision, rooms: ['delivery'] };
+  await hub.request(`${path}/${visible.id}`, 'PATCH', edit, owner, header);
+  await assert.rejects(
+    hub.request(`${path}/${visible.id}`, 'PATCH', edit, owner, header),
+    /changed/,
+  );
+  assert.deepEqual((await read(worker.token)).projects, []);
+  assert.equal((await hub.owner()).revision, 0);
+});
+
 test('only the owner can read model connections and revocation keeps the other server intact', async (t) => {
   const h = await launch(':memory:');
   t.after(() => h.stop());

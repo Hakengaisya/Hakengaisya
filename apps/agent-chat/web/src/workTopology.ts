@@ -1,4 +1,5 @@
 import type { WaitReason } from "./taskWait";
+import type { ProjectView } from "./projectViews";
 
 export type Seat = {
   room: string; member_id: string; status: string; listener_active: boolean;
@@ -17,7 +18,7 @@ export type Project = {
   room: string; title: string; held: boolean; director: string;
   departments: Department[]; tasks: Task[];
 };
-export type Snapshot = { server_id: string; rooms: Project[]; people: Person[] };
+export type Snapshot = { projects?: ProjectView[]; server_id: string; rooms: Project[]; people: Person[] };
 export type Job = { project: Project; task: Task; blocked: boolean; missingExecution: boolean };
 export const statusText = {
   working: "Working", assigned: "Not started", queued: "Unassigned", review: "In review",
