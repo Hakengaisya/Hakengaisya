@@ -541,20 +541,54 @@ func applyRoadmapChange(ctx context.Context, tx *sql.Tx, slug, actor, actorKey s
 	}
 }
 
-func roadmapActor(ctx context.Context, tx *sql.Tx, slug, actor string) (string, error) {
-	if a := domain.Scope(ctx); a != nil {
-		err := tx.QueryRowContext(ctx, `SELECT a.name FROM workspace_access a
-  JOIN workspace_seats s ON s.access_id=a.id
-  JOIN rooms r ON r.slug=s.room_slug AND r.server_id=a.server_id
-  JOIN members m ON m.member_id=s.member_id AND m.room_slug=s.room_slug
-  WHERE a.id=? AND a.digest=? AND s.room_slug=? AND s.member_id=? AND a.role='lead'
-  AND r.min_role IN ('worker','lead') AND m.removed=0`, a.ID, a.Digest, slug, a.Seats[slug]).Scan(&actor)
+// Planning comes from groups; the invitation rank still limits which channels a
+// planner may use. Check both against the same snapshot as the edit or hint.
+func planningAccess(ctx context.Context, tx *sql.Tx, a *domain.Access, rooms ...string) (string, bool, error) {
+	if !a.May(domain.WorkPlan) {
+		return "", false, nil
+	}
+	sets, err := groupWork(ctx, tx, a.Digest)
+	if err != nil {
+		return "", false, err
+	}
+	current := *a
+	current.Work = domain.ResolveWork(a.Role, sets[a.ID])
+	if !current.May(domain.WorkPlan) {
+		return "", false, nil
+	}
+	var name string
+	for _, slug := range rooms {
+		r := domain.Room{Slug: slug, ServerID: a.ServerID}
+		err := tx.QueryRowContext(ctx, `SELECT a.name,r.min_role,r.channel_type FROM workspace_access a
+		 JOIN workspace_seats s ON s.access_id=a.id
+		 JOIN rooms r ON r.slug=s.room_slug AND r.server_id=a.server_id
+		 JOIN members m ON m.member_id=s.member_id AND m.room_slug=s.room_slug
+		 WHERE a.id=? AND a.digest=? AND a.server_id=? AND a.role=? AND s.room_slug=? AND s.member_id=?
+		 AND r.archived=0 AND m.removed=0 AND m.muted=0`, a.ID, a.Digest, a.ServerID, a.Role, slug, a.Seats[slug]).Scan(&name, &r.MinRole, &r.ChannelType)
 		if errors.Is(err, sql.ErrNoRows) {
-			return "", domain.NewError(domain.ErrPermissionDenied, "Roadmap access changed.", "")
+			return "", false, nil
 		}
 		if err != nil {
-			return "", err
+			return "", false, err
+		}
+		if !current.CanWrite(r) {
+			return "", false, nil
 		}
 	}
-	return actor, nil
+	return name, true, nil
+}
+
+func roadmapActor(ctx context.Context, tx *sql.Tx, slug, actor string) (string, error) {
+	a := domain.Scope(ctx)
+	if a == nil {
+		return actor, nil
+	}
+	name, allowed, err := planningAccess(ctx, tx, a, slug)
+	if err != nil {
+		return "", err
+	}
+	if !allowed {
+		return "", domain.NewError(domain.ErrPermissionDenied, "Roadmap access changed.", "")
+	}
+	return name, nil
 }

@@ -54,18 +54,6 @@ func addTaskLink(ctx context.Context, tx *sql.Tx, source domain.ChecklistSource,
 	if !valid {
 		return badInput("The checklist item has changed. Reopen its source before converting.")
 	}
-	if a := domain.Scope(ctx); a != nil {
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM workspace_seats s JOIN members m ON m.member_id=s.member_id AND m.removed=0
-   JOIN workspace_access a ON a.id=s.access_id JOIN rooms r ON r.slug=s.room_slug AND r.server_id=a.server_id
-   WHERE s.room_slug=? AND s.member_id=? AND a.id=? AND a.digest=? AND a.role='lead' AND r.min_role IN ('worker','lead'))`,
-			source.Room, a.Seats[source.Room], a.ID, a.Digest).Scan(&valid)
-		if err != nil {
-			return err
-		}
-		if !valid {
-			return domain.NewError(domain.ErrPermissionDenied, "Checklist access changed.", "")
-		}
-	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO roadmap_task_links(room_slug,item_id,task_room,task_id,created_at,round)
  VALUES(?,?,?,?,?,?)`, source.Room, source.Item, room, task, formatTime(time.Now().UTC()), source.Round)
 	return err
@@ -124,6 +112,15 @@ func updateTaskLinks(ctx context.Context, tx *sql.Tx, slug string, c *domain.Com
 		return err
 	}
 	if c.Source != nil {
+		if a := domain.Scope(ctx); a != nil {
+			_, granted, err := planningAccess(ctx, tx, a, slug, c.Source.Room)
+			if err != nil {
+				return err
+			}
+			if !granted {
+				return domain.NewError(domain.ErrPermissionDenied, "Checklist access changed.", "")
+			}
+		}
 		if err := addTaskLink(ctx, tx, *c.Source, slug, c.ID); err != nil {
 			return err
 		}

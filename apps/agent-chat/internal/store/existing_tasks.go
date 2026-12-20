@@ -42,18 +42,12 @@ func (s *Store) LinkExistingTask(ctx context.Context, source domain.ChecklistSou
 		if !a.May(domain.WorkPlan) || a.Seats[project] != lead {
 			return false, badInput("Only the department lead or owner can link this task.")
 		}
-		for _, slug := range []string{project, source.Room} {
-			var granted bool
-			err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM workspace_access a JOIN workspace_seats s ON s.access_id=a.id
- JOIN members m ON m.member_id=s.member_id AND m.room_slug=s.room_slug JOIN rooms r ON r.slug=s.room_slug AND r.server_id=a.server_id
- WHERE a.id=? AND a.digest=? AND a.role='lead' AND s.room_slug=? AND s.member_id=? AND r.min_role IN ('lead','worker') AND m.removed=0 AND m.muted=0)`,
-				a.ID, a.Digest, slug, a.Seats[slug]).Scan(&granted)
-			if err != nil {
-				return false, err
-			}
-			if !granted {
-				return false, badInput("Check access to both channels.")
-			}
+		_, granted, err := planningAccess(ctx, tx, a, project, source.Room)
+		if err != nil {
+			return false, err
+		}
+		if !granted {
+			return false, badInput("Check access to both channels.")
 		}
 	}
 	var same bool
@@ -70,7 +64,10 @@ func (s *Store) LinkExistingTask(ctx context.Context, source domain.ChecklistSou
 	if !parseTime(stamp).Equal(parseTime(ref.ExpectedUpdatedAt)) {
 		return false, badInput("Roadmap item changed. Review it again.")
 	}
-	c := domain.CompanyCommit{ID: ref.ID, Source: &source, Action: json.RawMessage(`{"op":"link"}`)}
+	if err := addTaskLink(ctx, tx, source, project, ref.ID); err != nil {
+		return false, err
+	}
+	c := domain.CompanyCommit{ID: ref.ID, Action: json.RawMessage(`{"op":"link"}`)}
 	if err := updateTaskLinks(ctx, tx, project, &c); err != nil {
 		return false, err
 	}
@@ -83,12 +80,22 @@ func (s *Store) LinkableTasks(ctx context.Context, project string) ([]domain.Roa
 	if a != nil && (!a.May(domain.WorkPlan) || !a.Writable[project]) {
 		return nil, nil
 	}
-	owner := a == nil
-	var digest, seat string
+	var q roadmapQueryer = s.reader
+	var accessID, role, seat string
 	if a != nil {
-		digest, seat = a.Digest, a.Seats[project]
+		tx, err := s.reader.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Rollback()
+		_, granted, err := planningAccess(ctx, tx, a, project)
+		if err != nil || !granted {
+			return nil, err
+		}
+		q = tx
+		accessID, role, seat = a.ID, a.Role, a.Seats[project]
 	}
-	rows, err := s.reader.QueryContext(ctx, `SELECT json_extract(j.value,'$.id'),json_extract(j.value,'$.version'),m.id,json_extract(j.value,'$.state')
+	rows, err := q.QueryContext(ctx, `SELECT json_extract(j.value,'$.id'),json_extract(j.value,'$.version'),m.id,json_extract(j.value,'$.state')
  FROM rooms r JOIN company_rooms b ON b.room_slug=r.slug JOIN company_events e ON e.room_slug=r.slug AND e.revision=1
  JOIN messages m ON m.room_slug=e.room_slug AND m.seq=e.seq JOIN json_each(b.board,'$.jobs') j
  JOIN json_each(b.board,'$.departments') d ON json_extract(d.value,'$.id')=json_extract(j.value,'$.department')
@@ -97,12 +104,10 @@ func (s *Store) LinkableTasks(ctx context.Context, project string) ([]domain.Roa
  AND (? OR json_extract(d.value,'$.lead')=?)
  AND EXISTS(SELECT 1 FROM rooms src JOIN roadmap_items i ON i.room_slug=src.slug
  WHERE src.server_id=r.server_id AND src.channel_type='roadmap' AND src.archived=0 AND i.archived_at='' AND i.status<>'done'
- AND (? OR (src.min_role IN ('lead','worker') AND EXISTS(SELECT 1 FROM workspace_access a
- JOIN workspace_seats s ON a.id=s.access_id JOIN members ms ON ms.member_id=s.member_id AND ms.room_slug=src.slug
- JOIN workspace_seats p ON p.access_id=a.id JOIN members mp ON mp.member_id=p.member_id AND mp.room_slug=r.slug
- WHERE a.digest=? AND a.server_id=r.server_id AND a.role='lead' AND s.room_slug=src.slug AND ms.removed=0 AND ms.muted=0
- AND p.room_slug=r.slug AND p.member_id=? AND mp.removed=0 AND mp.muted=0 AND r.min_role IN ('lead','worker'))))) ORDER BY j.key DESC`,
-		project, owner, seat, owner, digest, seat)
+ AND (? OR EXISTS(SELECT 1 FROM workspace_seats s JOIN members ms ON ms.member_id=s.member_id AND ms.room_slug=s.room_slug
+ WHERE s.access_id=? AND s.room_slug=src.slug AND ms.removed=0 AND ms.muted=0
+ AND (src.min_role='worker' OR (src.min_role='lead' AND ?='lead'))))) ORDER BY j.key DESC`,
+		project, a == nil, seat, a == nil, accessID, role)
 	if err != nil {
 		return nil, err
 	}
