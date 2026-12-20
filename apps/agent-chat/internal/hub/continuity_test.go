@@ -155,6 +155,9 @@ func TestContinuationCommitsExactlyOnceAfterRollback(t *testing.T) {
 	if _, err = h.svc.PrepareWork(ctx, b, "lead"); err == nil {
 		t.Fatal("already routed item was prepared again")
 	}
+	if routed, err := h.svc.InspectWork(ctx, domain.WorkBrief{Room: b.Room, MemberID: b.MemberID, SourceRoom: b.SourceRoom, Item: b.Item}, "lead"); err != nil || routed.Action != "idle" || len(routed.Candidates) > 0 {
+		t.Fatalf("routed source suggested again: %+v %v", routed, err)
+	}
 	if next, err = advance(true); err != nil || next.Action == "assigned" {
 		t.Fatalf("replayed: %+v %v", next, err)
 	}
@@ -279,7 +282,7 @@ func TestHeldPlanCandidatesRespectHoldsAndMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("checklist_held", 0)
-	if rows, err := h.st.PlanCandidates(ctx, b.SourceRoom); err != nil || len(rows) != 0 {
+	if rows, err := h.st.PlanCandidates(ctx, b.SourceRoom, "", ""); err != nil || len(rows) != 0 {
 		t.Fatalf("paused checklist returned planning options: %+v %v", rows, err)
 	}
 	if _, err = h.svc.UpdateRoom(owner, b.SourceRoom, domain.UpdateRoomInput{Paused: new(false)}); err != nil {
@@ -446,7 +449,7 @@ func TestContinuationDraftsOnlyOpenStepsOfEligibleItems(t *testing.T) {
 	if _, err = h.svc.PrepareWork(ctx, b, "lead"); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := h.st.PlanCandidates(ctx, b.SourceRoom)
+	rows, err := h.st.PlanCandidates(ctx, b.SourceRoom, "", "")
 	if err != nil || len(rows) != 1 || rows[0].Title != "Plain request" {
 		t.Fatalf("duplicate draft: %+v %v", rows, err)
 	}
@@ -553,6 +556,54 @@ func TestUpcomingWorkIsScopedAndNeverAdvances(t *testing.T) {
 	check(owner, "planner_access")
 }
 
+func TestInspectWorkRespectsChecklistScope(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	owner := context.Background()
+	lead := domain.Scope(ctx)
+	lookup := domain.WorkBrief{Room: b.Room, MemberID: b.MemberID, SourceRoom: b.SourceRoom, Item: b.Item, ExpectedUpdatedAt: b.ExpectedUpdatedAt}
+	check := func(q domain.WorkBrief, available bool) {
+		t.Helper()
+		step, err := h.svc.InspectWork(ctx, q, "lead")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if available {
+			if step.Action != "plan" || len(step.Candidates) != 1 || step.Candidates[0].Item != b.Item {
+				t.Fatalf("missing requested draft: %+v", step)
+			}
+		} else if step.Action != "idle" || step.Reason != "no_eligible_source" || len(step.Candidates) > 0 {
+			t.Fatalf("unexpected fallback: %+v", step)
+		}
+	}
+	check(lookup, true)
+	if _, err := h.svc.InspectWork(ctx, lookup, "other"); err == nil {
+		t.Fatal("different session inspected candidates")
+	}
+	for _, slug := range []string{b.Room, b.TodoRoom, "not-a-checklist"} {
+		q := lookup
+		q.SourceRoom = slug
+		check(q, false)
+	}
+	if _, err := h.svc.UpdateRoom(owner, b.SourceRoom, domain.UpdateRoomInput{Paused: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	check(lookup, false)
+	if _, err := h.svc.UpdateRoom(owner, b.SourceRoom, domain.UpdateRoomInput{Paused: new(false)}); err != nil {
+		t.Fatal(err)
+	}
+	check(lookup, true)
+	h.grant(lead.ID, "Planner", "lead", b.Room, b.TodoRoom)
+	if stale, err := h.svc.InspectWork(ctx, lookup, "lead"); err == nil || len(stale.Candidates) > 0 {
+		t.Fatal("stale membership inspected source")
+	}
+	fresh, err := h.svc.ResolveAccess(owner, lead.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx = domain.WithAccess(owner, fresh)
+	check(lookup, false)
+}
+
 func TestContinuationRespectsExistingBoardWorkBeforeRefill(t *testing.T) {
 	for _, state := range []string{"queued", "assigned"} {
 		t.Run(state, func(t *testing.T) {
@@ -570,6 +621,10 @@ func TestContinuationRespectsExistingBoardWorkBeforeRefill(t *testing.T) {
 			current, err := h.svc.CompanyAction(ctx, b.Room, b.MemberID, "lead", false, body)
 			if err != nil {
 				t.Fatal(err)
+			}
+			filtered, err := h.svc.InspectWork(ctx, domain.WorkBrief{Room: b.Room, MemberID: b.MemberID, SourceRoom: b.SourceRoom}, "lead")
+			if err != nil || filtered.Action != action || filtered.Task != current.Receipt.ID || len(filtered.Candidates) > 0 {
+				t.Fatalf("checklist filter hid work: %+v %v", filtered, err)
 			}
 			for _, write := range []bool{false, true} {
 				step, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", write)
@@ -749,6 +804,10 @@ func TestContinuationChecksExistingTodoSourceAndAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("todo_pending")
+	lookup := domain.WorkBrief{Room: b.Room, MemberID: b.MemberID, SourceRoom: b.TodoRoom, Item: todo[0].ID}
+	if filtered, err := h.svc.InspectWork(ctx, lookup, "lead"); err != nil || filtered.Todo != todo[0].ID || filtered.Action != "dispatch_existing" || len(filtered.Candidates) > 0 {
+		t.Fatalf("filtered inspection hid pending Todo: %+v %v", filtered, err)
+	}
 	if _, err = h.svc.UpdateRoadmap(ctx, b.TodoRoom, []domain.RoadmapChange{{Op: "update", ID: todo[0].ID, Status: new("done")}}); err != nil {
 		t.Fatal(err)
 	}

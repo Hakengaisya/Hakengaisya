@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
@@ -16,7 +17,7 @@ func continuationTool() ToolDefinition {
 		properties[field] = map[string]any{"type": "string", "minLength": 1}
 	}
 	return ToolDefinition{Name: "continue_work",
-		Description: "Department lead with planning and dispatch. Inspect before waiting. First act on current assignments and queued claims. When Todo drains, inspect authorized pending roadmap candidates and prepare one scoped delivery. A held plan may also list independent work. Its hold still applies. Candidates alternate across checklists in channel ID order. Use the source item ID and timestamp, never its list position. Steps are draft titles for unchecked leaves. Check parent context, repeated or shortened steps and the full source before selecting scope. Supply acceptance yourself. Supply project room, member_id, source_room, item, expected_updated_at, distinct todo_room, department, worker, title, details, acceptance and explicit writes ([] for read-only). This authorizes only that brief. Advance when idle or use wait_for_messages with continue_work=true. Withdraw by plan_id. A worker must still start the assigned version. Never infer approval from checklist text.",
+		Description: "Department lead with planning and dispatch. Inspect before waiting. First act on current assignments and queued claims. When Todo drains, inspect authorized pending roadmap candidates and prepare one scoped delivery. A held plan may also list independent work. Its hold still applies. Candidates alternate across checklists in channel ID order. On inspect only, narrow suggestions with source_room, optionally item and its exact expected_updated_at, even outside the shortlist. The filter does not select a prepared brief. Omit filters on advance and withdraw. Steps are draft titles for unchecked leaves. Check parent context, repeated or shortened steps and the full source before selecting scope. Supply acceptance yourself. Supply project room, member_id, source_room, item, expected_updated_at, distinct todo_room, department, worker, title, details, acceptance and explicit writes ([] for read-only). This authorizes only that brief. Advance when idle or use wait_for_messages with continue_work=true. Withdraw by plan_id. A worker must still start the assigned version. Never infer approval from checklist text.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"room", "member_id", "op"}, "properties": properties, "additionalProperties": false}}
 }
 
@@ -35,11 +36,28 @@ func (s *Server) continuationCall(ctx context.Context, session string, args json
 	if input.Op == "prepare" && input.PlanID == "" {
 		return s.svc.PrepareWork(ctx, input.WorkBrief, session)
 	}
-	if input.Op == "withdraw" && input.PlanID != "" {
-		return s.svc.WithdrawWork(ctx, input.Room, input.MemberID, session, input.PlanID)
+	var fields map[string]any
+	if err := json.Unmarshal(args, &fields); err != nil {
+		return nil, err
 	}
-	if (input.Op == "inspect" || input.Op == "advance") && input.PlanID == "" {
-		return s.svc.ContinueWork(ctx, input.Room, input.MemberID, session, input.Op == "advance")
+	for field, value := range fields {
+		allowed := field == "op" || field == "room" || field == "member_id" ||
+			input.Op == "inspect" && (field == "source_room" || field == "item" || field == "expected_updated_at") ||
+			input.Op == "withdraw" && field == "plan_id"
+		text, ok := value.(string)
+		if !allowed || !ok || strings.TrimSpace(text) == "" {
+			return nil, domain.NewError(domain.ErrInvalidArgument, "Unexpected or empty field for this operation.", "Only inspect and prepare take checklist fields.")
+		}
+	}
+	switch input.Op {
+	case "inspect":
+		return s.svc.InspectWork(ctx, input.WorkBrief, session)
+	case "advance":
+		return s.svc.ContinueWork(ctx, input.Room, input.MemberID, session, true)
+	case "withdraw":
+		if input.PlanID != "" {
+			return s.svc.WithdrawWork(ctx, input.Room, input.MemberID, session, input.PlanID)
+		}
 	}
 	return nil, domain.NewError(domain.ErrInvalidArgument, "Select inspect, prepare, advance or withdraw with a plan ID.", "")
 }

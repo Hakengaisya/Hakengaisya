@@ -158,6 +158,30 @@ func (s *Service) ContinueOnDuty(ctx context.Context, room, id, session string) 
 
 // ContinueWork runs on explicit advancement or an opted-in foreground wait. An inbox read only previews it.
 func (s *Service) ContinueWork(ctx context.Context, room, id, session string, advance bool) (domain.Continuation, error) {
+	return s.continueWork(ctx, room, id, session, advance, planningFilter{})
+}
+
+type planningFilter struct {
+	source, item, updatedAt string
+}
+
+// InspectWork narrows only the planning fallback. Existing work still has priority.
+func (s *Service) InspectWork(ctx context.Context, b domain.WorkBrief, session string) (domain.Continuation, error) {
+	if b.SourceRoom == "" && b.Item != "" || b.Item == "" && b.ExpectedUpdatedAt != "" {
+		return domain.Continuation{}, planProblem("Specify source_room for an item and item for a revision.")
+	}
+	filter := planningFilter{item: b.Item, updatedAt: b.ExpectedUpdatedAt}
+	if b.SourceRoom != "" {
+		slug, err := domain.ValidateSlug(b.SourceRoom)
+		if err != nil {
+			return domain.Continuation{}, err
+		}
+		filter.source = slug
+	}
+	return s.continueWork(ctx, b.Room, b.MemberID, session, false, filter)
+}
+
+func (s *Service) continueWork(ctx context.Context, room, id, session string, advance bool, filter planningFilter) (domain.Continuation, error) {
 	r, board, err := s.planningSeat(ctx, room, id, session)
 	if err != nil {
 		return domain.Continuation{}, err
@@ -208,10 +232,10 @@ func (s *Service) ContinueWork(ctx context.Context, room, id, session string, ad
 	if fallback.Action == "" {
 		fallback = domain.Continuation{Room: room, Action: "idle", Reason: "no_eligible_source"}
 	}
-	return s.withPlanningOptions(ctx, fallback, id, session)
+	return s.withPlanningOptions(ctx, fallback, id, session, filter)
 }
 
-func (s *Service) planningOptions(ctx context.Context) ([]domain.PlanCandidate, error) {
+func (s *Service) planningOptions(ctx context.Context, filter planningFilter) ([]domain.PlanCandidate, error) {
 	rooms, err := s.store.ListRooms(ctx, false)
 	if err != nil {
 		return nil, err
@@ -219,6 +243,9 @@ func (s *Service) planningOptions(ctx context.Context) ([]domain.PlanCandidate, 
 	// Attaching a listener changes room recency. Use the same stable order as invitationSeats.
 	var sources []string
 	for _, r := range rooms {
+		if filter.source != "" && filter.source != r.Slug {
+			continue
+		}
 		if r.ChannelType == "roadmap" && !roomHeld(r) && domain.Scope(ctx).CanWrite(r) {
 			sources = append(sources, r.Slug)
 		}
@@ -228,7 +255,7 @@ func (s *Service) planningOptions(ctx context.Context) ([]domain.PlanCandidate, 
 	var lists [][]domain.PlanCandidate
 	depth := 0
 	for _, slug := range sources {
-		list, err := s.store.PlanCandidates(ctx, slug)
+		list, err := s.store.PlanCandidates(ctx, slug, filter.item, filter.updatedAt)
 		if err != nil {
 			return nil, err
 		}
@@ -257,8 +284,8 @@ func (s *Service) planningOptions(ctx context.Context) ([]domain.PlanCandidate, 
 }
 
 // A held brief keeps its reason and identity. Other candidates still require a separately scoped plan.
-func (s *Service) withPlanningOptions(ctx context.Context, out domain.Continuation, id, session string) (domain.Continuation, error) {
-	options, err := s.planningOptions(ctx)
+func (s *Service) withPlanningOptions(ctx context.Context, out domain.Continuation, id, session string, filter planningFilter) (domain.Continuation, error) {
+	options, err := s.planningOptions(ctx, filter)
 	if err != nil {
 		return domain.Continuation{}, err
 	}

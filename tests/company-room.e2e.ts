@@ -2266,6 +2266,110 @@ async function continuationProject(hub: Awaited<ReturnType<typeof launch>>) {
   return { lead, worker, source, todo, blockedList, item, prepare, wait };
 }
 
+test('a lead can inspect a checklist and a specific item outside the quiet shortlist', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-focused-plan-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const { lead, worker, source, todo, prepare, wait } = await continuationProject(hub);
+  await worker.tool('set_status', { member_id: worker.member, status: 'offline' });
+  type Candidate = { item: string; room: string; title: string; updated_at: string };
+  const lists: { room: string; items: { id: string; updated_at: string }[] }[] = [];
+  for (let i = 0; i < 9; i++) {
+    const room = (
+      await hub.request<{ room: { slug: string } }>('channels', 'POST', {
+        key: `print${i}`,
+        title: `Print ${i}`,
+        channel_type: 'roadmap',
+        members: [lead.member],
+      })
+    ).room.slug;
+    const changes = [1, 2, 3, 4, 5, 6].map((j) => ({
+      op: 'add',
+      title: `Review ${j}`,
+      details: 'Private research\n[ ] Cover',
+    }));
+    const { items } = await lead.tool('update_roadmap', { room, changes });
+    lists.push({ room, items });
+  }
+  const inspect = { op: 'inspect', member_id: lead.member };
+  const initial = await lead.tool('continue_work', inspect);
+  assert.equal(initial.candidates.length, 8);
+  const outside = lists.find(
+    (list) => !initial.candidates.some((c: Candidate) => c.room === list.room),
+  );
+  assert.ok(outside);
+  const { room, items } = outside;
+  const scoped = { ...inspect, source_room: room };
+  const picked = { ...scoped, item: items[5].id };
+  const page = await lead.tool('continue_work', scoped);
+  assert.deepEqual(
+    page.candidates.map((c: Candidate) => c.item),
+    items.slice(0, 4).map((i) => i.id),
+  );
+  const exact = await lead.tool('continue_work', picked);
+  assert.equal(exact.action, 'plan');
+  assert.equal(exact.candidates.length, 1);
+  assert.equal(exact.candidates[0].item, picked.item);
+  assert.equal(exact.candidates[0].room, room);
+  assert.equal(exact.candidates[0].updated_at, items[5].updated_at);
+  assert.equal(exact.candidates[0].needs_scope, true);
+  assert.doesNotMatch(JSON.stringify(exact), /Private research/);
+  const pinned = { ...picked, expected_updated_at: items[5].updated_at };
+  assert.deepEqual(await lead.tool('continue_work', pinned), exact);
+  for (const args of [
+    { ...inspect, item: picked.item },
+    { ...scoped, expected_updated_at: items[5].updated_at },
+    { ...picked, op: 'advance' },
+    { ...scoped, item: null },
+    { ...scoped, item: '   ' },
+    { ...inspect, source_room: '' },
+    { ...inspect, source_room: null },
+    { ...picked, expected_updated_at: null },
+    { ...picked, writes: [] },
+  ]) {
+    await assert.rejects(lead.tool('continue_work', args));
+  }
+  await assert.rejects(worker.tool('continue_work', { ...picked, member_id: worker.member }));
+  assert.deepEqual((await wait(lead, true)).continuation, initial);
+  assert.equal((await hub.owner()).board.jobs.length, 0);
+  await hub.stop();
+  hub = await launch(db);
+  const planner = await hub.join('Planner', lead.token);
+  assert.deepEqual(await planner.tool('continue_work', pinned), exact);
+  await planner.tool('update_roadmap', {
+    room,
+    changes: [{ op: 'update', id: picked.item, title: 'Current revision' }],
+  });
+  const stale = await planner.tool('continue_work', pinned);
+  assert.equal(stale.candidates, undefined);
+  assert.equal(
+    (await planner.tool('continue_work', picked)).candidates[0].title,
+    'Current revision',
+  );
+  const prepared = await planner.tool('continue_work', prepare);
+  await assert.rejects(
+    planner.tool('continue_work', { ...scoped, op: 'withdraw', plan_id: prepared.plan_id }),
+  );
+  const held = await planner.tool('continue_work', picked);
+  assert.equal(held.action, 'held');
+  assert.equal(held.plan_id, prepared.plan_id);
+  assert.equal(held.candidates[0].item, picked.item);
+  await hub.join('Reviewer', worker.token);
+  await assert.rejects(planner.tool('continue_work', { ...picked, op: 'advance' }));
+  await assert.rejects(
+    planner.tool('continue_work', { ...inspect, op: 'advance', source_room: null }),
+  );
+  const ready = await planner.tool('continue_work', picked);
+  assert.equal(ready.action, 'advance');
+  assert.equal(ready.plan_id, prepared.plan_id);
+  assert.equal(ready.candidates, undefined);
+  assert.equal((await planner.tool('read_roadmap', { room: todo })).items.length, 0);
+  assert.equal((await hub.owner()).board.jobs.length, 0);
+  assert.equal((await planner.tool('read_roadmap', { room: source })).items[0].id, prepare.item);
+});
+
 test('planning suggestions keep checklist order across a first wait and reconnect', {
   timeout: 30000,
 }, async (t) => {

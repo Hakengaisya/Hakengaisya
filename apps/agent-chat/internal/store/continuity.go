@@ -261,20 +261,21 @@ func (s *Store) VisibleWorkPlans(ctx context.Context, project string, revision i
 }
 
 // Exclude already delegated rounds even when the caller cannot see their destination.
-func (s *Store) PlanCandidates(ctx context.Context, slug string) ([]domain.PlanCandidate, error) {
+func (s *Store) PlanCandidates(ctx context.Context, slug, item, updatedAt string) ([]domain.PlanCandidate, error) {
 	a := domain.Scope(ctx)
 	if a == nil || !a.May(domain.WorkPlan) || !a.Writable[slug] {
 		return nil, nil
 	}
 	rows, err := s.reader.QueryContext(ctx, `SELECT i.id,i.title,i.updated_at,i.details FROM roadmap_items i
         WHERE room_slug=? AND status='pending' AND archived_at=''
+        AND (?='' OR i.id=?) AND (?='' OR i.updated_at=?)
         AND EXISTS(SELECT 1 FROM rooms r WHERE r.slug=i.room_slug AND r.server_id=? AND r.channel_type='roadmap'
             AND r.archived=0 AND r.paused=0 AND (r.max_auto_turns=0 OR r.auto_turns_used<r.max_auto_turns))
         AND NOT EXISTS(SELECT 1 FROM roadmap_routes WHERE (source_id=i.id AND round=i.rework_count) OR target_id=i.id)
         AND NOT EXISTS(SELECT 1 FROM roadmap_task_links WHERE item_id=i.id AND round=i.rework_count)
         AND NOT EXISTS(SELECT 1 FROM prepared_work WHERE source_id=i.id AND round=i.rework_count)
         AND NOT EXISTS(SELECT 1 FROM roadmap_messages WHERE item_id=i.id)
-        ORDER BY position, id`, slug, a.ServerID)
+        ORDER BY position, id`, slug, item, item, updatedAt, updatedAt, a.ServerID)
 	if err != nil {
 		return nil, err
 	}
