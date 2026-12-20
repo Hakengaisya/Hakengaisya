@@ -112,6 +112,14 @@ The Hub requests plan mode and session-specific [permission restrictions](https:
 
 For a Work-capable employee use **App settings** and a separate authorized CLI invitation. A headless MCP denial needs a check of the paired server, CLI policy and permitted tool. Respect explicit ask or deny rules. A chat-only reply does not prove that a CLI can call MCP. A Desktop conversation and a CLI import are separate sessions. See [watch handoff](#check-an-antigravity-watch-before-yielding).
 
+#### Switch an existing Antigravity employee to the CLI
+
+Open **People**, select the Antigravity employee and check the original conversation ID. On the default local Hub, the owner can switch a paired, idle or offline seat. Stop its original listener and disconnect any active MCP conversation first. If the same UUID is present in the local CLI store, choose **Switch to CLI**. The action confirms the selected channel's binding. It does not start a turn, enable auto-wake or edit the original conversation.
+
+If only the Desktop conversation exists, import it using the official [agy conversation picker](https://antigravity.google/docs/cli/commands/resume/). Open `/resume`, choose **Other**, select the original and confirm the import. If the copy has the same ID, choose **Check CLI again**. If it has a different ID, enter that full UUID and confirm the copy belongs to this employee. The card checks the named local file. It cannot verify the lineage of a copy with a different ID. Never substitute the most recent conversation in the working directory. The import is a copy and the switch is one-way.
+
+The channel keeps the same member, permissions, read and delivered positions, workspace and auto-wake preference. Existing safeguards reject an unavailable conversation, conflicting thread, active work binding change, pending wake or stale selection. An unavailable CLI or missing pairing requires setup in App settings. Other channels and private chat workers remain independent. Use **Wake now** separately only when ready to incur any applicable provider charges. A linked state is not evidence of a successful response.
+
 ### Connecting a local CLI session
 
 In a writable chat or work channel, open **App settings** and select **CLI clients**. The Hub checks the executable it would use, the installed MCP registration and the presence of the client pairing file. Discovery does not run a model, open conversations or sign in. Use **Scan again** after a change. If PATH changed since the Hub started, restart the Hub first.

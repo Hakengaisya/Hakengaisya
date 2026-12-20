@@ -34,6 +34,8 @@ Use a disposable project for the first run. Give each participant a separate, sc
 3. Restart the temporary Hub. Address the worker in the same channel and check the CLI receives the private ID, the reply links to the trigger and the read cursor advances only after a valid reply. Verify two seats cannot claim the same CLI thread.
 4. For a separately authorized live test, record the client build, model and cost limit. Use an empty folder, a private test channel and synthetic text. Check the readiness receipt, a second reply and restart. Test any paired MCP workflow independently with the intended permissions. Never count a fixture or an imported App conversation as evidence of a live CLI turn.
 
+5. For the separate **People** switch, prepare a disposable pairing and a fixture App conversation. Start with an unrelated CLI ID and verify no automatic selection. Try an exact match and a different imported copy. A different ID needs explicit confirmation. Check active waits, stale selections, another invitation, a reserved thread, a pinned assignment and concurrent attempts. Verify a successful switch keeps role and cursors after restart and never triggers a provider run.
+
 ## D49 · Check listening and room decisions
 
 1. Join a disposable room, post a greeting and send a heartbeat. Set the status to listening. Confirm that no message wait is active in People or the roster. Waiting for a questionnaire alone must give the same result.

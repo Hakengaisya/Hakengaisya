@@ -1,3 +1,25 @@
+.agy-switch {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--room-canvas);
+  font-size: 13px;
+}
+.agy-switch header, .agy-switch strong, .agy-switch .agy-confirm {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+}
+.agy-switch header { justify-content: space-between; }
+.agy-switch header svg { color: var(--signal-accent); }
+.agy-switch p strong { display: inline; }
+.agy-switch code { overflow-wrap: anywhere; font-size: 12px; }
+.agy-switch .agy-confirm input { flex: none; }
+.agy-switch p { margin: 0; }
 .app-settings .settings-pages button {
   justify-content: center;
   flex: 1;

@@ -2,9 +2,20 @@ package store
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
+
+func saveCLIBinding(ctx context.Context, tx *sql.Tx, next domain.Member) error {
+	// A new connection never inherits a previous choice to read usage.
+	if _, err := tx.ExecContext(ctx, "DELETE FROM cli_usage_opt_ins WHERE member_id=?", next.MemberID); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO cli_bindings(member_id,client_type,conversation_ref) VALUES (?,?,lower(?))
+        ON CONFLICT(member_id) DO UPDATE SET client_type=excluded.client_type,conversation_ref=excluded.conversation_ref`, next.MemberID, next.ClientType, next.ConversationRef)
+	return err
+}
 
 // Bind only the selected seat. The seat guard also pins Work assignments.
 func (s *Store) ConnectCLI(ctx context.Context, a *domain.Access, before, next domain.Member) (domain.Member, error) {
@@ -40,12 +51,7 @@ func (s *Store) ConnectCLI(ctx context.Context, a *domain.Access, before, next d
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		return domain.Member{}, domain.NewError(domain.ErrSeatInUse, "The seat changed or this session is already in use.", "Refresh the channel and check the session ID.")
 	}
-	// A new connection never inherits a previous choice to read usage.
-	if _, err := tx.ExecContext(ctx, "DELETE FROM cli_usage_opt_ins WHERE member_id=?", before.MemberID); err != nil {
-		return domain.Member{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO cli_bindings(member_id,client_type,conversation_ref) VALUES (?,?,lower(?))
-		ON CONFLICT(member_id) DO UPDATE SET client_type=excluded.client_type,conversation_ref=excluded.conversation_ref`, before.MemberID, next.ClientType, next.ConversationRef); err != nil {
+	if err := saveCLIBinding(ctx, tx, next); err != nil {
 		return domain.Member{}, err
 	}
 	m, err := scanMember(tx.QueryRowContext(ctx, "SELECT "+memberSelectCols+" FROM members WHERE room_slug=? AND member_id=?", before.RoomSlug, before.MemberID))

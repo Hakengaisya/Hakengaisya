@@ -23,19 +23,22 @@ type LocalClient struct {
 }
 
 type CLIRequest struct {
-	Name         string `json:"name,omitempty"`
-	Model        string `json:"model,omitempty"`
-	Effort       string `json:"effort,omitempty"`
-	Action       string `json:"action"`
-	Client       string `json:"client"`
-	MemberID     string `json:"member_id,omitempty"`
-	Conversation string `json:"conversation_ref,omitempty"`
-	Workspace    string `json:"workspace,omitempty"`
+	Name          string `json:"name,omitempty"`
+	Model         string `json:"model,omitempty"`
+	Effort        string `json:"effort,omitempty"`
+	Action        string `json:"action"`
+	Original      string `json:"original_conversation,omitempty"`
+	ConfirmImport bool   `json:"confirm_import,omitempty"`
+	Client        string `json:"client"`
+	MemberID      string `json:"member_id,omitempty"`
+	Conversation  string `json:"conversation_ref,omitempty"`
+	Workspace     string `json:"workspace,omitempty"`
 }
 
 type CLIResult struct {
 	Member domain.Member            `json:"member"`
 	Wake   *domain.WakeMemberResult `json:"wake,omitempty"`
+	Switch *AntigravitySwitch       `json:"switch,omitempty"`
 }
 
 func inspectClient(name string) LocalClient {
@@ -137,6 +140,9 @@ func (s *Service) connectCLI(ctx context.Context, a *domain.Access, slug string,
 	}
 	if in.Action == "inspect" {
 		return CLIResult{Member: m}, nil
+	}
+	if in.Action == "switch_cli" || in.Action == "inspect_switch" {
+		return s.switchAntigravityCLI(ctx, a, room, m, in)
 	}
 	if in.Action != "connect" && in.Action != "wake" || in.MemberID != m.MemberID {
 		return result, cliError("The selected member has changed. Check this pairing again.")

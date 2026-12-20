@@ -11,6 +11,7 @@ import { Badges, GroupDetails } from "./AccessGroups";
 import { floorLabel, floorPosition } from "../speech";
 import { deliveryGap, listenerLabel } from "../listener";
 import { exactMessageTime } from "../messageTime";
+import { AntigravitySwitch } from "./AntigravitySwitch";
 import { Dialog, initials, type Present } from "./Workspace";
 
 const STATUS_REASONS: Record<string, string> = {
@@ -225,6 +226,14 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
               <p>Access granted. This seat is waiting for a client. Resume the conversation and listen on all its channels.</p>
             )}
             <GroupDetails groups={(directory.groups ?? []).filter((g) => active.tags?.some((t) => t.id === g.id))} />
+            {active.client_type === "antigravity" && (
+              <AntigravitySwitch key={JSON.stringify([active.room_slug, id, active.conversation_ref, active.workspace])}
+                member={active} wake={() => void p.onWakeMember(id)}
+                setAutoWake={() => void p.onUpdateMember(id, { auto_wake: !active.auto_wake })} />
+            )}
+            {active.client_type === "antigravity-worker" && (
+              <p>Private Antigravity CLI chat · This channel only</p>
+            )}
             {profile(active) ? (
               <button
                 type="button"
