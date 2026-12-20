@@ -14,6 +14,14 @@ The selector offers **All projects** and the project views that include at least
 
 Select an employee, team or task to follow its current **Reporting line**. Each seat belongs to its own channel. For a departmental transfer, **Handoff responsibility** lists the two current leads. The receiving lead controls local assignment. A change of lead does not rewrite historical authorship. Review and approval still follow the task policy.
 
+## Redirect an assignment
+
+As the authenticated workspace owner, select an assigned or running task and choose **Change task**. The channel's Work form opens with the current employee preselected if still eligible. Review the objective, employee, paths, dependent tasks and acceptance criteria. Opening the draft leaves the assignment unchanged. Close it or save to return to the reporting tree for the same project and channel. A stale assignment needs a fresh draft. Proposal changes stay in their dispute.
+
+Changing a running task requires a stop receipt. **Waiting for stop confirmation** shows the proposed employee while the original assignment releases its writes. After confirmation, inspect the new task. If the old one is still needed as an input, follow **Inspect replacement**. The new assignment requires a separate start. A change before work begins can take effect immediately without a stop receipt.
+
+**Same employee and conversation assigned** requires matching stored bindings on both sides of the change and a recorded reuse decision. It does not verify that a client actually resumed or that a provider served cached tokens. Inspect the new dispatch and reported usage separately.
+
 ## Check staffing
 
 Select a department to inspect **Staff capacity**. The limit applies to that team's staff. Its lead and child teams have their own responsibilities. **Available** counts idle employees who can execute in that channel. **Reserved** counts employees holding an execution slot anywhere you can see. **Unavailable** includes offline, muted, ineligible or busy seats without a reservation. **Vacant** counts positions the lead could fill. These positions need people before they can take work.

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ahead, deliveryMatches, listenerState, dependencies, handoffTeams, jobKey, reportingLine, staffCapacity, summarize, type Project, type Seat, type Task } from "../src/workTopology.ts";
+import { ahead, deliveryMatches, listenerState, dependencies, handoffTeams, jobKey, matchesRevision, reportingLine, revisionIntent, staffCapacity, summarize, type Project, type Seat, type Task } from "../src/workTopology.ts";
 
 function seat(room: string, extra: Partial<Seat> = {}): Seat {
   return { room, member_id: room + "-member", status: "online", listener_active: true,
@@ -47,6 +47,23 @@ test("same ticket number in two channels keeps reviews separate from execution",
   assert.equal(jobKey(people[0].execution[0]),"beta/T1");
   assert.equal(jobs.length,2);
   assert.equal(inspect([one]).people[0].state,"idle");
+});
+
+test("a revision draft targets the original live assignment in its own channel", () => {
+  const active = task("T1",{worker:"a-member",state:"working",can_revise:true});
+  const p = room("a",active);
+  const intent = revisionIntent(true,"home",p,active);
+  assert.ok(intent);
+  assert.equal(matchesRevision(intent,"home","a",active),true);
+  assert.equal(matchesRevision(intent,"other","a",active),false);
+  assert.equal(matchesRevision(intent,"home","b",active),false);
+  assert.equal(matchesRevision(intent,"home","a"),false);
+  for (const stale of [{id:"T2"},{worker:"other"},{department:"D2"},{version:2},{state:"stopping"},{dispute:"contest"}])
+    assert.equal(matchesRevision(intent,"home","a",{...active,...stale}),false);
+  assert.equal(revisionIntent(false,"home",p,active),undefined);
+  assert.equal(revisionIntent(true,"home",p,{...active,can_revise:undefined}),undefined);
+  for (const state of ["queued","stopping","review","cancelled","accepted"] as const)
+    assert.equal(revisionIntent(true,"home",p,{...active,state}),undefined);
 });
 
 test("staff seats exclude the lead, count once and distinguish review from execution", () => {

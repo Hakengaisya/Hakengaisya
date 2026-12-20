@@ -20,6 +20,7 @@ import { canExecute, canLead, teamAccess, workAccess, type WorkSeats } from "../
 import { isChatWorker, type Access, type Member, type Room } from "../types/domain";
 import { TaskWait, useTaskList } from "./TaskWait";
 import { WorkComparison } from "./WorkComparison";
+import { matchesRevision, type RevisionIntent } from "../workTopology";
 import { UpcomingWork } from "./UpcomingWork";
 import { currentWait, type ListedJob } from "../taskWait";
 import "../styles/company.css";
@@ -139,6 +140,7 @@ interface View extends WorkSeats {
   board: Board | null;
 }
 type Form = {
+  fromTopology?: boolean;
   followUpID?: string;
   op: string;
   goal?: Goal;
@@ -199,6 +201,9 @@ export function CompanyDesk({
   room,
   refresh,
   focus,
+  change,
+  clearChange,
+  returnToTopology,
   members,
   onInvite,
   owner,
@@ -211,6 +216,9 @@ export function CompanyDesk({
   openChat: (slug: string, seq?: number) => void;
   refresh: number;
   focus?: string;
+  change?: RevisionIntent;
+  clearChange: () => void;
+  returnToTopology: (id: string) => void;
   members: Member[];
   onInvite: () => void;
 }) {
@@ -321,13 +329,33 @@ export function CompanyDesk({
       followUpID: f.op === "follow_up" ? crypto.randomUUID() : undefined });
     setError("");
   };
-  const exit = () => {
+  const consumed = useRef<RevisionIntent | undefined>(undefined);
+  useEffect(() => {
+    if (!change || !view || consumed.current === change) return;
+    consumed.current = change;
+    clearChange();
+    if (busy || draft) return;
+    const job = jobs.find(j => j.id === change.id);
+    const team = teams.find(d => d.id === change.department);
+    if (!owner || readonly || locked || !teamAccess(access,owner,false).revise || !job || !team ||
+        focus !== change.id || !matchesRevision(change,room.server_id,room.slug,job) ||
+        !proposalTaskActions(board?.disputes,job).revise) {
+      setNotice("This assignment changed or is unavailable. Check the current task in Work.");
+      return;
+    }
+    begin({op:"revise",team,job,fromTopology:true});
+  }, [change,view,owner,readonly,locked,focus,room.server_id,room.slug,busy,draft]);
+  const exit = (saved?: View) => {
+    if (draft?.fromTopology && draft.job) {
+      const updated = saved?.board?.jobs.find(j => j.id === draft.job?.id);
+      returnToTopology(updated?.superseded_by ?? draft.job.id);
+    }
     setDraft(null);
     setError("");
   };
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!draft || busy || followError || invalidWorker) return;
+    if (!draft || busy || followError || staleRevision || invalidWorker) return;
     const form = new FormData(e.currentTarget);
     const goal = form.has("goal-criteria") ? takeGoal(form, draft.op === "open" ? 0 : draft.goalVersion ?? 1) : undefined;
     const requirements = needsScope ? readRequirements(form) : undefined;
@@ -400,7 +428,7 @@ export function CompanyDesk({
       else if (v.receipt?.next_claim)
         setNotice((op === "submit" ? "Submitted for review. " : op === "stopped" ? "Work stopped. " : "") +
           "Check " + v.receipt.next_claim.id + " for the next available task.");
-      exit();
+      exit(v);
       setShow(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to save. Check the room and try again.");
@@ -434,6 +462,10 @@ export function CompanyDesk({
   };
   const followTarget = employees.find(m => m.member_id === draft?.job?.worker);
   const currentJob = jobs.find(j => j.id === draft?.job?.id);
+  const staleRevision = op === "revise" && (!currentJob || !selectedTeam || currentJob.version !== draft?.job?.version ||
+    currentJob.worker !== draft.job.worker || currentJob.state !== draft.job.state || currentJob.department !== selectedTeam.id ||
+    (board?.goal_version ?? 1) !== draft.goalVersion || !teamAccess(access,owner || selectedTeam.lead === actor,false).revise ||
+    !proposalTaskActions(board?.disputes,currentJob).revise);
   const followError = op !== "follow_up" ? "" :
     !currentJob || !selectedTeam || !canAsk(currentJob, selectedTeam) ||
     currentJob.version !== draft?.job?.version || currentJob.worker !== draft.job.worker
@@ -1169,7 +1201,7 @@ export function CompanyDesk({
           <form onSubmit={submit}>
             <header className="company-row">
               <strong id="company-form-heading">{labels[draft.op]}</strong>
-              <button type="button" disabled={busy} aria-label="Close" className="icon-btn" onClick={exit}>
+              <button type="button" disabled={busy} aria-label="Close" className="icon-btn" onClick={() => exit()}>
                 <X size={16} />
               </button>
             </header>
@@ -1178,6 +1210,8 @@ export function CompanyDesk({
               {draft.team ? " / " + draft.team.name : ""}
               {draft.job ? " / " + draft.job.id + " v" + draft.job.version : ""}
             </small>
+            {draft.fromTopology && <p className="company-note">After saving, follow this assignment in Work topology.</p>}
+            {staleRevision && <div role="alert" className="company-error">This assignment or its goal changed. Reopen the task before saving.</div>}
             {op === "open" && !owner && (
               <p className="company-note">You will direct this project from your current seat.</p>
             )}
@@ -1482,7 +1516,7 @@ export function CompanyDesk({
                               : isBusy(id)
                                 ? " · Busy"
                                 : id === draft.job?.worker
-                                  ? " · Keep session"
+                                  ? " · Keep employee"
                                   : ""}
                       </option>
                     ))}
@@ -1619,7 +1653,7 @@ export function CompanyDesk({
               </div>
             )}
             <footer className="company-row">
-              <button type="button" className="btn" disabled={busy} onClick={exit}>
+              <button type="button" className="btn" disabled={busy} onClick={() => exit()}>
                 Back
               </button>
               <button
@@ -1627,7 +1661,7 @@ export function CompanyDesk({
                 className={
                   op === "cancel" || op === "remove_department" ? "btn btn-danger" : "btn btn-primary"
                 }
-                disabled={busy || readonly || !!followError || invalidWorker || (locked && op !== "stopped")}
+                disabled={busy || readonly || !!followError || staleRevision || invalidWorker || (locked && op !== "stopped")}
               >
                 {busy ? "Saving…" : labels[draft.op]}
               </button>

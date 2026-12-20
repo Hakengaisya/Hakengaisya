@@ -202,6 +202,10 @@
 .wt-inspector button svg { flex: none; }
 .wt-inspector button.wt-open { justify-content: center; width: 100%; padding: 8px; margin-top: 16px;
   background: var(--signal-accent-soft); border-radius: 7px; font-weight: 600; }
+.wt-inspector button.wt-change { padding: 5px 10px; border-radius: 6px; background: var(--signal-accent-soft); font-weight: 600; }
+.wt-revision { border-left: 2px solid var(--mint); padding-left: 10px; margin: 12px 0; }
+.wt-revision[data-pending="true"] { border-color: var(--gold); }
+.wt-revision strong { font-size: 13px; }
 .wt-detail-item { display: grid; gap: 2px; padding: 9px 0; border-top: 1px solid var(--hairline); }
 .wt-detail-item button { justify-content: space-between; }
 .wt-delivery { display: grid; gap: 4px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink-secondary); }

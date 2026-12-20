@@ -8,19 +8,20 @@ import { waitDescription } from "../taskWait";
 import { messageAge } from "../messageTime";
 import type { Server } from "../types/domain";
 import {
-  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, handoffTeams, jobKey, listenerState, reportingLine, seatKey, staffCapacity, statusText, summarize, taskState,
-  type Department, type Employee, type Job, type Model, type Project, type Snapshot, type State,
+  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, handoffTeams, jobKey, listenerState, reportingLine, revisionIntent, seatKey, staffCapacity, statusText, summarize, taskState,
+  type Department, type Employee, type Job, type Model, type Project, type RevisionIntent, type Snapshot, type State, type TopologyTarget,
 } from "../workTopology";
 import "../styles/work-topology.css";
 import { ProjectViews } from "./ProjectViews";
 import { projectSnapshot, type ProjectView } from "../projectViews";
 
 type Props = {
+  target?: TopologyTarget;
   openUsage: (project: string) => void;
   openHistory: (project: string) => void;
   owner: boolean;
   server: Server; revision: number; refresh: RefObject<(() => void) | undefined>;
-  nav: () => void; close: () => void; openWork: (room: string, id?: string) => void;
+  nav: () => void; close: () => void; openWork: (room: string, id?: string, change?: RevisionIntent) => void;
 };
 
 function useTopology({ server, revision, refresh }: Props) {
@@ -227,7 +228,8 @@ function TaskMap({ project, model, jobs, pick, selected }: Plot) {
   </>;
 }
 
-function Inspector({ model, data, selected, pick, openWork }: {
+function Inspector({ model, data, selected, pick, openWork, owner }: {
+  owner: boolean;
   model: Model; data: Snapshot; selected: string; pick: PickNode; openWork: Props["openWork"];
 }) {
   const person = model.people.find(row => personKey(row) === selected);
@@ -266,6 +268,8 @@ function Inspector({ model, data, selected, pick, openWork }: {
   const handoff = room && task && handoffTeams(room,task);
   if (!person && !room) return null;
   const local = model.jobs.filter(j => j.project === room);
+  const revision = room && task && revisionIntent(owner,data.server_id,room,task);
+  const successor = task && local.find(j => j.task.prior?.id === task.id);
   const active = local.filter(j => !closed(j.task) && (!dept || j.task.department === dept.id));
   const staffing = room && dept && staffCapacity(room,dept,model);
   const inputs = (id: string) => local.filter(j => j.task.id === id);
@@ -310,7 +314,22 @@ function Inspector({ model, data, selected, pick, openWork }: {
         <Badge state={taskState(job)} />
         {job.blocked && <p>Work state · {statusText[task.state]}</p>}
         <p>Worker · {seatLink(room, task.worker)}</p>
-        {task.replacement && <p>Replacement · {seatLink(room, task.replacement)}</p>}
+        {revision && <button className="wt-change" onClick={() => openWork(room.room,task.id,revision)}>
+          Change task<ArrowUpRight size={15} />
+        </button>}
+        {task.state === "stopping" && <section className="wt-revision" data-pending="true">
+          <strong>Waiting for stop confirmation</strong>
+          {task.change_pending && <p>Proposed employee · {seatLink(room,task.replacement ?? "")}</p>}
+          <small>Wait for the current employee to stop writing. Other employees can continue.</small>
+        </section>}
+        {task.prior && <section className="wt-revision">
+          <strong>Replaces {task.prior.id} v{task.prior.version}</strong>
+          <p>Change #{task.prior.revision}{task.prior.stop_revision ? " · Stop confirmed #" + task.prior.stop_revision : ""}</p>
+          {task.prior.worker && <p>Previous employee · {seatLink(room,task.prior.worker)}</p>}
+          {task.prior.worker && task.worker && <small>{task.worker !== task.prior.worker ? "Different employee" :
+            task.prior.same_conversation ? "Same employee and conversation assigned" : "Same employee · Conversation continuity unconfirmed"}</small>}
+        </section>}
+        {successor && <button onClick={() => pick(taskKey(successor))}>Inspect replacement {successor.task.id}<ChevronRight size={14}/></button>}
         {task.state === "review" && <p>Review · {task.peer_review ? "Independent peers" : seatLink(room,task.reviewer)}</p>}
         {room.departments.filter(d => d.id === task.department).map(d =>
           <button key={d.id} onClick={() => pick(teamKey(room,d))}>{d.name}<ChevronRight size={14} /></button>)}
@@ -383,12 +402,13 @@ function Inspector({ model, data, selected, pick, openWork }: {
   </aside>;
 }
 
-function TopologyBody({ data: snapshot, openWork, openHistory, openUsage, owner, applyView }: {
+function TopologyBody({ data: snapshot, target, openWork, openHistory, openUsage, owner, applyView }: {
+  target: Props["target"];
   openHistory: Props["openHistory"];
   openUsage: Props["openUsage"];
   data: Snapshot; openWork: Props["openWork"]; owner: boolean; applyView: (view: ProjectView) => void;
 }) {
-  const [project, setProject] = useState("");
+  const [project, setProject] = useState(() => target?.project ?? "");
   const selectedView = snapshot.projects?.find(p => p.id === project);
   const data = useMemo(() => projectSnapshot(snapshot,project), [snapshot,project]);
   const model = useMemo(() => {
@@ -397,11 +417,11 @@ function TopologyBody({ data: snapshot, openWork, openHistory, openUsage, owner,
     return current;
   }, [data,snapshot,project]);
   const [view, setView] = useState<View>("teams");
-  const [channel, setChannel] = useState("");
+  const [channel, setChannel] = useState(() => target?.channel ?? "");
   const [filter, setFilter] = useState<Filter>("");
   const [delivery, setDelivery] = useState("");
   const [search, setSearch] = useState("");
-  const [selected, pick] = useState("");
+  const [selected, pick] = useState(() => target ? "task:" + seatKey(target.room,target.id) : "");
   const layout = useRef<HTMLDivElement>(null);
   const selectProject = (id: string) => {
     setProject(id); setChannel(""); pick(""); setSearch(""); setFilter(""); setDelivery("");
@@ -410,6 +430,11 @@ function TopologyBody({ data: snapshot, openWork, openHistory, openUsage, owner,
     if (project && !selectedView) selectProject("");
     else if (channel && !data.rooms.some(r => r.room === channel)) { setChannel(""); pick(""); }
   },[project, selectedView, channel, data.rooms]);
+  useEffect(() => {
+    if (!selected.startsWith("task:") || model.jobs.some(j => taskKey(j) === selected)) return;
+    const next = model.jobs.find(j => j.task.prior && selected === "task:" + seatKey(j.project.room,j.task.prior.id));
+    if (next) pick(taskKey(next));
+  }, [selected,model]);
   const choose = (key: string) => {
     pick(key);
     if (key) requestAnimationFrame(() => layout.current?.querySelector(".wt-inspector")?.scrollTo(0,0));
@@ -519,7 +544,8 @@ function TopologyBody({ data: snapshot, openWork, openHistory, openUsage, owner,
           {(filter || search || channel || delivery) && <button onClick={() => {setSearch(""); setChannel(""); setFilter(""); setDelivery("");}}>Clear filters</button>}
         </div>}
       </div>
-      <Inspector key={selected} model={model} data={data} selected={selected} pick={choose} openWork={openWork} />
+      <Inspector key={selected} owner={owner} model={model} data={data} selected={selected} pick={choose}
+        openWork={(room,id,change) => openWork(room,id,change && {...change,project,channel})} />
     </div>
   </div>;
 }
@@ -537,6 +563,6 @@ export default function WorkTopology(props: Props) {
     </header>
     {error && <p className="wt-error" role="alert">{error}</p>}
     {!error && !data && <p className="wt-error" role="status">Loading work topology…</p>}
-    {data && <TopologyBody data={data} openWork={props.openWork} openHistory={props.openHistory} openUsage={props.openUsage} owner={props.owner} applyView={applyView} />}
+    {data && <TopologyBody data={data} target={props.target} openWork={props.openWork} openHistory={props.openHistory} openUsage={props.openUsage} owner={props.owner} applyView={applyView} />}
   </section>;
 }

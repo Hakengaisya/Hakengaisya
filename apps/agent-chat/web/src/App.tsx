@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { RevisionIntent, TopologyTarget } from "./workTopology";
 import { mergeMessages, missingAfter, timelineAuthors, upsertMessage, type Author } from "./timeline";
 import {
   APIError,
@@ -221,6 +222,11 @@ export const App: React.FC = () => {
   const [usageProject, setUsageProject] = useState("");
   const showServerPage = workspacePage !== null;
   const [taskFocus, setTaskFocus] = useState<string>();
+  const [taskChange, setTaskChange] = useState<RevisionIntent>();
+  const [topologyTarget, setTopologyTarget] = useState<TopologyTarget>();
+  useEffect(() => {
+    if (!work || showServerPage || taskChange?.room !== activeSlug) setTaskChange(undefined);
+  }, [work,showServerPage,activeSlug,taskChange]);
   const [roadmapFocus, setRoadmapFocus] = useState<string>();
   const [decisionTarget, setDecisionTarget] = useState<{slug:string;seq:number}>();
   const [origin, setOrigin] = useState<TaskOrigin>();
@@ -1010,7 +1016,7 @@ export const App: React.FC = () => {
     setSearchResults(null);
     setDecisionTarget(seq ? { slug, seq } : undefined);
   };
-  const openProjectTask = (slug: string, id?: string) => {
+  const openProjectTask = (slug: string, id?: string, change?: RevisionIntent) => {
     if (!rooms.some((r) => r.slug === slug && !r.archived)) {
       notify("This channel is unavailable.");
       return;
@@ -1018,6 +1024,8 @@ export const App: React.FC = () => {
     handleSelectRoom(slug);
     setWorkspacePage(null);
     setTaskFocus(id);
+    setTaskChange(change);
+    if (change) setTopologyTarget({room:slug,id:change.id,project:change.project,channel:change.channel});
     changeView("work");
     setSearchQuery("");
     setSearchResults(null);
@@ -1603,7 +1611,7 @@ export const App: React.FC = () => {
         topology={workspacePage === "topology"}
         models={workspacePage === "models"}
         onModels={owner && meta?.token_required ? () => setWorkspacePage("models") : undefined}
-        onTopology={() => setWorkspacePage("topology")}
+        onTopology={() => { setTopologyTarget(undefined); setWorkspacePage("topology"); }}
         history={workspacePage === "history"}
         onHistory={() => { setHistoryProject(""); setWorkspacePage("history"); }}
         onTasks={() => setWorkspacePage("tasks")}
@@ -1687,7 +1695,7 @@ export const App: React.FC = () => {
           </React.Suspense>
         ) : workspacePage === "topology" ? (
           <React.Suspense fallback={<p role="status">Loading work topology…</p>}>
-            <WorkTopology openUsage={project => { setUsageProject(project); setWorkspacePage("usage"); }}
+            <WorkTopology target={topologyTarget} openUsage={project => { setUsageProject(project); setWorkspacePage("usage"); }}
               openHistory={project => { setHistoryProject(project); setWorkspacePage("history"); }}
               owner={owner && !!meta?.token_required} key={JSON.stringify([server.id, self?.id, self?.role, self?.seats, self?.work])}
               server={server} revision={boardRefresh + roadmapReconnect} refresh={refreshTopology}
@@ -1787,6 +1795,13 @@ export const App: React.FC = () => {
             openChat={openChatMessage}
             refresh={boardRefresh + replyRefresh}
             focus={taskFocus}
+            change={loadedRoom === activeSlug ? taskChange : undefined}
+            clearChange={() => setTaskChange(undefined)}
+            returnToTopology={(id) => {
+              setTopologyTarget(previous => ({...previous,room:activeSlug,id}));
+              setTaskFocus(undefined);
+              setWorkspacePage("topology");
+            }}
             members={roster}
             onInvite={invite}
             owner={owner}

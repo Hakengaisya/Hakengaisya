@@ -173,7 +173,7 @@ func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.Task
 		}
 	}
 	holds := tb.queueStatus()
-	for _, j := range tb.Jobs {
+	for i, j := range tb.Jobs {
 		if closedTask(j.State) && !needed[j.ID] {
 			continue
 		}
@@ -183,7 +183,12 @@ func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.Task
 			PeerReview: j.State == "review" && j.ReviewPolicy.PeerSignoff(j.Reviewer, r.Slug),
 			DependsOn:  append([]string{}, j.DependsOn...), From: j.From,
 			BlockedBy: hold.BlockedBy, WaitingFor: hold.WaitingFor, DuplicateOf: hold.DuplicateOf}
-		if j.Replacement != nil {
+		if !closedTask(j.State) && j.Dispute == "" {
+			t.CanRevise = viewer == nil && (j.State == "assigned" || j.State == "working")
+			t.Prior = priorAssignment(tb, byID, i)
+		}
+		if j.State == "stopping" && j.Replacement != nil {
+			t.ChangePending = true
 			t.Replacement = j.Replacement.Worker
 		}
 		if w := waits[j.ID]; w != nil {
@@ -194,6 +199,37 @@ func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.Task
 		out.Tasks = append(out.Tasks, t)
 	}
 	return out
+}
+
+// A reuse flag can refer to any previous job. Compare the two specific bindings before reporting continuity.
+func priorAssignment(tb *taskBoard, byID map[string]int, index int) *domain.TopologyRevision {
+	next := &tb.Jobs[index]
+	ref := next.Supersedes
+	if ref == nil || ref.ID == "" || ref.Version < 1 || ref.Revision < 1 {
+		return nil
+	}
+	i, ok := byID[ref.ID]
+	if !ok || i == index {
+		return nil
+	}
+	old := &tb.Jobs[i]
+	change := old.ChangeRequest
+	if old.State != "cancelled" || old.Dispute != "" || old.Department != next.Department || old.SupersededBy != next.ID ||
+		change == nil || change.Version != ref.Version || change.Revision != ref.Revision {
+		return nil
+	}
+	prior := &domain.TopologyRevision{ID: old.ID, Worker: old.Worker, Version: ref.Version, Revision: ref.Revision}
+	if stop := old.StopReceipt; stop != nil {
+		if stop.Revision <= change.Revision || old.Version != ref.Version+2 {
+			return nil
+		}
+		prior.StopRevision = stop.Revision
+	} else if old.Version != ref.Version+1 {
+		return nil
+	}
+	prior.SameConversation = next.Reuse && old.Worker != "" && old.Worker == next.Worker &&
+		old.Binding != "" && old.Binding == next.Binding
+	return prior
 }
 
 // Follow only confirmed reciprocal links in the original team. This is a suggestion, never an input change.

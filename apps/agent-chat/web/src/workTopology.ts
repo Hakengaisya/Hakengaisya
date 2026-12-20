@@ -35,7 +35,14 @@ export function deliveryMatches(seats: Seat[], channel: string, filter: string) 
 
 export type Person = { id: string; name: string; seats: Seat[] };
 export type Department = { capacity?: number; requested_capacity?: number; id: string; name: string; lead: string; staff: string[]; parent: string };
+export type TopologyTarget = { room: string; id: string; project?: string; channel?: string };
+export type RevisionIntent = TopologyTarget & {
+  server: string; version: number; state: "assigned" | "working";
+  department: string; worker: string;
+};
 export type Task = {
+  can_revise?: boolean; change_pending?: boolean;
+  prior?: { id: string; version: number; revision: number; worker?: string; stop_revision?: number; same_conversation?: boolean };
   id: string; title: string; department: string; version: number;
   state: "queued" | "assigned" | "working" | "stopping" | "review" | "accepted" | "cancelled";
   worker: string; replacement?: string; reviewer: string; peer_review?: boolean;
@@ -47,6 +54,20 @@ export type Project = {
   room: string; title: string; held: boolean; director: string;
   departments: Department[]; tasks: Task[];
 };
+export function revisionIntent(owner: boolean, server: string, project: Project, task: Task): RevisionIntent | undefined {
+  if (!owner || !task.can_revise || !task.worker || (task.state !== "assigned" && task.state !== "working")) return;
+  return { server, room:project.room, id:task.id, version:task.version, state:task.state,
+    department:task.department, worker:task.worker };
+}
+
+export function matchesRevision(intent: RevisionIntent, server: string, room: string, task?: {
+  id: string; version: number; state: string; department: string; worker: string; dispute?: string;
+}) {
+  return !!task && !task.dispute && server === intent.server && room === intent.room &&
+    task.id === intent.id && task.version === intent.version && task.worker === intent.worker &&
+    task.department === intent.department && task.state === intent.state;
+}
+
 export type ReportingStep = { member: string; team?: Department; role: "Employee" | "Lead" | "Director" };
 
 export function reportingLine(p: Project, department: string, employee = "") {

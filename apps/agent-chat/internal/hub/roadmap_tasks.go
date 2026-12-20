@@ -88,9 +88,20 @@ type taskBoard struct {
 		Workspace struct {
 			PathKey string `json:"path_key"`
 		} `json:"workspace"`
+		Binding       string `json:"binding"`
+		Reuse         bool   `json:"reuse"`
+		ChangeRequest *struct {
+			Version  int `json:"version"`
+			Revision int `json:"revision"`
+		} `json:"change_request"`
+		StopReceipt *struct {
+			Revision int `json:"revision"`
+		} `json:"stop_receipt"`
 		SupersededBy string `json:"superseded_by"`
 		Supersedes   *struct {
-			ID string `json:"id"`
+			ID       string `json:"id"`
+			Version  int    `json:"version"`
+			Revision int    `json:"revision"`
 		} `json:"supersedes"`
 		DependsOn     []string              `json:"depends_on"`
 		Result        string                `json:"result"`

@@ -13,6 +13,12 @@ Use a disposable project for the first run. Give each participant a separate, sc
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
 
+## D06 · Redirect an assignment from topology
+
+1. Select a running task as the owner. Open the revision draft and dismiss it. Check that the board revision and selected channel are unchanged. Repeat from an employee invitation and verify the shortcut is absent.
+2. Save one change while another team works. Wait for the stop acknowledgement before checking the proposed worker and recorded conversation continuity on the replacement. Verify the other team's original dispatch and the replacement link after a restart. No private bindings or receipt notes should appear in topology.
+3. Start an assigned task while a revision draft is open. Confirm that the old draft cannot be saved. Reopen it from the current version. Check a different worker, an unrelated prior session and a missing stop receipt separately.
+
 ## D09 · Staff capacity
 
 1. Add a child team with one employee and a spare seat. Confirm both leads are excluded. Assign the employee in a second visible channel and check the first team's available count. Submit for review, mute a seat and hold the channel in turn. Confirm the seat limit is unchanged.

@@ -1142,6 +1142,40 @@ test('supervisors follow up in one live conversation across retries, restart and
     acceptance: 'Check updated output',
   });
   assert.equal(change.board.jobs[0].state, 'stopping');
+  const topologyTask = async (id: string, token?: string) => {
+    type Task = {
+      id: string;
+      state: string;
+      prior?: {
+        id: string;
+        version: number;
+        revision: number;
+        worker: string;
+        stop_revision?: number;
+        same_conversation?: boolean;
+      };
+      replacement?: string;
+      change_pending?: boolean;
+      can_revise?: boolean;
+    };
+    const result = await hub.request<{ rooms: { room: string; tasks: Task[] }[] }>(
+      'work-topology?server_id=home',
+      'GET',
+      undefined,
+      token,
+    );
+    assert.doesNotMatch(
+      JSON.stringify(result),
+      /Writes closed|context-|conversation_ref|binding|stop_receipt/,
+    );
+    return result.rooms.find((r) => r.room === 'general')?.tasks.find((t) => t.id === id);
+  };
+  const stopping = await topologyTask(a.id);
+  assert.equal(stopping?.change_pending, true);
+  assert.equal(stopping?.replacement, worker.member);
+  assert.equal(stopping?.can_revise, undefined);
+  assert.equal(stopping?.prior, undefined);
+  assert.equal((await topologyTask(b.id))?.state, 'working');
   assert.equal((await worker.inbox()).unanswered_follow_ups, undefined);
   assert.equal((await hub.owner()).unanswered_follow_ups, undefined);
   await assert.rejects(lead.act({ ...question, request_id: 'stale' }), /task changed/);
@@ -1160,12 +1194,31 @@ test('supervisors follow up in one live conversation across retries, restart and
   assert.equal(replacement.worker, worker.member);
   assert.equal(replacement.reuse, true);
   assert.equal(replaced.follow_ups?.[replacement.id], undefined);
+  const current = await topologyTask(replacement.id);
+  assert.equal(current?.can_revise, true);
+  assert.deepEqual(current?.prior, {
+    id: a.id,
+    version: 2,
+    revision: change.revision,
+    worker: worker.member,
+    stop_revision: replaced.revision,
+    same_conversation: true,
+  });
+  assert.equal(await topologyTask(a.id), undefined);
+  for (const key of [a.lead.token, a.worker.token]) {
+    const scoped = await topologyTask(replacement.id, key);
+    assert.equal(scoped?.can_revise, undefined);
+    assert.deepEqual(scoped?.prior, current?.prior);
+  }
   await assert.rejects(
     worker.act({ op: 'submit', id: a.id, version: 2, result: 'Old', evidence: 'Old' }),
     /task changed/,
   );
   await worker.act({ op: 'start', id: replacement.id, version: replacement.version });
   assert.notEqual((await worker.inbox()).items[0].dispatch.run_id, a.dispatch.run_id);
+  await hub.stop();
+  hub = await launch(db);
+  assert.deepEqual((await topologyTask(replacement.id))?.prior, current?.prior);
   for (const team of [b, c]) {
     const resumed = await hub.join(`${team.name} worker`, team.worker.token);
     assert.deepEqual((await resumed.inbox()).items[0].dispatch, team.dispatch);

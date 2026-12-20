@@ -130,6 +130,70 @@ func TestWorkTopologyUsesOnlyVisibleSeatsAndTasks(t *testing.T) {
 	}
 }
 
+func TestWorkTopologyChecksTheSpecificAssignmentBeforeReportingReuse(t *testing.T) {
+	var tb taskBoard
+	if err := json.Unmarshal([]byte(`{"jobs":[
+		{"id":"T1","version":4,"department":"D","state":"cancelled","worker":"A","binding":"private-value",
+		"superseded_by":"T2","change_request":{"revision":9,"version":2},"stop_receipt":{"revision":11,"evidence":"private-evidence"}},
+		{"id":"T2","version":1,"department":"D","state":"assigned","worker":"A","reuse":true,"binding":"private-value",
+		"supersedes":{"id":"T1","revision":9,"version":2}},
+		{"id":"T3","state":"stopping","worker":"A","replacement":{"worker":"B"}},
+		{"id":"T4","state":"working","dispute":"C1"}]}`), &tb); err != nil {
+		t.Fatal(err)
+	}
+	view := func(a *domain.Access) []domain.TopologyTask {
+		return projectTopology(domain.Room{Slug: "dev"}, &tb, nil, a).Tasks
+	}
+	tasks := view(nil)
+	if len(tasks) != 3 || !tasks[0].CanRevise || !tasks[1].ChangePending || tasks[1].Replacement != "B" ||
+		tasks[1].CanRevise || tasks[2].CanRevise || view(&domain.Access{Role: "lead"})[0].CanRevise {
+		t.Fatal("wrong task or revision action")
+	}
+	if p := tasks[0].Prior; p == nil || p.ID != "T1" || p.Version != 2 || p.StopRevision != 11 || !p.SameConversation {
+		t.Fatalf("missing revision link: %+v", p)
+	}
+	if raw, err := json.Marshal(tasks); err != nil || strings.Contains(string(raw), "private-") {
+		t.Fatal("private values in topology")
+	}
+	old, next := &tb.Jobs[0], &tb.Jobs[1]
+	next.Binding = "other"
+	if view(nil)[0].Prior.SameConversation {
+		t.Fatal("reuse of an unrelated earlier conversation")
+	}
+	next.Binding = old.Binding
+	next.Worker = "B"
+	if view(nil)[0].Prior.SameConversation {
+		t.Fatal("different employee")
+	}
+	next.Worker = old.Worker
+	old.StopReceipt.Revision = 8
+	if view(nil)[0].Prior != nil {
+		t.Fatal("stop predates request")
+	}
+	old.StopReceipt = nil
+	if view(nil)[0].Prior != nil {
+		t.Fatal("missing stop")
+	}
+	old.Version--
+	if p := view(nil)[0].Prior; p == nil || p.StopRevision != 0 {
+		t.Fatal("immediate change mistaken for a verified stop")
+	}
+	next.Department = "wrong"
+	if view(nil)[0].Prior != nil {
+		t.Fatal("wrong department")
+	}
+	next.Department = old.Department
+	old.ChangeRequest.Version++
+	if view(nil)[0].Prior != nil {
+		t.Fatal("mismatched version")
+	}
+	old.ChangeRequest.Version--
+	old.SupersededBy = "T3"
+	if view(nil)[0].Prior != nil {
+		t.Fatal("one-way link")
+	}
+}
+
 func TestWorkTopologyChecksCurrentCapacityAndSupervisor(t *testing.T) {
 	var tb taskBoard
 	if err := json.Unmarshal([]byte(`{"director":"boss","departments":[
