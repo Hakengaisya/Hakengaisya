@@ -59,6 +59,19 @@ func (s *Store) WorkHistory(ctx context.Context, q domain.HistoryQuery, actor, s
 		query += " AND (w.actor=? OR w.worker=?)"
 		args = append(args, q.Member, q.Member)
 	}
+	switch q.View {
+	case "", "all":
+	case "notes":
+		q.NotesOnly = true
+	case "decisions":
+		query += " AND w.action IN ('accept','return','revise_goal','revise','cancel','dispute_verdict')"
+	case "rework":
+		query += " AND (w.action='return' OR u.attempt>1)"
+	case "missing":
+		query += " AND w.historical=0 AND w.task<>'' AND w.action IN ('submit','return','accept')"
+	default:
+		return empty, badInput("Select a valid history view.")
+	}
 	if q.NotesOnly {
 		query += " AND EXISTS (SELECT 1 FROM work_notes n WHERE n.record=w.id)"
 	}
@@ -132,6 +145,9 @@ func (s *Store) WorkHistory(ctx context.Context, q domain.HistoryQuery, actor, s
 			}
 			if !r.Historical && r.Task != "" {
 				r.Pending = missingNote(sc, r)
+				if q.View == "missing" && r.Pending == "" {
+					continue
+				}
 				if r.Action == "accept" && r.TaskType != "" && r.Difficulty != "" && (sc.owner || sc.manager || sc.teams[r.Department]) {
 					comparison, err := compareHistory(ctx, tx, r)
 					if err != nil {

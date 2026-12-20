@@ -63,12 +63,8 @@ export const scopeLabels: Record<NoteScope, string> = {
   employee: "Employee log", department: "Department log", project: "Project record",
 };
 
-export function historyMatches(item: WorkRecord, term: string, kind: string) {
+export function historyMatches(item: WorkRecord, term: string) {
   const note = item.notes ?? [];
-  if (kind === "rework" && item.action !== "return" && !(item.attempt && item.attempt > 1)) return false;
-  if (kind === "notes" && note.length === 0) return false;
-  if (kind === "missing" && !item.missing_note) return false;
-  if (kind === "decisions" && !["accept", "return", "revise_goal", "revise", "cancel", "dispute_verdict"].includes(item.action)) return false;
   return [item.title, item.channel, item.author, item.employee, item.task, item.team, item.task_type,
     eventLabel(item.action), ...note.flatMap(n => [n.author, n.finding, n.evidence, n.next])]
     .join(" ").toLowerCase().includes(term.trim().toLowerCase());

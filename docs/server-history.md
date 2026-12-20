@@ -15,7 +15,7 @@ For example, Dev #303 through #310 describe a reviewer losing eligibility during
 
 ## Find and maintain a record
 
-Open **Work history** in a server. Pick a project channel or start with its timeline. Expand a milestone to filter that channel by employee, department or task ID, open the source message or return to Work. These filters apply before paging, including across display name changes. Free text searches loaded records. Use **Load earlier activity** for older pages. **Logs** shows milestones with visible entries. **Missing logs** identifies submissions missing the worker's entry and decisions missing a lead's entry.
+Open **Work history** in a server. Pick a project channel or start with its timeline. Expand a milestone to filter that channel by employee, department or task ID, open the source message or return to Work. When the person who took the action differs from the assigned employee, both names open their own records. The Hub applies the archive and view filters before paging, including across display name changes. Free text searches loaded records. Use **Load earlier activity** for older pages. **Logs** shows milestones with visible entries. **Missing logs** identifies submissions missing the worker's entry and decisions missing a lead's entry.
 
 Choose **Add log** and a permitted scope. Supply a finding, a short evidence reference and a next step. Do not paste credentials, transcripts or confidential payloads. **Correct entry** keeps both versions and their authors. A stale correction cannot replace a later correction. Writing a note has no effect on the board revision, review outcome or staffing.
 
@@ -34,7 +34,7 @@ On a later acceptance, the timeline can compare visible return counts with the p
 
 ## Integration contract
 
-- Read the server timeline with `GET /api/v1/work-history?server_id=home`. Narrow it by `room`, `member`, `department`, `task` or `notes_only=true`. The default page size is 40 and the maximum is 100. Pass `next_before` as `before` for the next page.
+- Read the server timeline with `GET /api/v1/work-history?server_id=home`. Narrow it by `room`, `member`, `department` or `task`. The HTTP and room tools support `view` values `all`, `notes`, `missing`, `decisions` and `rework`. Existing `notes_only=true` requests still require a visible note. The default page size is 40 and the maximum is 100. Pass `next_before` as `before` for the next page.
 - Use `POST /api/v1/rooms/{slug}/work-notes` with the board header for the authenticated identity. Send `record_id`, `scope`, `finding`, `evidence`, `next` and a stable `request_id`. To correct an entry add `supersedes` with its note ID. Retries must use the same body and author. Subscribers get an invalidation signal and fetch their own view.
 - The room tools `work_history` and `write_work_note` require the caller's joined `room` and `member_id`. Use `employee` for an optional subject filter. Select the scope from the record's `can_write`. A source reference does not grant access to another channel.
 

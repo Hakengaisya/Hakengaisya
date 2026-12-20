@@ -462,6 +462,12 @@ test('server work history preserves scoped employee and team notes through rewor
   assert.equal(submitted.team, 'Print');
   assert.equal(submitted.missing_note, 'employee');
   assert.equal((await staff.inbox()).work_log_due[0].record_id, submitted.id);
+  const due = async (who: typeof lead) =>
+    (await who.tool('work_history', { member_id: who.member, view: 'missing', limit: 1 }))
+      .records as RecordItem[];
+  assert.equal((await due(staff))[0].id, submitted.id);
+  assert.deepEqual(await due(next), []);
+  await assert.rejects(history(undefined, '&view=invalid'), /valid history view/);
   assert.equal((await next.inbox()).work_log_due, undefined);
   const note = {
     scope: 'employee',
@@ -487,6 +493,12 @@ test('server work history preserves scoped employee and team notes through rewor
   assert.equal((await read(lead))[0].notes?.length, 1);
   assert.equal((await staff.inbox()).work_log_due, undefined);
   assert.equal((await read(staff))[0].missing_note, undefined);
+  assert.deepEqual(await due(staff), []);
+  assert.deepEqual(
+    await history(lead.token, '&view=notes'),
+    await history(lead.token, '&notes_only=true'),
+  );
+  assert.deepEqual((await history(next.token, '&view=notes')).records, []);
   assert.equal((await read(next))[0].notes, undefined);
   assert.deepEqual((await history(next.token, '&notes_only=true')).records, []);
   assert.equal((await read(director))[0].notes, undefined);
@@ -523,6 +535,16 @@ test('server work history preserves scoped employee and team notes through rewor
     next: 'Compare the printed totals',
   };
   assert.equal(accepted.missing_note, 'department');
+  assert.deepEqual(
+    (await history(lead.token, '&view=decisions')).records.map((r) => r.action),
+    ['accept', 'return'],
+  );
+  assert.deepEqual(
+    (await history(lead.token, '&view=rework')).records.map((r) => r.action),
+    ['submit', 'return'],
+  );
+  assert.equal((await due(lead))[0].id, accepted.id);
+  assert.deepEqual(await due(other), []);
   assert.equal((await lead.inbox()).work_log_due[0].record_id, accepted.id);
   const original = await write(lead, team);
   assert.equal((await read(lead))[0].missing_note, undefined);

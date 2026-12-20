@@ -32,6 +32,7 @@ func historyTool(write bool) ToolDefinition {
 		props["limit"] = map[string]any{"type": "integer", "minimum": 1, "maximum": 100}
 		props["before"] = map[string]any{"type": "integer", "minimum": 1}
 		props["notes_only"] = map[string]string{"type": "boolean"}
+		props["view"] = map[string]any{"type": "string", "enum": []string{"all", "notes", "missing", "decisions", "rework"}, "description": "Filter visible records before paging."}
 	}
 	return ToolDefinition{Name: name, Description: desc, InputSchema: map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}}
 }
@@ -53,6 +54,7 @@ func (s *Server) historyCall(ctx context.Context, sessionID, name string, args j
 		Before     int64  `json:"before"`
 		Limit      int    `json:"limit"`
 		NotesOnly  bool   `json:"notes_only"`
+		View       string `json:"view"`
 	}
 	var who seat
 	if name == "write_work_note" {
@@ -72,5 +74,5 @@ func (s *Server) historyCall(ctx context.Context, sessionID, name string, args j
 	if name == "write_work_note" {
 		return s.svc.AppendWorkNote(ctx, who.Room, who.Member, sessionID, in.NoteInput)
 	}
-	return s.svc.WorkHistory(ctx, domain.HistoryQuery{Room: who.Room, Task: query.Task, Member: query.Employee, Department: query.Department, Limit: query.Limit, Before: query.Before, NotesOnly: query.NotesOnly}, who.Member, sessionID)
+	return s.svc.WorkHistory(ctx, domain.HistoryQuery{Room: who.Room, Task: query.Task, Member: query.Employee, Department: query.Department, Limit: query.Limit, Before: query.Before, NotesOnly: query.NotesOnly, View: query.View}, who.Member, sessionID)
 }

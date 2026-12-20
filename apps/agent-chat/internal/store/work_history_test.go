@@ -102,6 +102,79 @@ func TestHistoryBackfillPreservesOnlyKnownFacts(t *testing.T) {
 	}
 }
 
+func TestHistoryViewsFilterBeforePageAndCursor(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	author, err := st.JoinRoom(ctx, domain.JoinRoomInput{Room: "general", AgentName: "Writer", ClientType: "fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := author.Member.MemberID
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := st.writer.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO company_rooms(room_slug,revision,board) VALUES('general',134,'{}')`)
+	for n := 1; n <= 134; n++ {
+		result, _, _, err := st.PostMessage(ctx, domain.PostMessageInput{Room: "general", MemberID: id, Content: "Fixture"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		action := "start"
+		switch n {
+		case 1, 3:
+			action = "submit"
+		case 2:
+			action = "return"
+		case 4:
+			action = "accept"
+		}
+		exec(`INSERT INTO work_records(room,revision,seq,at,action,actor,author,task,department,worker) VALUES('general',?,?,'2026-12-20T00:00:00Z',?,?,'Writer','T1','D2',?)`, n, result.Message.Seq, action, id, id)
+		if n == 3 {
+			exec(`INSERT INTO usage_events(room_slug,revision,at,source,task,task_version,attempt,department,member_id,client_type) VALUES('general',3,1,'fixture','T1',7,2,'D2',?,'fixture')`, id)
+		}
+		if n%30 == 0 {
+			exec(`UPDATE rooms SET auto_turns_used=0 WHERE slug='general'`)
+		}
+	}
+	page := func(view string, before int64, limit int) domain.WorkHistory {
+		t.Helper()
+		h, err := st.WorkHistory(ctx, domain.HistoryQuery{Room: "general", View: view, Before: before, Limit: limit}, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	if n := len(page("all", 0, 0).Records); n != 40 {
+		t.Fatalf("default page = %d", n)
+	}
+	missing := page("missing", 0, 2)
+	if len(missing.Records) != 2 || missing.Records[0].Revision != 4 || missing.Records[1].Revision != 3 || missing.Next != missing.Records[1].ID {
+		t.Fatalf("first missing page = %+v", missing)
+	}
+	next := page("missing", missing.Next, 2)
+	if len(next.Records) != 2 || next.Records[0].Revision != 2 || next.Records[1].Revision != 1 || next.Next != 0 {
+		t.Fatalf("last missing page = %+v", next)
+	}
+	decisions := page("decisions", 0, 2)
+	if len(decisions.Records) != 2 || decisions.Records[0].Revision != 4 || decisions.Records[1].Revision != 2 || decisions.Next != 0 {
+		t.Fatalf("decisions = %+v", decisions)
+	}
+	rework := page("rework", 0, 2)
+	if len(rework.Records) != 2 || rework.Records[0].Revision != 3 || rework.Records[1].Revision != 2 || rework.Next != 0 {
+		t.Fatalf("rework = %+v", rework)
+	}
+	if _, err := st.WorkHistory(ctx, domain.HistoryQuery{View: "unknown"}, "", ""); err == nil {
+		t.Fatal("unknown view returned records")
+	}
+}
+
 func TestHistoryGoalAtMilestone(t *testing.T) {
 	ctx := context.Background()
 	st, err := Open(ctx, ":memory:")

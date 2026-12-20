@@ -65,6 +65,7 @@ type HistoryQuery struct {
 	Before     int64  `json:"before,omitempty"`
 	Limit      int    `json:"limit,omitempty"`
 	NotesOnly  bool   `json:"notes_only,omitempty"`
+	View       string `json:"view,omitempty"`
 }
 
 type WorkHistory struct {

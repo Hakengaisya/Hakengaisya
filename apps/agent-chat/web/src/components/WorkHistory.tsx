@@ -127,7 +127,7 @@ export default function WorkHistory({ server, rooms, self, revision, openWork, o
     const fetchPages = async () => {
       const query = new URLSearchParams({ server_id: server.id });
       if (channel) query.set("room", channel);
-      if (notesOnly) query.set("notes_only", "true");
+      if (kind !== "all") query.set("view", kind);
       if (archive) query.set(archive.field, archive.id);
       const result: HistoryPage = { records: [] };
       for (let p = 0; p < pages; p++) {
@@ -143,9 +143,9 @@ export default function WorkHistory({ server, rooms, self, revision, openWork, o
       if (!controller.signal.aborted) { setError(describe(e)); setData(undefined); }
     }).finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
-  }, [server.id, channel, revision, refresh, pages, notesOnly, keys, archive]);
+  }, [server.id, channel, revision, refresh, pages, kind, keys, archive]);
   const visible = (data?.records ?? []).filter(r => choices.some(c => c.slug === r.room) &&
-    (!channel || r.room === channel) && historyMatches(r, search, kind));
+    (!channel || r.room === channel) && historyMatches(r, search));
   const begin = (record: WorkRecord, note?: WorkNote) => edit({ record, note, requestID: crypto.randomUUID() });
   return (
     <section className="tasks-desk work-history" aria-label="Work history">
@@ -159,7 +159,7 @@ export default function WorkHistory({ server, rooms, self, revision, openWork, o
       <div className="task-layout">
         <div className="task-views" role="group" aria-label="History views">
           {actions.map(([id, label]) => <button key={id} aria-pressed={id === kind}
-            onClick={() => {filter(id); setPages(1);}}>{label}</button>)}
+            onClick={() => {if (id !== kind) { setData(undefined); filter(id); setPages(1); expand(undefined); }}}>{label}</button>)}
         </div>
         <div className="task-tools">
           <label><Search size={16} /><input type="search" aria-label="Search loaded history" placeholder="Find a task, employee, team or lesson" value={search} onChange={e => find(e.target.value)} /></label>
@@ -184,7 +184,8 @@ export default function WorkHistory({ server, rooms, self, revision, openWork, o
           const notes = r.notes ?? [];
           const scopes: Archive[] = [];
           if (r.worker) scopes.push({ field: "member", id: r.worker, label: r.employee || r.worker });
-          else if (r.actor && !r.actor.startsWith("human_")) scopes.push({ field: "member", id: r.actor, label: r.author || r.actor });
+          if (r.actor && r.actor !== r.worker && !r.actor.startsWith("human_"))
+            scopes.push({ field: "member", id: r.actor, label: r.author || r.actor });
           if (r.department) scopes.push({ field: "department", id: r.department, label: r.team || r.department });
           if (r.task) scopes.push({ field: "task", id: r.task, label: r.task });
           return (
@@ -206,7 +207,7 @@ export default function WorkHistory({ server, rooms, self, revision, openWork, o
                 {expanded && <div className="history-details">
                   {scopes.length > 0 && <div className="history-archives" role="group" aria-label="Related archives">
                     <span>History</span>
-                    {scopes.map(s => <button key={s.field} type="button" className="plain"
+                    {scopes.map(s => <button key={s.field + ":" + s.id} type="button" className="plain"
                       aria-pressed={archive?.field === s.field && archive.id === s.id}
                       onClick={() => selectArchive(archive?.field === s.field && archive.id === s.id ? undefined : s, r.room)}>
                       {s.label}
