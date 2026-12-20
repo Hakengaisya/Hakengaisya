@@ -321,11 +321,14 @@ The owner and Leads get a `wait` on every open task whose next step has not happ
 | `no_listener` | Nobody waits on the seat and auto-wake is off or has nothing queued. |
 | `wake_unsupported` | Auto-wake is on, but this client cannot be resumed from outside. |
 | `session_busy`, `wake_pending`, `waking` | The Hub will resume the client: after its conversation ends its turn in another channel, when the queued wake fires, or now. |
-| `wake_failed`, `wake_unanswered` | The last resume failed, or it ended and the notice is still unread. The Hub does not try again on its own. |
+| `wake_failed`, `wake_unanswered` | The last resume failed, or it ended and the notice is still unread. Restarting the Hub does not repeat that attempt. |
+| `wake_interrupted` | The previous Hub recorded an attempt but no result. Inspect the original client before retrying. An uncertain exit does not prove success or failure. |
 | `delivered`, `read` | A client took the notice, or the seat read it, and the step has not followed. |
 | `worker_idle` | The task is `working` and the worker's turn ended without a submission. |
 
-A worker at work has no `wait`. Wake results are kept in memory, so after a Hub restart a seat whose last resume failed reads as `wake_pending` or `no_listener` until the next attempt. A task registered before this version has no recorded notice until its next action; its `wait` then omits `notice` and `since`. For a review with several voters only the accepting reviewer's seat is examined.
+A worker at work has no `wait`. A resume tied to an unread notice records one attempt ID, sequence number, state and timestamp for the seat. The receipt contains no conversation text, command output or local paths. Reading the notice, changing the client binding, disabling auto-wake, muting, removal, going offline or a newer notice retires the receipt. Existing retries for a live client reporting a writer conflict stay bounded to that running Hub. An unread trigger with no recorded attempt can still be delivered after restart.
+
+Older tasks without a notice omit `notice` and `since` until their next action. A director's peer ballot waits on the panel. The task list does not invent a seat for it.
 
 A client that takes messages already waiting for it is marked `working`, as one woken by a wait is, so a wake queued for the same message does not resume its conversation a second time. If it then stays silent, it becomes idle after the presence timeout and the queued wake runs.
 

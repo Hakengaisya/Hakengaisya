@@ -66,10 +66,11 @@ test("work uses the wait for the current assignment only", () => {
 test("the blocked filter keeps ordinary waits and delivery receipts separate", () => {
   const describe = (reason: string) => waitDescription({ for: "start", reason, next: "Check progress." });
   for (const reason of ["channel_paused", "turn_limit", "seat_offline", "no_listener",
-    "wake_failed", "wake_unanswered", "worker_idle", "inputs_pending", "write_conflict"])
+    "wake_failed", "wake_interrupted", "wake_unanswered", "worker_idle", "inputs_pending", "write_conflict"])
     assert.equal(describe(reason).blocked, true, reason);
   for (const reason of ["listening", "busy", "wake_pending", "session_busy", "read", "delivered", "waking", "other"])
     assert.equal(describe(reason).blocked, false, reason);
+  assert.equal(describe("wake_interrupted").reason, "Previous resume unconfirmed");
   assert.equal(describe("other").reason, "Waiting for action");
   assert.equal(describe("read").reason, "Read, awaiting action");
 });

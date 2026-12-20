@@ -17,16 +17,20 @@ import (
 // it starts no wake and retries no delivery.
 
 const (
-	wakeRunning  = "running"
-	wakeFinished = "finished"
-	wakeFailed   = "failed"
+	wakeRunning  = store.WakeAttemptRunning
+	wakeFinished = store.WakeAttemptFinished
+	wakeFailed   = store.WakeAttemptFailed
+	wakeUnknown  = "interrupted"
 )
 
-// wakeNote is a seat's last resume attempt since this Hub started.
+// A manual wake may have no source notice.
 type wakeNote struct {
-	State string
-	At    time.Time
-	Err   string
+	State     string
+	At        time.Time
+	Err       string
+	Seq       int64
+	Attempt   string
+	Retryable bool
 }
 
 // The reasons, in the order a reader should act on them: the channel first, then the queue,
@@ -54,6 +58,7 @@ const (
 	waitSessionBusy   = "session_busy"
 	waitWaking        = "waking"
 	waitWakeFailed    = "wake_failed"
+	waitWakeUnknown   = "wake_interrupted"
 	waitWakeSilent    = "wake_unanswered"
 	waitWakePending   = "wake_pending"
 	waitDelivered     = "delivered"
@@ -83,7 +88,8 @@ var waitNext = map[string]string{
 	waitUnsupported:   "Have the member reconnect from its client, or reassign the task. This client cannot be woken from outside.",
 	waitSessionBusy:   "Wait. The same conversation is at work in another channel and is woken when it ends.",
 	waitWaking:        "Wait. A resume is running.",
-	waitWakeFailed:    "Check the client named in the error, then wake the member again or reassign the task.",
+	waitWakeFailed:    "Check the client before retrying the wake or reassigning the task.",
+	waitWakeUnknown:   "The Hub restarted before the previous attempt reported its result. Check the original client before retrying.",
 	waitWakeSilent:    "The resume ended without the notice being read. Check the client, then wake again or reassign.",
 	waitWakePending:   "Wait. A wake is queued.",
 	waitDelivered:     "Wait for the reply. A client received the notice and has not read past it.",
@@ -176,6 +182,10 @@ func seatWait(step string, st seatState, n taskNotice) *domain.TaskWait {
 		}
 		return say(waitListening, "")
 	}
+	matching := st.wake.Seq == 0 || n.known && st.wake.Seq == n.seq
+	if matching && st.wake.State == wakeUnknown {
+		return say(waitWakeUnknown, "")
+	}
 	if active {
 		if !n.known && step == "submit" {
 			return nil
@@ -193,7 +203,7 @@ func seatWait(step string, st seatState, n taskNotice) *domain.TaskWait {
 		return say(waitWaking, "")
 	}
 	// An attempt older than the notice says nothing about it.
-	if recent := !n.known || st.wake.At.After(n.at); recent && st.wake.State == wakeFailed {
+	if recent := matching && (!n.known || st.wake.At.After(n.at)); recent && st.wake.State == wakeFailed {
 		detail := st.wake.Err
 		if len(detail) > 200 {
 			// Cut at a character boundary: wake errors are often Chinese text.
@@ -237,8 +247,8 @@ func (s *Service) taskWaits(ctx context.Context, room domain.Room, tb *taskBoard
 	for _, m := range members {
 		seats[m.MemberID] = m
 	}
-	var pending []store.PendingWake
-	loaded := false
+	var pending map[string]store.PendingWake
+	var wakeErr error
 	states := map[string]seatState{}
 	state := func(id string) seatState {
 		if st, ok := states[id]; ok {
@@ -262,17 +272,38 @@ func (s *Service) taskWaits(ctx context.Context, room domain.Room, tb *taskBoard
 			s.waiterMu.Unlock()
 			_, _, supported := SupportsAutoResume(m.ClientType)
 			st.resumable = supported && realSession(m.ConversationRef)
-			if !st.waiting && st.question == 0 && !m.Status.IsActive() && m.AutoWake && st.resumable {
-				st.occupied, _ = s.isSessionActiveAcrossRooms(ctx, m)
-				if !loaded {
-					pending, _ = s.store.PendingWakes(ctx)
-					loaded = true
+			if !st.waiting && st.question == 0 && m.AutoWake && st.resumable {
+				if !m.Status.IsActive() {
+					st.occupied, _ = s.isSessionActiveAcrossRooms(ctx, m)
 				}
-				st.queued = slices.ContainsFunc(pending, func(p store.PendingWake) bool { return p.MemberID == id && p.Seq > m.LastReadSeq })
+				if pending == nil {
+					pending = map[string]store.PendingWake{}
+					var notices []store.PendingWake
+					notices, wakeErr = s.store.PendingWakes(ctx)
+					for _, p := range notices {
+						if p.Room == room.Slug {
+							pending[p.MemberID] = p
+						}
+					}
+				}
 				s.wakeMu.Lock()
 				st.wake = s.wakeNotes[id]
-				st.queued = st.queued || s.wakePendingSeq[id] > m.LastReadSeq
+				st.queued = s.wakePendingSeq[id] > m.LastReadSeq
 				s.wakeMu.Unlock()
+				p := pending[id]
+				if st.wake.Seq != 0 && (p.Seq != st.wake.Seq || p.State == "") {
+					st.wake = wakeNote{}
+				}
+				if p.Seq > m.LastReadSeq {
+					if p.State == "" {
+						st.queued = true
+					} else if st.wake.Seq != p.Seq && !st.wake.At.After(p.RecordedAt) {
+						st.wake = wakeNote{State: p.State, At: p.RecordedAt, Seq: p.Seq}
+						if p.State == wakeRunning {
+							st.wake.State = wakeUnknown
+						}
+					}
+				}
 			}
 		}
 		states[id] = st
@@ -331,6 +362,9 @@ func (s *Service) taskWaits(ctx context.Context, room domain.Room, tb *taskBoard
 			w.On, w.OnName = on, name
 		}
 		out[j.ID] = w
+	}
+	if wakeErr != nil {
+		return nil, wakeErr
 	}
 	return out, nil
 }

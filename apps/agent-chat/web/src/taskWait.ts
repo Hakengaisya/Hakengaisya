@@ -47,6 +47,7 @@ const reasons = new Map<string, string>([
   ["wake_pending", "Resume queued"],
   ["waking", "Resuming session"],
   ["wake_failed", "Resume failed"],
+  ["wake_interrupted", "Previous resume unconfirmed"],
   ["wake_unanswered", "Resume ended without a read receipt"],
   ["delivered", "Delivered, unread"],
   ["read", "Read, awaiting action"],
@@ -61,7 +62,7 @@ const steps = new Map([
 const blocked = new Set([
   "channel_paused", "turn_limit", "duplicate", "write_conflict", "inputs_pending", "no_staff", "nobody_reachable",
   "seat_removed", "seat_muted", "seat_offline", "no_listener", "wake_unsupported",
-  "wake_failed", "wake_unanswered", "worker_idle",
+  "wake_failed", "wake_interrupted", "wake_unanswered", "worker_idle",
 ]);
 
 export function waitDescription(wait: WaitReason) {

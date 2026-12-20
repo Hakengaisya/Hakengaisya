@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
@@ -49,6 +50,8 @@ func queueWake(ctx context.Context, tx *sql.Tx, m domain.Member, msg domain.Mess
 type PendingWake struct {
 	Room, MemberID string
 	Seq            int64
+	State          string
+	RecordedAt     time.Time
 }
 
 // A no-reply acknowledgement must not advance a replacement member's cursor.
@@ -72,9 +75,13 @@ func (s *Store) AcknowledgeWorker(ctx context.Context, m domain.Member, seq int6
 
 func (s *Store) PendingWakes(ctx context.Context) ([]PendingWake, error) {
 	rows, err := s.reader.QueryContext(ctx, `
-        SELECT room_slug, member_id, pending_seq FROM members JOIN member_wakes USING(member_id)
-        WHERE pending_seq > last_read_seq AND auto_wake = 1 AND muted = 0 AND removed = 0
-            AND status <> 'offline' AND is_human = 0 ORDER BY room_slug, member_id`)
+        SELECT m.room_slug,m.member_id,w.pending_seq,COALESCE(a.state,''),COALESCE(a.recorded_at,'')
+        FROM members m JOIN member_wakes w USING(member_id)
+        LEFT JOIN wake_attempts a ON a.member_id=m.member_id AND a.seq=w.pending_seq
+        JOIN messages msg ON msg.room_slug=m.room_slug AND msg.seq=w.pending_seq
+        WHERE w.pending_seq > m.last_read_seq AND m.auto_wake = 1 AND m.muted = 0 AND m.removed = 0
+            AND msg.history_cleared=0 AND msg.recalled_at=''
+            AND m.status <> 'offline' AND m.is_human = 0 ORDER BY m.room_slug,m.member_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -82,9 +89,11 @@ func (s *Store) PendingWakes(ctx context.Context) ([]PendingWake, error) {
 	var result []PendingWake
 	for rows.Next() {
 		var w PendingWake
-		if err := rows.Scan(&w.Room, &w.MemberID, &w.Seq); err != nil {
+		var at string
+		if err := rows.Scan(&w.Room, &w.MemberID, &w.Seq, &w.State, &at); err != nil {
 			return nil, err
 		}
+		w.RecordedAt = parseTime(at)
 		result = append(result, w)
 	}
 	return result, rows.Err()
