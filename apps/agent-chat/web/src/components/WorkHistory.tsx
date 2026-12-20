@@ -7,9 +7,10 @@ import { request } from "../api/client";
 import { exactMessageTime } from "../messageTime";
 import type { Access, Room, Server } from "../types/domain";
 import {
-  eventLabel, historyMatches, outcomeLabels, scopeLabels,
+  correctionChanges, correctionPairs, eventLabel, historyMatches, outcomeLabels, scopeLabels,
   type HistoryPage, type WorkNote, type WorkRecord,
 } from "../workHistory";
+import { compareWording } from "../workComparison";
 import { Dialog } from "./Workspace";
 import { WorkUsageComparison } from "./WorkUsageComparison";
 import "../styles/work-history.css";
@@ -23,6 +24,37 @@ const describe = (err: unknown) => err instanceof Error ? err.message : "Unable 
 
 type Archive = { field: "member" | "department" | "task"; id: string; label: string };
 type Editor = { record: WorkRecord; note?: WorkNote; requestID: string };
+
+function NoteChanges({ previous, note }: { previous: WorkNote; note: WorkNote }) {
+  const [expanded, setExpanded] = useState(false);
+  const rows = correctionChanges(previous, note);
+  return (
+    <details className="history-changes" onToggle={e => setExpanded(e.currentTarget.open)}>
+      <summary>Compare correction <small>#{previous.id} → #{note.id}</small></summary>
+      {expanded && (rows.length ? rows.map(({label, before, after}) => {
+        const wording = compareWording(before, after);
+        return (
+          <div className="history-change" key={label}>
+            <strong>{label}</strong>
+            {(["left", "right"] as const).map(side => {
+              const prior = side === "left";
+              const value = prior ? before : after;
+              const Mark = prior ? "del" : "ins";
+              return (
+                <div key={side}>
+                  <small>{prior ? "Before" : "After"}</small>
+                  <p>{!value ? <em>None</em> : wording ? wording[side].map((part, i) =>
+                    part.changed ? <Mark key={i}>{part.value}</Mark> : part.value
+                  ) : before && after ? value : <Mark>{value}</Mark>}</p>
+                </div>
+              );
+            })}
+          </div>
+        );
+      }) : <p>No fields changed.</p>)}
+    </details>
+  );
+}
 
 function NoteDialog({ draft, self, close, saved }: {
   draft: Editor;
@@ -243,6 +275,7 @@ export default function WorkHistory({ server, rooms, self, revision, initialProj
           const activeLogs = (r.notes ?? []).filter(n=>!n.replaced).length;
           const own = self?.seats[r.room] ?? "human_" + r.room;
           const notes = r.notes ?? [];
+          const pairs = expanded && correctionPairs(r);
           const scopes: Archive[] = [];
           if (r.worker) scopes.push({ field: "member", id: r.worker, label: r.employee || r.worker });
           if (r.actor && r.actor !== r.worker && !r.actor.startsWith("human_"))
@@ -302,6 +335,7 @@ export default function WorkHistory({ server, rooms, self, revision, initialProj
                       <p>{n.finding}</p>
                       <p><span>Evidence</span> {n.evidence}</p>
                       <p><span>Next time</span> {n.next}</p>
+                      {pairs && pairs.has(n.id) && <NoteChanges previous={pairs.get(n.id)!} note={n} />}
                       {n.actor === own && !n.replaced && r.can_write?.includes(n.scope) && (
                         <button className="plain" onClick={()=>begin(r,n)}>Correct entry</button>
                       )}

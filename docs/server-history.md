@@ -19,6 +19,8 @@ Open **Work history** in a server. Pick a project channel or start with its time
 
 Choose **Add log** and a permitted scope. Supply a finding, a short evidence reference and a next step. Do not paste credentials, transcripts or confidential payloads. **Correct entry** keeps both versions and their authors. A stale correction cannot replace a later correction. Writing a note has no effect on the board revision, review outcome or staffing.
 
+Open **Compare correction** on an employee, department or project entry to see what changed since the version it directly replaced. The two note numbers identify the pair. Each changed field shows the earlier text and the correction, including a changed lesson or outcome. A second correction compares with the first correction. Both entries must be visible on this milestone and belong to the same author and log type. The comparison uses the displayed history and makes no additional request.
+
 - Read access follows the current server, seat and channel. A participant sees personal work and their own teams' records. Current managers see records within their authority. The workspace owner can inspect the server history.
 - Employee entries are visible to the author, owner and responsible lead. The director can read them for work without a department. A director who also leads the department has lead access. A coworker does not inherit another employee's private notes.
 - Department and project entries are visible to the relevant team, director and owner. Employees can write for their own work. Leads can write for departments they currently manage. Directors and owners can write project entries. Only the original author with continuing authority can correct a note.

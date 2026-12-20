@@ -233,7 +233,8 @@ Hold a disposable staging directory open without delete sharing. Release it duri
 3. Rename the team, assign the same type and difficulty to the second employee and restart the disposable Hub. Check the inbox contains the corrected team suggestion, evidence and source. Check that no personal note or obsolete advice traveled with it.
 4. Accept the second task without rework. Check that the comparison shows one return then zero. A different task type should receive no suggestion. Remove lead authority and verify that private employee entries and writes are no longer available to the former lead.
 5. As the lead, link a department check on the second acceptance to the version used at submission. Correct the original advice and check that the link keeps that exact earlier version. Try an employee note, a later suggestion and one from another department. All three must be rejected. Change the reported outcome from verified to inconclusive, restart the test Hub and check that the original is still readable.
-6. Repeat with the offline and revoked reviewer cases in [server work history](server-history.md). Keep live observations and owner acceptance separate from fixture results.
+6. Correct one log twice, changing evidence and then the finding. Open **Compare correction** with the keyboard on each version. Check the note numbers, changed fields only and the original text on either side. Repeat at 375 px with a long evidence reference and a changed lesson outcome. No extra request or board edit should occur. Refresh after another correction, then remove access to the log. The comparison must disappear with it.
+7. Repeat with the offline and revoked reviewer cases in [server work history](server-history.md). Keep live observations and owner acceptance separate from fixture results.
 
 ## D47 · Check who needs to act
 

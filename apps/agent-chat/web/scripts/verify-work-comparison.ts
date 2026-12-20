@@ -1,6 +1,58 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compareWork, compareWording, diffValues, taskComparisons, type WorkRecord } from "../src/workComparison.ts";
+import { correctionChanges, correctionPairs, type WorkNote } from "../src/workHistory.ts";
+
+const record = { id: 19, room: "lab", channel: "Lab", revision: 2, seq: 15, at: "", action: "accept", actor: "lead", author: "Taylor", title: "Proof" };
+const entry: WorkNote = { record_id: 19, id: 5, scope: "employee", actor: "a", author: "Morgan", at: "",
+  finding: "Footer clipped", evidence: "Preview 1", next: "Check footer", replaced: true };
+const update = { ...entry, id: 8, author: "Alex", supersedes: 5, evidence: "Preview 2" };
+const latest = { ...update, id: 9, supersedes: 8, replaced: false, finding: "Margin clipped" };
+
+test("log corrections use the immediate visible author seat and version within a milestone", () => {
+  for (const scope of ["employee", "department", "project"] as const) {
+    const notes = [latest, entry, update].map(n => ({ ...n, scope }));
+    const pairs = correctionPairs({ ...record, notes });
+    assert.equal(pairs.size, 2);
+    assert.equal(pairs.get(9), notes[2]);
+    assert.equal(pairs.get(8), notes[1]);
+    assert.equal(correctionPairs({ ...record, notes: notes.slice(0, 2) }).size, 0);
+  }
+  assert.deepEqual(correctionChanges(update, latest), [{ label: "Finding", before: "Footer clipped", after: "Margin clipped" }]);
+  assert.deepEqual(correctionChanges(entry, update), [{ label: "Evidence", before: "Preview 1", after: "Preview 2" }]);
+  assert.deepEqual(correctionChanges(entry, { ...entry, next: "Check margin" }).map(r => r.label), ["Next time"]);
+  assert.deepEqual(correctionChanges(entry, { ...entry, author: "Renamed" }), []);
+});
+
+test("history never guesses at a hidden, mismatched, ambiguous or circular correction", () => {
+  const invalid: WorkNote[][] = [
+    [update], [entry], [entry, { ...update, supersedes: 4 }],
+    [{ ...entry, actor: "b", author: update.author }, update],
+    [entry, { ...update, record_id: 20 }], [{ ...entry, record_id: 18 }, update],
+    [entry, { ...update, scope: "project" }], [{ ...entry, replaced: false }, update],
+    [{ ...entry, supersedes: 8 }, update], [entry, { ...update, id: 4 }],
+    [entry, { ...update, id: 8.5 }], [entry, { ...update, id: 2 ** 53 }],
+    [entry, { ...update, supersedes: 8 }], [entry, entry, update], [entry, update, update],
+    [entry, update, { ...latest, supersedes: entry.id }],
+  ];
+  for (const notes of invalid) assert.equal(correctionPairs({ ...record, notes }).size, 0);
+  assert.equal(correctionPairs({ ...record, id: 20, notes: [entry, update] }).size, 0);
+  assert.equal(correctionPairs(record).size, 0);
+});
+
+test("department corrections distinguish the lesson version, advice, evidence and outcome", () => {
+  const source = { note_id: 1, task: "T2", seq: 28, version: 4, next: "Check page", evidence: "PDF" };
+  const verified: WorkNote = { ...entry, scope: "department", trial: { source, outcome: "verified" } };
+  const changed: WorkNote = { ...verified, trial: { source, outcome: "inconclusive" } };
+  assert.deepEqual(correctionChanges(verified, changed), [{ label: "Outcome", before: "Verified", after: "Inconclusive" }]);
+  const next = { ...source, note_id: 2, next: "Check row", evidence: "Screen" };
+  const rows = correctionChanges(verified, { ...verified, trial: { source: next, outcome: "verified" } });
+  assert.deepEqual(rows.map(r => r.label), ["Lesson", "Advice", "Source evidence"]);
+  assert.match(rows[0].after, /Note #2/);
+  const removed = correctionChanges(verified, { ...verified, trial: undefined });
+  assert.equal(removed.length, 4);
+  assert.ok(removed.every(row => row.after === ""));
+});
 
 function ticket(id: string, extra: Partial<WorkRecord> = {}): WorkRecord {
   return { id, version:1, state:"queued", department:"A", title:"Publish", acceptance:"Proof checked", writes:[], ...extra };
