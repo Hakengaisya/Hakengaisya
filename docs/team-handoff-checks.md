@@ -19,6 +19,8 @@ Use a disposable project for the first run. Give each participant a separate, sc
 2. Drag while drafting a title and details. Confirm the draft survives, the destination is correct and only the position and phase have been saved. Try Escape, touch cancellation, keyboard placement, scrolling at both edges and reopening the list.
 3. Race two moves, then submit a bad anchor or a stale timestamp. Verify only a current request commits, with the same Work links and archive intact. Restart and check the order.
 
+Hold a disposable staging directory open without delete sharing. Release it during the retry window and verify the entire version arrives. Repeat with a persistent lock, a competing destination and modified staged contents. Failures must leave the original version selected. Never test against a live installation.
+
 ## D39 · Wake receipts in topology
 
 1. Give a disposable seat an unread wake notice. Inspect as owner, lead, the intended recipient and another employee. Verify no launch or cursor move on inspection. Use a controlled runner to check an active attempt, failure and exit without a read.

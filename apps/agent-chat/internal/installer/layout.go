@@ -398,8 +398,8 @@ func stageVersion(root, current string) (string, error) {
 		return "", fmt.Errorf("verify staged bundle: %w", err)
 	}
 	if info == nil {
-		if err = os.Rename(dir, dest); err != nil {
-			return "", err
+		if err = publishVersion(dir, dest, id); err != nil {
+			return "", fmt.Errorf("publish verified installation: %w", err)
 		}
 	} else {
 		// Repair only damaged files. Keep unrelated files and running binaries in place.
