@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUpDown } from "lucide-react";
 import type { RoadmapItem } from "../types/domain";
-import { moveSlots, moveStep, scrollStep, type Group, type Slot } from "../roadmapMove";
+import { moveSlots, moveStep, phaseLabel, scrollStep, type Group, type Slot } from "../roadmapMove";
 
 type Drag = {
   pointer?: number;
@@ -112,7 +112,7 @@ export function RoadmapMove({
       bounds.bottom - 4,
       Math.max(bounds.top + 4, slot.before ? rect.top : rect.bottom),
     );
-    const text = (slot.phase || "General") + " · " + (slot.index + 1) + " of " + slot.count;
+    const text = phaseLabel(slot.phase, groups) + " · " + (slot.index + 1) + " of " + slot.count;
     display((old) =>
       old?.y === y && old.text === text && old.left === rect.left && old.right === rect.right
         ? old

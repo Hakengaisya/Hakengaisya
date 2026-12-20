@@ -272,7 +272,7 @@ func (s *Store) PlanCandidates(ctx context.Context, slug string) ([]domain.PlanC
         AND NOT EXISTS(SELECT 1 FROM roadmap_task_links WHERE item_id=i.id AND round=i.rework_count)
         AND NOT EXISTS(SELECT 1 FROM prepared_work WHERE source_id=i.id AND round=i.rework_count)
         AND NOT EXISTS(SELECT 1 FROM roadmap_messages WHERE item_id=i.id)
-        ORDER BY position`, slug)
+        ORDER BY position, id`, slug)
 	if err != nil {
 		return nil, err
 	}

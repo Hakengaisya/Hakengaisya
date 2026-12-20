@@ -3,6 +3,11 @@ import type { RoadmapItem } from "./types/domain";
 export type Group = [string, RoadmapItem[]];
 export type Slot = { phase: string; before: string; index: number; count: number };
 
+export function phaseLabel(phase: string, groups: Group[]) {
+  if (phase) return phase;
+  return groups.some(([name]) => name.toLowerCase() === "general") ? "General (default)" : "General";
+}
+
 export function moveSlots(groups: Group[], id: string) {
   const slots: Slot[] = [];
   let origin = -1;

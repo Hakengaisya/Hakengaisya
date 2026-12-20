@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { moveSlots, moveStep, scrollStep, type Group } from "../src/roadmapMove.ts";
+import { moveSlots, moveStep, phaseLabel, scrollStep, type Group } from "../src/roadmapMove.ts";
 import type { RoadmapItem } from "../src/types/domain";
 
 function row(id: string, phase: string): RoadmapItem {
@@ -31,6 +31,18 @@ test("moves choose a stable sibling and include both ends of each phase", () => 
   assert.equal(moveStep("Home", 3, slots), 0);
   assert.equal(moveSlots(groups, "missing").origin, -1);
   assert.equal(moveSlots(groups, "c").slots.at(-1)?.count, 1);
+});
+
+test("a group named General keeps its own label and targets", () => {
+  const groups: Group[] = [
+    ["", [row("a", "")]],
+    ["General", [row("b", "General")]],
+  ];
+  assert.equal(phaseLabel("", groups), "General (default)");
+  assert.equal(phaseLabel("General", groups), "General");
+  assert.equal(phaseLabel("", groups.slice(0, 1)), "General");
+  const { slots } = moveSlots(groups, "a");
+  assert.deepEqual(slots.map(s => s.phase), ["", "General", "General"]);
 });
 
 test("edge scrolling is bounded and stops outside the list", () => {

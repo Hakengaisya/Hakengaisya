@@ -44,7 +44,7 @@ A project owner should be able to change one assignment while the rest of the te
 | Priority | Item | Observable result |
 | --- | --- | --- |
 | P0 | CLI diagnostics | Keep bearer values outside printable flag metadata. Check help and invalid arguments across token-bearing commands with disposable credentials. See [CLI diagnostics](docs/company-rooms.md#handling-cli-diagnostics). |
-| P0 | Roadmap and Todo ordering | [Drag active items](docs/company-rooms.md#move-a-roadmap-or-todo-item) within a phase or across groups. Keep text drafts, task links and archived positions intact. |
+| P0 | Roadmap and Todo ordering | [Drag active items](docs/company-rooms.md#move-a-roadmap-or-todo-item) within a phase or across groups. Keep text drafts, task links and archived positions intact. A change of order within a group preserves prepared work. |
 | P0 | D49, waiting participants | [Find tasks awaiting answers](docs/project-views.md#find-tasks-awaiting-an-answer) and open the source question or Work notice from topology. |
 | P0 | D06, targeted revisions | [Change one assignment](docs/project-views.md#redirect-an-assignment) from topology. Verify the stop, replacement and stored conversation match. Check live client resumption and cache use separately. |
 | P0 | D09, team capacity | [Inspect staffing](docs/project-views.md#check-staffing), separate vacant seats from available employees and open the source department to review a pending increase. |

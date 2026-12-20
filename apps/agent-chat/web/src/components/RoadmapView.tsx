@@ -16,7 +16,7 @@ import type { RoadmapChange, RoadmapItem, RoadmapStatus, Room } from "../types/d
 import { currentTasks, itemProgress } from "../roadmapChecks";
 import { ProgressIcon, RoadmapDetails, RoadmapStats } from "./RoadmapDetails";
 import { RoadmapMove } from "./RoadmapMove";
-import type { Slot } from "../roadmapMove";
+import { phaseLabel, type Slot } from "../roadmapMove";
 import { RoadmapLinks, RouteForm } from "./RoadmapLinks";
 import "../styles/roadmap.css";
 
@@ -226,6 +226,7 @@ export function RoadmapView({
         const moved = saved.find(it => it.id === first.id);
         if (moved) {
           moveFocus.current = moved.id;
+          setChanged(active => new Set([...active, moved.id]));
           const old = items?.find(i => i.id === moved.id);
           setEditing(draft => draft?.id === moved.id && draft.updated_at === first.expected_updated_at ? {
             ...draft,
@@ -384,7 +385,7 @@ export function RoadmapView({
         {phases.map(([phase, list]) => (
           <section key={phase} className="roadmap-phase" data-phase={phase}>
             <h3>
-              {phase || "General"}
+              {phaseLabel(phase, phases)}
               <small>{list.length} active</small>
             </h3>
             <ul>
@@ -512,7 +513,7 @@ export function RoadmapView({
                   disabled={busy}
                   onClick={() => setAdding(phase)}
                 >
-                  <Plus size={14} /> Add to {phase || "General"}
+                  <Plus size={14} /> Add to {phaseLabel(phase, phases)}
                 </button>
               ))}
           </section>
@@ -571,7 +572,7 @@ export function RoadmapView({
                       <RoadmapDetails busy={busy} item={it} openWork={openWork}>
                         <RoadmapLinks item={it} visit={visit} openMessage={openMessage} />
                         <small>
-                          {it.phase || "General"} · {it.id}
+                          {phaseLabel(it.phase, phases)} · {it.id}
                         </small>
                         <CompletionHistory item={it} />
                       </RoadmapDetails>

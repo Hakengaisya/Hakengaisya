@@ -28,10 +28,13 @@ func moveRoadmapItem(ctx context.Context, tx *sql.Tx, slug, actor string, now ti
 	groups := map[string][]string{}
 	var phases, order []string
 	var slots []int
+	positions := map[string]int{}
+	archived := map[int]bool{}
 	var moved domain.RoadmapItem
 	origin := -1
 	for _, item := range items {
 		if item.Status == domain.RoadmapDone || item.ArchivedAt != nil {
+			archived[item.Position] = true
 			continue
 		}
 		if _, seen := groups[item.Phase]; !seen {
@@ -40,6 +43,7 @@ func moveRoadmapItem(ctx context.Context, tx *sql.Tx, slug, actor string, now ti
 		}
 		order = append(order, item.ID)
 		slots = append(slots, item.Position)
+		positions[item.ID] = item.Position
 		if item.ID == c.ID {
 			moved = item
 			origin = len(groups[item.Phase])
@@ -65,16 +69,35 @@ func moveRoadmapItem(ctx context.Context, tx *sql.Tx, slug, actor string, now ti
 		return nil
 	}
 	groups[phase] = slices.Insert(list, index, moved.ID)
+	// Legacy imports can reuse positions. Compact only the active slots in a damaged list.
+	for i, slot := range slots {
+		if slot > 0 && !archived[slot] && (i == 0 || slot > slots[i-1]) {
+			continue
+		}
+		next := 1
+		for j := range slots {
+			for archived[next] {
+				next++
+			}
+			slots[j] = next
+			next++
+		}
+		break
+	}
 	pos := 0
 	for _, group := range phases {
 		for _, id := range groups[group] {
-			if order[pos] != id {
+			if slots[pos] != positions[id] {
 				if _, err = tx.ExecContext(ctx, "UPDATE roadmap_items SET position=? WHERE room_slug=? AND id=?", slots[pos], slug, id); err != nil {
 					return err
 				}
 			}
 			pos++
 		}
+	}
+	// In-phase order is checked by expected_order. Only a phase change revises the source brief.
+	if moved.Phase == phase {
+		return nil
 	}
 	if !now.After(moved.UpdatedAt) {
 		now = moved.UpdatedAt.Add(time.Nanosecond)

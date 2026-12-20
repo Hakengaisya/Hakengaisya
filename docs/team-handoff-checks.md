@@ -18,8 +18,7 @@ Use a disposable project for the first run. Give each participant a separate, sc
 1. Open the same list in two windows. Reorder within a group and move across groups. Include interleaved groups, an archived row, an unnamed group and a linked item. Verify the observer sees the new order and cannot move a row with read-only access.
 2. Drag while drafting a title and details. Confirm the draft survives, the destination is correct and only the position and phase have been saved. Try Escape, touch cancellation, keyboard placement, scrolling at both edges and reopening the list.
 3. Race two moves, then submit a bad anchor or a stale timestamp. Verify only a current request commits, with the same Work links and archive intact. Restart and check the order.
-
-Hold a disposable staging directory open without delete sharing. Release it during the retry window and verify the entire version arrives. Repeat with a persistent lock, a competing destination and modified staged contents. Failures must leave the original version selected. Never test against a live installation.
+4. Prepare a delivery and route a separate item, then reorder each inside its group. Confirm the prepared delivery stays ready and the route retains the original source. Change the phase or text and check that stale work is held. Test duplicate and zero positions in a disposable legacy list, with an archive entry and a separate group named General.
 
 ## D39 · Wake receipts in topology
 
@@ -30,6 +29,8 @@ Hold a disposable staging directory open without delete sharing. Release it duri
 ## D26 · Windows repair and relocation
 
 In a temporary profile, install the built package. Remove its private Node executable, repair from the same package and verify the version ID stays the same. Check a corrupt active pointer, a second version, rollback and rejection of a broken runtime. Move the original download and launch the installed copy. The test retries a temporarily locked source directory for a bounded period and checks both paths after the move.
+
+Hold a disposable staging directory open without delete sharing. Release it during the retry window and verify the entire version arrives. Repeat with a persistent lock, a competing destination and modified staged contents. Failures must leave the original version selected. Never test against a live installation.
 
 ## D50 · Channel roles in topology
 

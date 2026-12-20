@@ -465,6 +465,46 @@ func TestContinuationChecksIndependentTodoLists(t *testing.T) {
 	}
 }
 
+func TestContinuationKeepsPreparedWorkAfterSortingItsSource(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	if _, err := h.svc.PrepareWork(ctx, b, "lead"); err != nil {
+		t.Fatal(err)
+	}
+	items, err := h.svc.UpdateRoadmap(ctx, b.SourceRoom, []domain.RoadmapChange{
+		{Op: "add", Title: new("Proof two")}, {Op: "add", Title: new("Held"), Phase: new("Later")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	move := domain.RoadmapChange{Op: "move", ID: b.Item, Phase: new(""), BeforeID: new(""), ExpectedUpdatedAt: &b.ExpectedUpdatedAt,
+		ExpectedOrder: []string{b.Item, items[1].ID, items[2].ID}}
+	sorted, err := h.svc.UpdateRoadmap(ctx, b.SourceRoom, []domain.RoadmapChange{move})
+	if err != nil || sorted[1].ID != b.Item {
+		t.Fatalf("move: %+v %v", sorted, err)
+	}
+	check := func(reason string) {
+		t.Helper()
+		queue, err := h.svc.UpcomingWork(ctx, b.Room)
+		if err != nil || len(queue) != 1 || queue[0].Reason != reason {
+			t.Fatalf("preview: %+v %v", queue, err)
+		}
+		result, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", false)
+		if err != nil || result.Reason != reason {
+			t.Fatalf("continuation: %+v %v", result, err)
+		}
+	}
+	check("ready")
+	if _, err = h.svc.UpdateRoadmap(ctx, b.SourceRoom, []domain.RoadmapChange{move}); err == nil {
+		t.Fatal("old order was reused")
+	}
+	move.Phase = new("Later")
+	move.ExpectedOrder = []string{items[1].ID, b.Item, items[2].ID}
+	if _, err = h.svc.UpdateRoadmap(ctx, b.SourceRoom, []domain.RoadmapChange{move}); err != nil {
+		t.Fatal(err)
+	}
+	check("source_changed")
+}
+
 func TestContinuationChecksExistingTodoSourceAndAuthority(t *testing.T) {
 	h, ctx, b := workPlanFixture(t)
 	if _, err := h.svc.PrepareWork(ctx, b, "wrong"); err == nil {

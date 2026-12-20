@@ -139,7 +139,7 @@ func roadmapItems(ctx context.Context, q roadmapQueryer, slug string) ([]domain.
 		       completed_at, archived_at, rework_count, completions_json
 		FROM roadmap_items
 		WHERE room_slug = ?
-		ORDER BY position ASC
+		ORDER BY position ASC, id ASC
 	`, slug)
 	if err != nil {
 		return nil, fmt.Errorf("query roadmap items: %w", err)
