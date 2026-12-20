@@ -1,4 +1,4 @@
-import type { WorkRole } from "./types/domain";
+import type { Access, WorkRole } from "./types/domain";
 
 // Work roles in their contract order; the editor, summaries and resolved grants all list them this way.
 export const workRoles: readonly { role: WorkRole; label: string; hint: string }[] = [
@@ -31,6 +31,50 @@ export const workChosenHint =
 
 // Roles pre-selected when an editor switches a group from not set to chosen.
 export const defaultChosenWork: readonly WorkRole[] = ["execute", "review"];
+
+const allWork = workRoles.map(({ role }) => role);
+
+// No invitation means the owner. An explicit empty set never inherits defaults.
+export function workAccess(self?: Pick<Access, "role" | "work">) {
+  const roles = self?.work ?? (self?.role === "worker" ? defaultChosenWork : allWork);
+  const plan = roles.includes("plan");
+  const execute = roles.includes("execute");
+  return { plan, execute, dispatch: roles.includes("dispatch"), intake: !!self && plan && execute };
+}
+
+export interface WorkSeats {
+  invited_seats: string[];
+  lead_seats: string[];
+  work_roles?: Record<string, WorkRole[]>;
+  review_seats?: string[];
+}
+
+// The board is authoritative for other seats. Do not infer grants from a member's title.
+function seatRoles(view: WorkSeats, id: string): readonly WorkRole[] {
+  if (!view.invited_seats.includes(id)) return allWork;
+  if (view.work_roles) return view.work_roles[id] ?? [];
+  return view.lead_seats.includes(id) ? allWork : defaultChosenWork;
+}
+
+export function canLead(view: WorkSeats, id: string) {
+  const roles = seatRoles(view, id);
+  return roles.includes("plan") || roles.includes("dispatch");
+}
+
+export function canExecute(view: WorkSeats, id: string) {
+  return seatRoles(view, id).includes("execute");
+}
+
+// A supervisor may queue a brief but only the team's own lead may dispatch it.
+export function teamAccess(work: ReturnType<typeof workAccess>, leads: boolean, supervises: boolean) {
+  return {
+    plan: work.plan && (leads || supervises),
+    revise: work.plan && leads,
+    remove: work.plan && supervises,
+    dispatch: work.dispatch && leads,
+    capacity: work.dispatch && supervises,
+  };
+}
 
 // A group's or invitation's roles in contract order without duplicates or unknown names, or undefined
 // when not set (missing or null). An empty array stays set: the group grants no work roles.

@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { APIError, api, request } from "../api/client";
+import { canLead, teamAccess, workAccess, type WorkSeats } from "../workRoles";
 import { isChatWorker, type Access, type Member, type Message, type RoadmapItem, type Room, type Server } from "../types/domain";
 import { Dialog } from "./Workspace";
 import { PolicyForm, readPolicy } from "./PeerReview";
@@ -53,10 +54,8 @@ type Task = {
   link_candidate?: { id: string; version: number; project_opening: number };
   roadmap?: { room: string; id?: string; item?: string; title?: string };
 };
-type Team = { id: string; name: string; lead: string };
-type View = {
-  lead_seats: string[];
-  invited_seats: string[];
+type Team = { id: string; name: string; lead: string; parent?: string };
+type View = WorkSeats & {
   board: { director: string; departments: Team[]; goal_version?: number } | null;
   receipt?: { id: string; reused: boolean };
 };
@@ -168,7 +167,7 @@ export function TaskDesk({
   const personal = activeFilter === "For you";
   const showDecisions = (activeFilter === "Open" || personal) && decisions.length > 0;
   const canCreate =
-    (!self || self.role === "lead") && projectRooms.some((r) => !self || self.writable[r.slug]);
+    workAccess(self).plan && projectRooms.some((r) => !self || self.writable[r.slug]);
   async function claim(t: Task) {
     if (!self || !t.can_claim || busy) return;
     setBusy(taskKey(t));
@@ -414,8 +413,9 @@ export function TaskDesk({
           }}
         />
       )}
-      {create && (
+      {create && canCreate && (
         <TaskForm
+          revision={revision}
           server={server}
           rooms={rooms}
           self={self}
@@ -579,6 +579,7 @@ function LinkTask({
 }
 
 export function TaskForm({
+  revision,
   server,
   rooms,
   self,
@@ -589,6 +590,7 @@ export function TaskForm({
   close,
   onSaved,
 }: Scope & {
+  revision: number;
   origin?: TaskOrigin;
   message?: Message;
   close: () => void;
@@ -604,6 +606,14 @@ export function TaskForm({
       r.channel_type !== "announcement" &&
       (!self || self.writable[r.slug]),
   );
+  const access = workAccess(self);
+  const eligibleTeams = (board: View["board"]) => {
+    const teams = board?.departments ?? [];
+    if (!self) return teams;
+    const actor = self.seats[slug];
+    return teams.filter((d) => teamAccess(access, d.lead === actor,
+      actor === (d.parent ? teams.find((t) => t.id === d.parent)?.lead : board?.director)).plan);
+  };
   const [slug, choose] = useState(
     choices.find((r) => r.slug === active)?.slug ??
       choices.find((r) => r.channel_type === "work")?.slug ??
@@ -625,54 +635,39 @@ export function TaskForm({
     if (!slug) return;
     const cancel = new AbortController();
     setView(undefined);
-    setTeam("");
     setError("");
-    setLead("");
-    setLeaders([]);
-    setPeers([]);
     void request<View>(path, { signal: cancel.signal })
       .then(async (v) => {
         if (cancel.signal.aborted) return;
         const { members } = await api.listMembers(slug);
         if (cancel.signal.aborted) return;
-        setPeers(
-          members.filter(
-            (m) =>
-              !m.is_human &&
-              !m.muted &&
-              !m.removed &&
-              m.status !== "offline" &&
-              !isChatWorker(m.client_type),
-          ),
-        );
+        const connected = members.filter((m) => !m.is_human && !m.muted && !m.removed &&
+          m.status !== "offline" && !isChatWorker(m.client_type));
+        setPeers(connected.filter((m) => !v.review_seats || v.review_seats.includes(m.member_id)));
         if (!self && !v.board) {
-          const candidates = members.filter(
-            (m) =>
-              !m.is_human &&
-              !m.muted &&
-              !m.removed &&
-              m.status !== "offline" &&
-              !isChatWorker(m.client_type) &&
-              (!v.invited_seats.includes(m.member_id) || v.lead_seats.includes(m.member_id)),
-          );
+          const candidates = connected.filter((m) => canLead(v, m.member_id));
           setLeaders(candidates);
-          if (candidates.length === 1) setLead(candidates[0]!.member_id);
+          setLead((previous) => previous
+            ? candidates.find((m) => m.member_id === previous)?.member_id ?? ""
+            : candidates.length === 1 ? candidates[0]!.member_id : "");
         }
         setView(v);
-        const teams = v.board?.departments ?? [];
+        const teams = eligibleTeams(v.board);
         const mine = teams.find((d) => d.lead === self?.seats[slug]);
-        setTeam(mine?.id ?? teams[0]?.id ?? "");
+        setTeam((previous) => previous
+          ? teams.find((d) => d.id === previous)?.id ?? ""
+          : mine?.id ?? teams[0]?.id ?? "");
       })
       .catch((e) => {
         if (!cancel.signal.aborted) setError(describe(e));
       });
     return () => cancel.abort();
-  }, [path, slug, self?.id]);
-  const teams = view?.board?.departments ?? [];
+  }, [path, slug, self?.id, revision]);
+  const teams = eligibleTeams(view?.board ?? null);
   const firstTeam =
-    !!view && !teams.length && (!self || !view.board || view.board.director === self.seats[slug]);
+    !!view && !view.board?.departments.length && (!self || !view.board || view.board.director === self.seats[slug]);
   const needsLead = !self && !!view && !view.board;
-  const ready = !!team || (firstTeam && (!needsLead || !!lead));
+  const ready = access.plan && (teams.some((d) => d.id === team) || (firstTeam && (!needsLead || !!lead)));
   const held = choices.find((r) => r.slug === slug);
   const locked =
     !!held && (held.paused || (held.max_auto_turns > 0 && held.auto_turns_used >= held.max_auto_turns));
@@ -756,7 +751,12 @@ export function TaskForm({
         )}
         <label>
           Project channel
-          <select value={slug} required onChange={(e) => choose(e.target.value)} disabled={busy || !!message}>
+          <select value={slug} required onChange={(e) => {
+            choose(e.target.value);
+            setTeam("");
+            setLead("");
+            setPeers([]);
+          }} disabled={busy || !!message}>
             {!choices.length && <option value="">No eligible channels</option>}
             {choices.map((r) => (
               <option value={r.slug} key={r.slug}>
@@ -769,6 +769,7 @@ export function TaskForm({
           <label>
             Department
             <select value={team} required onChange={(e) => setTeam(e.target.value)} disabled={busy}>
+              {!team && <option value="">Select a department</option>}
               {teams.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.name}

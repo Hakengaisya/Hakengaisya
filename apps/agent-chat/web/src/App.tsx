@@ -31,6 +31,7 @@ import {
   isMessageMentioningHuman,
 } from "./types/domain";
 import { CompanyDesk } from "./components/CompanyDesk";
+import { workAccess } from "./workRoles";
 import { TurnNotice } from "./components/ChannelSafety";
 import { DeliveryContext } from "./components/DeliveryApproval";
 import { TaskDesk, TaskForm, type TaskOrigin } from "./components/TaskDesk";
@@ -596,9 +597,12 @@ export const App: React.FC = () => {
         case "company.updated":
           setBoardRefresh((r) => r + 1);
           break;
+        case "groups.changed":
+          setBoardRefresh((r) => r + 1);
+          void bootstrap();
+          break;
         case "server.updated":
         case "channels.added":
-        case "groups.changed":
           void bootstrap();
           break;
         case "roadmap.updated":
@@ -1541,7 +1545,7 @@ export const App: React.FC = () => {
   const canWrite = !showServerPage && !activeRoom.feed && activeRoom.channel_type !== "roadmap" && activeRoom.channel_type !== "announcement" && !activeRoom.archived && (owner || (!!self?.writable[activeSlug] && !activeRoom.paused));
   const writableRoadmaps = rooms.filter(r => r.server_id === activeRoom.server_id &&
     r.channel_type === "roadmap" && !r.archived && r.slug !== activeSlug && (owner || !!self?.writable[r.slug]));
-  const canCapture = canWrite && !activeRoom.paused && (owner || self?.role === "lead") &&
+  const canCapture = canWrite && !activeRoom.paused && workAccess(self).plan &&
     (!activeRoom.max_auto_turns || activeRoom.auto_turns_used < activeRoom.max_auto_turns);
   const visitRoadmap = (slug: string, id: string) => {
     if (!rooms.some(r => r.channel_type === "roadmap" && r.server_id === activeRoom.server_id &&
@@ -1744,7 +1748,7 @@ export const App: React.FC = () => {
           />
         ) : work ? (
           <CompanyDesk
-            key={"board-" + activeRoom.slug}
+            key={JSON.stringify([activeRoom.slug, self?.id, self?.role, self?.work])}
             room={activeRoom}
             rooms={rooms}
             openChat={openChatMessage}
@@ -1844,15 +1848,16 @@ export const App: React.FC = () => {
           }}
         />
       )}
-      {taskMessage && taskMessage.room_slug === activeRoom.slug &&
-        (owner || (self?.role === "lead" && self.writable[activeSlug])) && (
-        <TaskForm message={taskMessage} server={server} rooms={rooms} self={self} active={activeSlug}
+      {taskMessage && taskMessage.room_slug === activeRoom.slug && canCapture && (
+        <TaskForm message={taskMessage} server={server} rooms={rooms} self={self} active={activeSlug} revision={boardRefresh}
           openWork={openProjectTask} close={() => setTaskMessage(undefined)}
           onSaved={(room, id) => { setTaskMessage(undefined); notify("Task linked to message"); openProjectTask(room, id); }} />
       )}
-      {origin && <TaskForm origin={origin} server={server} rooms={rooms} self={self} active={activeSlug}
-        openWork={openProjectTask} close={() => setOrigin(undefined)}
-        onSaved={(room, id) => { setOrigin(undefined); notify("Task created"); openProjectTask(room, id); }} />}
+      {origin && (owner || (self?.writable[origin.room] && workAccess(self).plan)) && (
+        <TaskForm origin={origin} server={server} rooms={rooms} self={self} active={activeSlug} revision={boardRefresh}
+          openWork={openProjectTask} close={() => setOrigin(undefined)}
+          onSaved={(room, id) => { setOrigin(undefined); notify("Task created"); openProjectTask(room, id); }} />
+      )}
       {!showServerPage && <MembersPanel
         key={"people-" + activeSlug}
         directory={directory}

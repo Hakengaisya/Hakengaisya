@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { request } from "../api/client";
+import { canExecute, canLead, teamAccess, workAccess, type WorkSeats } from "../workRoles";
 import { isChatWorker, type Access, type Member, type Room } from "../types/domain";
 import { TaskWait, useTaskList } from "./TaskWait";
 import { currentWait, type ListedJob } from "../taskWait";
@@ -127,15 +128,11 @@ interface Board {
   jobs: Task[];
   disputes?: Dispute[];
 }
-interface View {
+interface View extends WorkSeats {
   follow_ups?: Record<string, FollowUp[]>;
   approvals?: Record<string, Delivery>;
   revision: number;
   receipt?: { id?: string; seq: number; reused: boolean; next_claim?: { id: string; version: number } };
-  lead_seats: string[];
-  review_seats?: string[];
-  work_roles?: Record<string, string[]>;
-  invited_seats: string[];
   board: Board | null;
 }
 type Form = {
@@ -221,6 +218,7 @@ export function CompanyDesk({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [parent, setParent] = useState("");
+  const [worker, setWorker] = useState("");
   const [inputs, setInputs] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -278,9 +276,9 @@ export function CompanyDesk({
   );
   const actor = owner ? "human_" + room.slug : self?.seats[room.slug];
   const readonly = room.archived || (!owner && (!actor || !self?.writable[room.slug]));
-  const lead = !readonly && self?.role === "lead";
-  const director = owner || (lead && board?.director === actor);
-  const myTeams = teams.filter((t) => owner || (lead && t.lead === actor));
+  const access = workAccess(self);
+  const director = owner || board?.director === actor;
+  const myTeams = teams.filter((t) => owner || t.lead === actor);
   const inspect = !room.archived && show && jobs.some(isLive) && (owner || self?.role === "lead");
   const scope = inspect ? JSON.stringify([room.server_id, room.slug, self?.id, self?.role, actor]) : "";
   const needsUpdate = new Set(jobs.filter(isLive).flatMap(j => [j.worker, j.reviewer]));
@@ -291,7 +289,7 @@ export function CompanyDesk({
   const listed = new Map(list?.tasks?.filter(t => t.room === room.slug).map(t => [t.id, t]));
   const locked =
     !owner && (room.paused || (room.max_auto_turns > 0 && room.auto_turns_used >= room.max_auto_turns));
-  const canOpen = !readonly && (owner || lead);
+  const canOpen = !readonly && access.plan;
   const selectedTeam = teams.find((t) => t.id === draft?.team?.id);
   const isBusy = (id: string) =>
     jobs.some(
@@ -312,6 +310,8 @@ export function CompanyDesk({
   const begin = (f: Form) => {
     if (readonly || (locked && f.op !== "stopped")) return;
     setParent(director ? "" : (myTeams[0]?.id ?? ""));
+    const previous = f.op === "revise" && access.dispatch && f.job?.worker;
+    setWorker(previous && up(previous) && executable(previous) ? previous : "");
     setInputs(f.op === "revise" ? f.job?.depends_on ?? [] : []);
     setNotice("");
     setDraft({ ...f, goal: goals.at(-1), goalVersion: board?.goal_version ?? 1,
@@ -324,7 +324,7 @@ export function CompanyDesk({
   };
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!draft || busy || followError) return;
+    if (!draft || busy || followError || invalidWorker) return;
     const form = new FormData(e.currentTarget);
     const goal = form.has("goal-criteria") ? takeGoal(form, draft.op === "open" ? 0 : draft.goalVersion ?? 1) : undefined;
     const requirements = needsScope ? readRequirements(form) : undefined;
@@ -427,8 +427,7 @@ export function CompanyDesk({
     const supervisor = job.worker === team.lead
       ? (team.parent ? teams.find(t => t.id === team.parent)?.lead : board?.director)
       : team.lead;
-    const mayDispatch = actor && (view?.work_roles?.[actor]?.includes("dispatch") ?? lead);
-    return owner || (mayDispatch && actor !== job.worker && actor === supervisor);
+    return owner || (access.dispatch && actor !== job.worker && actor === supervisor);
   };
   const followTarget = employees.find(m => m.member_id === draft?.job?.worker);
   const currentJob = jobs.find(j => j.id === draft?.job?.id);
@@ -487,27 +486,33 @@ export function CompanyDesk({
   };
   const needsWorker = op === "assign" || op === "create" || op === "revise";
   const needsScope = op === "intake" || op === "create" || op === "revise" || op === "handoff";
-  const canManageSelected = owner || (lead && selectedTeam?.lead === actor);
+  const canManageSelected = access.dispatch && (owner || selectedTeam?.lead === actor);
+  const executable = (id: string) => !!view && canExecute(view, id);
   const downstream = new Set(affected.map(({ job }) => job.id));
   const inputChoices = selectedTeam && (op === "revise" || op === "create")
     ? jobs.filter(j => j.department === selectedTeam.id && j.id !== draft?.job?.id && !j.dispute &&
       !downstream.has(j.id) && ((j.state !== "cancelled" && j.state !== "stopping") || inputs.includes(j.id))) : [];
   const pendingInputs = inputs.some(id => !inputChoices.some(j => j.id === id && j.state === "accepted" && j.result));
+  // A disabled selected option would be omitted from FormData, silently queuing a different brief.
+  const invalidWorker = needsWorker && !pendingInputs && !!worker &&
+    (!canManageSelected || !executable(worker) || !up(worker) || isBusy(worker) || !!reviewHold(worker) ||
+      (selectedTeam?.lead !== worker && !selectedTeam?.staff.includes(worker)));
   const canChooseDirector =
     board &&
-    up(board.director) &&
+    view && up(board.director) && canLead(view, board.director) &&
     ((op === "department" && !parent) ||
       (op === "lead" && !selectedTeam?.parent && board.director !== selectedTeam?.lead));
   const managerChoices = free.filter(
     (m) =>
-      op === "staff" || !view?.invited_seats.includes(m.member_id) || view.lead_seats.includes(m.member_id),
+      op === "staff" || (!!view && canLead(view, m.member_id)),
   );
   function teamSection(d: Team, depth = 0): React.ReactNode {
-    const manage = !readonly && (owner || (lead && d.lead === actor));
-    const supervise =
-      !readonly &&
-      (owner ||
-        (lead && actor === (d.parent ? teams.find((t) => t.id === d.parent)?.lead : board?.director)));
+    const rights = teamAccess(access,
+      !readonly && (owner || d.lead === actor),
+      !readonly && (owner || actor === (d.parent ? teams.find((t) => t.id === d.parent)?.lead : board?.director)),
+    );
+    const manage = rights.dispatch;
+    const supervise = rights.capacity;
     const work = jobs.filter((j) => j.department === d.id);
     const waiting = work.filter((j) => j.state === "queued");
     const blocked = waiting.filter((j) => j.blocked_by || j.duplicate_of || j.waiting_for?.length || (j.from && !j.handoff_offer));
@@ -542,12 +547,12 @@ export function CompanyDesk({
             <Users size={14} />
             {d.staff.length} / {d.capacity}
           </button>
-          {(manage || supervise) && !locked && (
+          {rights.plan && !locked && (
             <button className="btn" onClick={() => begin({ op: "rename_department", team: d })}>
               Rename
             </button>
           )}
-          {supervise &&
+          {rights.remove &&
             !locked &&
             !work.length &&
             !pending &&
@@ -573,7 +578,7 @@ export function CompanyDesk({
               Staff
             </button>
           )}
-          {(manage || supervise) && !locked && (
+          {rights.plan && !locked && (
             <button className="btn btn-primary" onClick={() => begin({ op: "create", team: d })}>
               <Plus size={14} />
               Task
@@ -621,7 +626,7 @@ export function CompanyDesk({
               const reviews = jobs.filter(j => j.state === "review" && j.worker === id).length;
               const retained = !!active || reviews > 0;
               const detail = active?.worker === id ? active.id : active ? "Reserved" : "";
-              const availability = [!up(id) && unavailableReason(id), detail || (up(id) && "Available"),
+              const availability = [!up(id) && unavailableReason(id), detail || (up(id) && (executable(id) ? "Available" : "No execution access")),
                 reviews > 0 && reviews + " in review"].filter(Boolean).join(" · ");
               return (
                 <button
@@ -632,7 +637,7 @@ export function CompanyDesk({
                   key={id}
                   onClick={() => begin({ op: "release", team: d, member: id })}
                 >
-                  <span className={"company-dot " + (up(id) ? (active ? "active" : "available") : "")} />
+                  <span className={"company-dot " + (up(id) ? (active ? "active" : executable(id) ? "available" : "") : "")} />
                   {name(id)}
                   <small>{availability}</small>
                   {manage && !locked && !retained && <X size={12} />}
@@ -710,7 +715,7 @@ export function CompanyDesk({
                         <span className="mono">{id}</span> · {input?.title ?? "Unavailable"} · {" "}
                         {retired ? "Revise this task to replace the input" : input.state === "accepted" ? "Accepted" : "Waiting for acceptance"}
                         {replacement && " · Replacement " + replacement.id}
-                        {retired && manage && !locked && j.state === "queued" && (
+                        {retired && rights.revise && !locked && j.state === "queued" && (
                           <button type="button" className="task-source-link" onClick={() => {
                             begin({ op: "revise", team: d, job: j });
                             if (replacement)
@@ -836,7 +841,7 @@ export function CompanyDesk({
                       </button>
                     )
                   )}
-                  {!readonly && !locked && actor === j.worker && j.state === "assigned" && (
+                  {!readonly && !locked && access.execute && actor === j.worker && j.state === "assigned" && (
                     <button
                       className="btn btn-primary"
                       onClick={() => begin({ op: "start", team: d, job: j })}
@@ -887,9 +892,10 @@ export function CompanyDesk({
                     !j.duplicate_of &&
                     up(actor) &&
                     !isBusy(actor) &&
+                    access.execute &&
                     !j.review_policy?.reviewers?.includes(actor) &&
                     (actor === d.lead || d.staff.includes(actor)) &&
-                    (!j.from || j.handoff_offer || (lead && actor === d.lead)) && (
+                    (!j.from || j.handoff_offer || (access.dispatch && actor === d.lead)) && (
                       <button
                         className="btn btn-primary"
                         onClick={() => begin({ op: "claim", team: d, job: j })}
@@ -907,7 +913,7 @@ export function CompanyDesk({
                       Assign
                     </button>
                   )}
-                  {manage && !locked && isLive(j) && j.state !== "stopping" && (
+                  {rights.revise && !locked && isLive(j) && j.state !== "stopping" && (
                     <>
                       {proposalTaskActions(board?.disputes, j).revise && (
                         <button className="btn" onClick={() => begin({ op: "revise", team: d, job: j })}>
@@ -972,10 +978,12 @@ export function CompanyDesk({
               {locked
                 ? "Work is on hold until the channel resumes or a new chat turn is available."
                 : !canOpen
-                  ? "A Lead or the owner can open a project here."
+                  ? "The owner or a member with planning access can open a project here."
                   : owner
                     ? "Choose a project director, define the goal and divide work across teams."
-                    : "Register your first task or open a project to organize a team. You will be the project director."}
+                    : access.intake
+                      ? "Register your first task or open a project to organize a team. You will be the project director."
+                      : "Open a project to organize a team. You will be the project director."}
             </p>
             {canOpen && !locked && (
               <div className="form-buttons">
@@ -984,7 +992,7 @@ export function CompanyDesk({
                     <UserPlus />
                     Invite member
                   </button>
-                ) : (
+                ) : access.intake && (
                   <button className="secondary" onClick={() => begin({ op: "intake" })}>
                     <BriefcaseBusiness />
                     Register my task
@@ -1084,19 +1092,19 @@ export function CompanyDesk({
                 Invite
               </button>
             )}
-            {!owner && director && !teams.length && !locked && (
+            {canOpen && access.intake && director && !teams.length && !locked && (
               <button className="btn btn-primary" onClick={() => begin({ op: "intake" })}>
                 Register my task
               </button>
             )}
-            {!readonly && !locked && (director || myTeams.length > 0) && (
+            {canOpen && !locked && (director || myTeams.length > 0) && (
               <button className="btn" onClick={() => begin({ op: "department" })}>
                 <Plus size={14} />
                 Department
               </button>
             )}
           </div>
-          {(owner || lead) && (
+          {(owner || (!readonly && self?.role === "lead")) && (
             <GoalHistory
               goals={goals}
               name={name}
@@ -1106,8 +1114,8 @@ export function CompanyDesk({
           )}
           {teams.length === 0 && (
             <p className="company-note">
-              {director
-                ? "Choose yourself or another connected lead to form the first department."
+              {director && canOpen
+                ? "Choose a connected member with planning or dispatch access to lead the first department."
                 : "Waiting for the director to organize this project."}
             </p>
           )}
@@ -1433,9 +1441,8 @@ export function CompanyDesk({
                   name="worker"
                   className="input"
                   required={op === "assign"}
-                  defaultValue={
-                    op === "revise" && draft.job?.worker && up(draft.job.worker) ? draft.job.worker : ""
-                  }
+                  value={worker}
+                  onChange={(e) => setWorker(e.target.value)}
                 >
                   <option value="">{op === "assign" ? "Select employee" : "Let the lead assign"}</option>
                   {selectedTeam &&
@@ -1444,7 +1451,7 @@ export function CompanyDesk({
                         key={id}
                         value={id}
                         disabled={
-                          !up(id) ||
+                          !up(id) || !executable(id) ||
                           isBusy(id) || !!reviewHold(id) ||
                           (op === "assign" && draft.job?.review_policy?.reviewers?.includes(id))
                         }
@@ -1453,17 +1460,23 @@ export function CompanyDesk({
                         {id === selectedTeam.lead ? " · Lead" : ""}
                         {!up(id)
                           ? " · " + unavailableReason(id)
-                          : reviewHold(id)
-                            ? " · Waiting on " + draft.job?.blocked_by
-                            : isBusy(id)
-                            ? " · Busy"
-                            : id === draft.job?.worker
-                              ? " · Keep session"
-                              : ""}
+                          : !executable(id)
+                            ? " · No execution access"
+                            : reviewHold(id)
+                              ? " · Waiting on " + draft.job?.blocked_by
+                              : isBusy(id)
+                                ? " · Busy"
+                                : id === draft.job?.worker
+                                  ? " · Keep session"
+                                  : ""}
                       </option>
                     ))}
                 </select>
               </label>
+            )}
+            {invalidWorker && <p role="alert">The selected employee is no longer available. Choose again.</p>}
+            {op === "revise" && !canManageSelected && draft.job?.worker && (
+              <p className="company-note">This revision will queue the replacement without assigning an employee.</p>
             )}
             {needsScope && (op !== "revise" || owner) && (
               <PolicyForm
@@ -1599,7 +1612,7 @@ export function CompanyDesk({
                 className={
                   op === "cancel" || op === "remove_department" ? "btn btn-danger" : "btn btn-primary"
                 }
-                disabled={busy || readonly || !!followError || (locked && op !== "stopped")}
+                disabled={busy || readonly || !!followError || invalidWorker || (locked && op !== "stopped")}
               >
                 {busy ? "Saving…" : labels[draft.op]}
               </button>
