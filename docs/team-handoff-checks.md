@@ -105,6 +105,7 @@ Hold a disposable staging directory open without delete sharing. Release it duri
 5. Withdraw and request the same total with a different reason during review. The earlier approval must become unavailable. Decline the new request with a reason. Check direct capacity editing, held channels and return to the same department. Confirm no staff or session was added.
 6. Select **Add employee** from a team with one vacancy. Check the owner, receiving lead, parent lead and worker. Verify there is no default employee, invite action or automatic launch. Disconnect a selected employee and reconnect. Require a fresh choice.
 7. Submit two different employees for the same vacancy. Release the second request after the first commits. Check one new staff member and one board event after restart. Verify the original tasks and their dispatches are unchanged.
+8. From a full team, open **Release** for one free employee. Check that only the owner and department lead with dispatch access can open this confirmation. Go back, then release and restore the same employee in another session. The earlier form must expire. Reopen, test an offline employee and race the owner and lead. Verify exactly one release, unchanged staff limit, preserved channel seat, no changes to other teams and successful reuse after restart. Test assigned, working, review and pending replacement holds.
 
 ## D07 · Reporting lines and handoff responsibility
 

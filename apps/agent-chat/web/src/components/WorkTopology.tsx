@@ -10,7 +10,7 @@ import { workRoles } from "../workRoles";
 import { describePlan } from "../upcomingWork";
 import type { Server } from "../types/domain";
 import {
-  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, listenerState, pendingFollowUp, queuedIntent, reportingLine, revisionIntent, seatIntent, seatKey, sourceLinks, staffCapacity, staffIntent, statusText, summarize, taskState, upcomingRows, waitLinks, wakeReceipt,
+  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, listenerState, pendingFollowUp, queuedIntent, releaseIntent, reportingLine, revisionIntent, seatIntent, seatKey, sourceLinks, staffCapacity, staffIntent, staffLabel, statusText, summarize, taskState, upcomingRows, waitLinks, wakeReceipt,
   type Department, type Employee, type Job, type Model, type Project, type TopologyIntent, type Snapshot, type State, type TopologyTarget,
 } from "../workTopology";
 import "../styles/work-topology.css";
@@ -280,9 +280,9 @@ function Inspector({ model, data, selected, pick, openWork, openMessage, openChe
       {j.blocked && <p>{reason(j)}</p>}
     </div>)}
   </>;
-  const seatLink = (project: Project, id: string) => {
+  const seatLink = (project: Project, id: string, label = model.name(project,id)) => {
     const employee = model.lookup(project,id);
-    return <button disabled={!employee} onClick={() => employee && pick(personKey(employee))}>{model.name(project,id)}</button>;
+    return <button disabled={!employee} onClick={() => employee && pick(personKey(employee))}>{label}</button>;
   };
   const reporting = (p: Project, team: string, member?: string) => {
     const {steps,complete} = reportingLine(p,team,member);
@@ -491,7 +491,16 @@ function Inspector({ model, data, selected, pick, openWork, openMessage, openChe
         </section>}
         {dept && reporting(room,dept.id,dept.lead)}
         {dept && dept.staff.length > 0 && <><h4>Staff</h4>
-          {dept.staff.map(id => <p key={id}>{seatLink(room,id)}</p>)}</>}
+          {dept.staff.map(id => {
+            const release = releaseIntent(data.server_id,room,dept,id);
+            const employee = model.lookup(room,id);
+            const label = staffLabel(id,dept.staff,member => model.name(room,member));
+            return <div key={id} className="wt-staff-row">
+              {seatLink(room,id,label)}
+              {employee && release && <button className="wt-release" aria-label={"Release " + label + " from " + dept.name}
+                onClick={() => openWork(room.room,dept.id,release)}>Release…<ArrowUpRight size={13}/></button>}
+            </div>;
+          })}</>}
         {room.departments.filter(d => d.parent === (dept?.id ?? "")).map(d =>
           <button key={d.id} onClick={() => pick(teamKey(room,d))}>{d.name}<ChevronRight size={14} /></button>)}
         {section("Open work", active)}

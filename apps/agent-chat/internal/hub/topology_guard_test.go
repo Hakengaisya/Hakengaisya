@@ -60,6 +60,28 @@ func TestTopologyActionRechecksEachBoardSnapshot(t *testing.T) {
 	check(board, seats, nil, false)
 }
 
+func TestTopologyReleaseRequiresTheSelectedEmployeeAndCurrentBoard(t *testing.T) {
+	room := domain.Room{Slug: "dev", ServerID: "home"}
+	view := domain.CompanyView{Revision: 9, Board: json.RawMessage(`{"director":"boss","departments":[{"id":"D1","lead":"editor","parent":"D2","staff":["writer","artist"],"capacity":2},{"id":"D2","lead":"publisher","capacity":1}],"jobs":[{"id":"T1","state":"review","worker":"artist","department":"D1"}]}`)}
+	const action = `{"op":"release","department":"D1","member":"writer","version":9,"topology":{"server":"home","room":"dev","capacity":2,"lead":"editor","supervisor":"publisher","parent":"D2","member":"writer"}}`
+	check := func(change string, ok bool) {
+		t.Helper()
+		if err := checkTopologyAction(room, view, nil, json.RawMessage(change)); (err == nil) != ok {
+			t.Fatalf("unexpected release: %s %v", change, err)
+		}
+	}
+	check(action, true)
+	for _, pair := range [][2]string{{"writer", "artist"}, {"D2", "D3"}, {"editor", "former"}, {"publisher", "boss"}, {"home", "other"}, {"dev", "other"}, {`"capacity":2`, `"capacity":3`}} {
+		check(strings.Replace(action, pair[0], pair[1], 1), false)
+	}
+	check(strings.ReplaceAll(action, "writer", "artist"), false)
+	view.Revision++
+	check(action, false)
+	view.Revision--
+	room.MaxAutoTurns, room.AutoTurnsUsed = 1, 1
+	check(action, false)
+}
+
 func TestTopologyOmitsMalformedSeatRequests(t *testing.T) {
 	const original = `{"director":"boss","departments":[{"id":"D1","lead":"editor","capacity":2,
 		"capacity_request":{"revision":5,"current":2,"requested":3,"requested_by":"editor","supervisor":"boss"}}]}`

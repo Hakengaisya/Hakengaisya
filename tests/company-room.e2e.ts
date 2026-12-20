@@ -1826,6 +1826,119 @@ test('a vacant staff seat takes one unassigned channel employee and never starts
   assert.equal(await revision(), undefined);
 });
 
+test('returning a free employee from topology preserves their channel and rechecks the board', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'topology-release-')), 'room.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const director = await hub.invite('Director');
+  const lead = await hub.invite('Production lead');
+  const staff = await hub.invite('Writer', 'worker');
+  await director.act({ op: 'open', title: 'Publish the issue' });
+  const department = (
+    await director.act({ op: 'department', member: lead.member, title: 'Production', capacity: 1 })
+  ).receipt?.id;
+  assert.ok(department);
+  const member = staff.member;
+  const place = () => lead.act({ op: 'staff', department, member });
+  const current = async (token?: string) => {
+    type Team = { id: string; release?: { revision: number; members: string[] } };
+    const graph = await hub.request<{ rooms: { room: string; departments: Team[] }[] }>(
+      'work-topology?server_id=home',
+      'GET',
+      undefined,
+      token,
+    );
+    return graph.rooms
+      .find((r) => r.room === 'general')
+      ?.departments.find((d) => d.id === department)?.release;
+  };
+  const release = (version: number) => ({
+    op: 'release',
+    member,
+    department,
+    version,
+    topology: {
+      server: 'home',
+      room: 'general',
+      lead: lead.member,
+      supervisor: director.member,
+      parent: '',
+      capacity: 1,
+      member,
+    },
+  });
+  const placed = await place();
+  const original = release(placed.revision);
+  assert.deepEqual(await current(), { revision: placed.revision, members: [member] });
+  assert.deepEqual(await current(lead.token), await current());
+  assert.equal(await current(director.token), undefined);
+  assert.equal(await current(staff.token), undefined);
+  await assert.rejects(director.web(original));
+  await assert.rejects(hub.owner({ ...original, member: lead.member }));
+  await hub.request('rooms/general', 'PATCH', { paused: true });
+  assert.equal(await current(), undefined);
+  await assert.rejects(hub.owner(original), /on hold/);
+  await hub.request('rooms/general', 'PATCH', { paused: false });
+  await lead.act({ op: 'release', member, department });
+  const rehired = await place();
+  await assert.rejects(lead.web(original), /changed/);
+  assert.equal((await hub.owner()).revision, rehired.revision);
+  const work = await lead.act({
+    op: 'create',
+    department,
+    title: 'Check print proof',
+    worker: member,
+    acceptance: 'Layout verified',
+    writes: [],
+  });
+  const id = work.receipt?.id;
+  assert.ok(id);
+  assert.equal(await current(), undefined);
+  await assert.rejects(hub.owner(release(work.revision)));
+  const active = await staff.act({ op: 'start', id, version: 1 });
+  assert.equal(await current(), undefined);
+  await assert.rejects(lead.web(release(active.revision)));
+  const submitted = await staff.act({
+    op: 'submit',
+    id,
+    version: 2,
+    result: 'Proof read',
+    evidence: 'Page count correct',
+  });
+  assert.equal(await current(), undefined);
+  await assert.rejects(hub.owner(release(submitted.revision)));
+  const accepted = await lead.act({
+    op: 'accept',
+    id,
+    version: submitted.receipt?.version,
+    note: 'Proof accepted',
+    evidence: 'Compared page count',
+  });
+  await staff.tool('set_status', { member_id: member, status: 'offline' });
+  const fresh = release(accepted.revision);
+  assert.deepEqual(await current(), { revision: accepted.revision, members: [member] });
+  const results = await Promise.allSettled([lead.web(fresh), hub.owner(fresh)]);
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+  const done = await hub.owner();
+  assert.equal(done.revision, accepted.revision + 1);
+  assert.deepEqual(done.board.departments[0].staff, []);
+  assert.equal(done.board.departments[0].capacity, 1);
+  assert.deepEqual(done.board.jobs, accepted.board.jobs);
+  assert.equal(await current(), undefined);
+  await hub.stop();
+  hub = await launch(db);
+  assert.deepEqual((await hub.owner()).board.departments[0].staff, []);
+  const returning = await hub.join('Writer', staff.token);
+  assert.equal(returning.member, member);
+  assert.deepEqual((await returning.inbox()).items, []);
+  const manager = await hub.join('Production lead', lead.token);
+  const reused = await manager.act({ op: 'staff', department, member });
+  assert.deepEqual(reused.board.departments[0].staff, [member]);
+  assert.equal(reused.board.jobs.length, 1);
+});
+
 test('two departments use the real embedded policy, room messages and separate MCP sessions', {
   timeout: 40000,
 }, async (t) => {

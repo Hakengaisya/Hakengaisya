@@ -20,7 +20,7 @@ import { canExecute, canLead, teamAccess, workAccess, type WorkSeats } from "../
 import { isChatWorker, type Access, type Member, type Room } from "../types/domain";
 import { TaskWait, useTaskList } from "./TaskWait";
 import { WorkComparison } from "./WorkComparison";
-import { matchesAssignment, matchesSeats, type AssignmentIntent, type SeatIntent, type TopologyIntent } from "../workTopology";
+import { matchesAssignment, matchesSeats, staffLabel, type AssignmentIntent, type SeatIntent, type TopologyIntent } from "../workTopology";
 import { UpcomingWork } from "./UpcomingWork";
 import { currentWait, type ListedJob } from "../taskWait";
 import "../styles/company.css";
@@ -346,7 +346,10 @@ export function CompanyDesk({
   const currentSeatAction = (intent: SeatIntent, team?: Team) => {
     if (!team || readonly || followHeld || !access.dispatch || (!owner && (!actor || !up(actor)))) return false;
     const supervisor = team.parent ? teams.find(t => t.id === team.parent)?.lead : board?.director;
-    if (!matchesSeats(intent,room.server_id,room.slug,supervisor,team)) return false;
+    if (!matchesSeats(intent,room.server_id,room.slug,supervisor,team,view?.revision)) return false;
+    if (intent.operation === "release") return (owner || actor === team.lead) &&
+      employees.some(m => m.member_id === intent.member) &&
+      !jobs.some(j => isLive(j) && (j.worker === intent.member || j.replacement?.worker === intent.member));
     if (intent.operation === "staff") return owner || actor === team.lead;
     if (intent.operation === "request_capacity" || intent.operation === "withdraw_capacity")
       return !owner && actor === team.lead && actor !== supervisor;
@@ -364,7 +367,7 @@ export function CompanyDesk({
         setNotice("This department or seat request changed. Check the current team in Work.");
         return;
       }
-      begin({op:change.operation,team,seatIntent:change});
+      begin({op:change.operation,team,seatIntent:change,member:change.member});
       return;
     }
     const job = jobs.find(j => j.id === change.id);
@@ -406,7 +409,12 @@ export function CompanyDesk({
     } else if (draft.seatIntent) {
       const {server,room,lead,supervisor} = draft.seatIntent;
       action.topology = {server,room,lead,supervisor};
-      if (draft.seatIntent.operation === "staff") {
+      if (draft.seatIntent.operation === "release") {
+        const {capacity,parent,member,revision} = draft.seatIntent;
+        if (!member || member !== draft.member) return;
+        action.version = revision;
+        action.topology = {server,room,lead,supervisor,capacity,parent,member};
+      } else if (draft.seatIntent.operation === "staff") {
         if (data.member !== worker) return;
         action.version = draft.seatIntent.revision;
         action.topology = {server,room,lead,supervisor,capacity:draft.seatIntent.capacity};
@@ -484,7 +492,8 @@ export function CompanyDesk({
       if (op === "assign" && v.receipt?.id)
         confirmation = `Assigned ${v.receipt.id} to ${name(worker)} · Waiting for start`;
       if (draft.seatIntent && v.receipt)
-        confirmation = op === "staff" ? `Added ${name(worker)} to ${draft.team?.name}` :
+        confirmation = op === "release" && draft.member ? `Returned ${name(draft.member)} to the channel pool` :
+          op === "staff" ? `Added ${name(worker)} to ${draft.team?.name}` :
           `${draft.team?.name} · ${labels[draft.op]} · Saved #${v.receipt.seq}`;
       exit(v,confirmation);
       setShow(true);
@@ -1469,7 +1478,13 @@ export function CompanyDesk({
               </label>
             )}
             {op === "release" && (
-              <p>Return {name(draft.member ?? "")} to the room pool. Their session remains available.</p>
+              <>
+                <p>Return <strong>{staffLabel(draft.member ?? "",draft.team?.staff ?? [],name)}</strong> to the channel pool.
+                  This frees one staff seat. Channel access and the employee's session stay unchanged.</p>
+                {!!draft.seatIntent?.prepared && <p className="company-note">
+                  A prepared brief still names this employee. Check Upcoming work before dispatching.
+                </p>}
+              </>
             )}
             {op === "create" && !draft.team && (
               <label>

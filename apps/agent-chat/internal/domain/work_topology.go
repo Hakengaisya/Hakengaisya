@@ -58,7 +58,13 @@ type TopologySeatAction struct {
 	Supervisor string `json:"supervisor"`
 }
 
+type TopologyRelease struct {
+	Revision int64    `json:"revision"`
+	Members  []string `json:"members"`
+}
+
 type TopologyDepartment struct {
+	Release       *TopologyRelease    `json:"release,omitempty"`
 	SeatAction    *TopologySeatAction `json:"seat_action,omitempty"`
 	StaffRevision *int                `json:"staff_revision,omitempty"`
 

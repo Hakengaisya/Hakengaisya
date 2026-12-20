@@ -221,6 +221,10 @@
 .wt-inspector button.wt-open { justify-content: center; width: 100%; padding: 8px; margin-top: 16px;
   background: var(--signal-accent-soft); border-radius: 7px; font-weight: 600; }
 .wt-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 9px; }
+.wt-staff-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; }
+.wt-staff-row button:first-child { min-width: 0; overflow-wrap: anywhere; }
+.wt-inspector .wt-staff-row button.wt-release { flex: none; gap: 4px; min-height: 34px; padding-inline: 6px; color: var(--ink-secondary); font-size: 12px; }
+.wt-staff-row button.wt-release:enabled:hover { background: var(--soft); border-radius: 5px; }
 .wt-inspector button.wt-pending { color: var(--gold); font-size: 12px; }
 .wt-actions button:is(.wt-change,.wt-ask,.wt-assign,.wt-seats,.wt-add) { gap: 5px; padding: 5px 8px; border-radius: 6px; background: var(--signal-accent-soft); font-weight: 600; }
 .wt-revision { border-left: 2px solid var(--mint); padding-left: 10px; margin: 12px 0; }

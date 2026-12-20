@@ -474,6 +474,34 @@ func TestWorkTopologyFollowUpsRequireTheCurrentDirectSupervisor(t *testing.T) {
 	check(a, "T1")
 }
 
+func TestWorkTopologyReleaseRetainsOpenAssignmentsAndReviews(t *testing.T) {
+	team := domain.TopologyDepartment{ID: "D1", Lead: "editor", Staff: []string{"writer", "artist", "worker", "proof", "next", "free", "ex", "editor", "director"}}
+	jobs := []domain.TopologyTask{
+		{Worker: "writer", State: "assigned"}, {Worker: "artist", State: "working"},
+		{Worker: "worker", State: "stopping", Replacement: "next"}, {Worker: "proof", State: "review"},
+		{Worker: "free", State: "cancelled"}, {Worker: "ex", State: "accepted"},
+	}
+	check := func(viewer *domain.Access, held bool, revision int64, want bool) {
+		t.Helper()
+		graph := domain.TopologyRoom{Room: "dev", Director: "director", Departments: []domain.TopologyDepartment{team}, Tasks: jobs, Held: held}
+		topologyReleases(graph, viewer, revision)
+		got := graph.Departments[0].Release
+		if (got != nil) != want || got != nil && (got.Revision != revision || strings.Join(got.Members, ",") != "free,ex") {
+			t.Fatalf("unexpected release options: %+v", got)
+		}
+	}
+	check(nil, false, 9, true)
+	check(nil, true, 9, false)
+	check(nil, false, 0, false)
+	a := &domain.Access{Role: "lead", Seats: map[string]string{"dev": "editor"}, Writable: map[string]bool{"dev": true}, Work: []string{domain.WorkDispatch}}
+	check(a, false, 9, true)
+	a.Seats["dev"] = "director"
+	check(a, false, 9, false)
+	a.Seats["dev"] = "editor"
+	a.Work = []string{domain.WorkPlan}
+	check(a, false, 9, false)
+}
+
 func TestWorkTopologyStaffPlacementChecksTheReceivingTeam(t *testing.T) {
 	var tb taskBoard
 	if err := json.Unmarshal([]byte(`{"director":"boss","departments":[

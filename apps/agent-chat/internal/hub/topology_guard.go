@@ -22,6 +22,8 @@ func checkTopologyAction(room domain.Room, view domain.CompanyView, viewer *doma
 			ChannelGoal int    `json:"channel_goal"`
 			Lead        string `json:"lead"`
 			Supervisor  string `json:"supervisor"`
+			Member      string `json:"member"`
+			Parent      string `json:"parent"`
 			Capacity    int    `json:"capacity"`
 		} `json:"topology"`
 	}
@@ -55,8 +57,13 @@ func checkTopologyAction(room domain.Room, view domain.CompanyView, viewer *doma
 			}
 		}
 		return stale("The task changed or is no longer ready for assignment.")
-	case "staff":
-		if roles, invited := view.WorkRoles[action.Member]; action.Member == "" || invited && !slices.Contains(roles, domain.WorkExecute) {
+	case "staff", "release":
+		if action.Op == "release" {
+			if ref.Member == "" || ref.Member != action.Member || int64(*action.Version) != view.Revision {
+				return stale("The selected employee or board changed.")
+			}
+			topologyReleases(graph, viewer, view.Revision)
+		} else if roles, invited := view.WorkRoles[action.Member]; action.Member == "" || invited && !slices.Contains(roles, domain.WorkExecute) {
 			return stale("Choose an employee with execution access.")
 		}
 		supervisor := map[string]string{"": graph.Director}
@@ -64,11 +71,19 @@ func checkTopologyAction(room domain.Room, view domain.CompanyView, viewer *doma
 			supervisor[team.ID] = team.Lead
 		}
 		for _, team := range graph.Departments {
-			if team.ID == action.Department && team.Lead == ref.Lead && team.StaffRevision != nil &&
-				*team.StaffRevision == *action.Version && supervisor[team.Parent] == ref.Supervisor &&
-				team.Capacity != nil && *team.Capacity == ref.Capacity {
+			if team.ID != action.Department || team.Lead != ref.Lead || ref.Supervisor == "" ||
+				supervisor[team.Parent] != ref.Supervisor || team.Capacity == nil || *team.Capacity != ref.Capacity {
+				continue
+			}
+			if action.Op == "release" && team.Parent == ref.Parent && team.Release != nil && slices.Contains(team.Release.Members, action.Member) {
 				return nil
 			}
+			if action.Op == "staff" && team.StaffRevision != nil && *team.StaffRevision == *action.Version {
+				return nil
+			}
+		}
+		if action.Op == "release" {
+			return stale("The employee is no longer free to leave this team.")
 		}
 		return stale("The team changed or has no vacant staff seat.")
 	case "capacity", "request_capacity", "withdraw_capacity", "approve_capacity", "decline_capacity":

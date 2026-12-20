@@ -184,7 +184,9 @@ func (s *Service) topologyActions(ctx context.Context, project domain.TopologyRo
 	}
 	viewer := domain.Scope(ctx)
 	canAct := !project.Held && (viewer == nil || online[viewer.Seats[project.Room]])
-	if !canAct {
+	if canAct {
+		topologyReleases(project, viewer, revision)
+	} else {
 		for i := range project.Departments {
 			project.Departments[i].SeatAction = nil
 			project.Departments[i].StaffRevision = nil
@@ -218,6 +220,37 @@ func (s *Service) topologyActions(ctx context.Context, project domain.TopologyRo
 		pending.Count++
 	}
 	return nil
+}
+
+// A review can release execution capacity while still requiring the employee to stay on the team.
+func topologyReleases(project domain.TopologyRoom, viewer *domain.Access, revision int64) {
+	if revision < 1 || project.Held || viewer != nil && (!viewer.Writable[project.Room] || !viewer.May(domain.WorkDispatch)) {
+		return
+	}
+	retained := map[string]bool{"": true, project.Director: true}
+	for _, t := range project.Tasks {
+		if !closedTask(t.State) {
+			retained[t.Worker], retained[t.Replacement] = true, true
+		}
+	}
+	for _, team := range project.Departments {
+		retained[team.Lead] = true
+	}
+	for i := range project.Departments {
+		team := &project.Departments[i]
+		if team.Lead == "" || viewer != nil && viewer.Seats[project.Room] != team.Lead {
+			continue
+		}
+		for _, id := range team.Staff {
+			if retained[id] {
+				continue
+			}
+			if team.Release == nil {
+				team.Release = &domain.TopologyRelease{Revision: revision}
+			}
+			team.Release.Members = append(team.Release.Members, id)
+		}
+	}
 }
 
 func topologyDepartments(r domain.Room, tb *taskBoard, viewer *domain.Access) ([]domain.TopologyDepartment, map[string]string) {

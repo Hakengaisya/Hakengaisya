@@ -65,11 +65,13 @@ type SeatAction = {
 };
 export type Department = {
   capacity?: number; requested_capacity?: number; seat_action?: SeatAction; staff_revision?: number;
+  release?: {revision:number; members:string[]};
   id: string; name: string; lead: string; staff: string[]; parent: string;
 };
 export type TopologyTarget = { room: string; id: string; project?: string; channel?: string; departmentTarget?: boolean };
 export type SeatIntent = TopologyTarget & {
-  operation: SeatAction["operation"] | "staff"; revision: number; supervisor: string;
+  operation: SeatAction["operation"] | "staff" | "release"; revision: number; supervisor: string; member?: string;
+  prepared?: number;
   departmentTarget: true; server: string; capacity: number; requested?: number; lead: string; parent: string;
 };
 export type TopologyIntent = AssignmentIntent | SeatIntent;
@@ -100,13 +102,33 @@ export function staffIntent(server: string, p: Project, d: Department): SeatInte
     supervisor,capacity:d.capacity,revision};
 }
 
+export function staffLabel(member: string, staff: string[], name: (id: string) => string) {
+  const label = name(member);
+  return staff.some(id => id !== member && name(id) === label) ? label + " · " + member.slice(-6) : label;
+}
+
+export function releaseIntent(server: string, p: Project, d: Department, member: string): SeatIntent | undefined {
+  const revision = d.release?.revision;
+  const supervisor = d.parent ? p.departments.find(team => team.id === d.parent)?.lead : p.director;
+  if (p.held || !supervisor || !d.lead || !member || member === d.lead || member === p.director ||
+      !d.staff.includes(member) || !d.release?.members.includes(member) || !d.capacity ||
+      !Number.isSafeInteger(d.capacity) || d.capacity < 1 || d.capacity > 1000 ||
+      !revision || !Number.isSafeInteger(revision) || revision < 1 ||
+      p.tasks.some(task => !closed(task) && (task.worker === member || task.replacement === member))) return;
+  return {operation:"release",departmentTarget:true,server,room:p.room,id:d.id,lead:d.lead,parent:d.parent,
+    supervisor,capacity:d.capacity,revision,member,
+    prepared:p.upcoming?.filter(plan => plan.department === d.id && plan.worker === member).length};
+}
+
 export function matchesSeats(intent: SeatIntent, server: string, room: string, supervisor: string | undefined, team?: {
   id: string; lead: string; parent: string; capacity: number; capacity_revision?: number; staff: string[];
   capacity_request?: { revision:number; requested_by:string; supervisor:string; requested:number; current:number };
-}) {
+}, boardRevision?: number) {
   if (!team || intent.server !== server || intent.room !== room || team.id !== intent.id ||
       team.lead !== intent.lead || team.parent !== intent.parent ||
       supervisor !== intent.supervisor || team.capacity !== intent.capacity) return false;
+  if (intent.operation === "release")
+    return !!intent.member && team.staff.includes(intent.member) && intent.revision === boardRevision;
   if (intent.operation === "staff")
     return team.staff.length < team.capacity && (team.capacity_revision ?? 0) === intent.revision;
   const pending = team.capacity_request;

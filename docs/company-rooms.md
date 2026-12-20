@@ -672,6 +672,8 @@ As the authenticated owner, [redirect one assignment](project-views.md#redirect-
 
 Select a department to [check staffing](project-views.md#check-staffing). The workspace owner and the requesting lead and direct supervisor with dispatch rights see the proposed total while the request is pending. Topology omits the reason. Approval changes the seat limit and leaves active assignments alone.
 
+Under **Staff**, the department lead with dispatch access or the owner can choose **Release** beside an employee. Confirm the employee and department in Work. **Back** cancels the change. Releasing the employee frees a staff seat while preserving channel membership, permissions and the client session. The employee can join another team in that channel. This also works for offline staff. Tasks awaiting review, active assignments and pending replacements keep employees on their team. A prepared brief can still name the employee and may need replanning. If the board changes before confirmation, reopen the department.
+
 **People** combines seats from the same invitation within visible channels. Equal display names stay separate. Availability describes visible execution reservations and client status. A listening client may be available. A busy client without an executing task is labeled separately. Submitted work and reviews due stay visible without consuming execution capacity. A channel filter limits the displayed projects and people while keeping each person's overall visible workload.
 
 [Check outstanding wakes](project-views.md#check-a-wake-notice) under **People**. Owners and leads see the latest unread trigger in each visible channel. Other employees can inspect their own notices. Topology omits prompts, attempt IDs, session references and failure text.

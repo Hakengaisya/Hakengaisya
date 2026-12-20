@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accountForOtherChannels, ahead, deliveryMatches, listenerState, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, matchesAssignment, matchesSeats, pendingFollowUp, queuedIntent, reportingLine, revisionIntent, seatIntent, sourceLinks, staffCapacity, staffIntent, summarize, upcomingRows, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
+import { accountForOtherChannels, ahead, deliveryMatches, listenerState, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, matchesAssignment, matchesSeats, pendingFollowUp, queuedIntent, releaseIntent, reportingLine, revisionIntent, seatIntent, sourceLinks, staffCapacity, staffIntent, staffLabel, summarize, upcomingRows, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
 
 function seat(room: string, extra: Partial<Seat> = {}): Seat {
   return { room, member_id: room + "-member", status: "online", listener_active: true,
@@ -224,6 +224,30 @@ test("a revision draft targets the original live assignment in its own channel",
   assert.equal(revisionIntent(true,"home",p,{...active,can_revise:undefined}),undefined);
   for (const state of ["queued","stopping","review","cancelled","accepted"] as const)
     assert.equal(revisionIntent(true,"home",p,{...active,state}),undefined);
+});
+
+test("releasing staff from a full team requires the same employee and board", () => {
+  const team = {id:"D2",name:"Proof",lead:"editor",parent:"",staff:["sam"],capacity:1,
+    release:{revision:7,members:["sam"]}};
+  const p = {...room("a"),director:"boss",departments:[team]};
+  assert.equal(staffLabel("abc123456",["abc123456","abc987654"],() => "Jo"),"Jo · 123456");
+  assert.equal(staffLabel("abc123456",["abc123456"],() => "Jo"),"Jo");
+  const plans = ["sam","jo"].map(worker => ({worker, department:team.id, reason:"ready", title:"Proof", listening:false}));
+  assert.equal(releaseIntent("home",{...p,upcoming:plans},team,"sam")?.prepared,1);
+  const intent = releaseIntent("home",p,team,"sam");
+  assert.ok(intent);
+  assert.equal(intent.member,"sam");
+  assert.equal(matchesSeats(intent,"home","a","boss",team,7),true);
+  assert.equal(matchesSeats(intent,"home","a","boss",team,9),false);
+  assert.equal(matchesSeats(intent,"home","a","boss",{...team,staff:["jo"]},7),false);
+  assert.equal(matchesSeats(intent,"home","a","new",team,7),false);
+  assert.equal(matchesSeats(intent,"home","a","boss",{...team,lead:"new"},7),false);
+  assert.equal(releaseIntent("home",p,team,"jo"),undefined);
+  assert.equal(releaseIntent("home",p,{...team,release:undefined},"sam"),undefined);
+  assert.equal(releaseIntent("home",{...p,held:true},team,"sam"),undefined);
+  for (const t of [task("T1",{state:"review",worker:"sam"}),task("T2",{state:"stopping",replacement:"sam"}),
+    task("T3",{state:"assigned",worker:"sam"}),task("T4",{state:"working",worker:"sam"})])
+    assert.equal(releaseIntent("home",{...p,tasks:[t]},team,"sam"),undefined);
 });
 
 test("staff placement binds a team vacancy and keeps pending increases out of the limit", () => {
