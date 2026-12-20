@@ -1452,7 +1452,14 @@ test('a quiet all-channel wait refills Todo once and preserves the assignment ac
   const item = (
     await lead.tool('update_roadmap', {
       room: source,
-      changes: [{ op: 'add', title: 'Publish a new catalog' }],
+      changes: [
+        {
+          op: 'add',
+          title: 'Publish a new catalog',
+          details:
+            'Source-only research\n[ ] Print\n  [ ] Read the proof\n  [x] Done\n~~~\n[ ] Example\n~~~',
+        },
+      ],
     })
   ).items[0];
   const prepare = {
@@ -1484,6 +1491,11 @@ test('a quiet all-channel wait refills Todo once and preserves the assignment ac
   const candidate = await wait(lead, true);
   assert.equal(candidate.continuation.action, 'plan');
   assert.equal(candidate.continuation.candidates[0].item, item.id);
+  assert.equal(candidate.continuation.candidates[0].needs_scope, true);
+  assert.deepEqual(candidate.continuation.candidates[0].steps, [
+    { title: 'Read the proof', line: 3, parents: ['Print'] },
+  ]);
+  assert.doesNotMatch(JSON.stringify(candidate.continuation), /Source-only research|Example/);
   assert.equal((await lead.tool('continue_work', prepare)).action, 'prepared');
   const queue = (token = 'local-company-owner') =>
     hub.request<{ items: { title: string; reason: string }[] }>(
@@ -1518,6 +1530,7 @@ test('a quiet all-channel wait refills Todo once and preserves the assignment ac
   assert.equal(entry.source.id, item.id);
   assert.equal(entry.tasks[0].id, work.id);
   assert.equal(entry.delivery_check, prepare.acceptance);
+  assert.doesNotMatch(JSON.stringify(entry), /Source-only research|Example/);
   await producer.act({ op: 'start', id: work.id, version: work.version });
   await hub.stop();
   hub = await launch(db);

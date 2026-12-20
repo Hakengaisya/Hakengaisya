@@ -306,6 +306,9 @@ export function RoadmapView({
       {routing && editable && (
         <RouteForm
           item={routing}
+          stale={!items?.some(i => i.id === routing.id && i.updated_at === routing.updated_at &&
+            i.status === routing.status && JSON.stringify(i.routes) === JSON.stringify(routing.routes) &&
+            JSON.stringify(i.tasks) === JSON.stringify(routing.tasks))}
           choices={choices(routing)}
           busy={busy}
           apply={apply}

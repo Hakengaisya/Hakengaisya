@@ -24,6 +24,11 @@ Use a disposable project for the first run. Give each participant a separate, sc
 2. Check one invitation across multiple channels and grant it review-only work and silent speech in the fixture. Inspect the channel restrictions, filter by server and group, then remove one grant. Verify the other server is unchanged and the removal survives a restart.
 3. Inspect the response for workspace, credentials, member and conversation identifiers. Confirm no chat content, history or model request is involved. Repeat the layout check on a narrow screen.
 
+## D12 · Roadmap delivery drafts
+
+1. Add a pending entry with prose, nested checks, a checked parent, a repeated leaf label and a fenced example. Verify source line numbers, parent labels and incomplete leaves in both the planning inbox and Route to roadmap. Test a long title and a list with more than three leaves.
+2. Select a leaf, edit the title, then update the source from another client. Confirm the dialog retains the local edit and disables submission. Reopen, write destination-safe details and an acceptance check, then route. Verify that no private notes moved, no task started and no duplicate is suggested for the same round.
+
 ## D56 · Quiet continuation
 
 1. Use a disposable Hub with a joined lead, two workers and separate source and Todo channels. Prepare a pending item with an exact revision and scope. Verify an inbox read and a plain timeout create nothing. Rejoin after restart, enable continuation on an all-channel wait and send no chat. Verify one Todo, one source route, one assigned Work ticket and a separate worker start.

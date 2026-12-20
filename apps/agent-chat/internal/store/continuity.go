@@ -209,6 +209,7 @@ func (s *Store) VisibleWorkPlans(ctx context.Context, project string) ([]WorkPla
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT p.brief, p.access_id, a.role, i.updated_at,
        i.status<>'pending' OR i.archived_at<>'' OR i.rework_count<>p.round
+       OR EXISTS(SELECT 1 FROM roadmap_messages WHERE item_id=p.source_id)
        OR EXISTS(SELECT 1 FROM roadmap_task_links WHERE item_id=p.source_id AND round=p.round)
        OR EXISTS(SELECT 1 FROM roadmap_routes WHERE (source_id=p.source_id AND round=p.round) OR target_id=p.source_id),
        EXISTS(SELECT 1 FROM roadmap_items WHERE room_slug=p.todo_room AND archived_at='' AND status<>'done'),
@@ -265,24 +266,34 @@ func (s *Store) PlanCandidates(ctx context.Context, slug string) ([]domain.PlanC
 	if a == nil || !a.May(domain.WorkPlan) || !a.Writable[slug] {
 		return nil, nil
 	}
-	rows, err := s.reader.QueryContext(ctx, `SELECT i.id,i.title,i.updated_at FROM roadmap_items i
+	rows, err := s.reader.QueryContext(ctx, `SELECT i.id,i.title,i.updated_at,i.details FROM roadmap_items i
         WHERE room_slug=? AND status='pending' AND archived_at=''
         AND NOT EXISTS(SELECT 1 FROM roadmap_routes WHERE (source_id=i.id AND round=i.rework_count) OR target_id=i.id)
         AND NOT EXISTS(SELECT 1 FROM roadmap_task_links WHERE item_id=i.id AND round=i.rework_count)
         AND NOT EXISTS(SELECT 1 FROM prepared_work WHERE source_id=i.id AND round=i.rework_count)
         AND NOT EXISTS(SELECT 1 FROM roadmap_messages WHERE item_id=i.id)
-        ORDER BY position LIMIT 4`, slug)
+        ORDER BY position`, slug)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []domain.PlanCandidate
 	for rows.Next() {
-		candidate := domain.PlanCandidate{Room: slug}
-		if err = rows.Scan(&candidate.Item, &candidate.Title, &candidate.UpdatedAt); err != nil {
+		candidate := domain.PlanCandidate{Room: slug, NeedsScope: true}
+		var details string
+		if err = rows.Scan(&candidate.Item, &candidate.Title, &candidate.UpdatedAt, &details); err != nil {
 			return nil, err
 		}
+		steps, structured := domain.DeliverySteps(details)
+		if structured && len(steps) == 0 {
+			continue
+		}
+		candidate.Steps = steps[:min(3, len(steps))]
+		candidate.Remaining = len(steps) - len(candidate.Steps)
 		out = append(out, candidate)
+		if len(out) == 4 {
+			break
+		}
 	}
 	return out, rows.Err()
 }

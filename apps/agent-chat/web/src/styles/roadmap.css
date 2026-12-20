@@ -352,6 +352,30 @@
   accent-color: var(--signal-accent);
 }
 .route-form p { overflow-wrap: anywhere; }
+.delivery-steps { display: grid; gap: 7px; min-width: 0; }
+.delivery-steps header { color: var(--ink-primary); font-weight: 600; font-size: 13px; }
+.delivery-steps small { font-size: 12px; line-height: 1.45; color: var(--ink-tertiary); }
+.delivery-steps header small { color: var(--signal-accent); margin-left: 5px; }
+.delivery-choices { display: grid; gap: 6px; max-height: min(28vh,240px); overflow: auto; }
+.delivery-choices .step-choice {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 8px;
+  padding: 9px 12px;
+  text-align: left;
+  color: var(--ink-primary);
+  background: var(--room-canvas);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.step-choice:hover:enabled, .step-choice[aria-pressed="true"] {
+  border-color: var(--signal-accent);
+  background: var(--signal-accent-soft);
+}
+.step-choice em { font-size: 11px; font-style: normal; color: var(--gold); }
 .route-form textarea { min-height: 66px; }
 .roadmap-details footer > .route-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .roadmap-details footer {

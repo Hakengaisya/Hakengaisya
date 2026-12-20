@@ -1,8 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { changeImpact, latestReplacement } from "../src/changeImpact.ts";
-import { itemProgress, parseChecks, toggleCheck } from "../src/roadmapChecks.ts";
+import { deliverySteps, itemProgress, parseChecks, toggleCheck } from "../src/roadmapChecks.ts";
 import type { RoadmapItem } from "../src/types/domain.ts";
+
+test("delivery drafts keep hierarchy, duplicates and source lines separate from fenced examples", () => {
+  const item = { status:"pending",details:"Private discussion\r\n[ ] Print\r\n  - [ ] Index\r\n  [x] Done\n~~~\n[ ] Sample\n~~~\n[X] Closed\n  [ ] Child\n[ ] Online\n\t[ ] Index\n\t[ ] Publish" } as RoadmapItem;
+  const steps = deliverySteps(item);
+  assert.deepEqual(steps.map(t=>[t.line,t.title,t.parents,t.repeated]),[
+    [3,"Index",["Print"],true],[11,"Index",["Online"],true],[12,"Publish",["Online"],false],
+  ]);
+  assert.equal(deliverySteps({...item,details:"[ ] "+"x".repeat(201)})[0].shortened,true);
+  for (const restrict of [{status:"done"},{status:"in_progress"},{delivery_check:"Already routed"},
+    {message_source:{}},{source:{}},{tasks:[{round:0}]},{routes:[{round:0}]}]) {
+    assert.deepEqual(deliverySteps({...item,...restrict} as RoadmapItem),[]);
+  }
+});
 
 test("dependency impact covers queued work once at the nearest depth", () => {
   const task = (id: string, depends_on: string[], state = "queued") => ({ id, state, version: 1, title: id, depends_on });

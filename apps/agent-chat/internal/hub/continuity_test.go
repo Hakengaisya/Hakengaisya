@@ -233,6 +233,44 @@ func TestContinuationSkipsWorkerWithoutExecutionAuthority(t *testing.T) {
 	}
 }
 
+func TestContinuationDraftsOnlyOpenStepsOfEligibleItems(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	details := "Planning note\n[ ] Editorial\n  [ ] Review\n  [ ] Ship\n[ ] Legal\n  [ ] Review\n  [ ] Proofread"
+	_, err := h.svc.UpdateRoadmap(ctx, b.SourceRoom, []domain.RoadmapChange{
+		{Op: "update", ID: b.Item, Details: &details},
+		{Op: "add", Title: new("Verified step"), Details: new("[x] Already checked")},
+		{Op: "add", Title: new("Plain request")},
+		{Op: "add", Title: new("Active elsewhere"), Status: new("in_progress")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", false)
+	if err != nil || next.Action != "plan" || len(next.Candidates) != 2 {
+		t.Fatalf("candidates: %+v %v", next, err)
+	}
+	first := next.Candidates[0]
+	if first.Item != b.Item || !first.NeedsScope || first.Remaining != 1 || len(first.Steps) != 3 || !first.Steps[0].Repeated ||
+		first.Steps[0].Parents[0] != "Editorial" || first.Steps[2].Parents[0] != "Legal" || !next.Candidates[1].NeedsScope {
+		t.Fatalf("missing context: %+v", first)
+	}
+	raw, _ := json.Marshal(next)
+	if strings.Contains(string(raw), "Planning note") {
+		t.Fatal("prose in draft")
+	}
+	if _, err = h.svc.PrepareWork(ctx, b, "lead"); err == nil {
+		t.Fatal("old snapshot accepted")
+	}
+	b.ExpectedUpdatedAt = first.UpdatedAt
+	if _, err = h.svc.PrepareWork(ctx, b, "lead"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := h.st.PlanCandidates(ctx, b.SourceRoom)
+	if err != nil || len(rows) != 1 || rows[0].Title != "Plain request" {
+		t.Fatalf("duplicate draft: %+v %v", rows, err)
+	}
+}
+
 func TestUpcomingWorkIsScopedAndNeverAdvances(t *testing.T) {
 	h, ctx, b := workPlanFixture(t)
 	owner := context.Background()

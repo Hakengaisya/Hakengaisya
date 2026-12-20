@@ -24,10 +24,13 @@ type PreparedWork struct {
 }
 
 type PlanCandidate struct {
-	Room      string `json:"room"`
-	Item      string `json:"item"`
-	Title     string `json:"title"`
-	UpdatedAt string `json:"updated_at"`
+	Steps      []DeliveryStep `json:"steps,omitempty"`
+	Remaining  int            `json:"remaining_steps,omitempty"`
+	NeedsScope bool           `json:"needs_scope"`
+	Room       string         `json:"room"`
+	Item       string         `json:"item"`
+	Title      string         `json:"title"`
+	UpdatedAt  string         `json:"updated_at"`
 }
 
 // UpcomingWork omits brief details, file scope, checklist references and session bindings.
