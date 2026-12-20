@@ -6,9 +6,14 @@ import (
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
+func (h *Handlers) hasWorkViewer(r *http.Request) bool {
+	ctx := r.Context()
+	return h.meta.TokenRequired && (ctx.Value(ownerContextKey{}) == true || domain.Scope(ctx) != nil)
+}
+
 func (h *Handlers) UpcomingWork(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.meta.TokenRequired || domain.Scope(r.Context()) == nil && r.Context().Value(ownerContextKey{}) != true {
+	if !h.hasWorkViewer(r) {
 		denied(w)
 		return
 	}

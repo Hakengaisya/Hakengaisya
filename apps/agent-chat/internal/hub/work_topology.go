@@ -38,6 +38,11 @@ func (s *Service) topologyWake(m domain.Member, pending store.PendingWake) *doma
 }
 
 func (s *Service) WorkTopology(ctx context.Context, serverID string) (domain.WorkTopology, error) {
+	return s.WorkTopologyView(ctx, serverID, true)
+}
+
+// WorkTopologyView lets embedded routers omit prepared work when no viewer was authenticated.
+func (s *Service) WorkTopologyView(ctx context.Context, serverID string, includeUpcoming bool) (domain.WorkTopology, error) {
 	a := domain.Scope(ctx)
 	if a != nil {
 		if serverID != "" && serverID != a.ServerID {
@@ -141,7 +146,7 @@ func (s *Service) WorkTopology(ctx context.Context, serverID string) (domain.Wor
 			}
 		}
 		project := projectTopology(room, &board, waits, a)
-		if view.Revision > 0 && canPreviewWork(a, room) {
+		if includeUpcoming && view.Revision > 0 && canPreviewWork(a, room) {
 			project.Upcoming, err = s.upcomingForBoard(ctx, room, view, &board, members)
 			if err != nil {
 				return domain.WorkTopology{}, err
