@@ -22,7 +22,8 @@ import { Dialog } from "./Workspace";
 import { PolicyForm, readPolicy } from "./PeerReview";
 import { RequirementsForm, readRequirements, requirementsLabel, type TaskRequirements } from "./TaskRequirements";
 import { TaskWait, useTaskList } from "./TaskWait";
-import { waitDescription, type WaitReason } from "../taskWait";
+import { taskLabels, waitDescription, type WaitReason } from "../taskWait";
+import { staffLabels } from "../workTopology";
 import { DecisionQueue } from "./DecisionQueue";
 import { TaskQuestions } from "./TaskQuestions";
 import { personalQuestions } from "../taskQuestions";
@@ -142,13 +143,17 @@ export function TaskDesk({
     JSON.stringify([roomKey, revision, retry]), true, true,
   );
   const decisions = visibleDecisions(list?.decisions ?? [], names, channel, search);
-  const tasks = list?.tasks;
+  const tasks = useMemo(() => {
+    if (!list?.tasks || !list.seatNames) return list?.tasks;
+    const labels = new Map(Object.entries(list.seatNames).map(([room,roster]) => [room,staffLabels(Object.entries(roster))]));
+    return taskLabels(list.tasks,labels);
+  }, [list]);
   const error = list?.error;
   const matches = (tasks ?? []).filter(
     (t) =>
       names.has(t.room) &&
       (!channel || t.room === channel) &&
-      [t.id, t.title, t.department_name, t.worker_name, names.get(t.room), t.message_seq && "#" + t.message_seq]
+      [t.id, t.title, t.department_name, t.worker_name, t.reviewer_name, canInspect ? t.wait?.on_name : "", names.get(t.room), t.message_seq && "#" + t.message_seq]
         .join(" ")
         .toLowerCase()
         .includes(search.trim().toLowerCase()),

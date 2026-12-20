@@ -22,6 +22,22 @@ type Job = {
 };
 
 export type ListedJob = Job & { room: string; wait?: WaitReason };
+export type SeatNames = Record<string,Record<string,string>>;
+
+export function taskLabels<T extends ListedJob & { worker_name?:string; reviewer_name?:string }>(
+  jobs: T[], byRoom: ReadonlyMap<string,ReadonlyMap<string,string>>,
+) {
+  return jobs.map(row => {
+    const labels = byRoom.get(row.room);
+    if (!labels) return row;
+    return {
+      ...row,
+      worker_name: row.worker ? labels.get(row.worker) ?? row.worker_name : row.worker_name,
+      reviewer_name: row.reviewer ? labels.get(row.reviewer) ?? row.reviewer_name : row.reviewer_name,
+      wait: labeledWait(row.wait,labels),
+    };
+  });
+}
 
 const reasons = new Map<string, string>([
   ["channel_paused", "Channel paused"],
@@ -80,7 +96,10 @@ export function currentWait(room: string, job: Job, row?: ListedJob, labels?: Re
     (row.goal_version ?? 1) !== (job.goal_version ?? 1) ||
     (row.worker ?? "") !== (job.worker ?? "") || (row.reviewer ?? "") !== (job.reviewer ?? "") ||
     job.state === "accepted" || job.state === "cancelled") return;
-  const wait = row.wait;
+  return labeledWait(row.wait,labels);
+}
+
+export function labeledWait(wait?: WaitReason, labels?: ReadonlyMap<string,string>) {
   const label = wait?.on && labels?.get(wait.on);
   return wait && label && label !== wait.on_name ? { ...wait, on_name: label } : wait;
 }

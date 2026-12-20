@@ -8,6 +8,51 @@ import (
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
+func TestDesktopTaskNamesFollowCurrentChannelAccess(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	owner := context.Background()
+	if _, err := h.svc.PrepareWork(ctx, b, "lead"); err != nil {
+		t.Fatal(err)
+	}
+	if step, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", true); err != nil || step.Action != "assigned" {
+		t.Fatalf("prepare assignment: %+v %v", step, err)
+	}
+	viewer, guest := h.grant("", "Worker", "worker", b.Room, "general")
+	_, spare := h.grant("", "Unassigned", "worker", b.Room)
+	other, _ := h.grant("", "Other", "lead", "general")
+	read := func(ctx context.Context, server string) map[string]map[string]string {
+		t.Helper()
+		body, err := h.svc.DesktopTasks(ctx, server)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rosters, _ := body["seat_names"].(map[string]map[string]string)
+		return rosters
+	}
+	list := read(viewer, "home")
+	if len(list) != 1 || list[b.Room][guest.Seats[b.Room]] != "Worker" || list[b.Room][b.Worker] != "Worker" ||
+		list[b.Room][spare.Seats[b.Room]] != "Unassigned" || list[b.Room][b.MemberID] != "Planner" {
+		t.Fatalf("wrong visible names: %v", list)
+	}
+	if len(read(other, "home")) != 0 || len(read(owner, "another")) != 0 {
+		t.Fatal("unrelated project in roster")
+	}
+	for _, decisions := range []bool{false, true} {
+		body, err := h.svc.TaskList(viewer, "home", decisions)
+		if err != nil || body["seat_names"] != nil {
+			t.Fatalf("ordinary task list gained roster: %v", err)
+		}
+	}
+	h.grant(spare.ID, "Unassigned", "worker", "general")
+	if _, ok := read(viewer, "home")[b.Room][spare.Seats[b.Room]]; ok {
+		t.Fatal("removed seat in roster")
+	}
+	h.grant(guest.ID, "Worker", "worker", "general")
+	if body, err := h.svc.DesktopTasks(viewer, "home"); err == nil || body != nil {
+		t.Fatal("stale access returned roster")
+	}
+}
+
 func TestRoadmapItemsBecomeClaimableTasksAndFollowThem(t *testing.T) {
 	h := newChannelHub(t)
 	owner := context.Background()

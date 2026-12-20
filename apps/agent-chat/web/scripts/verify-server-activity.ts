@@ -21,7 +21,8 @@ test("message age steps through minutes, hours, days and months with the origina
   assert.ok(exactMessageTime(iso).includes(new Intl.DateTimeFormat().resolvedOptions().timeZone));
   assert.equal(messageAge("invalid", instant), "");
 });
-import { currentWait, waitDescription, type ListedJob } from "../src/taskWait.ts";
+import { currentWait, taskLabels, waitDescription, type ListedJob } from "../src/taskWait.ts";
+import { staffLabels } from "../src/workTopology.ts";
 import { ringFrames, serverActivity } from "../src/serverActivity.ts";
 import type { Attention, Room } from "../src/types/domain.ts";
 import { deliveryGap, listenerLabel } from "../src/listener.ts";
@@ -108,6 +109,24 @@ test("work uses the wait for the current assignment only", () => {
     const closed = { ...task, state };
     assert.equal(currentWait(task.room, closed, closed), undefined);
   }
+});
+
+test("Tasks resolves a namesake without a job and keeps wait and reviewer labels local", () => {
+  const task = {room:"proof",id:"T1",department:"D1",version:1,state:"assigned",worker:"abc123456",
+    worker_name:"Jo",reviewer:"def654321",reviewer_name:"Jo",wait:{on:"abc123456",on_name:"Jo",for:"start",reason:"listening",next:"Check"}};
+  const rows = [task,{...task,room:"another"}, {...task,room:"removed",reviewer:"peer_review",reviewer_name:"Independent peers"}];
+  const names = {proof:{abc123456:"Jo",def654321:"Jo",idle:"Jo · 123456"},another:{abc123456:"Jo"},removed:{}};
+  const original = structuredClone(rows);
+  const labels = new Map(Object.entries(names).map(([room,roster]) => [room,staffLabels(Object.entries(roster))]));
+  const [a,b,c] = taskLabels(rows,labels);
+  assert.equal(a.worker_name,"Jo · 123456 (2)");
+  assert.equal(a.wait?.on_name,a.worker_name);
+  assert.equal(a.reviewer_name,"Jo · 654321");
+  assert.equal(b.worker_name,"Jo");
+  assert.equal(c.reviewer_name,"Independent peers");
+  assert.equal(c.wait?.on_name,"Jo");
+  assert.deepEqual(taskLabels(rows,new Map()),original);
+  assert.deepEqual(rows,original);
 });
 
 test("Work labels the current waiting seat without changing server evidence", () => {

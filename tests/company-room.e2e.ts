@@ -3174,6 +3174,87 @@ test('compact Work updates return the selected task without repeating the channe
   assert.ok(Buffer.byteLength(JSON.stringify(item)) < Buffer.byteLength(JSON.stringify(normal)));
 });
 
+test('desktop task labels use only current channel seats and leave ordinary task reads unchanged', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Editor');
+  const worker = await hub.invite('Taylor', 'worker');
+  const idle = await hub.request<{ token: string }>('access', 'POST', {
+    name: 'Taylor',
+    server_id: 'home',
+    role: 'worker',
+    channels: ['general'],
+  });
+  const who = async (token: string) =>
+    (
+      await hub.request<{ self: { id: string; seats: Record<string, string> } }>(
+        'directory',
+        'GET',
+        undefined,
+        token,
+      )
+    ).self;
+  const same = await who(idle.token);
+  const hidden = await hub.request<{ token: string }>('access', 'POST', {
+    name: 'Not on board',
+    server_id: 'home',
+    role: 'worker',
+    channels: ['delivery'],
+  });
+  await lead.act({ op: 'open', title: 'Catalog' });
+  const department = (
+    await lead.act({ op: 'department', title: 'Print', member: lead.member, capacity: 1 })
+  ).receipt?.id;
+  await lead.act({ op: 'staff', member: worker.member, department });
+  await lead.act({
+    op: 'create',
+    department,
+    worker: worker.member,
+    title: 'Read proof',
+    acceptance: 'Proof signed',
+    writes: [],
+  });
+  const before = await hub.owner();
+  type Result = {
+    tasks: { worker_name?: string; wait?: { on_name?: string } }[];
+    seat_names?: Record<string, Record<string, string>>;
+  };
+  const read = async (token?: string, opts = 'include_decisions=true&include_seat_names=true') =>
+    hub.request<Result>(`tasks?server_id=home&${opts}`, 'GET', undefined, token);
+  const normal = await read(lead.token, 'include_decisions=true');
+  assert.equal(normal.seat_names, undefined);
+  assert.equal((await read(lead.token, 'include_seat_names=true')).seat_names, undefined);
+  assert.equal((await lead.tool('list_tasks', { include_decisions: true })).seat_names, undefined);
+  const current = await read(lead.token);
+  assert.deepEqual(current.tasks, normal.tasks);
+  assert.equal(current.tasks[0].worker_name, 'Taylor');
+  assert.equal(current.tasks[0].wait?.on_name, 'Taylor');
+  assert.deepEqual(current.seat_names, {
+    general: { [lead.member]: 'Editor', [worker.member]: 'Taylor', [same.seats.general]: 'Taylor' },
+  });
+  assert.deepEqual((await read()).seat_names, current.seat_names);
+  const limited = await read(worker.token);
+  assert.deepEqual(limited.seat_names, current.seat_names);
+  assert.equal(limited.tasks[0].wait, undefined);
+  assert.equal((await read(hidden.token)).seat_names, undefined);
+  const server = await hub.request<{ id: string }>('servers', 'POST', { name: 'Other' });
+  const separate = await hub.request<Result>(
+    `tasks?include_decisions=true&include_seat_names=true&server_id=${server.id}`,
+  );
+  assert.equal(separate.seat_names, undefined);
+  await hub.request(`access/${same.id}`, 'PATCH', {
+    name: 'Taylor',
+    server_id: 'home',
+    role: 'worker',
+    channels: ['delivery'],
+  });
+  assert.deepEqual((await read()).seat_names, {
+    general: { [lead.member]: 'Editor', [worker.member]: 'Taylor' },
+  });
+  assert.equal((await read(idle.token)).seat_names, undefined);
+  assert.equal((await hub.owner()).revision, before.revision);
+});
+
 test('a director serving two teams sees a generic review hold without cross-team history', async (t) => {
   const hub = await launch(':memory:');
   t.after(() => hub.stop());

@@ -18,7 +18,16 @@ import (
 // TaskList is shared by the desktop client and list_tasks. Never add a second
 // review for a submission that already has a visible decision card.
 func (s *Service) TaskList(ctx context.Context, serverID string, includeDecisions bool) (map[string]any, error) {
-	tasks, requests, err := s.taskRows(ctx, serverID, includeDecisions)
+	return s.taskList(ctx, serverID, includeDecisions, nil)
+}
+
+// DesktopTasks collects visible names in the same channel read as the task rows.
+func (s *Service) DesktopTasks(ctx context.Context, serverID string) (map[string]any, error) {
+	return s.taskList(ctx, serverID, true, make(map[string]map[string]string))
+}
+
+func (s *Service) taskList(ctx context.Context, serverID string, includeDecisions bool, rosters map[string]map[string]string) (map[string]any, error) {
+	tasks, requests, err := s.taskRows(ctx, serverID, includeDecisions, rosters)
 	if err != nil {
 		return nil, err
 	}
@@ -62,6 +71,9 @@ func (s *Service) TaskList(ctx context.Context, serverID string, includeDecision
 			Action: "review", Title: t.Title, Author: t.WorkerName})
 	}
 	result["decisions"] = append(cards, requests...)
+	if len(rosters) > 0 {
+		result["seat_names"] = rosters
+	}
 	return result, nil
 }
 
@@ -518,11 +530,11 @@ func writePathsOverlap(paths, other []string) bool {
 // Tasks lists the Work tasks of a server's channels the caller may see. The owner sees every
 // channel; an invitation sees its own channels and learns which queued tasks it may claim.
 func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntry, error) {
-	tasks, _, err := s.taskRows(ctx, serverID, false)
+	tasks, _, err := s.taskRows(ctx, serverID, false, nil)
 	return tasks, err
 }
 
-func (s *Service) taskRows(ctx context.Context, serverID string, includeDecisions bool) ([]domain.TaskEntry, []domain.PendingDecision, error) {
+func (s *Service) taskRows(ctx context.Context, serverID string, includeDecisions bool, rosters map[string]map[string]string) ([]domain.TaskEntry, []domain.PendingDecision, error) {
 	var requests []domain.PendingDecision
 	a := domain.Scope(ctx)
 	if a != nil {
@@ -577,6 +589,17 @@ func (s *Service) taskRows(ctx context.Context, serverID string, includeDecision
 		}
 		if len(tb.Jobs) == 0 {
 			continue
+		}
+		if rosters != nil {
+			roster := map[string]string{}
+			for _, m := range members {
+				if !m.IsHuman && !m.Removed && m.MemberID != "" {
+					roster[m.MemberID] = m.DisplayName
+				}
+			}
+			if len(roster) > 0 {
+				rosters[r.Slug] = roster
+			}
 		}
 		hints, err := s.store.LinkableTasks(ctx, r.Slug)
 		if err != nil {

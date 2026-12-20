@@ -282,7 +282,14 @@ func (h *Handlers) SessionUsageSources(w http.ResponseWriter, r *http.Request) {
 // Tasks lists the Work tasks of a server's channels the caller may see.
 func (h *Handlers) Tasks(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	body, err := h.svc.TaskList(r.Context(), q.Get("server_id"), q.Get("include_decisions") == "true")
+	decisions := q.Get("include_decisions") == "true"
+	var body map[string]any
+	var err error
+	if decisions && q.Get("include_seat_names") == "true" && h.hasWorkViewer(r) {
+		body, err = h.svc.DesktopTasks(r.Context(), q.Get("server_id"))
+	} else {
+		body, err = h.svc.TaskList(r.Context(), q.Get("server_id"), decisions)
+	}
 	if err != nil {
 		writeDomainError(w, err)
 		return
