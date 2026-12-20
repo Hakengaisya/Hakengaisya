@@ -72,10 +72,12 @@ export function waitLinks(task: Task) {
 }
 
 export type RevisionIntent = TopologyTarget & {
+  goal: number; currentGoal: number;
   server: string; version: number; state: "assigned" | "working";
   department: string; worker: string;
 };
 export type Task = {
+  goal_version?: number; next_goal_version?: number;
   can_revise?: boolean; change_pending?: boolean;
   prior?: { id: string; version: number; revision: number; worker?: string; stop_revision?: number; same_conversation?: boolean };
   id: string; title: string; department: string; version: number;
@@ -86,19 +88,28 @@ export type Task = {
   retired_inputs?: { id: string; reason: "stopping" | "cancelled" | "missing"; stopping_task?: string; replacement?: string }[];
 };
 export type Project = {
+  goal_version?: number;
   room: string; title: string; held: boolean; director: string;
   departments: Department[]; tasks: Task[];
 };
+export function earlierGoal(p: Project, task: Task) {
+  const current = p.goal_version;
+  const assigned = task.goal_version;
+  return !closed(task) && !!current && !!assigned && Number.isSafeInteger(current) &&
+    Number.isSafeInteger(assigned) && assigned > 0 && assigned < current;
+}
+
 export function revisionIntent(owner: boolean, server: string, project: Project, task: Task): RevisionIntent | undefined {
   if (!owner || !task.can_revise || !task.worker || (task.state !== "assigned" && task.state !== "working")) return;
   return { server, room:project.room, id:task.id, version:task.version, state:task.state,
-    department:task.department, worker:task.worker };
+    department:task.department, worker:task.worker, goal:task.goal_version ?? 1, currentGoal:project.goal_version ?? 1 };
 }
 
 export function matchesRevision(intent: RevisionIntent, server: string, room: string, task?: {
-  id: string; version: number; state: string; department: string; worker: string; dispute?: string;
-}) {
+  id: string; version: number; state: string; department: string; worker: string; dispute?: string; goal_version?: number;
+}, currentGoal = 1) {
   return !!task && !task.dispute && server === intent.server && room === intent.room &&
+    currentGoal === intent.currentGoal && (task.goal_version ?? 1) === intent.goal &&
     task.id === intent.id && task.version === intent.version && task.worker === intent.worker &&
     task.department === intent.department && task.state === intent.state;
 }

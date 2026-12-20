@@ -160,6 +160,9 @@ func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.Task
 	out := domain.TopologyRoom{Room: r.Slug, Title: r.Title, Director: tb.Director,
 		Held:        r.Paused || r.MaxAutoTurns > 0 && r.AutoTurnsUsed >= r.MaxAutoTurns,
 		Departments: []domain.TopologyDepartment{}, Tasks: []domain.TopologyTask{}}
+	if tb.Director != "" || len(tb.Jobs) > 0 || len(tb.Goals) > 0 {
+		out.GoalVersion = max(1, len(tb.Goals))
+	}
 	leads := map[string]string{"": tb.Director}
 	for _, d := range tb.Departments {
 		leads[d.ID] = d.Lead
@@ -223,7 +226,7 @@ func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.Task
 			continue
 		}
 		hold := holds[j.ID]
-		t := domain.TopologyTask{ID: j.ID, Version: j.Version, Title: j.Title, State: j.State, Retired: retired[j.ID],
+		t := domain.TopologyTask{ID: j.ID, Version: j.Version, GoalVersion: max(1, j.GoalVersion), Title: j.Title, State: j.State, Retired: retired[j.ID],
 			Department: j.Department, Worker: j.Worker, Reviewer: j.Reviewer,
 			PeerReview: j.State == "review" && j.ReviewPolicy.PeerSignoff(j.Reviewer, r.Slug),
 			DependsOn:  append([]string{}, j.DependsOn...), From: j.From,
@@ -234,6 +237,7 @@ func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.Task
 		}
 		if j.State == "stopping" && j.Replacement != nil {
 			t.ChangePending = true
+			t.NextGoal = max(1, j.Replacement.GoalVersion)
 			t.Replacement = j.Replacement.Worker
 		}
 		if w := waits[j.ID]; w != nil {

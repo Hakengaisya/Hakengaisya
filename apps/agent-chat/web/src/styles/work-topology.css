@@ -219,9 +219,14 @@
 .wt-delivery[data-gap="true"] span, .wt-body .wt-gap-label { color: var(--gold); }
 .wt-body .task-tools:has(select[aria-label="Delivery status"]) label:not(:first-child) { flex: 1 1 124px; }
 .wt-body .task-tools:has(select[aria-label="Delivery status"]) select { max-width: 100%; }
-.wt-questions { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px;
+.wt-goal-tag { font-size: 11px; white-space: nowrap; color: var(--gold); }
+.wt-goal { margin: 8px 0; font-size: 12px; color: var(--ink-secondary); }
+.wt-goal[data-earlier="true"] { padding: 7px 10px; background: var(--soft); border-left: 2px solid var(--gold); }
+.wt-goal[data-earlier="true"] strong { color: var(--gold); }
+.wt-goal small { display: block; }
+.wt-questions, .wt-earlier { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px;
   color: var(--signal-accent); font-size: 12px; font-weight: 560; }
-.wt-questions:hover, .wt-questions[aria-pressed="true"] { background: var(--signal-accent-soft); }
+.wt-questions:hover, .wt-questions[aria-pressed="true"], .wt-earlier:hover, .wt-earlier[aria-pressed="true"] { background: var(--signal-accent-soft); }
 .wt-wait-next { display: grid; justify-items: start; border-top: 1px solid var(--hairline); margin-top: 9px; padding-top: 6px; }
 .wt-wait-next > button { padding-block: 5px; }
 .wt-hint { padding: 12px; background: var(--soft); border-radius: 8px; margin-top: 12px; }

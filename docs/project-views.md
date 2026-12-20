@@ -32,9 +32,15 @@ Owners and leads can select **tasks awaiting answers** to show the matching task
 
 Use **Open question** to read the original card or **Notice** to check the separate Work event and its delivery status. Both links open the source channel. Inspecting the graph leaves chat cursors and assignments alone. A wait can end when a client stops waiting, even if the question remains open. Check Decisions for outstanding cards. A required stop takes precedence.
 
+## Find work on an earlier goal
+
+Select **tasks on earlier goals** to see open tasks whose assigned goal predates their channel's current goal. The count follows the project, channel and search. Each channel numbers its own goals. Linked inputs may appear for context. A single match opens directly.
+
+For example, two teams start on goal v1. When the owner revises packaging for v2, both original tasks still refer to v1. Inspect the stopping task to see the proposed replacement's goal. Once the packager confirms the stop, the replacement follows v2. The migration team can keep working on v1. Decide whether that team's brief also needs to change. An earlier goal alone never blocks work or changes its review criteria.
+
 ## Redirect an assignment
 
-As the authenticated workspace owner, select an assigned or running task and choose **Change task**. The channel's Work form opens with the current employee preselected if still eligible. Review the objective, employee, paths, dependent tasks and acceptance criteria. Opening the draft leaves the assignment unchanged. Close it or save to return to the reporting tree for the same project and channel. A stale assignment needs a fresh draft. Proposal changes stay in their dispute.
+As the authenticated workspace owner, select an assigned or running task and choose **Change task**. The channel's Work form opens with the current employee preselected if still eligible. Review the objective, employee, paths, dependent tasks and acceptance criteria. Opening the draft leaves the assignment unchanged. Close it or save to return to the reporting tree for the same project and channel. If the task or channel goal changes on the way to Work, check the current brief before opening a new draft. Proposal changes stay in their dispute.
 
 Changing a running task requires a stop receipt. **Waiting for stop confirmation** shows the proposed employee while the original assignment releases its writes. After confirmation, inspect the new task. If the old one is still needed as an input, follow **Inspect replacement**. The new assignment requires a separate start. A change before work begins can take effect immediately without a stop receipt.
 

@@ -4174,6 +4174,38 @@ test('a revised chat request survives a restart and passes a checked artifact be
   });
   assert.equal(updated.board.jobs.length, 2);
   assert.equal(updated.board.goal_version, 2);
+  const topologyGoals = async () => {
+    type Brief = { id: string; state: string; goal_version: number; next_goal_version?: number };
+    type Room = { room: string; goal_version: number; tasks: Brief[] };
+    const graph = await hub.request<{ rooms: Room[] }>(
+      'work-topology?server_id=home',
+      'GET',
+      undefined,
+      analyst.token,
+    );
+    for (const text of [
+      goal.reason,
+      ...opening.constraints,
+      ...opening.decisions,
+      ...goal.criteria,
+    ]) {
+      assert.equal(JSON.stringify(graph).includes(text), false);
+    }
+    const channel = graph.rooms.find((room) => room.room === 'general');
+    assert.equal(channel?.goal_version, 2);
+    const ongoing = channel.tasks.find((job) => job.id === separate.id);
+    assert.equal(ongoing?.goal_version, 1);
+    assert.equal(ongoing.state, 'working');
+    assert.equal(ongoing.next_goal_version, undefined);
+    return channel.tasks;
+  };
+  const pendingGoal = async () => {
+    const pending = (await topologyGoals()).find((job) => job.id === original.id);
+    assert.equal(pending?.state, 'stopping');
+    assert.equal(pending.goal_version, 1);
+    assert.equal(pending.next_goal_version, 2);
+  };
+  await pendingGoal();
   assert.equal(updated.board.goals?.[0].actor, 'human_general');
   assert.deepEqual(updated.board.goals?.[0].criteria, opening.criteria);
   assert.deepEqual(updated.board.goals?.[1].affected, {
@@ -4225,6 +4257,7 @@ test('a revised chat request survives a restart and passes a checked artifact be
   const stop = (await worker.inbox()).items[0];
   assert.equal(stop.action, 'stopped');
   assert.equal(stop.goal_version, 1);
+  await pendingGoal();
   assert.equal((await hub.owner()).board.goals?.[1].reason, goal.reason);
   assert.equal(stop.dispatch, undefined);
   assert.deepEqual(stop.release, ['package.json']);
@@ -4242,6 +4275,9 @@ test('a revised chat request survives a restart and passes a checked artifact be
   const next = replaced.board.jobs[2];
   assert.equal(next.worker, builder.member);
   assert.equal(next.goal_version, 2);
+  const replacement = (await topologyGoals()).find((job) => job.id === next.id);
+  assert.equal(replacement?.goal_version, 2);
+  assert.equal(replacement.next_goal_version, undefined);
   assert.equal(next.reuse, true);
   assert.deepEqual(next.message_source, source);
   assert.deepEqual(next.supersedes, { id: original.id, version: 3, revision: updated.revision });

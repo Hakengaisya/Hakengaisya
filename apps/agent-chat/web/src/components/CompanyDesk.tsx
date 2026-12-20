@@ -338,7 +338,7 @@ export function CompanyDesk({
     const job = jobs.find(j => j.id === change.id);
     const team = teams.find(d => d.id === change.department);
     if (!owner || readonly || locked || !teamAccess(access,owner,false).revise || !job || !team ||
-        focus !== change.id || !matchesRevision(change,room.server_id,room.slug,job) ||
+        focus !== change.id || !matchesRevision(change,room.server_id,room.slug,job,board?.goal_version ?? 1) ||
         !proposalTaskActions(board?.disputes,job).revise) {
       setNotice("This assignment changed or is unavailable. Check the current task in Work.");
       return;

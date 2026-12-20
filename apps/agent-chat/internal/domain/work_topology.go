@@ -42,6 +42,7 @@ type TopologySeat struct {
 }
 
 type TopologyRoom struct {
+	GoalVersion int                  `json:"goal_version,omitempty"`
 	Room        string               `json:"room"`
 	Title       string               `json:"title"`
 	Held        bool                 `json:"held"`
@@ -77,6 +78,8 @@ type TopologyRevision struct {
 }
 
 type TopologyTask struct {
+	GoalVersion   int               `json:"goal_version"`
+	NextGoal      int               `json:"next_goal_version,omitempty"`
 	Prior         *TopologyRevision `json:"prior,omitempty"`
 	CanRevise     bool              `json:"can_revise,omitempty"`
 	ChangePending bool              `json:"change_pending,omitempty"`

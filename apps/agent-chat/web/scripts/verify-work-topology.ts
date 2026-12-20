@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ahead, deliveryMatches, listenerState, dependencies, handoffTeams, jobKey, matchesRevision, reportingLine, revisionIntent, staffCapacity, summarize, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
+import { ahead, deliveryMatches, listenerState, dependencies, earlierGoal, handoffTeams, jobKey, matchesRevision, reportingLine, revisionIntent, staffCapacity, summarize, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
 
 function seat(room: string, extra: Partial<Seat> = {}): Seat {
   return { room, member_id: room + "-member", status: "online", listener_active: true,
@@ -85,6 +85,27 @@ test("live room questions and task notices use distinct verified sequence number
     const result = waitLinks({...job,wait:{...wait,question_seq:n,notice_seq:n}});
     assert.ok(!result.question && !result.notice);
   }
+});
+
+test("an earlier goal flags open work in its own channel without blocking execution", () => {
+  const active = task("T1",{worker:"a-member",state:"working",goal_version:1,can_revise:true});
+  const project = {...room("a",active),goal_version:2};
+  const other = {...room("b",active),goal_version:1};
+  assert.equal(earlierGoal(project,active),true);
+  assert.equal(earlierGoal(other,active),false);
+  assert.equal(inspect([project]).jobs[0].blocked,false);
+  assert.equal(earlierGoal(project,{...active,state:"stopping",next_goal_version:2}),true);
+  for (const state of ["accepted","cancelled"] as const)
+    assert.equal(earlierGoal(project,{...active,state}),false);
+  for (const goal_version of [0,-1,1.5,2,3,undefined])
+    assert.equal(earlierGoal(project,{...active,goal_version}),false);
+  for (const goal_version of [0,1.5,Number.MAX_SAFE_INTEGER+1,undefined])
+    assert.equal(earlierGoal({...project,goal_version},active),false);
+  const intent = revisionIntent(true,"home",project,active);
+  assert.ok(intent);
+  assert.equal(matchesRevision(intent,"home","a",active,2),true);
+  assert.equal(matchesRevision(intent,"home","a",active,3),false);
+  assert.equal(matchesRevision(intent,"home","a",{...active,goal_version:2},2),false);
 });
 
 test("a revision draft targets the original live assignment in its own channel", () => {

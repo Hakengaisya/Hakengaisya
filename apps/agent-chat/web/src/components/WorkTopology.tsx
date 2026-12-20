@@ -9,7 +9,7 @@ import { messageAge } from "../messageTime";
 import { workRoles } from "../workRoles";
 import type { Server } from "../types/domain";
 import {
-  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, handoffTeams, jobKey, listenerState, reportingLine, revisionIntent, seatKey, staffCapacity, statusText, summarize, taskState, waitLinks, wakeReceipt,
+  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, handoffTeams, jobKey, listenerState, reportingLine, revisionIntent, seatKey, staffCapacity, statusText, summarize, taskState, waitLinks, wakeReceipt,
   type Department, type Employee, type Job, type Model, type Project, type RevisionIntent, type Snapshot, type State, type TopologyTarget,
 } from "../workTopology";
 import "../styles/work-topology.css";
@@ -121,6 +121,7 @@ function JobLine({ job, pick, selected }: { job: Job; pick: PickNode; selected?:
   const { task, project } = job;
   return <button className="wt-job" aria-pressed={selected === taskKey(job)} onClick={() => pick(taskKey(job))}>
     <span className="wt-code">{task.id}</span><span className="wt-truncate" title={task.title}>{task.title}</span>
+    {earlierGoal(project,task) && <span className="wt-goal-tag">Goal v{task.goal_version}</span>}
     <Badge state={taskState(job)} />
     {job.blocked && <small>{reason(job)}</small>}
     <span className="wt-sr">{project.title}</span>
@@ -221,7 +222,8 @@ function TaskMap({ project, model, jobs, pick, selected }: Plot) {
           {[...nodes.values()].map(({ x, y, job: j }) => <button key={j.task.id} className="wt-node"
             style={{ left: x, top: y, width: box.width, height: box.height }}
             aria-pressed={selected === taskKey(j)} onClick={() => pick(taskKey(j))}>
-            <span><span className="wt-code">{j.task.id}</span><Badge state={taskState(j)} /></span>
+            <span><span className="wt-code">{j.task.id}</span>
+              {earlierGoal(project,j.task) && <span className="wt-goal-tag">Goal v{j.task.goal_version}</span>}<Badge state={taskState(j)} /></span>
             <strong title={j.task.title}>{j.task.title}</strong>
             <small className="wt-truncate">{model.name(project,j.task.worker)}{j.blocked && " · " + reason(j)}</small>
           </button>)}
@@ -337,6 +339,12 @@ function Inspector({ model, data, selected, pick, openWork, openMessage, owner }
         <Badge state={taskState(job)} />
         {job.blocked && <p>Work state · {statusText[task.state]}</p>}
         <p>Worker · {seatLink(room, task.worker)}</p>
+        {!!task.goal_version && <div className="wt-goal" data-earlier={earlierGoal(room,task)}>
+          <strong>Task goal v{task.goal_version}</strong>
+          {!!room.goal_version && room.goal_version !== task.goal_version && <> · Current v{room.goal_version}</>}
+          {earlierGoal(room,task) && <p>This task keeps its earlier requirements until explicitly revised.</p>}
+          {task.change_pending && !!task.next_goal_version && <small>Proposed replacement · Goal v{task.next_goal_version}</small>}
+        </div>}
         {revision && <button className="wt-change" onClick={() => openWork(room.room,task.id,revision)}>
           Change task<ArrowUpRight size={15} />
         </button>}
@@ -455,13 +463,15 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openHisto
   const [channel, setChannel] = useState(() => target?.channel ?? "");
   const [filter, setFilter] = useState<Filter>("");
   const [delivery, setDelivery] = useState("");
-  const [questionsOnly, setQuestionsOnly] = useState(false);
+  const [attention, setAttention] = useState<"" | "questions" | "earlier">("");
+  const questionsOnly = attention === "questions";
+  const earlierOnly = attention === "earlier";
   const [search, setSearch] = useState("");
   const [selected, pick] = useState(() => target ? "task:" + seatKey(target.room,target.id) : "");
   const layout = useRef<HTMLDivElement>(null);
-  const selectedWait = useRef("");
+  const selectedMatch = useRef("");
   const selectProject = (id: string) => {
-    setProject(id); setChannel(""); pick(""); setSearch(""); setFilter(""); setDelivery(""); setQuestionsOnly(false);
+    setProject(id); setChannel(""); pick(""); setSearch(""); setFilter(""); setDelivery(""); setAttention("");
   };
   useEffect(() => {
     if (project && !selectedView) selectProject("");
@@ -469,17 +479,19 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openHisto
   },[project, selectedView, channel, data.rooms]);
   useEffect(() => {
     const current = model.jobs.find(j => taskKey(j) === selected);
-    const previousWait = selectedWait.current;
-    selectedWait.current = questionsOnly && current && waitLinks(current.task).question ? selected : "";
+    const previous = selectedMatch.current;
+    const matched = current && ((attention === "questions" && waitLinks(current.task).question) ||
+      (attention === "earlier" && earlierGoal(current.project,current.task)));
+    selectedMatch.current = matched ? selected : "";
     if (!selected.startsWith("task:")) return;
-    if (questionsOnly && previousWait === selected && !selectedWait.current) {
+    if (attention && previous === selected && !matched) {
       pick("");
       return;
     }
     if (current) return;
     const next = model.jobs.find(j => j.task.prior && selected === "task:" + seatKey(j.project.room,j.task.prior.id));
     if (next) pick(taskKey(next));
-  }, [selected,model,questionsOnly]);
+  }, [selected,model,attention]);
   const choose = (key: string) => {
     pick(key);
     if (key) requestAnimationFrame(() => layout.current?.querySelector(".wt-inspector")?.scrollTo(0,0));
@@ -495,6 +507,7 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openHisto
     j.project.departments.find(d => d.id === j.task.department)?.name ?? "",model.name(j.project,j.task.worker),
     model.name(j.project,j.task.reviewer),j.task.wait?.on_name ?? "",reason(j));
   const waiting = open.filter(j => waitLinks(j.task).question && matchesJob(j));
+  const earlier = open.filter(j => earlierGoal(j.project,j.task) && matchesJob(j));
   const visible = people.filter(p => deliveryMatches(p.seats,channel,delivery) && (!filter || p.state === filter) &&
     (match(p.name, statusText[p.state]) || [...p.execution,...p.submitted,...p.reviews].some(j => (!channel || j.project.room === channel) && matchesJob(j)) ||
       projects.some(r => p.seats.some(s => s.room === r.room && (match(r.title, r.room) ||
@@ -510,7 +523,7 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openHisto
           live.some(matchesJob) || seats.some(row => match(row.name)))) return [];
       return [{ project:p, jobs:live }];
     }
-    const focus = tasks.filter(j => (!questionsOnly || waitLinks(j.task).question) && matchesJob(j) && (!filter || (filter === "blocked" ? j.blocked :
+    const focus = tasks.filter(j => (!questionsOnly || waitLinks(j.task).question) && (!earlierOnly || earlierGoal(p,j.task)) && matchesJob(j) && (!filter || (filter === "blocked" ? j.blocked :
       filter === j.task.state && (filter !== "working" || !j.blocked))));
     if (!focus.length) return [];
     const adjacent = new Set(focus.flatMap(({ task:t }) => [t.id,...t.depends_on,t.from,t.blocked_by,t.duplicate_of,...(t.retired_inputs ?? []).map(ref => ref.stopping_task ?? ref.replacement)]));
@@ -518,7 +531,7 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openHisto
   });
   const changeView = (v: View) => {
     setView(v);
-    setQuestionsOnly(false);
+    setAttention("");
     setFilter("");
     setDelivery("");
     pick("");
@@ -564,11 +577,20 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openHisto
           {(waiting.length > 0 || questionsOnly) && <button className="wt-questions" aria-pressed={questionsOnly}
             onClick={() => {
               changeView("tasks");
-              setQuestionsOnly(!questionsOnly);
+              setAttention(questionsOnly ? "" : "questions");
               const only = waiting.length === 1 ? waiting[0] : undefined;
               if (!questionsOnly && only) choose(taskKey(only));
             }}>
             <MessageCircleQuestion size={15}/>{waiting.length} {waiting.length === 1 ? "task awaiting an answer" : "tasks awaiting answers"}
+          </button>}
+          {(earlier.length > 0 || earlierOnly) && <button className="wt-earlier" aria-pressed={earlierOnly}
+            onClick={() => {
+              changeView("tasks");
+              setAttention(earlierOnly ? "" : "earlier");
+              const only = earlier.length === 1 ? earlier[0] : undefined;
+              if (!earlierOnly && only) choose(taskKey(only));
+            }}>
+            {earlier.length} {earlier.length === 1 ? "task on an earlier goal" : "tasks on earlier goals"}
           </button>}
           <small>{view === "tasks" ? "Includes linked inputs" : "Availability across visible channels"}</small></div>
         {view === "people" ? visible.map(p =>
@@ -594,6 +616,7 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openHisto
               <button className="wt-heading" aria-pressed={selected === roomKey(p)} onClick={() => choose(roomKey(p))}>
                 {view === "teams" ? <Network size={17}/> : <GitBranch size={17}/>}
                 <strong className="wt-truncate">{p.title}</strong>
+                {!!p.goal_version && p.goal_version > 1 && <small>Goal v{p.goal_version}</small>}
                 {p.held && <small data-state="blocked">On hold</small>}
                 <small>{n} open</small><ChevronRight size={15} />
               </button>
@@ -602,8 +625,8 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openHisto
             </section>;
           })}
         {!(view === "people" ? visible.length : plots.length) && <div className="task-empty">
-          <CircleDashed /><h2>{filter || search || delivery || questionsOnly ? "No matches" : view === "people" ? "No employees" : "No visible work"}</h2>
-          {(filter || search || channel || delivery || questionsOnly) && <button onClick={() => {setSearch(""); setChannel(""); setFilter(""); setDelivery(""); setQuestionsOnly(false);pick("");}}>Clear filters</button>}
+          <CircleDashed /><h2>{filter || search || delivery || attention ? "No matches" : view === "people" ? "No employees" : "No visible work"}</h2>
+          {(filter || search || channel || delivery || attention) && <button onClick={() => {setSearch(""); setChannel(""); setFilter(""); setDelivery(""); setAttention("");pick("");}}>Clear filters</button>}
         </div>}
       </div>
       <Inspector key={selected} openMessage={openMessage} owner={owner} model={model} data={data} selected={selected} pick={choose}

@@ -409,6 +409,28 @@ func TestWorkTopologyChecksCurrentCapacityAndSupervisor(t *testing.T) {
 	}
 }
 
+func TestWorkTopologyUsesBoardGoalsWithoutChangingLegacyAssignments(t *testing.T) {
+	var tb taskBoard
+	view := func() domain.TopologyRoom { return projectTopology(domain.Room{Slug: "team"}, &tb, nil, nil) }
+	if view().GoalVersion != 0 {
+		t.Fatal("channel without a board has a goal")
+	}
+	if err := json.Unmarshal([]byte(`{"jobs":[
+		{"id":"T1","state":"working"},
+		{"id":"T2","state":"stopping","replacement":{"goal_version":2}},
+		{"id":"T3","state":"stopping"}]}`), &tb); err != nil {
+		t.Fatal(err)
+	}
+	if legacy := view(); legacy.GoalVersion != 1 || legacy.Tasks[0].GoalVersion != 1 {
+		t.Fatal("missing legacy goal fallback")
+	}
+	tb.Goals = []json.RawMessage{[]byte("{}"), []byte("{}"), []byte("{}")}
+	v := view()
+	if v.GoalVersion != 3 || v.Tasks[1].GoalVersion != 1 || v.Tasks[1].NextGoal != 2 || v.Tasks[2].NextGoal != 0 || tb.Jobs[0].GoalVersion != 0 {
+		t.Fatalf("goal versions changed: %+v", v)
+	}
+}
+
 func TestWorkTopologyDistinguishesRetiredInputAndConfirmedReplacement(t *testing.T) {
 	var tb taskBoard
 	err := json.Unmarshal([]byte(`{"jobs":[

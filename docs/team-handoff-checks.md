@@ -13,6 +13,12 @@ Use a disposable project for the first run. Give each participant a separate, sc
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
 
+## D13 · Goal versions across teams
+
+1. Start both teams on v1. Change packaging and the channel goal together. In topology, confirm both original tasks still show v1, the channel shows v2 and only packaging has a proposed v2 replacement. Check that the worker projection contains no goal text.
+2. Reopen the temporary Hub before confirming the stop. Verify both versions persist. Confirm the stop and select **tasks on earlier goals**. Check that only migration matches, its dispatch is unchanged and it is still working. A closed input must stay out of the count.
+3. Change only the channel goal between selecting **Change task** and loading Work. The old selection must leave the draft closed. Check another channel with the same ticket number and a different goal history.
+
 ## D54 · Model directory and current work
 
 Use two servers with identically named connections. Submit a task in one, take a second task and verify the original direct review remains visible after restart. Request a change to a different employee. Check the outgoing stop and incoming reservation separately and confirm the other server is unchanged. Verify the channel turn count, missing data and views on a phone. Invitations cannot read the owner directory.

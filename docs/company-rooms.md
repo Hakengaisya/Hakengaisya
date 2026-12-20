@@ -654,6 +654,8 @@ MCP clients use `update_roadmap` with `op: "route"`, the source `id` and `expect
 
 Open **Work topology** under Tasks in the server sidebar. Use **New project view** to [group channels under one project](project-views.md). An invitation can select views that include its current channels. The reporting tree follows each channel's director, nested departments, leads and staff. Expand **Outside departments** to see seats awaiting a team. Select a person, team or ticket to inspect its responsibilities. **Open in Work** goes to the selected channel and ticket, even when another channel uses the same ticket number.
 
+Select [tasks on earlier goals](project-views.md#find-work-on-an-earlier-goal) to compare a task's assigned goal with the current version in its channel. This check leaves running work in place. Only the version numbers appear in the graph.
+
 Select a task, employee or department to see its **Reporting line** for that channel. The first supervisor is the employee's direct lead. A lead reports through the parent department to the director. A director who leads the top-level team appears once. A handoff shows the current sending and receiving leads separately. The original delivery record and the active reviewer remain authoritative for historical attribution and sign-off.
 
 For an active room question, [filter tasks awaiting answers](project-views.md#find-tasks-awaiting-an-answer). Owners and leads can inspect the next step and open the original question or Work notice. A read receipt alone does not answer the question.

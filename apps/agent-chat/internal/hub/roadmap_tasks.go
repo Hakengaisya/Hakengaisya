@@ -123,7 +123,8 @@ type taskBoard struct {
 		SignedBy      string                `json:"signed_by"`
 		ReviewPolicy  *domain.ReviewPolicy  `json:"review_policy"`
 		Replacement   *struct {
-			Worker string `json:"worker"`
+			GoalVersion int    `json:"goal_version"`
+			Worker      string `json:"worker"`
 		} `json:"replacement"`
 	} `json:"jobs"`
 }
