@@ -228,7 +228,8 @@ func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.Task
 		team := domain.TopologyDepartment{
 			ID: d.ID, Name: d.Name, Lead: d.Lead, Parent: d.Parent, Staff: append([]string{}, d.Staff...), Capacity: d.Capacity,
 		}
-		if req := d.CapacityRequest; req != nil && d.Capacity != nil && req.Current == *d.Capacity && req.Requested > req.Current &&
+		if req := d.CapacityRequest; req != nil && req.Revision > 0 && d.Capacity != nil && req.Current == *d.Capacity &&
+			req.Current > 0 && req.Requested > req.Current && req.Requested <= 1000 && req.Requester != req.Supervisor &&
 			req.Requester != "" && req.Requester == d.Lead && req.Supervisor != "" && req.Supervisor == leads[d.Parent] {
 			if viewer == nil || viewer.May(domain.WorkDispatch) && (viewer.Seats[r.Slug] == req.Supervisor || viewer.Seats[r.Slug] == req.Requester) {
 				team.Requested = req.Requested
@@ -246,7 +247,7 @@ func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.Task
 				} else if requester && *d.Capacity < 1000 {
 					step.Operation = "request_capacity"
 				}
-			} else if team.Requested > 0 && req.Revision > 0 && req.Requester != req.Supervisor {
+			} else if team.Requested > 0 {
 				step.Revision = req.Revision
 				if manages {
 					step.Operation = "review_capacity"

@@ -654,7 +654,7 @@ MCP clients use `update_roadmap` with `op: "route"`, the source `id` and `expect
 
 Open **Work topology** under Tasks in the server sidebar. Use **New project view** to [group channels under one project](project-views.md). An invitation can select views that include its current channels. The reporting tree follows each channel's director, nested departments, leads and staff. Expand **Outside departments** to see seats awaiting a team. Select a person, team or ticket to inspect its responsibilities. **Open in Work** goes to the selected channel and ticket, even when another channel uses the same ticket number.
 
-For an unassigned request, [select an employee](project-views.md#assign-a-queued-task) and check the start separately. The task remains in the same department. Selecting the employee in the draft has no effect until you confirm.
+For an unassigned request, [select an employee](project-views.md#assign-a-queued-task) and check the start separately. The task remains in the same department. Selecting an employee leaves work unchanged. The Hub checks queue readiness and both goal versions again before saving. A hold stops pending topology assignments and seat decisions, including owner requests from the graph.
 
 Use [the task's source links](project-views.md#trace-a-request) to check the original conversation or open its linked checklist item. The graph keeps those links separate from Work notices and questions.
 

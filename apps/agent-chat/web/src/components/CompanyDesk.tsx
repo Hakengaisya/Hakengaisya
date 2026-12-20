@@ -397,6 +397,13 @@ export function CompanyDesk({
     const requirements = needsScope ? readRequirements(form) : undefined;
     const data = Object.fromEntries(form);
     const action: Record<string, unknown> = { op: draft.op, ...data };
+    if (draft.fromTopology?.op === "assign") {
+      const {server,room,goal,currentGoal} = draft.fromTopology;
+      action.topology = {server,room,task_goal:goal,channel_goal:currentGoal};
+    } else if (draft.seatIntent) {
+      const {server,room,lead,supervisor} = draft.seatIntent;
+      action.topology = {server,room,lead,supervisor};
+    }
     if (requirements) action.requirements = requirements;
     if (op === "create" || op === "revise") action.depends_on = inputs;
     if (pendingInputs && inputs.length) action.worker = "";
@@ -1254,9 +1261,13 @@ export function CompanyDesk({
             {draft.fromTopology && op !== "assign" && <p className="company-note">{op === "follow_up"
               ? "After sending, return to this task in Work topology."
               : "After saving, follow this assignment in Work topology."}</p>}
-            {staleSeats && <div role="alert" className="company-error">This department or request changed. Reopen the current team before continuing.</div>}
+            {staleSeats && <div role="alert" className="company-error">
+              {error || "This department or request changed."} Reopen the current team before continuing.
+            </div>}
             {draft.seatIntent && !staleSeats && <small>{selectedTeam?.staff.length} of {selectedTeam?.capacity} staff seats filled · Supervisor {name(draft.seatIntent.supervisor)}</small>}
-            {staleAssignment && <div role="alert" className="company-error">This task is no longer ready to assign or its goal changed. Reopen it in Work.</div>}
+            {staleAssignment && <div role="alert" className="company-error">
+              {error || "This task is no longer ready to assign or its goal changed."} Reopen it in Work.
+            </div>}
             {op === "assign" && draft.fromTopology && draft.job && <div className="task-source">
               <strong>{draft.job.title}</strong>
               <small>Goal v{draft.job.goal_version ?? 1} · {draft.job.acceptance}</small>
@@ -1707,7 +1718,7 @@ export function CompanyDesk({
                 <input name="evidence" className="input" required maxLength={500} />
               </label>
             )}
-            {error && (
+            {error && !staleAssignment && !staleSeats && (
               <div role="alert" className="company-error">
                 {error}
               </div>

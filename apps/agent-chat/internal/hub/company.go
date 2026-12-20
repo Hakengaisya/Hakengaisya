@@ -518,6 +518,7 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 		Op        string                `json:"op"`
 		RequestID string                `json:"request_id"`
 		Source    *domain.MessageSource `json:"message_source"`
+		Topology  json.RawMessage       `json:"topology"`
 	}
 	if err = json.Unmarshal(change, &origin); err != nil {
 		return empty, domain.NewError(domain.ErrInvalidArgument, "Invalid action or chat reference.", "")
@@ -561,6 +562,11 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 		members, err := s.store.ListMembers(ctx, room.Slug, false)
 		if err != nil {
 			return empty, err
+		}
+		if origin.Topology != nil {
+			if err := checkTopologyAction(room, view, access, change); err != nil {
+				return empty, err
+			}
 		}
 		var prior json.RawMessage
 		if source != nil && source.Prepared != nil {
@@ -624,7 +630,8 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 			return s.actionView(ctx, room.Slug, view)
 		}
 		commit := &domain.CompanyCommit{
-			Delivery: delivery, Source: source, MessageSource: origin.Source, ID: result.ID, Revision: result.Revision, Board: result.Board, Targets: result.Targets,
+			RequireActiveChannel: origin.Topology != nil,
+			Delivery:             delivery, Source: source, MessageSource: origin.Source, ID: result.ID, Revision: result.Revision, Board: result.Board, Targets: result.Targets,
 			Roster: members, Session: session, MemberBoard: memberBoard, Action: change, LeadSeats: view.LeadSeats,
 			InvitedSeats: view.InvitedSeats, WorkRoles: view.WorkRoles,
 		}

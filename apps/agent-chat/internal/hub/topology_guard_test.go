@@ -1,0 +1,63 @@
+package hub
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/agent-chat/agent-chat/internal/domain"
+)
+
+func TestTopologyActionRechecksEachBoardSnapshot(t *testing.T) {
+	room := domain.Room{Slug: "dev", ServerID: "home"}
+	board := `{"director":"boss","departments":[{"id":"D1","lead":"editor","capacity":2}],"goals":[{},{}],
+		"jobs":[{"id":"T1","version":1,"state":"queued","department":"D1","goal_version":1,"writes":["proof"]}]}`
+	assign := `{"op":"assign","id":"T1","department":"D1","version":1,"worker":"writer","topology":{"server":"home","room":"dev","task_goal":1,"channel_goal":2}}`
+	check := func(snapshot, change string, a *domain.Access, valid bool) {
+		t.Helper()
+		view := domain.CompanyView{Board: json.RawMessage(snapshot)}
+		err := checkTopologyAction(room, view, a, json.RawMessage(change))
+		if (err == nil) != valid {
+			t.Fatalf("valid=%t got %v for %s", valid, err, change)
+		}
+	}
+	check(board, assign, nil, true)
+	a := &domain.Access{Role: "lead", Seats: map[string]string{"dev": "editor"}, Writable: map[string]bool{"dev": true}}
+	check(board, assign, a, true)
+	a.Work = []string{domain.WorkReview}
+	check(board, assign, a, false)
+	for _, update := range [][2]string{
+		{"home", "other"}, {"dev", "other"}, {"D1", "D2"}, {"T1", "T2"}, {"assign", "stopped"},
+		{`"version":1`, `"version":2`}, {`"channel_goal":2`, `"channel_goal":1`}, {`"task_goal":1`, `"task_goal":2`},
+	} {
+		check(board, strings.Replace(assign, update[0], update[1], 1), nil, false)
+	}
+	check(strings.Replace(board, "[{},{}]", "[{},{},{}]", 1), assign, nil, false)
+	check(strings.Replace(board, `"queued"`, `"assigned"`, 1), assign, nil, false)
+	check(strings.Replace(board, `"jobs":[`, `"jobs":[{"id":"T2","state":"working","writes":["proof/page"]},`, 1), assign, nil, false)
+	seats := `{"op":"capacity","version":0,"department":"D1","topology":{"server":"home","room":"dev","lead":"editor","supervisor":"boss"}}`
+	check(board, seats, nil, true)
+	check(strings.Replace(board, "editor", "other", 1), seats, nil, false)
+	check(strings.Replace(board, "boss", "other", 1), seats, nil, false)
+	check(strings.Replace(board, `"capacity":2`, `"capacity":2,"capacity_revision":9`, 1), seats, nil, false)
+	room.Paused = true
+	check(board, assign, nil, false)
+	check(board, seats, nil, false)
+}
+
+func TestTopologyOmitsMalformedSeatRequests(t *testing.T) {
+	const original = `{"director":"boss","departments":[{"id":"D1","lead":"editor","capacity":2,
+		"capacity_request":{"revision":5,"current":2,"requested":3,"requested_by":"editor","supervisor":"boss"}}]}`
+	for _, update := range [][2]string{
+		{`"revision":5`, `"revision":0`}, {`"requested":3`, `"requested":1001`}, {"editor", "boss"},
+	} {
+		var board taskBoard
+		if err := json.Unmarshal([]byte(strings.ReplaceAll(original, update[0], update[1])), &board); err != nil {
+			t.Fatal(err)
+		}
+		team := projectTopology(domain.Room{Slug: "dev"}, &board, nil, nil).Departments[0]
+		if team.Requested != 0 || team.SeatAction != nil {
+			t.Fatalf("invalid seat request: %+v", team)
+		}
+	}
+}

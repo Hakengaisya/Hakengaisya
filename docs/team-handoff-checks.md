@@ -20,6 +20,12 @@ Use a disposable project for the first run. Give each participant a separate, sc
 3. Keep a draft open while a worker claims the task. Verify the draft cannot override the claim. Repeat with a channel hold and a goal change.
 4. Confirm a valid assignment. After a restart the task should still be **Not started**, with the original message and intended worker. Have the worker start it and compare the other dispatches. Record live client and deliverable checks separately.
 
+## D05 · Delayed topology confirmations
+
+1. Open a queued v1 task under channel goal v2. Delay the unchanged assignment request after confirming. In a second session, change only the channel goal to v3. Release the original request and check for a refusal with no board revision, event, notice or dispatch. Reopen under v3 and confirm that the task still uses v1.
+2. Repeat in separate trials with a new overlapping write reservation, a paused channel and a consumed final chat turn. Verify the untouched assignment after resuming. Hold a seat approval the same way.
+3. Check a hold introduced after policy evaluation at the transaction boundary. Keep the ordinary owner controls and the verified stop receipt working under their existing rules.
+
 ## D03 · Trace a request from topology
 
 1. Queue a task from a chat message. Attach it to the second item on a list that a worker cannot see. The owner should see both links and the worker should see only the chat link. Check that inspecting the task leaves the worker's read position unchanged.

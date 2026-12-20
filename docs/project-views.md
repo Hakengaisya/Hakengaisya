@@ -50,6 +50,8 @@ Select **Unassigned** and open a task. **Assign employee** is available to the o
 
 The Work draft shows the objective, goal version and acceptance check. Expand **Compare employees** to see available evidence. Choose an eligible member of the department and confirm. **Back** leaves the queue unchanged. The graph returns to the selected project and channel. If another employee claimed the task while the draft was open, check the new assignment before acting.
 
+The Hub checks the task's own goal and the channel goal separately on each attempt. A v1 brief can still be assigned when you open it under v2. If the channel changes to v3 while confirmation is in transit, reopen the task. A newly reserved write path, a pause or an exhausted turn budget also prevents a late assignment.
+
 The assigned task appears under **Not started** until the employee starts it. Assignment alone gives no evidence of an active model session or a completed deliverable.
 
 ## Ask the current employee
@@ -78,7 +80,7 @@ A lead with dispatch access can use **Request seats** to propose a new total. Fo
 
 The immediate supervisor with dispatch access or the owner can choose **Review request**. Read the request in Work, choose a decision and confirm it. A decline needs a reason. The requesting lead can withdraw a pending request. If someone replaced the request, reopen it even if the new total looks identical.
 
-With no request pending, the supervisor or owner can choose **Change capacity** directly. The new limit does not invite people, assign work or start clients. Use **Staff** in Work to fill a vacancy.
+A hold that begins before the Hub saves a topology decision prevents the update. Reopen the department when the channel resumes. With no request pending, the supervisor or owner can choose **Change capacity** directly. The new limit does not invite people, assign work or start clients. Use **Staff** in Work to fill a vacancy.
 
 ## Inspect project history
 

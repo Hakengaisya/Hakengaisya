@@ -172,6 +172,9 @@ func commitCompany(ctx context.Context, tx *sql.Tx, slug string, actor domain.Me
 	    COALESCE((SELECT revision FROM company_rooms WHERE room_slug=?),0) FROM rooms WHERE slug=?`, slug, slug).Scan(&archived, &held, &revision); err != nil {
 		return err
 	}
+	if held && c.RequireActiveChannel {
+		return badInput("The channel is on hold. Refresh Work topology before continuing.")
+	}
 	if held && c.IsFollowUp() {
 		return badInput("Resume the channel before following up.")
 	}

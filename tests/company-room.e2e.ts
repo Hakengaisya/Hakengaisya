@@ -511,10 +511,54 @@ test('a queued request keeps its source through explicit assignment, restart and
   await lead.tool('set_status', { member_id: lead.member, status: 'online' });
   const assign = { op: 'assign', id: job.id, version: job.version, worker: worker.member };
   await assert.rejects(other.web(assign), /department lead/);
+  const topology = { server: 'home', room: 'general', task_goal: 1, channel_goal: 1 };
+  const delayed = { ...assign, department, topology };
+  const position = async () => {
+    const room = await hub.request<{ room: { latest_seq: number } }>('rooms/general');
+    const view = await hub.owner();
+    return [
+      room.room.latest_seq,
+      view.revision,
+      view.board.jobs[0].state,
+      view.board.jobs[0].worker,
+    ];
+  };
   await hub.request('rooms/general', 'PATCH', { paused: true });
   assert.equal((await read()).can_assign, undefined);
-  await hub.request('rooms/general', 'PATCH', { paused: false });
-  const assigned = await lead.web(assign);
+  const paused = await position();
+  await assert.rejects(hub.owner(delayed), /on hold/);
+  assert.deepEqual(await position(), paused);
+  await hub.request('rooms/general', 'PATCH', { paused: false, max_auto_turns: 1 });
+  await lead.tool('post_message', { member_id: lead.member, content: 'Last available turn' });
+  assert.equal((await read()).can_assign, undefined);
+  const full = await position();
+  await assert.rejects(hub.owner(delayed), /on hold/);
+  assert.deepEqual(await position(), full);
+  const ownerCapacity = await hub.owner({ op: 'capacity', department, capacity: 2, version: 0 });
+  assert.equal(ownerCapacity.board.departments[0].capacity, 2);
+  await hub.request('rooms/general', 'PATCH', { max_auto_turns: 50 });
+  await hub.owner({
+    op: 'revise_goal',
+    goal: {
+      version: 1,
+      objective: 'New project goal',
+      reason: 'Check the next issue',
+      criteria: [],
+      constraints: [],
+      decisions: [],
+    },
+  });
+  const changed = await position();
+  await assert.rejects(hub.owner(delayed), /channel goal changed/);
+  await assert.rejects(lead.web(delayed), /channel goal changed/);
+  await assert.rejects(
+    hub.owner({ ...delayed, topology: { ...topology, channel_goal: 2, task_goal: 2 } }),
+    /task changed/i,
+  );
+  await assert.rejects(hub.owner({ ...delayed, topology: null }), /topology selection/);
+  assert.deepEqual(await position(), changed);
+  const assigned = await lead.web({ ...delayed, topology: { ...topology, channel_goal: 2 } });
+  assert.equal(assigned.board.jobs[0].goal_version, 1);
   assert.equal(assigned.board.jobs[0].state, 'assigned');
   await assert.rejects(lead.web(assign), /task changed/i);
   await hub.stop();
@@ -1541,6 +1585,16 @@ test('seat approvals survive a restart and concurrent decisions keep the worker 
   assert.equal(again.receipt?.reused, true);
   assert.equal((await worker.inbox()).capacity_requests, undefined);
   const review = { op: 'approve_capacity', department, version: pending.revision };
+  const selection = {
+    server: 'home',
+    room: 'general',
+    lead: manager.member,
+    supervisor: director.member,
+  };
+  await hub.request('rooms/general', 'PATCH', { paused: true });
+  await assert.rejects(hub.owner({ ...review, topology: selection }), /on hold/);
+  await hub.request('rooms/general', 'PATCH', { paused: false });
+  assert.equal((await hub.owner()).revision, created.revision);
   await assert.rejects(other.act(review), /direct supervisor/);
   await assert.rejects(manager.web(review), /direct supervisor/);
   await assert.rejects(director.web({ ...review, op: 'withdraw_capacity' }), /Only the requester/);
@@ -1571,7 +1625,7 @@ test('seat approvals survive a restart and concurrent decisions keep the worker 
   assert.equal(item.revision, request.revision);
   assert.equal(item.requested_by, manager.member);
   assert.equal(item.reason, 'Only invoice receipts');
-  const decision = { ...review, version: item.revision };
+  const decision = { ...review, version: item.revision, topology: selection };
   const results = await Promise.allSettled([parent.act(decision), hub.owner(decision)]);
   assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
   const lost = results.find((r) => r.status === 'rejected');
