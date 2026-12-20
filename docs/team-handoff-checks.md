@@ -155,6 +155,7 @@ Hold a disposable staging directory open without delete sharing. Release it duri
 2. In **Assign**, order by cost, time, input, accepted work, resubmission share and cache rate. Verify that missing values sort last, ties keep the original team order and coverage reflects accepted work with complete data.
 3. Filter to available employees and check the separate assignment selector. No comparison action should preselect an employee, reserve work or submit a change. Check a stale response after a role change and verify another department cannot see private evidence.
 4. Submit separate pages from two employees for review. Queue a task covering both pages and a task outside those paths. Inspect the first task in Work, HTTP and MCP across a restart. Check both reviews are identified separately and the unrelated task remains available. Accept one page and return the other while keeping the assignment dialog open. Verify the selector refreshes after each decision without submitting or preselecting anyone.
+5. Have the director lead two top-level departments. Submit a delivery in one and compare the director for a queued task touching the same files in the other. Check for a generic review hold, no outside review ID in the employee field and no outside usage. Verify independent work remains available. Accept the original submission through an independent vote and check that the hold clears without assignment.
 
 ## D14 · Reported usage for a handoff or replacement
 

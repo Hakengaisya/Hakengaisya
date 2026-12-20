@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { evidenceValue, orderEvidence, reviewReservation, type SeatEvidence, type Order } from "../src/assignmentEvidence.ts";
+import { evidenceValue, orderEvidence, reviewReservation, reviewWaitLabel, type SeatEvidence, type Order } from "../src/assignmentEvidence.ts";
 
 const unknown: SeatEvidence = {
   member:"first",availability:"available",submissions:0,rework:0,
@@ -36,6 +36,11 @@ test("employee review holds follow the current board and identify each overlappi
   assert.equal(reviewReservation(q,[a,b],"sam"),a.id);
   assert.equal(reviewReservation(q,[a,b],"ash"),b.id);
   assert.equal(reviewReservation(q,[a,b],"lee"),undefined);
+  const other = {...q,review_holds:{sam:"other_department"}};
+  assert.equal(reviewReservation(other,[a,b],"sam"),"other_department");
+  assert.equal(reviewWaitLabel("other_department"),"Review in another team");
+  assert.equal(reviewWaitLabel(a.id),"Waiting on T1");
+  assert.equal(reviewReservation({...other,blocked_by:undefined},[a,b],"sam"),undefined);
   assert.equal(reviewReservation(q,[a,{...b,state:"accepted"}],"ash"),undefined);
   assert.equal(reviewReservation(q,[a,{...b,department:"D4"}],"ash"),undefined);
   assert.equal(reviewReservation({...q,blocked_by:undefined},[a,b],"ash"),undefined);

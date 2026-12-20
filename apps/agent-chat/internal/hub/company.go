@@ -108,12 +108,12 @@ func publicCompany(ctx context.Context, slug string, view domain.CompanyView) (d
 		return domain.CompanyView{}, err
 	}
 	managed := make(map[string]bool)
-	if a != nil && a.Writable[slug] && a.May(domain.WorkDispatch) && len(board["departments"]) > 0 {
+	if (a == nil || a.Writable[slug] && a.May(domain.WorkDispatch)) && len(board["departments"]) > 0 {
 		if err := json.Unmarshal(board["departments"], &tasks.Departments); err != nil {
 			return domain.CompanyView{}, err
 		}
 		for _, team := range tasks.Departments {
-			if team.Lead != "" && team.Lead == a.Seats[slug] {
+			if a != nil && team.Lead != "" && team.Lead == a.Seats[slug] {
 				managed[team.ID] = true
 			}
 		}

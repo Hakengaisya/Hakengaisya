@@ -467,20 +467,33 @@ func (tb *taskBoard) queueStatus() map[string]taskHold {
 	return held
 }
 
-// The queue reports the first conflict. Assignment also needs each producer's own review.
+const outsideReview = "other_department"
+
+// A director can lead multiple departments. Prefer a local reference and keep other reviews anonymous.
 func (tb *taskBoard) reviewReservations(index int) map[string]string {
 	job := tb.Jobs[index]
+	lead, staff, _ := tb.department(job.Department)
 	var held map[string]string
 	for _, other := range tb.Jobs {
-		if other.State != "review" || other.Worker == "" || other.Department != job.Department ||
-			other.Workspace.PathKey != job.Workspace.PathKey || held[other.Worker] != "" ||
-			!writePathsOverlap(job.Writes, other.Writes) {
+		id := other.Worker
+		if other.State != "review" || id == "" || other.Workspace.PathKey != job.Workspace.PathKey ||
+			held[id] != "" && held[id] != outsideReview {
+			continue
+		}
+		ref := other.ID
+		if other.Department != job.Department {
+			if id != lead && !slices.Contains(staff, id) {
+				continue
+			}
+			ref = outsideReview
+		}
+		if !writePathsOverlap(job.Writes, other.Writes) {
 			continue
 		}
 		if held == nil {
 			held = make(map[string]string)
 		}
-		held[other.Worker] = other.ID
+		held[id] = ref
 	}
 	return held
 }

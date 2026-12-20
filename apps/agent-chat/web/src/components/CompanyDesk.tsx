@@ -26,7 +26,7 @@ import { currentWait, type ListedJob } from "../taskWait";
 import "../styles/company.css";
 import { TaskFollowUps, followUpBlocker, sessionLabel, type FollowUp } from "./TaskFollowUp";
 import { AssignmentEvidence } from "./AssignmentEvidence";
-import { reviewReservation } from "../assignmentEvidence";
+import { reviewReservation, reviewWaitLabel } from "../assignmentEvidence";
 import { changeImpact, latestReplacement } from "../changeImpact";
 import { RequirementsForm, requirementsLabel, readRequirements, type TaskRequirements } from "./TaskRequirements";
 import {
@@ -523,7 +523,10 @@ export function CompanyDesk({
   const unanswered = draft?.job ? view?.unanswered_follow_ups?.[draft.job.id]?.length ?? 0 : 0;
   const followTarget = employees.find(m => m.member_id === draft?.job?.worker);
   const currentJob = jobs.find(j => j.id === draft?.job?.id);
-  const reviewHold = (id: string) => op === "assign" ? reviewReservation(currentJob,jobs,id) : undefined;
+  const reviewHold = (id: string) => {
+    const ref = op === "assign" ? reviewReservation(currentJob,jobs,id) : undefined;
+    return ref && reviewWaitLabel(ref);
+  };
   const staleSeats = !!draft?.seatIntent && !currentSeatAction(draft.seatIntent,selectedTeam);
   const staleAssignment = op === "assign" && !!draft?.fromTopology && (!selectedTeam || !mayAssign(selectedTeam) ||
     !matchesAssignment(draft.fromTopology,room.server_id,room.slug,currentJob,board?.goal_version ?? 1));
@@ -1624,7 +1627,7 @@ export function CompanyDesk({
                           : !executable(id)
                             ? " · No execution access"
                             : reviewHold(id)
-                              ? " · Waiting on " + reviewHold(id)
+                              ? " · " + reviewHold(id)
                               : isBusy(id)
                                 ? " · Busy"
                                 : id === draft.job?.worker

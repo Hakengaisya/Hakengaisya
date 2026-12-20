@@ -79,7 +79,7 @@ export function AssignmentEvidence({ room, task, version, revision, requirements
           const review = row.availability === "review_hold" && held(row.member);
           return (
             <article key={row.member} data-available={row.availability === "available"}>
-              <header><b>{name(row.member)}</b><small>{review ? "Waiting on " + review : row.availability === "no_execute" ? "No execution access" : row.availability.replaceAll("_", " ")}</small></header>
+              <header><b>{name(row.member)}</b><small>{review ? review : row.availability === "no_execute" ? "No execution access" : row.availability.replaceAll("_", " ")}</small></header>
               {row.submissions ? (
                 <>
                   <small>{count(a.tasks)} accepted · {count(row.submissions)} submitted · {count(row.rework)} resubmitted ({(row.rework / row.submissions).toLocaleString(undefined,{style:"percent",maximumFractionDigits:1})})</small>

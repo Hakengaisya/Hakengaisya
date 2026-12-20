@@ -83,6 +83,34 @@ func TestReviewReservationsIdentifyEachProducerWithinOneWorkspace(t *testing.T) 
 	check(lead, nil)
 }
 
+func TestSharedDirectorReviewPrefersALocalReference(t *testing.T) {
+	const data = `{"director":"boss","departments":[{"id":"D1","lead":"boss"},{"id":"D2","lead":"boss"}],"jobs":[
+		{"id":"T1","state":"review","department":"D1","worker":"boss","writes":["print/page"]},
+		{"id":"T2","state":"review","department":"D2","worker":"boss","writes":["print/cover"]},
+		{"id":"T3","state":"queued","department":"D2","title":"Assemble issue","writes":["print"]}
+	]}`
+	var board taskBoard
+	if err := json.Unmarshal([]byte(data), &board); err != nil {
+		t.Fatal(err)
+	}
+	check := func(expected string) {
+		t.Helper()
+		if got := board.reviewReservations(2)["boss"]; got != expected {
+			t.Fatalf("got %q, want %q", got, expected)
+		}
+	}
+	check("T2")
+	board.Jobs[1].State = "accepted"
+	check(outsideReview)
+	board.Jobs[0].Workspace.PathKey = "separate"
+	check("")
+	board.Jobs[0].Workspace.PathKey = ""
+	board.Jobs[0].Worker = "unrelated"
+	if got := board.reviewReservations(2); len(got) != 0 {
+		t.Fatalf("unrelated employee: %v", got)
+	}
+}
+
 func TestReviewReservesScopeWithoutOccupyingProducer(t *testing.T) {
 	var board taskBoard
 	err := json.Unmarshal([]byte(`{"jobs":[

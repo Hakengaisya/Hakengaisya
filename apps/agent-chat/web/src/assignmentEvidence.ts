@@ -16,8 +16,13 @@ type ReviewTask = {
 export function reviewReservation(job: ReviewTask | undefined, jobs: ReviewTask[], employee: string) {
   if (!job || job.state !== "queued" || !job.blocked_by) return;
   const id = job.review_holds?.[employee] ?? job.blocked_by;
+  if (id === "other_department") return id;
   return jobs.find(t => t.id === id && t.state === "review" && t.worker === employee &&
     t.department === job.department)?.id;
+}
+
+export function reviewWaitLabel(ref: string) {
+  return ref === "other_department" ? "Review in another team" : "Waiting on " + ref;
 }
 
 export const orders = {

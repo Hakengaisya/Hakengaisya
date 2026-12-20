@@ -3174,6 +3174,88 @@ test('compact Work updates return the selected task without repeating the channe
   assert.ok(Buffer.byteLength(JSON.stringify(item)) < Buffer.byteLength(JSON.stringify(normal)));
 });
 
+test('a director serving two teams sees a generic review hold without cross-team history', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Editor');
+  const peer = await hub.invite('Independent reviewer');
+  await lead.act({ op: 'open', title: 'New issue' });
+  const team = async (title: string) => {
+    const id = (await lead.act({ op: 'department', member: lead.member, title, capacity: 1 }))
+      .receipt?.id;
+    assert.ok(id);
+    return id;
+  };
+  const a = await team('Production');
+  const b = await team('Review');
+  const create = async (department: string, title: string, scope: string, worker?: string) => {
+    const id = (
+      await lead.act({
+        op: 'create',
+        department,
+        title,
+        worker,
+        writes: [scope],
+        acceptance: 'Verified',
+      })
+    ).receipt?.id;
+    assert.ok(id);
+    return id;
+  };
+  const id = await create(a, 'Check layout', 'private-manuscript/page', lead.member);
+  await lead.act({ op: 'start', id, version: 1 });
+  const target = await create(b, 'Publish', 'private-manuscript');
+  const free = await create(b, 'Index', 'private-manuscript-index');
+  await lead.act({
+    op: 'submit',
+    id,
+    version: 2,
+    result: 'Production result',
+    evidence: 'Page checked',
+    usage: { input_tokens: 100, output_tokens: 20, cost_usd: 0.25 },
+  });
+  const compare = async (task: string) => lead.tool('company_board', { compare_task: task });
+  const held = await compare(target);
+  assert.deepEqual(await hub.request(`rooms/general/company?compare_task=${target}`), held);
+  assert.equal(held.members.length, 1);
+  assert.equal(held.members[0].availability, 'review_hold');
+  assert.equal(held.members[0].submissions, 0);
+  assert.equal(held.members[0].accepted.mean_cost_usd, null);
+  assert.doesNotMatch(
+    JSON.stringify(held),
+    /private-manuscript|Production|binding|conversation_ref/,
+  );
+  const queued = async (token?: string) =>
+    (await hub.request<Board>('rooms/general/company', 'GET', undefined, token)).board.jobs.find(
+      (t) => t.id === target,
+    );
+  for (const token of [undefined, lead.token]) {
+    const card = await queued(token);
+    assert.equal(card?.blocked_by, id);
+    assert.deepEqual(card?.review_holds, { [lead.member]: 'other_department' });
+  }
+  assert.equal((await queued(peer.token))?.review_holds, undefined);
+  await assert.rejects(peer.tool('company_board', { compare_task: target }), /department lead/);
+  assert.equal((await compare(free)).members[0].availability, 'available');
+  await assert.rejects(
+    lead.act({ op: 'assign', id: target, version: 1, worker: lead.member }),
+    /under review/,
+  );
+  await peer.act({
+    op: 'vote',
+    id,
+    version: 3,
+    decision: 'approve',
+    note: 'Checked',
+    evidence: 'Page verified',
+  });
+  assert.equal((await queued())?.state, 'queued');
+  assert.equal((await queued())?.review_holds, undefined);
+  const ready = await compare(target);
+  assert.equal(ready.members[0].availability, 'available');
+  assert.equal(ready.members[0].submissions, 0);
+});
+
 test('assignment evidence follows each overlapping review across restart and decisions', {
   timeout: 30000,
 }, async (t) => {
