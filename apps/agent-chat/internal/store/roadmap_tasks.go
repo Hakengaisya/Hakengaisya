@@ -112,6 +112,11 @@ func updateTaskLinks(ctx context.Context, tx *sql.Tx, slug string, c *domain.Com
 		return err
 	}
 	if c.Source != nil {
+		if c.Source.Prepared != nil {
+			if err := commitContinuation(ctx, tx, slug, c); err != nil {
+				return err
+			}
+		}
 		if a := domain.Scope(ctx); a != nil {
 			_, granted, err := planningAccess(ctx, tx, a, slug, c.Source.Room)
 			if err != nil {

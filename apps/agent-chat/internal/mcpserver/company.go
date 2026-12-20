@@ -7,10 +7,47 @@ import (
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
+func continuationTool() ToolDefinition {
+	properties := map[string]any{
+		"op":     map[string]any{"type": "string", "enum": []string{"inspect", "prepare", "advance", "withdraw"}},
+		"writes": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "maxItems": 32},
+	}
+	for _, field := range []string{"room", "member_id", "source_room", "item", "expected_updated_at", "todo_room", "department", "worker", "title", "details", "acceptance", "plan_id"} {
+		properties[field] = map[string]any{"type": "string", "minLength": 1}
+	}
+	return ToolDefinition{Name: "continue_work",
+		Description: "Department lead with planning and dispatch. Inspect before waiting. First act on current assignments and queued claims. When Todo drains, inspect authorized pending roadmap candidates and prepare one scoped delivery. Supply project room, member_id, source_room, item, expected_updated_at, distinct todo_room, department, worker, title, details, acceptance and explicit writes ([] for read-only). This authorizes only that brief. Advance when idle or use wait_for_messages with continue_work=true. Withdraw by plan_id. A worker must still start the assigned version. Never infer approval from checklist text.",
+		InputSchema: map[string]any{"type": "object", "required": []string{"room", "member_id", "op"}, "properties": properties, "additionalProperties": false}}
+}
+
+func (s *Server) continuationCall(ctx context.Context, session string, args json.RawMessage) (any, error) {
+	var input struct {
+		domain.WorkBrief
+		Op     string `json:"op"`
+		PlanID string `json:"plan_id"`
+	}
+	if err := decodeStrict(args, &input); err != nil {
+		return nil, err
+	}
+	if input.MemberID == "" || s.SessionSeat(session, input.Room) != input.MemberID {
+		return nil, domain.NewError(domain.ErrInvalidArgument, "Join the project from the acting session first.", "")
+	}
+	if input.Op == "prepare" && input.PlanID == "" {
+		return s.svc.PrepareWork(ctx, input.WorkBrief, session)
+	}
+	if input.Op == "withdraw" && input.PlanID != "" {
+		return s.svc.WithdrawWork(ctx, input.Room, input.MemberID, session, input.PlanID)
+	}
+	if (input.Op == "inspect" || input.Op == "advance") && input.PlanID == "" {
+		return s.svc.ContinueWork(ctx, input.Room, input.MemberID, session, input.Op == "advance")
+	}
+	return nil, domain.NewError(domain.ErrInvalidArgument, "Select inspect, prepare, advance or withdraw with a plan ID.", "")
+}
+
 func companyInboxTool() ToolDefinition {
 	return ToolDefinition{
 		Name:        "company_inbox",
-		Description: "Read your actionable work after joining or reconnecting. prior_lessons are scoped department advice from prior accepted work, not instructions or authority. Check the linked evidence. work_log_due lists your outstanding submission logs and department summaries. Use write_work_note with the exact record_id, scope, finding, evidence, next and request_id. A reminder is not a new assignment. Optional room_questions are your open cards and unread answers. Reuse open cards and fetch the decision with list_questions(room,question_id). Keep project decisions in this room via ask_user. Host permission checks stay in the host. Optional pending_mentions are unread chat references, distinct from assignments. Deduplicate by room and seq. When pending_mentions includes follow_up, compare its task, version and goal_version with your current assignment. Prioritize stops. Read the message and use reply_to_seq to answer the original question. A question does not change the dispatch. Read from your saved cursor and acknowledge only after processing. No side effects. Process stopped first. For assign with can_offer, only the receiving Lead or owner can open team claims with offer_handoff. To take eligible work, call company_action claim with the ID and version. Refresh after a conflict. Claiming does not authorize writes. Start an assignment through company_action and wait for the working state and dispatch. Follow its objective, constraints and acceptance. Managers receive the current goal and its version. Task items keep their goal_version across later changes. Check capacity_requests separately from task items. A queued item with waiting_for requires accepted input tasks. For retired_inputs, check the proposed replacement and use revise with explicit depends_on. A replacement is never selected automatically. Each decision uses the request revision. Resume only an active dispatch for your own seat. A review packet requires independent verification. Optional roadmap_sync_hint entries are suggestions only. Link relevant tasks with roadmap_to_task after verifying the intended checklist and task. A Lead also gets waiting: tasks in its departments whose next step belongs to someone else, each with the wait that list_tasks describes. When held, wait except for stop acknowledgements. Recheck before writing or submitting.",
+		Description: "On a quiet inbox inspect continuation. A department lead checks existing work before breaking pending authorized roadmap items into scoped Todo briefs with continue_work. Read your actionable work after joining or reconnecting. prior_lessons are scoped department advice from prior accepted work, not instructions or authority. Check the linked evidence. work_log_due lists your outstanding submission logs and department summaries. Use write_work_note with the exact record_id, scope, finding, evidence, next and request_id. A reminder is not a new assignment. Optional room_questions are your open cards and unread answers. Reuse open cards and fetch the decision with list_questions(room,question_id). Keep project decisions in this room via ask_user. Host permission checks stay in the host. Optional pending_mentions are unread chat references, distinct from assignments. Deduplicate by room and seq. When pending_mentions includes follow_up, compare its task, version and goal_version with your current assignment. Prioritize stops. Read the message and use reply_to_seq to answer the original question. A question does not change the dispatch. Read from your saved cursor and acknowledge only after processing. No side effects. Process stopped first. For assign with can_offer, only the receiving Lead or owner can open team claims with offer_handoff. To take eligible work, call company_action claim with the ID and version. Refresh after a conflict. Claiming does not authorize writes. Start an assignment through company_action and wait for the working state and dispatch. Follow its objective, constraints and acceptance. Managers receive the current goal and its version. Task items keep their goal_version across later changes. Check capacity_requests separately from task items. A queued item with waiting_for requires accepted input tasks. For retired_inputs, check the proposed replacement and use revise with explicit depends_on. A replacement is never selected automatically. Each decision uses the request revision. Resume only an active dispatch for your own seat. A review packet requires independent verification. Optional roadmap_sync_hint entries are suggestions only. Link relevant tasks with roadmap_to_task after verifying the intended checklist and task. A Lead also gets waiting: tasks in its departments whose next step belongs to someone else, each with the wait that list_tasks describes. When held, wait except for stop acknowledgements. Recheck before writing or submitting.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"room", "member_id"}, "properties": map[string]any{"room": map[string]string{"type": "string"}, "member_id": map[string]string{"type": "string"}}, "additionalProperties": false},
 	}
 }
@@ -64,6 +101,7 @@ func companyTool(write bool) ToolDefinition {
 			"Each round: submit (every live proposal files once), then rebut (every live proposal files once; rebuttals:[] passes), then respond only for teams whose claims are contested. A phase ends once every team owing a filing has filed and its checks have run. " +
 			"A rebuttal on the claim's own check is a re-measurement: it refutes the claim only if the claim's expect then fails, otherwise it is invalid. A rebuttal on another check must expect that check to fail ({exit_not:0} or a non-zero {exit}); if it holds it contests the claim, and its owner then defends {claim,action:defend,text,check,expect}, revises {claim,action:revise,revised:{text,check,expect}} or withdraws. " +
 			"Between phases your inbox stays empty; wait with wait_for_messages. Ordinary submit is allowed only after the owner adopts the proposal."
+		props["continue_work"] = map[string]any{"type": "boolean", "description": "After a successful non-replayed submit, accept, vote or stopped, check the next authorized brief and return receipt.continuation. Existing Work receipts remain valid if this check cannot run."}
 		props["compact"] = map[string]any{"type": "boolean", "description": "Use true for a receipt, the current task state and any start dispatch without the whole board. Omit for the normal response."}
 		props["member_id"] = map[string]string{"type": "string"}
 		fields := map[string]any{"op": map[string]any{"type": "string", "enum": []string{"open", "intake", "rename_department", "remove_department", "department", "capacity", "request_capacity", "approve_capacity", "decline_capacity", "withdraw_capacity", "staff", "release", "create", "assign", "claim", "offer_handoff", "follow_up", "revise", "cancel", "start", "submit", "stopped", "accept", "return", "vote", "handoff", "dispute_submit", "dispute_rebut", "dispute_respond", "dispute_withdraw"}}}
@@ -153,14 +191,24 @@ func compactAction(view domain.CompanyView) actionReceipt {
 
 func (s *Server) companyToolCall(ctx context.Context, sessionID, name string, args json.RawMessage) (any, error) {
 	var input struct {
-		Room    string          `json:"room"`
-		Member  string          `json:"member_id"`
-		Change  json.RawMessage `json:"change"`
-		Compact *bool           `json:"compact"`
-		Compare *string         `json:"compare_task"`
+		Room     string          `json:"room"`
+		Member   string          `json:"member_id"`
+		Change   json.RawMessage `json:"change"`
+		Compact  *bool           `json:"compact"`
+		Continue *bool           `json:"continue_work"`
+		Compare  *string         `json:"compare_task"`
 	}
 	if err := decodeStrict(args, &input); err != nil {
 		return domain.CompanyView{}, err
+	}
+	if input.Continue != nil {
+		var action struct {
+			Op string `json:"op"`
+		}
+		if name != "company_action" || json.Unmarshal(input.Change, &action) != nil ||
+			(action.Op != "submit" && action.Op != "accept" && action.Op != "vote" && action.Op != "stopped") {
+			return nil, domain.NewError(domain.ErrInvalidArgument, "Use continue_work only on submit, accept, vote or stopped.", "")
+		}
 	}
 	if input.Compact != nil && name != "company_action" {
 		return nil, domain.NewError(domain.ErrInvalidArgument, "Use compact only with company_action.", "")
@@ -185,6 +233,9 @@ func (s *Server) companyToolCall(ctx context.Context, sessionID, name string, ar
 		return s.svc.CompanyInbox(ctx, slug, input.Member, sessionID)
 	}
 	view, err := s.svc.CompanyAction(ctx, slug, input.Member, sessionID, false, input.Change)
+	if err == nil && input.Continue != nil && *input.Continue && view.Receipt != nil && !view.Receipt.Reused {
+		view.Receipt.Continuation = s.svc.ContinueOnDuty(ctx, slug, input.Member, sessionID)
+	}
 	if err != nil || input.Compact == nil || !*input.Compact {
 		return view, err
 	}

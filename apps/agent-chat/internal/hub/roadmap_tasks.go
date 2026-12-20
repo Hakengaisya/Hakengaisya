@@ -60,7 +60,8 @@ func (s *Service) TaskList(ctx context.Context, serverID string, includeDecision
 
 // taskBoard is the part of a Work channel's board the task list and roadmap links read.
 type taskBoard struct {
-	Director    string `json:"director"`
+	Goals       []json.RawMessage `json:"goals"`
+	Director    string            `json:"director"`
 	Departments []struct {
 		ID     string   `json:"id"`
 		Name   string   `json:"name"`
@@ -436,6 +437,7 @@ func (tb *taskBoard) queueStatus() map[string]taskHold {
 
 func writePathsOverlap(paths, other []string) bool {
 	for _, path := range paths {
+		path = strings.ToLower(path)
 		for _, w := range other {
 			reserved := strings.ToLower(w)
 			if path == reserved || strings.HasPrefix(path, reserved+"/") || strings.HasPrefix(reserved, path+"/") {

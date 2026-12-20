@@ -8,7 +8,7 @@ import (
 
 // waitChannels runs an all-channel wait for an invitation key. The watched seats become wait
 // bindings of the session only: Work actions in a channel still need join_room there.
-func (s *Server) waitChannels(ctx context.Context, sessionID string, timeoutSec int, onlyMentions bool, after map[string]int64, wrap func(error) CallToolResult) CallToolResult {
+func (s *Server) waitChannels(ctx context.Context, sessionID string, timeoutSec int, onlyMentions bool, after map[string]int64, advance bool, wrap func(error) CallToolResult) CallToolResult {
 	res, err := s.svc.WaitForMessages(ctx, domain.WaitForMessagesInput{
 		AllChannels:  true,
 		AfterSeqs:    after,
@@ -37,5 +37,30 @@ func (s *Server) waitChannels(ctx context.Context, sessionID string, timeoutSec 
 			sess.setWaitSeat(c.Room, c.MemberID)
 		}
 	}
+	if advance && res.TimedOut {
+		s.continueAfterWait(ctx, sessionID, &res, res.Channels)
+	}
 	return toolJSONResult(res, false)
+}
+
+func (s *Server) continueAfterWait(ctx context.Context, session string, result *domain.WaitForMessagesResult, seats []domain.ChannelSeat) {
+	a := domain.Scope(ctx)
+	if a == nil || !a.May(domain.WorkPlan) || !a.May(domain.WorkDispatch) {
+		return
+	}
+	for _, seat := range seats {
+		if seat.MemberID == "" || s.SessionSeat(session, seat.Room) != seat.MemberID {
+			continue
+		}
+		next := s.svc.ContinueOnDuty(ctx, seat.Room, seat.MemberID, session)
+		if next == nil {
+			continue
+		}
+		if result.Continuation == nil || next.Action == "assigned" || next.PlanID != "" {
+			result.Continuation = next
+		}
+		if next.Action == "assigned" {
+			return
+		}
+	}
 }

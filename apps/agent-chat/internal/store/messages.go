@@ -847,6 +847,7 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 		} else if member.Status == domain.StatusWorking {
 			nextStatus = domain.StatusWorking
 		}
+		automatic := in.Company != nil && in.Company.Source != nil && in.Company.Source.Prepared != nil
 		readTarget := newSeq
 		if stale && in.ExpectedLastSeq != nil {
 			readTarget = *in.ExpectedLastSeq
@@ -855,7 +856,7 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 			UPDATE members
 			SET status = ?, last_read_seq = MAX(last_read_seq, ?), last_delivered_seq = MAX(last_delivered_seq, ?), last_seen_at = ?
 			WHERE member_id = ? AND NOT ?
-		`, string(nextStatus), readTarget, newSeq, nowStr, member.MemberID, systemAuthor); err != nil {
+		`, string(nextStatus), readTarget, newSeq, nowStr, member.MemberID, systemAuthor || automatic); err != nil {
 			return fmt.Errorf("update member after post: %w", err)
 		}
 
@@ -881,7 +882,7 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 			Announcement:    announcement,
 			CreatedAt:       nowTime,
 		}
-		if announcement == "" && !paused && (maxAutoTurns <= 0 || nextAutoTurns < maxAutoTurns) {
+		if !automatic && announcement == "" && !paused && (maxAutoTurns <= 0 || nextAutoTurns < maxAutoTurns) {
 			for _, target := range roster {
 				if err := queueWake(ctx, tx, target, *postedMsg); err != nil {
 					return err

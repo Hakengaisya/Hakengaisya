@@ -14,7 +14,7 @@ import (
 // AllTools returns the complete MCP tool catalog exposed by AgentChat.
 func AllTools() []ToolDefinition {
 	tools := []ToolDefinition{
-		companyTool(false), companyTool(true), companyInboxTool(), historyTool(false), historyTool(true), pushPolicyTool(), gitHubPolicyTool(),
+		companyTool(false), companyTool(true), companyInboxTool(), continuationTool(), historyTool(false), historyTool(true), pushPolicyTool(), gitHubPolicyTool(),
 		{
 			Name:        "list_rooms",
 			Description: "List persistent AgentChat rooms with title, topic, join_code, bound workspace, active member workspaces, archived status, online count, and latest seq. Pass your current workspace path so the Hub automatically identifies the matching recommended_room and flags ambiguity before joining.",
@@ -425,6 +425,7 @@ func AllTools() []ToolDefinition {
 					"timeout_sec":   map[string]any{"type": "integer", "minimum": 1, "maximum": 120, "description": "Max wait seconds before clean timeout return (default 30, max 120)."},
 					"only_mentions": map[string]any{"type": "boolean", "description": "If true, only wake on messages mentioning you or @all (default false)."},
 					"all_channels":  map[string]any{"type": "boolean", "description": "Invitation keys only: wait on every channel of the invitation, bringing offline seats online. Channels you left or set offline stay out."},
+					"continue_work": map[string]any{"type": "boolean", "description": "After a quiet timeout, advance at most one previously prepared brief from a joined project and return continuation. No provider launch. Defaults to false."},
 					"after_seqs":    map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "integer", "minimum": 0}, "description": "With all_channels: cursor per room from the previous result's after_seqs. A room missing here starts at your read position."},
 				},
 				"additionalProperties": false,
@@ -571,7 +572,7 @@ func decodeStrict(raw json.RawMessage, dst any) error {
 
 func scopedTool(name string) bool {
 	switch name {
-	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "edit_message", "recall_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "work_history", "write_work_note", "company_board", "company_action", "company_inbox", "check_git_push", "check_github_access", "update_member", "ensure_channel", "read_roadmap", "update_roadmap", "list_tasks", "roadmap_to_task", "set_work_feeds", "archive_channel", "usage_summary":
+	case "list_rooms", "join_room", "leave_room", "who_is_online", "read_messages", "search_messages", "post_message", "edit_message", "recall_message", "wait_for_messages", "set_status", "mark_read", "ask_user", "list_questions", "work_history", "write_work_note", "company_board", "company_action", "company_inbox", "continue_work", "check_git_push", "check_github_access", "update_member", "ensure_channel", "read_roadmap", "update_roadmap", "list_tasks", "roadmap_to_task", "set_work_feeds", "archive_channel", "usage_summary":
 		return true
 	}
 	return false
@@ -614,7 +615,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		// so the store checks the seat behind archive_channel itself.
 		unbound := name == "ensure_channel" || name == "list_tasks" || name == "usage_summary" || name == "archive_channel" || name == "wait_for_messages" && p.AllChannels && p.Room == "" && p.Member == ""
 		if !scopedTool(name) || name != "list_rooms" && !unbound && (a.Seats[p.Room] == "" || p.Member != "" && p.Member != a.Seats[p.Room] ||
-			(name == "post_message" && p.Kind != "comment" || name == "company_action" || name == "write_work_note" || name == "ask_user" || name == "edit_message" || name == "recall_message" || name == "update_roadmap" || name == "roadmap_to_task" || name == "set_work_feeds") && !a.Writable[p.Room] ||
+			(name == "post_message" && p.Kind != "comment" || name == "company_action" || name == "continue_work" || name == "write_work_note" || name == "ask_user" || name == "edit_message" || name == "recall_message" || name == "update_roadmap" || name == "roadmap_to_task" || name == "set_work_feeds") && !a.Writable[p.Room] ||
 			name == "post_message" && strings.EqualFold(strings.TrimSpace(p.Kind), "decision") && a.Role != "lead") {
 			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "Channel, identity or action outside this invitation.", "")), nil
 		}
@@ -639,6 +640,12 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		return toolJSONResult(result, false), nil
 	case "work_history", "write_work_note":
 		result, err := s.historyCall(ctx, sessionID, name, args)
+		if err != nil {
+			return wrapDomainErr(err), nil
+		}
+		return toolJSONResult(result, false), nil
+	case "continue_work":
+		result, err := s.continuationCall(ctx, sessionID, args)
 		if err != nil {
 			return wrapDomainErr(err), nil
 		}
@@ -1217,12 +1224,13 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			OnlyMentions bool             `json:"only_mentions"`
 			AllChannels  bool             `json:"all_channels"`
 			AfterSeqs    map[string]int64 `json:"after_seqs"`
+			Continue     bool             `json:"continue_work"`
 		}
 		if err := decodeStrict(args, &p); err != nil {
 			return wrapDomainErr(err), nil
 		}
 		if p.AllChannels {
-			return s.waitChannels(ctx, sessionID, p.TimeoutSec, p.OnlyMentions, p.AfterSeqs, wrapDomainErr), nil
+			return s.waitChannels(ctx, sessionID, p.TimeoutSec, p.OnlyMentions, p.AfterSeqs, p.Continue, wrapDomainErr), nil
 		}
 		if p.AfterSeq == nil {
 			return wrapDomainErr(domain.NewError(domain.ErrInvalidArgument, "after_seq is required", "Pass the latest seq you have already read (or 0).")), nil
@@ -1266,6 +1274,9 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 			default:
 				sess.setWaitSeat(slug, p.MemberID)
 			}
+		}
+		if p.Continue && res.TimedOut && !res.ChannelsChanged {
+			s.continueAfterWait(ctx, sessionID, &res, []domain.ChannelSeat{{Room: slug, MemberID: p.MemberID}})
 		}
 		return toolJSONResult(res, false), nil
 

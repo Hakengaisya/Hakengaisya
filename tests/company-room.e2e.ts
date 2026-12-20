@@ -123,7 +123,7 @@ type Wait = {
 async function launch(
   db: string,
   installed?: { binary: string; env: NodeJS.ProcessEnv },
-  retries = 3,
+  retries = 12,
 ): Promise<ReturnType<typeof connectFixture>> {
   const cmd = spawn(
     installed?.binary ??
@@ -168,8 +168,10 @@ async function launch(
       error instanceof TypeError &&
       error.cause instanceof Error &&
       error.cause.message === 'bad port'
-    )
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 30));
       return launch(db, installed, retries - 1);
+    }
     throw error;
   }
   return connectFixture(startup, async () => {
@@ -226,7 +228,9 @@ function connectFixture(startup: string, stop: () => Promise<void>) {
       const res = await rpc('tools/call', {
         name,
         arguments:
-          'all_channels' in args || name === 'list_tasks' ? args : { room: 'general', ...args },
+          'all_channels' in args || name === 'list_tasks' || name === 'list_rooms'
+            ? args
+            : { room: 'general', ...args },
       });
       if (res.isError) throw new Error(res.content[0].text);
       return JSON.parse(res.content[0].text);
@@ -1384,6 +1388,132 @@ test('two departments use the real embedded policy, room messages and separate M
   await hub.stop();
   hub = await launch(db);
   assert.deepEqual(await hub.owner(), latest);
+});
+
+test('a quiet all-channel wait refills Todo once and preserves the assignment across restarts', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-continuation-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Planner');
+  const worker = await hub.invite('Reviewer', 'worker');
+  const checklist = async (title: string) =>
+    (
+      await hub.request<{ room: { slug: string } }>('channels', 'POST', {
+        key: title.toLowerCase(),
+        title,
+        channel_type: 'roadmap',
+        members: [lead.member],
+      })
+    ).room.slug;
+  const source = await checklist('Design');
+  const todo = await checklist('Todo');
+  await lead.act({ op: 'open', title: 'Review the new catalog' });
+  const department = (
+    await lead.act({ op: 'department', title: 'Production', member: lead.member, capacity: 1 })
+  ).board.departments[0].id;
+  await lead.act({ op: 'staff', department, member: worker.member });
+  const item = (
+    await lead.tool('update_roadmap', {
+      room: source,
+      changes: [{ op: 'add', title: 'Publish a new catalog' }],
+    })
+  ).items[0];
+  const prepare = {
+    op: 'prepare',
+    member_id: lead.member,
+    source_room: source,
+    todo_room: todo,
+    item: item.id,
+    expected_updated_at: item.updated_at,
+    department,
+    worker: worker.member,
+    title: 'Read the proof',
+    details: 'Compare the final proof with the approved page list.',
+    acceptance: 'Every page is present.',
+    writes: [],
+  };
+  const wait = async (seat: { tool: typeof lead.tool }, advance: boolean) => {
+    const channels = (await seat.tool('list_rooms', {})).rooms;
+    const after = Object.fromEntries(
+      channels.map((r: { slug: string; latest_seq: number }) => [r.slug, r.latest_seq]),
+    );
+    return seat.tool('wait_for_messages', {
+      all_channels: true,
+      timeout_sec: 1,
+      after_seqs: after,
+      continue_work: advance,
+    });
+  };
+  const candidate = await wait(lead, true);
+  assert.equal(candidate.continuation.action, 'plan');
+  assert.equal(candidate.continuation.candidates[0].item, item.id);
+  assert.equal((await lead.tool('continue_work', prepare)).action, 'prepared');
+  assert.equal((await wait(lead, false)).continuation, undefined);
+  assert.equal((await hub.owner()).board.jobs.length, 0);
+  await hub.stop();
+  hub = await launch(db);
+  const producer = await hub.join('Reviewer', worker.token);
+  const planner = await hub.join('Planner', lead.token);
+  assert.equal((await planner.inbox()).continuation.action, 'advance');
+  const advanced = await wait(planner, true);
+  assert.equal(advanced.timed_out, true);
+  assert.equal(advanced.continuation.action, 'assigned');
+  const work = (await producer.inbox()).items[0];
+  assert.equal(work.action, 'start');
+  assert.equal(work.id, advanced.continuation.task);
+  const [entry] = (await planner.tool('read_roadmap', { room: todo })).items;
+  assert.equal(entry.source.id, item.id);
+  assert.equal(entry.tasks[0].id, work.id);
+  assert.equal(entry.delivery_check, prepare.acceptance);
+  await producer.act({ op: 'start', id: work.id, version: work.version });
+  await hub.stop();
+  hub = await launch(db);
+  const again = await hub.join('Planner', lead.token);
+  const returning = await hub.join('Reviewer', worker.token);
+  const quiet = await wait(again, true);
+  assert.notEqual(quiet.continuation?.action, 'assigned');
+  assert.equal((await hub.owner()).board.jobs.length, 1);
+  assert.equal((await again.tool('read_roadmap', { room: todo })).items.length, 1);
+  const follow = (
+    await again.tool('update_roadmap', {
+      room: source,
+      changes: [{ op: 'add', title: 'Check the final index' }],
+    })
+  ).items[1];
+  await again.tool('continue_work', {
+    ...prepare,
+    item: follow.id,
+    title: 'Verify the index',
+    expected_updated_at: follow.updated_at,
+  });
+  const receipt = (
+    await returning.act({
+      op: 'submit',
+      id: work.id,
+      version: 2,
+      result: 'All pages are present',
+      evidence: 'Compared every page',
+    })
+  ).receipt;
+  assert.ok(receipt);
+  const signed = await again.tool('company_action', {
+    member_id: again.member,
+    change: {
+      op: 'accept',
+      id: work.id,
+      version: receipt.version,
+      note: 'Checked the proof independently',
+      evidence: 'Index and pages agree',
+    },
+    compact: true,
+    continue_work: true,
+  });
+  assert.equal(signed.receipt.state, 'accepted');
+  assert.equal(signed.receipt.continuation.action, 'assigned');
+  assert.notEqual(signed.receipt.continuation.task, work.id);
+  assert.equal((await hub.owner()).board.jobs.length, 2);
 });
 
 test('a prerequisite keeps the queue on hold across restart until an independent acceptance', {

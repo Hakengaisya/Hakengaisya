@@ -1,0 +1,214 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/agent-chat/agent-chat/internal/domain"
+)
+
+const continuitySchema = `
+CREATE TABLE IF NOT EXISTS prepared_work(
+    plan_id TEXT PRIMARY KEY,
+    access_id TEXT NOT NULL REFERENCES workspace_access(id) ON DELETE CASCADE,
+    project TEXT NOT NULL REFERENCES rooms(slug) ON DELETE CASCADE,
+    source_id TEXT NOT NULL REFERENCES roadmap_items(id) ON DELETE CASCADE,
+    round INTEGER NOT NULL,
+    todo_room TEXT NOT NULL REFERENCES rooms(slug) ON DELETE CASCADE,
+    brief TEXT NOT NULL,
+    UNIQUE(source_id,round)
+);
+CREATE INDEX IF NOT EXISTS work_plan_owner ON prepared_work(access_id,project);
+`
+
+func verifyWorkBrief(ctx context.Context, tx *sql.Tx, p domain.PreparedWork, session string) (string, error) {
+	a := domain.Scope(ctx)
+	if a == nil || a.Seats[p.Room] != p.MemberID || session == "" || p.TodoRoom == p.SourceRoom {
+		return "", badInput("Check the project, roadmap and Todo channels.")
+	}
+	name, ok, err := planningAccess(ctx, tx, a, p.Room, p.SourceRoom, p.TodoRoom)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", domain.NewError(domain.ErrPermissionDenied, "Project or checklist access changed.", "")
+	}
+	var stamp string
+	err = tx.QueryRowContext(ctx, `SELECT i.updated_at FROM roadmap_items i
+        JOIN rooms src ON src.slug=i.room_slug
+        JOIN rooms dst ON dst.slug=? AND dst.server_id=src.server_id
+        JOIN rooms project ON project.slug=? AND project.server_id=src.server_id
+        JOIN members m ON m.room_slug=project.slug AND m.member_id=?
+        WHERE i.room_slug=? AND i.id=? AND i.status='pending' AND i.archived_at='' AND i.rework_count=?
+        AND src.channel_type='roadmap' AND dst.channel_type='roadmap'
+        AND m.mcp_session_id=? AND m.status<>'offline'
+        AND NOT EXISTS(SELECT 1 FROM rooms r WHERE r.slug IN (src.slug,dst.slug,project.slug)
+            AND (r.paused OR r.archived OR (r.max_auto_turns>0 AND r.auto_turns_used>=r.max_auto_turns)))
+        AND NOT EXISTS(SELECT 1 FROM roadmap_routes WHERE (source_id=i.id AND round=i.rework_count) OR target_id=i.id)
+        AND NOT EXISTS(SELECT 1 FROM roadmap_task_links WHERE item_id=i.id AND round=i.rework_count)
+        AND NOT EXISTS(SELECT 1 FROM roadmap_messages WHERE item_id=i.id)`,
+		p.TodoRoom, p.Room, p.MemberID, p.SourceRoom, p.Item, p.Round, session).Scan(&stamp)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if err != nil || parseTime(stamp).IsZero() || !parseTime(stamp).Equal(parseTime(p.ExpectedUpdatedAt)) {
+		return "", badInput("Check the source revision, existing routes, channel holds and current session.")
+	}
+	return name, nil
+}
+
+func (s *Store) CheckPrepared(ctx context.Context, p domain.PreparedWork, session string) error {
+	tx, err := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = verifyWorkBrief(ctx, tx, p, session)
+	return err
+}
+
+func (s *Store) PrepareWork(ctx context.Context, p domain.PreparedWork, session string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = verifyWorkBrief(ctx, tx, p, session); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	a := domain.Scope(ctx)
+	res, err := tx.ExecContext(ctx, `INSERT INTO prepared_work(plan_id,access_id,project,source_id,round,todo_room,brief)
+        VALUES(?,?,?,?,?,?,?) ON CONFLICT(source_id,round) DO UPDATE SET brief=excluded.brief
+        WHERE prepared_work.plan_id=excluded.plan_id AND prepared_work.access_id=excluded.access_id
+        AND prepared_work.brief=excluded.brief`, p.PlanID, a.ID, p.Room, p.Item, p.Round, p.TodoRoom, string(raw))
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return badInput("A brief already exists for this round. Withdraw it before changing scope.")
+	}
+	return tx.Commit()
+}
+
+func (s *Store) WorkPlans(ctx context.Context, project string) ([]domain.PreparedWork, error) {
+	a := domain.Scope(ctx)
+	if a == nil || !a.May(domain.WorkPlan) || !a.May(domain.WorkDispatch) || !a.Writable[project] {
+		return nil, nil
+	}
+	rows, err := s.reader.QueryContext(ctx, `SELECT brief FROM prepared_work WHERE access_id=? AND project=? ORDER BY rowid`, a.ID, project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var plans []domain.PreparedWork
+	for rows.Next() {
+		var raw string
+		if err = rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var plan domain.PreparedWork
+		if err = json.Unmarshal([]byte(raw), &plan); err != nil {
+			return nil, err
+		}
+		if plan.MemberID == a.Seats[project] && a.Writable[plan.SourceRoom] && a.Writable[plan.TodoRoom] {
+			plans = append(plans, plan)
+		}
+	}
+	return plans, rows.Err()
+}
+
+func (s *Store) WithdrawWorkPlan(ctx context.Context, project, id string) error {
+	a := domain.Scope(ctx)
+	if a == nil || !a.Writable[project] || strings.TrimSpace(id) == "" {
+		return badInput("Select your own plan.")
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	result, err := s.writer.ExecContext(ctx, `DELETE FROM prepared_work WHERE plan_id=? AND project=? AND access_id=?`, id, project, a.ID)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return badInput("Refresh the list of prepared work.")
+	}
+	return nil
+}
+
+// This runs inside the existing Work event transaction, after policy and roster checks.
+func commitContinuation(ctx context.Context, tx *sql.Tx, slug string, c *domain.CompanyCommit) error {
+	p := *c.Source.Prepared
+	if p.Room != slug || c.MemberBoard || c.Runner || c.Source.Room != p.TodoRoom {
+		return companyConflict()
+	}
+	actor, err := verifyWorkBrief(ctx, tx, p, c.Session)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM prepared_work WHERE plan_id=? AND access_id=? AND project=? AND brief=?`,
+		p.PlanID, domain.Scope(ctx).ID, slug, string(raw))
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return badInput("The plan was already used or withdrawn.")
+	}
+	var pending bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM roadmap_items WHERE room_slug=? AND status<>'done' AND archived_at='')`, p.TodoRoom).Scan(&pending); err != nil {
+		return err
+	}
+	if pending {
+		return badInput("Finish the existing Todo list first.")
+	}
+	change := domain.RoadmapChange{Op: "route", ID: p.Item, TargetRoom: p.TodoRoom, ExpectedUpdatedAt: &p.ExpectedUpdatedAt,
+		Title: &p.Title, Details: &p.Details, Acceptance: p.Acceptance}
+	if err = routeRoadmap(ctx, tx, p.SourceRoom, actor, formatTime(time.Now().UTC()), change); err != nil {
+		return err
+	}
+	if err = tx.QueryRowContext(ctx, `SELECT target_id FROM roadmap_routes WHERE source_id=? AND target_room=? AND round=?`, p.Item, p.TodoRoom, p.Round).Scan(&c.Source.Item); err != nil {
+		return err
+	}
+	c.ChangedRoadmaps = append(c.ChangedRoadmaps, p.SourceRoom)
+	return nil
+}
+
+// Exclude already delegated rounds even when the caller cannot see their destination.
+func (s *Store) PlanCandidates(ctx context.Context, slug string) ([]domain.PlanCandidate, error) {
+	a := domain.Scope(ctx)
+	if a == nil || !a.May(domain.WorkPlan) || !a.Writable[slug] {
+		return nil, nil
+	}
+	rows, err := s.reader.QueryContext(ctx, `SELECT i.id,i.title,i.updated_at FROM roadmap_items i
+        WHERE room_slug=? AND status='pending' AND archived_at=''
+        AND NOT EXISTS(SELECT 1 FROM roadmap_routes WHERE (source_id=i.id AND round=i.rework_count) OR target_id=i.id)
+        AND NOT EXISTS(SELECT 1 FROM roadmap_task_links WHERE item_id=i.id AND round=i.rework_count)
+        AND NOT EXISTS(SELECT 1 FROM prepared_work WHERE source_id=i.id AND round=i.rework_count)
+        AND NOT EXISTS(SELECT 1 FROM roadmap_messages WHERE item_id=i.id)
+        ORDER BY position LIMIT 4`, slug)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.PlanCandidate
+	for rows.Next() {
+		candidate := domain.PlanCandidate{Room: slug}
+		if err = rows.Scan(&candidate.Item, &candidate.Title, &candidate.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, candidate)
+	}
+	return out, rows.Err()
+}

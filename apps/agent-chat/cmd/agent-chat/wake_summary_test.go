@@ -38,6 +38,37 @@ func TestWakeSummaryNeedsContinuousInvitationJSONL(t *testing.T) {
 	}
 }
 
+func TestWorkCheckIsSeparateFromWakeAndLeavesTheCursorUntouched(t *testing.T) {
+	opts := streamOptions{AllChannels: true, UntilWake: true, WorkCheck: time.Minute, Format: "jsonl"}
+	if err := validateWakeSummary(opts); err != nil {
+		t.Fatal(err)
+	}
+	opts.Follow = true
+	opts.UntilWake = false
+	opts.WakeSummary = 45 * time.Second
+	opts.OnlyWake = true
+	if err := validateWakeSummary(opts); err != nil {
+		t.Fatal(err)
+	}
+	opts.Format = "text"
+	if err := validateWakeSummary(opts); err == nil {
+		t.Fatal("text output accepted a JSONL reminder")
+	}
+	updates := make(chan wakeUpdate, 3)
+	updates <- wakeUpdate{workCheck: true}
+	updates <- wakeUpdate{room: "dev", seat: "member", seq: 18}
+	updates <- wakeUpdate{workCheck: true}
+	close(updates)
+	var out bytes.Buffer
+	if err := writeWakeSummaries(context.Background(), &out, time.Minute, updates); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 || lines[0] != lines[2] || lines[0] != `{"action":"check_company_inbox","kind":"work_check"}` || lines[1] != `{"kind":"wake_summary","wake_seqs":{"dev":18}}` {
+		t.Fatalf("unexpected output %s", out.String())
+	}
+}
+
 func TestWakeSummaryFirstBurstTrailingAndRebind(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())

@@ -1021,6 +1021,7 @@ type streamOptions struct {
 	OnlyWake     bool
 	UntilWake    bool
 	WakeSummary  time.Duration
+	WorkCheck    time.Duration
 	Follow       bool
 	Format       string
 	MarkRead     bool
@@ -1051,6 +1052,7 @@ func runWait(args []string) error {
 	fs.BoolVar(&opts.Follow, "follow", false, "Keep streaming messages continuously across polls and Hub restarts")
 	fs.BoolVar(&opts.UntilWake, "until-wake", false, "Keep waiting across idle polls and Hub restarts until a matching message or room event arrives, then exit 0")
 	fs.BoolVar(&opts.AllChannels, "all-channels", false, "With an invitation key: wait on every channel of the invitation (ignores --room, --member-id and --after-seq)")
+	fs.DurationVar(&opts.WorkCheck, "work-check", 0, "Emit an inbox check on quiet all-channel duty, e.g. 60s (JSONL only)")
 	fs.Func("wake-summary", "Group wake hints into a JSONL line per interval, e.g. 45s (requires --all-channels --follow --only-wake)", func(raw string) error {
 		interval, err := time.ParseDuration(raw)
 		if err != nil || interval == 0 {
@@ -1642,6 +1644,7 @@ func pollChannels(ctx context.Context, opts streamOptions, summaries chan<- wake
 	c := client.New(opts.HubURL, opts.Token)
 	bw := bufio.NewWriter(opts.Stdout)
 	after := map[string]int64{}
+	lastCheck := time.Now()
 	backoff := 500 * time.Millisecond
 	var lastErr error
 
@@ -1664,6 +1667,10 @@ func pollChannels(ctx context.Context, opts streamOptions, summaries chan<- wake
 			pollTimeout = min(pollTimeout, max(1, int((rem+time.Second-1)/time.Second)))
 		}
 
+		if opts.WorkCheck > 0 {
+			until := opts.WorkCheck - time.Since(lastCheck)
+			pollTimeout = min(pollTimeout, max(1, int((until+time.Second-1)/time.Second)))
+		}
 		reqCtx, reqCancel := context.WithTimeout(ctx, time.Duration(pollTimeout+10)*time.Second)
 		res, err := c.WaitChannels(reqCtx, after, pollTimeout, opts.OnlyMentions)
 		reqTimedOut := errors.Is(reqCtx.Err(), context.DeadlineExceeded)
@@ -1711,6 +1718,26 @@ func pollChannels(ctx context.Context, opts streamOptions, summaries chan<- wake
 		}
 		if opts.OnlyWake {
 			res.Messages = slices.DeleteFunc(res.Messages, func(m domain.Message) bool { return !isWakeMessage(m, memberID, opts.AsName) })
+		}
+		if opts.WorkCheck > 0 && (opts.Follow || (len(res.Messages) == 0 && res.RoomEvent == "")) && time.Since(lastCheck) >= opts.WorkCheck {
+			lastCheck = time.Now()
+			if summaries != nil {
+				select {
+				case summaries <- wakeUpdate{workCheck: true}:
+				case <-ctx.Done():
+					return nil
+				}
+			} else {
+				if err := bw.Flush(); err != nil {
+					return err
+				}
+				if err := emitWorkCheck(opts.Stdout); err != nil {
+					return err
+				}
+				if !opts.Follow {
+					return nil
+				}
+			}
 		}
 		if summaries != nil {
 			if len(res.Messages) > 0 && memberID != "" && res.Room != "" {

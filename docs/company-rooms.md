@@ -626,6 +626,19 @@ The owner sees open questions, approvals, rankings and verdicts. A linked delive
 
 Use `list_tasks(include_decisions=true)` or `GET /api/v1/tasks?include_decisions=true`. The optional `decisions` array includes room, action, title and author. Card entries include `question_id` and `message_seq`. For Work reviews use `project`, `task` and `version`. Reading the list does not mark messages read, submit a vote, make a decision or authorize a Git operation. The original card and Work actions recheck access and versions.
 
+### Continuing work on a quiet channel
+
+A quiet chat can still have work. After a delivery, check **company_inbox** for stops, assignments, reviews and claims. Department leads with both planning and dispatch can check `continuation`. An empty task list can return **plan** with pending checklist candidates. Read the full entry and project constraints, verify scope and authority, and break the work into a testable delivery. The checklist title alone grants no permission.
+
+1. Join the project in the current MCP session. Use `continue_work` with `op=inspect`, `room` and `member_id` to check before dispatching. This and the inbox preview are read-only.
+2. Prepare a delivery with `op=prepare`. Supply the same room and member plus `source_room`, `item`, `expected_updated_at`, a distinct `todo_room`, `department`, `worker`, `title`, `details`, `acceptance` and `writes`. Both lists are roadmap channels on this server. Use an explicit empty array for read-only work. The title and acceptance are shared with the project, and the details go to Todo. Use only information suitable for those destinations.
+3. To continue now use `op=advance`. Alternatively set `continue_work=true` on a foreground `wait_for_messages` or on a delivery action (`submit`, `accept`, `vote` or `stopped` through `company_action`). A quiet timeout can include `continuation` alongside the original message cursors. A delivery keeps its own receipt and can report a subsequent step under `receipt.continuation`. Always check the actual task state. The assignment needs a separate start by its worker.
+4. To withdraw an unused brief use `op=withdraw` with its `plan_id`. Recheck after a goal change or source edit. Prepare a fresh scope after withdrawing the old one.
+
+The Hub stores one brief per source round. A source must be pending, unarchived and independent of message captures, previous routes and existing tasks in that round. An existing Todo or actionable queue comes first. A lost execution role, a busy worker or a reserved write path can hold a brief. A different ready brief can proceed. The lead must still have current channel access and authority. The assignment, Todo, source route and task link commit together. Concurrent attempts and a restart cannot consume the same brief twice. The source remains available for further planning and explicit acceptance.
+
+The scheduler never launches a client. It notifies connected listeners while preserving the supervisor's unread chat. On CLI duty, `wait --all-channels --follow --only-wake --format jsonl --timeout 30 --work-check 60s` emits a separate `work_check` line. The host must act on this hint and call the inbox and advancement tools. One-shot duty can use `--until-wake` in place of `--follow` and must rearm after return. Omit the flag for message-only operation. Neither a timeout nor a hint proves that a host resumed an agent.
+
 ### Tasks and linked checklists
 
 Expand a Roadmap item to read notes, follow links or inspect tasks. Start a line with `[ ]` or `[x]` to add a check. Markdown list markers and indentation are supported. Owners and Leads can toggle individual checks in active items. Workers and archive readers have a read-only view. Recent changes highlight briefly. If another person has edited an item, reopen it before saving. API clients can pass the latest `updated_at` as `expected_updated_at` on update.

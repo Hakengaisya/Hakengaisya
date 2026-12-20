@@ -915,7 +915,9 @@ func (s *Service) PostMessageWithHook(ctx context.Context, in domain.PostMessage
 		(ctrl != nil && ctrl.SuppressBroadcastWake && len(res.Message.Mentions) == 0)
 	if !suppressWake {
 		s.broker.NotifyRoom(room.Slug, WaitSignal{IsControl: false})
-		s.scheduleAutoWakeForMessage(room, *res.Message)
+		if in.Company == nil || in.Company.Source == nil || in.Company.Source.Prepared == nil {
+			s.scheduleAutoWakeForMessage(room, *res.Message)
+		}
 	}
 	if res.FloorHandoff != nil {
 		s.announceFloor(ctx, *res.FloorHandoff)

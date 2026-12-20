@@ -1,0 +1,42 @@
+package domain
+
+// WorkBrief authorizes one delivery from a particular revision of one roadmap item.
+type WorkBrief struct {
+	Room              string   `json:"room"`
+	MemberID          string   `json:"member_id"`
+	SourceRoom        string   `json:"source_room"`
+	Item              string   `json:"item"`
+	ExpectedUpdatedAt string   `json:"expected_updated_at"`
+	TodoRoom          string   `json:"todo_room"`
+	Department        string   `json:"department"`
+	Worker            string   `json:"worker"`
+	Title             string   `json:"title"`
+	Details           string   `json:"details"`
+	Acceptance        string   `json:"acceptance"`
+	Writes            []string `json:"writes"`
+}
+
+type PreparedWork struct {
+	WorkBrief
+	Round       int    `json:"round"`
+	GoalVersion int    `json:"goal_version"`
+	PlanID      string `json:"plan_id"`
+}
+
+type PlanCandidate struct {
+	Room      string `json:"room"`
+	Item      string `json:"item"`
+	Title     string `json:"title"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+type Continuation struct {
+	Room       string          `json:"room"`
+	Action     string          `json:"action"`
+	Reason     string          `json:"reason,omitempty"`
+	PlanID     string          `json:"plan_id,omitempty"`
+	Task       string          `json:"task,omitempty"`
+	Todo       string          `json:"todo,omitempty"`
+	Version    int             `json:"version,omitempty"`
+	Candidates []PlanCandidate `json:"candidates,omitempty"`
+}

@@ -393,12 +393,26 @@ func (s *Service) readCompanyInbox(ctx context.Context, slug, id, session string
 		return nil, err
 	}
 	hints, err := s.store.LinkableTasks(ctx, room.Slug)
-	if err != nil || len(hints) == 0 && len(waiting) == 0 {
+	if err != nil {
 		return inbox, err
+	}
+	var next *domain.Continuation
+	if access.May(domain.WorkDispatch) {
+		if step, e := s.ContinueWork(ctx, room.Slug, id, session, false); e == nil && step.Action != "current" {
+			next = &step
+		}
+	}
+	if next == nil && len(hints) == 0 && len(waiting) == 0 {
+		return inbox, nil
 	}
 	var payload map[string]json.RawMessage
 	if err = json.Unmarshal(inbox, &payload); err != nil {
 		return nil, err
+	}
+	if next != nil {
+		if payload["continuation"], err = json.Marshal(next); err != nil {
+			return nil, err
+		}
 	}
 	if len(waiting) > 12 {
 		waiting = waiting[:12]
@@ -516,6 +530,25 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 			return empty, err
 		}
 		var prior json.RawMessage
+		if source != nil && source.Prepared != nil {
+			var snapshot taskBoard
+			if err = json.Unmarshal(view.Board, &snapshot); err != nil {
+				return empty, err
+			}
+			if !leadCanAssign(&snapshot, source.Prepared.WorkBrief) || max(1, len(snapshot.Goals)) != source.Prepared.GoalVersion {
+				return empty, planProblem("The goal or reporting line changed.")
+			}
+			if conflict := reservedBy(&snapshot, source.Prepared.Writes); conflict != "" {
+				return empty, planProblem("Work scope reserved by " + conflict + ".")
+			}
+			for _, j := range snapshot.Jobs {
+				if j.State == "queued" && j.Department == source.Prepared.Department {
+					if _, held := snapshot.queueStatus()[j.ID]; !held {
+						return empty, planProblem("Dispatch the existing queued task first.")
+					}
+				}
+			}
+		}
 		if origin.Op == "follow_up" {
 			prior, err = s.store.PreviousFollowUp(ctx, room.Slug, memberID, origin.RequestID, view.Revision)
 			if err != nil {

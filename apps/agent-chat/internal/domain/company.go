@@ -42,6 +42,7 @@ type ClaimHint struct {
 }
 
 type CompanyReceipt struct {
+	Continuation *Continuation `json:"continuation,omitempty"`
 	// The current task snapshot can be newer than a replayed event.
 	Version     int        `json:"version,omitempty"`
 	GoalVersion int        `json:"goal_version,omitempty"`
@@ -55,9 +56,10 @@ type CompanyReceipt struct {
 
 // ChecklistSource is set by a validated conversion, never by a client action field.
 type ChecklistSource struct {
-	Room  string
-	Item  string
-	Round int
+	Prepared *PreparedWork
+	Room     string
+	Item     string
+	Round    int
 }
 
 // TaskEntry is one Work task as the task list shows it across a server's channels.

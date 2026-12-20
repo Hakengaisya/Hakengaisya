@@ -14,10 +14,19 @@ type wakeUpdate struct {
 	room, seat string
 	seq        int64
 	changed    bool
+	workCheck  bool
 	channels   []domain.ChannelSeat
 }
 
+func emitWorkCheck(out io.Writer) error {
+	return json.NewEncoder(out).Encode(map[string]string{"kind": "work_check", "action": "check_company_inbox"})
+}
+
 func validateWakeSummary(opts streamOptions) error {
+	if opts.WorkCheck != 0 && (opts.WorkCheck < time.Second || opts.WorkCheck > time.Hour || !opts.AllChannels ||
+		(!opts.Follow && !opts.UntilWake) || (opts.Format != "" && opts.Format != "jsonl") || (!opts.Follow && opts.Format == "")) {
+		return fmt.Errorf("--work-check requires 1s to 1h, --all-channels, --follow or --until-wake and JSONL output")
+	}
 	if opts.WakeSummary == 0 {
 		return nil
 	}
@@ -98,6 +107,12 @@ func writeWakeSummaries(ctx context.Context, out io.Writer, interval time.Durati
 		case u, ok := <-updates:
 			if !ok || ctx.Err() != nil {
 				return nil
+			}
+			if u.workCheck {
+				if err := emitWorkCheck(out); err != nil {
+					return err
+				}
+				continue
 			}
 			if u.changed {
 				keep := make(map[string]bool)

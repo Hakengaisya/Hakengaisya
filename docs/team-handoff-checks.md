@@ -12,6 +12,13 @@ Use a disposable project for the first run. Give each participant a separate, sc
 2. Require ten named reviewers at 80%. Stop at nine votes, then observe eight approvals in ten. Repeat with seven approvals. Check the responsible reviewer, dissent, version, correction and evidence. A stale retry must leave the recorded outcome intact.
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
+## D56 · Quiet continuation
+
+1. Use a disposable Hub with a joined lead, two workers and separate source and Todo channels. Prepare a pending item with an exact revision and scope. Verify an inbox read and a plain timeout create nothing. Rejoin after restart, enable continuation on an all-channel wait and send no chat. Verify one Todo, one source route, one assigned Work ticket and a separate worker start.
+2. Prepare a second delivery. Accept the first using an independent reviewer with continuation enabled. Confirm the first receipt and the next assignment remain separate. Reopen the Hub and inspect both links. Check no automatic task consumed unread chat or created a provider wake.
+3. Exercise concurrent advances, interrupted final link insertion, retries and a withdrawn plan. Check pauses, turn limits, access loss, changed source, existing Todo, missing execution authority and overlapping parent paths during review. An unrelated ready employee should keep moving.
+4. With one-shot CLI duty, deliver a real mention when the work check is due. The mention must win. A quiet check must carry no message text, cursor or seat ID. Test host notification and active-turn resumption separately.
+
 ## D02 · Work topology
 
 1. In a disposable Hub, give one employee seats in two channels and another employee the same display name. Add a nested department and an employee outside the team. Check the reporting tree, then count invitations in People.
