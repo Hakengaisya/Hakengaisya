@@ -1,5 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { exactMessageTime, messageAge } from "../src/messageTime.ts";
+
+test("message age steps through minutes, hours, days and months with the original instant intact", () => {
+  const iso = "2026-01-02T13:04:09+09:00";
+  const instant = Date.parse(iso);
+  const r = new Intl.RelativeTimeFormat(undefined, { numeric: "always" });
+  const at = (minutes: number) => messageAge(iso, instant + minutes * 60000);
+  assert.equal(at(0.99), "Just now");
+  assert.equal(at(1), r.format(-1, "minute"));
+  assert.equal(at(59), r.format(-59, "minute"));
+  assert.equal(at(60), r.format(-1, "hour"));
+  assert.equal(at(1439), r.format(-23, "hour"));
+  assert.equal(at(1440), r.format(-1, "day"));
+  assert.equal(at(29 * 1440), r.format(-29, "day"));
+  assert.equal(at(30 * 1440), r.format(-1, "month"));
+  assert.equal(at(65 * 1440), r.format(-2, "month"));
+  assert.equal(at(-1), exactMessageTime(iso));
+  assert.equal(exactMessageTime(iso), exactMessageTime(new Date(instant).toISOString()));
+  assert.ok(exactMessageTime(iso).includes(new Intl.DateTimeFormat().resolvedOptions().timeZone));
+  assert.equal(messageAge("invalid", instant), "");
+});
 import { currentWait, waitDescription, type ListedJob } from "../src/taskWait.ts";
 import { ringFrames, serverActivity } from "../src/serverActivity.ts";
 import type { Attention, Room } from "../src/types/domain.ts";

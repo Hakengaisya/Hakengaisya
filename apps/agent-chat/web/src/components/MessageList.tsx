@@ -1,3 +1,5 @@
+import { MessageTime } from "./MessageTime";
+import { exactMessageTime } from "../messageTime";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
@@ -85,13 +87,6 @@ interface MessageListProps {
   onClearFilters: () => void;
   onOpenConnect: () => void;
   onNotify: (msg: string) => void;
-}
-
-const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-function formatTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return timeFormat.format(d);
 }
 
 function reviewBadgeClass(status: string): string {
@@ -350,9 +345,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
         <article id={`msg-seq-${msg.seq}`} className="work-notice">
           <ClipboardList size={16} />
           <span>{msg.content}</span>
-          <time dateTime={msg.created_at} title={new Date(msg.created_at).toLocaleString()}>
-            {new Date(msg.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-          </time>
+          <MessageTime iso={msg.created_at} />
         </article>
       );
     }
@@ -366,9 +359,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
           <span>
             <strong>{displayName}</strong> passed turn — {msg.content}
           </span>
-          <span className="mono" style={{ marginLeft: "auto", fontSize: 10.5 }}>
-            {formatTime(msg.created_at)}
-          </span>
+          <MessageTime iso={msg.created_at} />
         </div>
       );
     }
@@ -406,7 +397,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
             {!isRecalled && msg.kind === "proposal" && <span className="msg-tag proposal">Proposal</span>}
             {!isRecalled && msg.is_decision && <span className="msg-tag decision">Decision</span>}
             {!isRecalled && msg.edited_at && (
-              <span className="msg-tag edited" title={msg.edited_at}>
+              <span className="msg-tag edited" title={exactMessageTime(msg.edited_at)}>
                 Edited
               </span>
             )}
@@ -424,9 +415,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
             {!isRecalled && msg.review_status && (
               <span className={reviewBadgeClass(msg.review_status)}>{msg.review_status}</span>
             )}
-            <time className="msg-time mono tabular" dateTime={msg.created_at} title={msg.created_at}>
-              {formatTime(msg.created_at)}
-            </time>
+            <MessageTime className="msg-time" iso={msg.created_at} />
           </div>
 
           {!isRecalled && msg.reply_to_seq !== undefined && (

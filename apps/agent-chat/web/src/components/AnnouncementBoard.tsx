@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { MessageTime } from "./MessageTime";
+import { exactMessageTime } from "../messageTime";
 import {
   ChevronDown,
   ChevronRight,
@@ -40,8 +42,6 @@ type Props = {
   onNotify: (msg: string) => void;
 };
 
-const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-const stamp = (msg: Message) => date.format(new Date(msg.created_at));
 type Compose = { action: "publish" } | { action: "edit" | "recall"; item: Message };
 
 export function AnnouncementBoard({
@@ -285,8 +285,8 @@ export function AnnouncementBoard({
                 <div>
                   <strong>{post.author_name}</strong>
                   <small>
-                    #{post.seq} · <time dateTime={post.created_at}>{stamp(post)}</time>
-                    {post.edited_at ? " · Edited" : ""}
+                    #{post.seq} · <MessageTime iso={post.created_at} />
+                    {post.edited_at && <span title={exactMessageTime(post.edited_at)}> · Edited</span>}
                   </small>
                 </div>
                 {controls(post)}
@@ -314,7 +314,7 @@ export function AnnouncementBoard({
                     <div className="notice-reply" key={reply.seq} id={"msg-seq-" + reply.seq}>
                       <header>
                         <strong>{reply.author_name}</strong>
-                        <time dateTime={reply.created_at}>{stamp(reply)}</time>
+                        <MessageTime iso={reply.created_at} />
                         {controls(reply)}
                       </header>
                       {renderBody(reply)}
@@ -373,7 +373,7 @@ export function AnnouncementBoard({
               <div className="notice-reply" key={m.seq}>
                 <header>
                   <strong>{m.author_name}</strong>
-                  <time>{stamp(m)}</time>
+                  <MessageTime iso={m.created_at} />
                 </header>
                 {renderBody(m)}
               </div>
