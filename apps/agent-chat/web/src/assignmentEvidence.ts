@@ -1,0 +1,42 @@
+import type { AcceptedUsage } from "./usage";
+
+export type SeatEvidence = {
+  member: string;
+  availability: string;
+  submissions: number;
+  rework: number;
+  accepted: AcceptedUsage;
+};
+
+export const orders = {
+  availability:"Available first",
+  accepted:"Most accepted work",
+  cost:"Lowest average cost",
+  time:"Shortest average time",
+  input:"Fewest average input tokens",
+  rework:"Lowest resubmission share",
+  cache:"Highest cache hit rate",
+} as const;
+export type Order = keyof typeof orders;
+
+export function evidenceValue(r: SeatEvidence, order: Order) {
+  const a = r.accepted;
+  switch (order) {
+    case "availability": return r.availability === "available" ? 0 : 1;
+    case "accepted": return r.submissions ? a.tasks : null;
+    case "cost": return a.mean_cost_usd;
+    case "time": return a.mean_wall_seconds;
+    case "input": return a.mean_input;
+    case "cache": return a.cache_hit_rate;
+    case "rework": return r.submissions ? r.rework / r.submissions : null;
+  }
+}
+
+export function orderEvidence(rows: readonly SeatEvidence[], order: Order, available: boolean) {
+  const sign = order === "cache" || order === "accepted" ? -1 : 1;
+  return rows.filter(r => !available || r.availability === "available").sort((a,b) => {
+    const x = evidenceValue(a,order), y = evidenceValue(b,order);
+    if (x === null || y === null) return Number(x === null) - Number(y === null);
+    return sign * (x - y);
+  });
+}

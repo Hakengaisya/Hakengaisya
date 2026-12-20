@@ -12,6 +12,12 @@ Use a disposable project for the first run. Give each participant a separate, sc
 2. Require ten named reviewers at 80%. Stop at nine votes, then observe eight approvals in ten. Repeat with seven approvals. Check the responsible reviewer, dissent, version, correction and evidence. A stale retry must leave the recorded outcome intact.
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
+## D08 · Compare employees before assignment
+
+1. Create comparable deliveries in a disposable channel. Give one employee a reported zero cost, another a shorter duration and another no measurements. Keep one employee busy and one on the review panel.
+2. In **Assign**, order by cost, time, input, accepted work, resubmission share and cache rate. Verify that missing values sort last, ties keep the original team order and coverage reflects accepted work with complete data.
+3. Filter to available employees and check the separate assignment selector. No comparison action should preselect an employee, reserve work or submit a change. Check a stale response after a role change and verify another department cannot see private evidence.
+
 ## D14 · Reported usage for a handoff or replacement
 
 1. Compare a cross-team delivery as the owner and as an employee who submitted only one side. Use distinct token counts, one missing measurement and a retry. Verify rate denominators, retry counts, coverage and the absence of the other employee's totals.

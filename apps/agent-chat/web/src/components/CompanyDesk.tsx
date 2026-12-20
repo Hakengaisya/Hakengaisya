@@ -1437,6 +1437,7 @@ export function CompanyDesk({
               <AssignmentEvidence
                 room={room.slug}
                 task={draft.job.id}
+                held={id => !!reviewHold(id)}
                 version={draft.job.version}
                 revision={view.revision}
                 requirements={draft.job.requirements}

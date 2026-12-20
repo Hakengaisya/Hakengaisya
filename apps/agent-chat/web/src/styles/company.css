@@ -274,6 +274,12 @@
 }
 .assignment-evidence { display: grid; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
 .assignment-evidence > strong { font-size: 14px; }
+.assignment-controls { display: flex; gap: 9px 15px; align-items: end; flex-wrap: wrap; }
+.company-form .assignment-controls label:first-child { flex: 1; min-width: min(210px,100%); font-size: 12px; }
+.company-form .assignment-controls label:last-child { display: flex; align-items: center; min-height: 38px; font-size: 12px; }
+.assignment-controls input { width: 15px; height: 15px; accent-color: var(--signal-accent); }
+.assignment-rows article[data-available="true"] header small { color: var(--mint); }
+.assignment-rows dd small { display: block; margin-top: 2px; color: var(--ink-tertiary); font-size: 10px; font-weight: 450; }
 .assignment-evidence small { line-height: 1.4; }
 .assignment-rows {
   display: grid;
@@ -283,6 +289,7 @@
   scrollbar-width: thin;
 }
 .assignment-rows article {
+  container-type: inline-size;
   padding: 10px 12px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-sm);
@@ -298,9 +305,12 @@
 .company-form .assignment-rows header small { text-transform: capitalize; }
 .assignment-rows dl {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit,minmax(min(82px,100%),1fr));
   gap: 6px;
   margin: 8px 0 0;
+}
+@container (max-width: 340px) {
+  .assignment-rows dl { grid-template-columns: repeat(2, minmax(0,1fr)); }
 }
 .assignment-rows dt { color: var(--ink-tertiary); font-size: 11px; }
 .assignment-rows dd { margin: 3px 0 0; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }

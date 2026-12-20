@@ -240,6 +240,8 @@ For MCP, pass `requirements` with `task_type` and `difficulty`. Supported types 
 
 ### Comparing employees before assignment
 
+Choose **Order employees by** to compare availability, accepted work, average input tokens, cost, time, resubmission share or weighted cache rate. **Available only** hides seats that cannot take the assignment, including designated reviewers and workers whose earlier review holds this scope. The resubmission share is the number of repeat submissions divided by all comparable submissions. Unknown values sort last and a reported zero remains a measurement. Each average shows how many accepted tasks supplied complete readings. Sorting the comparison leaves the actual assignment selector untouched.
+
 Open **Assign** on a queued department task. Its direct lead and the owner can compare the team's availability, submissions, rework and observations per accepted task. The comparison uses this channel, department, work type and difficulty. Each row uses only the same employee seat and client type. Older tasks without a declared profile and competing proposals are excluded. No comparison becomes a personnel rating. A missing measurement stays unknown, even if a different employee has measurable work on that task.
 
 An idle invitee without the execute role is marked **No execution access**. The member’s historical measurements remain available to authorized managers. Restoring the role does not assign a task.
