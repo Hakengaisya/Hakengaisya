@@ -10,14 +10,15 @@ import (
 
 func continuationTool() ToolDefinition {
 	properties := map[string]any{
-		"op":     map[string]any{"type": "string", "enum": []string{"inspect", "prepare", "advance", "withdraw"}},
-		"writes": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "maxItems": 32},
+		"op":           map[string]any{"type": "string", "enum": []string{"inspect", "prepare", "advance", "withdraw"}},
+		"writes":       map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "maxItems": 32},
+		"requirements": workRequirementsSchema(),
 	}
 	for _, field := range []string{"room", "member_id", "source_room", "item", "expected_updated_at", "todo_room", "department", "worker", "title", "details", "acceptance", "plan_id"} {
 		properties[field] = map[string]any{"type": "string", "minLength": 1}
 	}
 	return ToolDefinition{Name: "continue_work",
-		Description: "Department lead with planning and dispatch. Inspect before waiting. First act on current assignments and queued claims. When Todo drains, inspect authorized pending roadmap candidates and prepare one scoped delivery. A held plan may also list independent work. Its hold still applies. Candidates alternate across checklists in channel ID order. On inspect only, narrow suggestions with source_room, optionally item and its exact expected_updated_at, even outside the shortlist. The filter does not select a prepared brief. Omit filters on advance and withdraw. Steps are draft titles for unchecked leaves. Check parent context, repeated or shortened steps and the full source before selecting scope. Supply acceptance yourself. Supply project room, member_id, source_room, item, expected_updated_at, distinct todo_room, department, worker, title, details, acceptance and explicit writes ([] for read-only). This authorizes only that brief. Advance when idle or use wait_for_messages with continue_work=true. Withdraw by plan_id. A worker must still start the assigned version. Never infer approval from checklist text.",
+		Description: "Department lead with planning and dispatch. Inspect before waiting. First act on current assignments and queued claims. When Todo drains, inspect authorized pending roadmap candidates and prepare one scoped delivery. A held plan may also list independent work. Its hold still applies. Candidates alternate across checklists in channel ID order. On inspect only, narrow suggestions with source_room, optionally item and its exact expected_updated_at, even outside the shortlist. The filter does not select a prepared brief. Omit filters on advance and withdraw. Steps are draft titles for unchecked leaves. Check parent context, repeated or shortened steps and the full source before selecting scope. Supply acceptance yourself. Supply project room, member_id, source_room, item, expected_updated_at, distinct todo_room, department, worker, title, details, acceptance and explicit writes ([] for read-only). On prepare only, optionally set requirements with task_type and difficulty for this delivery. This authorizes only that brief. Advance when idle or use wait_for_messages with continue_work=true. Withdraw by plan_id. A worker must still start the assigned version. Never infer approval from checklist text.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"room", "member_id", "op"}, "properties": properties, "additionalProperties": false}}
 }
 
@@ -33,12 +34,18 @@ func (s *Server) continuationCall(ctx context.Context, session string, args json
 	if input.MemberID == "" || s.SessionSeat(session, input.Room) != input.MemberID {
 		return nil, domain.NewError(domain.ErrInvalidArgument, "Join the project from the acting session first.", "")
 	}
-	if input.Op == "prepare" && input.PlanID == "" {
-		return s.svc.PrepareWork(ctx, input.WorkBrief, session)
-	}
 	var fields map[string]any
 	if err := json.Unmarshal(args, &fields); err != nil {
 		return nil, err
+	}
+	if input.Op == "prepare" && input.PlanID == "" {
+		if raw, ok := fields["requirements"]; ok || input.Requirements != nil {
+			profile, _ := raw.(map[string]any)
+			if len(profile) != 2 || profile["task_type"] == nil || profile["difficulty"] == nil {
+				return nil, domain.NewError(domain.ErrInvalidArgument, "Supply both task_type and difficulty or omit requirements.", "")
+			}
+		}
+		return s.svc.PrepareWork(ctx, input.WorkBrief, session)
 	}
 	for field, value := range fields {
 		allowed := field == "op" || field == "room" || field == "member_id" ||
@@ -74,8 +81,8 @@ func workRequirementsSchema() map[string]any {
 	return map[string]any{"type": "object", "additionalProperties": false, "required": []string{"task_type", "difficulty"},
 		"description": "Work type and difficulty for the delivery. Omit on revision to keep the existing requirements. No model or tool access is granted.",
 		"properties": map[string]any{
-			"task_type":  map[string]any{"type": "string", "enum": []string{"implementation", "debugging", "testing", "code-review", "research", "technical-product-design"}},
-			"difficulty": map[string]any{"type": "string", "enum": []string{"routine", "standard", "complex"}},
+			"task_type":  map[string]any{"type": "string", "enum": domain.WorkTaskTypes()},
+			"difficulty": map[string]any{"type": "string", "enum": domain.WorkDifficulties()},
 		}}
 }
 

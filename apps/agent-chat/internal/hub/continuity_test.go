@@ -64,6 +64,59 @@ func workPlanFixture(t *testing.T) (*channelHub, context.Context, domain.WorkBri
 		Title: "Verify the proof", Details: "Compare the public proof with the manuscript.", Acceptance: "No missing pages.", Writes: []string{"proof.txt"}}
 }
 
+func TestPreparedWorkRequirementsBindOnlyTheAuthorizedBrief(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	prepare := func(r *domain.WorkRequirements) (domain.Continuation, error) {
+		b.Requirements = r
+		return h.svc.PrepareWork(ctx, b, "lead")
+	}
+	for _, invalid := range []domain.WorkRequirements{
+		{}, {TaskType: "testing"}, {TaskType: "unknown", Difficulty: "standard"},
+		{TaskType: "testing", Difficulty: "Routine"},
+	} {
+		if _, err := prepare(&invalid); err == nil {
+			t.Fatalf("accepted invalid profile %+v", invalid)
+		}
+	}
+	old, err := prepare(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans, err := h.st.WorkPlans(ctx, b.Room)
+	if err != nil || len(plans) != 1 {
+		t.Fatalf("expected one untyped plan: %v", err)
+	}
+	base := plans[0]
+	base.PlanID = ""
+	raw, err := json.Marshal(base)
+	if err != nil || strings.Contains(string(raw), "requirements") || old.PlanID != "plan_"+domain.KeyHash(string(raw))[:32] {
+		t.Fatal("omitting task requirements changed the default plan")
+	}
+	p := &domain.WorkRequirements{TaskType: "research", Difficulty: "complex"}
+	if _, err := prepare(p); err == nil {
+		t.Fatal("changed requirements silently replaced an existing plan")
+	}
+	if _, err = h.svc.WithdrawWork(ctx, b.Room, b.MemberID, "lead", old.PlanID); err != nil {
+		t.Fatal(err)
+	}
+	current, err := prepare(p)
+	if err != nil || current.PlanID == old.PlanID {
+		t.Fatalf("profile did not identify a new authorization: %v", err)
+	}
+	if again, err := prepare(p); err != nil || again.PlanID != current.PlanID {
+		t.Fatalf("replay did not reuse the plan: %v", err)
+	}
+	changed := *p
+	changed.Difficulty = "routine"
+	if _, err := prepare(&changed); err == nil {
+		t.Fatal("different difficulty silently replaced existing requirements")
+	}
+	plans, err = h.st.WorkPlans(ctx, b.Room)
+	if err != nil || len(plans) != 1 || plans[0].Requirements == nil || *plans[0].Requirements != *p {
+		t.Fatalf("unexpected saved profile: %v", err)
+	}
+}
+
 func TestContinuationCommitsExactlyOnceAfterRollback(t *testing.T) {
 	h, ctx, b := workPlanFixture(t)
 	advance := func(write bool) (domain.Continuation, error) {

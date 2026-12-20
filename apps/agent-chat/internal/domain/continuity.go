@@ -1,19 +1,39 @@
 package domain
 
+import "slices"
+
+type WorkRequirements struct {
+	TaskType   string `json:"task_type"`
+	Difficulty string `json:"difficulty"`
+}
+
+func WorkTaskTypes() []string {
+	return []string{"implementation", "debugging", "testing", "code-review", "research", "technical-product-design"}
+}
+
+func WorkDifficulties() []string {
+	return []string{"routine", "standard", "complex"}
+}
+
+func (r WorkRequirements) Valid() bool {
+	return slices.Contains(WorkTaskTypes(), r.TaskType) && slices.Contains(WorkDifficulties(), r.Difficulty)
+}
+
 // WorkBrief authorizes one delivery from a particular revision of one roadmap item.
 type WorkBrief struct {
-	Room              string   `json:"room"`
-	MemberID          string   `json:"member_id"`
-	SourceRoom        string   `json:"source_room"`
-	Item              string   `json:"item"`
-	ExpectedUpdatedAt string   `json:"expected_updated_at"`
-	TodoRoom          string   `json:"todo_room"`
-	Department        string   `json:"department"`
-	Worker            string   `json:"worker"`
-	Title             string   `json:"title"`
-	Details           string   `json:"details"`
-	Acceptance        string   `json:"acceptance"`
-	Writes            []string `json:"writes"`
+	Room              string            `json:"room"`
+	MemberID          string            `json:"member_id"`
+	SourceRoom        string            `json:"source_room"`
+	Item              string            `json:"item"`
+	ExpectedUpdatedAt string            `json:"expected_updated_at"`
+	TodoRoom          string            `json:"todo_room"`
+	Department        string            `json:"department"`
+	Worker            string            `json:"worker"`
+	Title             string            `json:"title"`
+	Details           string            `json:"details"`
+	Acceptance        string            `json:"acceptance"`
+	Writes            []string          `json:"writes"`
+	Requirements      *WorkRequirements `json:"requirements,omitempty"`
 }
 
 type PreparedWork struct {

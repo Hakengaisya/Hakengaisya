@@ -99,6 +99,9 @@ func (s *Service) PrepareWork(ctx context.Context, b domain.WorkBrief, session s
 		len([]rune(b.Acceptance)) > 500 || b.Writes == nil || len(b.Writes) > 32 {
 		return result, planProblem("Supply a current source, separate Todo, team worker, delivery scope, explicit writes and acceptance.")
 	}
+	if b.Requirements != nil && !b.Requirements.Valid() {
+		return result, planProblem("Choose a supported task type and difficulty.")
+	}
 	b.Writes, err = normalizeBriefPaths(b.Writes)
 	if err != nil {
 		return result, err
@@ -482,8 +485,15 @@ func (s *Service) tryPrepared(ctx context.Context, tb *taskBoard, p domain.Prepa
 		return result, nil
 	}
 	source := &domain.ChecklistSource{Room: p.TodoRoom, Prepared: &p}
-	change, _ := json.Marshal(map[string]any{"op": "create", "request_id": p.PlanID, "department": p.Department,
-		"goal_version": p.GoalVersion, "worker": p.Worker, "title": p.Title, "acceptance": p.Acceptance, "writes": p.Writes})
+	create := map[string]any{"op": "create", "request_id": p.PlanID, "department": p.Department,
+		"goal_version": p.GoalVersion, "worker": p.Worker, "title": p.Title, "acceptance": p.Acceptance, "writes": p.Writes}
+	if p.Requirements != nil {
+		create["requirements"] = p.Requirements
+	}
+	change, err := json.Marshal(create)
+	if err != nil {
+		return result, err
+	}
 	view, err = s.companyAction(ctx, p.Room, p.MemberID, session, false, false, change, source, nil, false)
 	if err != nil {
 		if s.StillAllowed(ctx, p.Room) && s.StillAllowed(ctx, p.TodoRoom) && s.StillAllowed(ctx, p.SourceRoom) {

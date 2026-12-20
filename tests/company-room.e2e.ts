@@ -2689,8 +2689,36 @@ test('a quiet all-channel wait refills Todo once and preserves the assignment ac
     title: 'Print proof',
   });
   assert.equal(deferred.action, 'prepared');
-  const ready = await lead.tool('continue_work', prepare);
+  const requirements = { task_type: 'testing', difficulty: 'routine' };
+  for (const invalid of [
+    null,
+    { task_type: 'testing' },
+    { task_type: 'other', difficulty: 'routine' },
+    { ...requirements, difficulty: 'urgent' },
+    { ...requirements, model: 'extra' },
+  ]) {
+    await assert.rejects(lead.tool('continue_work', { ...prepare, requirements: invalid }));
+  }
+  const brief = { ...prepare, requirements };
+  await assert.rejects(lead.tool('continue_work', { ...brief, expected_updated_at: 'stale' }));
+  const ready = await lead.tool('continue_work', brief);
   assert.equal(ready.action, 'prepared');
+  const replay = await lead.tool('continue_work', {
+    ...prepare,
+    requirements: { difficulty: 'routine', task_type: 'testing' },
+  });
+  assert.equal(replay.plan_id, ready.plan_id);
+  await assert.rejects(lead.tool('continue_work', prepare), /brief already exists/);
+  for (const op of ['inspect', 'advance', 'withdraw']) {
+    await assert.rejects(
+      lead.tool('continue_work', {
+        op,
+        member_id: lead.member,
+        requirements,
+        ...(op === 'withdraw' ? { plan_id: ready.plan_id } : {}),
+      }),
+    );
+  }
   const preview = await lead.tool('continue_work', { op: 'inspect', member_id: lead.member });
   assert.equal(preview.plan_id, ready.plan_id);
   assert.equal(preview.action, 'advance');
@@ -2711,6 +2739,7 @@ test('a quiet all-channel wait refills Todo once and preserves the assignment ac
   );
   assert.deepEqual(await queue(lead.token), snapshot);
   await assert.rejects(queue(worker.token), /FORBIDDEN/);
+  assert.doesNotMatch(JSON.stringify(snapshot), /requirements|task_type|difficulty/);
   for (const secret of [prepare.acceptance, prepare.details, item.id, source, todo]) {
     assert.ok(!JSON.stringify(snapshot).includes(secret));
   }
@@ -2733,12 +2762,17 @@ test('a quiet all-channel wait refills Todo once and preserves the assignment ac
   const work = (await producer.inbox()).items[0];
   assert.equal(work.action, 'start');
   assert.equal(work.id, advanced.continuation.task);
+  assert.deepEqual(work.requirements, requirements);
   const [entry] = (await planner.tool('read_roadmap', { room: todo })).items;
   assert.equal(entry.source.id, item.id);
   assert.equal(entry.tasks[0].id, work.id);
   assert.equal(entry.delivery_check, prepare.acceptance);
   assert.doesNotMatch(JSON.stringify(entry), /Source-only research|Example/);
-  await producer.act({ op: 'start', id: work.id, version: work.version });
+  const started = await producer.act({ op: 'start', id: work.id, version: work.version });
+  assert.deepEqual(started.dispatch?.inputs.find((i) => i.id === 'work_requirements')?.external, {
+    ...requirements,
+    skills: ['testing'],
+  });
   await hub.stop();
   hub = await launch(db);
   const again = await hub.join('Planner', lead.token);
@@ -2779,6 +2813,9 @@ test('a quiet all-channel wait refills Todo once and preserves the assignment ac
     })
   ).receipt;
   assert.ok(receipt);
+  const review = (await again.inbox()).items.find((x: { id: string }) => x.id === work.id);
+  assert.equal(review?.action, 'review');
+  assert.deepEqual(review.requirements, requirements);
   const signed = await again.tool('company_action', {
     member_id: again.member,
     change: {
@@ -2794,6 +2831,17 @@ test('a quiet all-channel wait refills Todo once and preserves the assignment ac
   assert.equal(signed.receipt.state, 'accepted');
   assert.equal(signed.receipt.continuation.action, 'assigned');
   assert.notEqual(signed.receipt.continuation.task, work.id);
+  assert.deepEqual((await returning.inbox()).items[0].requirements, {
+    task_type: 'implementation',
+    difficulty: 'standard',
+  });
+  const history = (await again.tool('work_history', { member_id: again.member, task: work.id }))
+    .records;
+  for (const action of ['start', 'submit', 'accept']) {
+    const record = history.find((r: { action: string }) => r.action === action);
+    assert.equal(record?.task_type, requirements.task_type);
+    assert.equal(record?.difficulty, requirements.difficulty);
+  }
   assert.equal((await hub.owner()).board.jobs.length, 2);
 });
 
