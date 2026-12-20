@@ -135,8 +135,7 @@ export function DeliveryRequest({
         </label>
         <p>
           Only people with access to both channels can see the delivery details.{" "}
-          {peerSignoff(task) ? "Independent peers vote in Work." : "The assigned reviewer decides acceptance."}{" "}
-          The owner decides local merge permission.
+          {reviewGuidance(task)} The owner decides local merge permission separately.
         </p>
         {error && <p role="alert">{error}</p>}
         <footer>
@@ -168,6 +167,16 @@ const label: Record<string, string> = {
   review: "Awaiting review",
   cancelled: "Cancelled",
 };
+function reviewGuidance(card: Delivery) {
+  if (card.closed || card.stale || card.state !== "review") return null;
+  if (peerSignoff(card)) {
+    return "Independent peers decide acceptance. Vote in Work. A chat reply does not count.";
+  }
+  if (card.reviewer === "human_" + card.project) return "The workspace owner decides acceptance.";
+  if (peersPending(card)) return "Vote in Work. The supervisor signs after the ballot.";
+  return "The assigned supervisor decides acceptance.";
+}
+
 export function DeliveryStatus({ card }: { card: Delivery }) {
   return (
     <div className="delivery-results">
@@ -314,6 +323,7 @@ export function DeliveryApproval({ question }: { question: Question }) {
     }
   }
   const canDecide = card && (card.can_merge || card.can_review);
+  const guidance = card && reviewGuidance(card);
   return (
     <section className="delivery-approval" aria-label="Delivery decisions">
       <header>
@@ -401,13 +411,11 @@ export function DeliveryApproval({ question }: { question: Question }) {
             {card.closed && !card.review && " · Card closed"}
           </p>
           <ReviewMeter item={card} panel={peerSignoff(card)} />
-          {card.state === "review" && peerSignoff(card) && !card.stale && (
-            <p className="delivery-meta">Independent reviewers vote in Work. Only merge permission needs the owner.</p>
+          {guidance && <p className="delivery-meta">{guidance}</p>}
+          {!card.stale && !card.closed && (!card.merge || card.merge.decision === "defer") && (
+            <p className="delivery-meta">The owner can decide local merge permission separately.</p>
           )}
           {staleVote && <p role="alert">Peer votes changed. Check the current evidence and choose again.</p>}
-          {card.can_review && peersPending(card) && (
-            <p className="delivery-meta">Peer approval required. Open Work to see votes and evidence.</p>
-          )}
           {canDecide && (
             <form
               onSubmit={(e) => {
@@ -469,8 +477,8 @@ export function DeliveryApproval({ question }: { question: Question }) {
                 />
               )}
               <p className="delivery-meta">
-                Acceptance frees the worker’s seat. Merge permission applies only to this version. No merge,
-                push or release will run.
+                The worker can take independent work during review. Merge permission applies only to this version.
+                No merge, push or release will run.
               </p>
               {invalid && <p role="alert">A returned delivery needs changes before merging.</p>}
               <button

@@ -2101,7 +2101,7 @@ async function submittedDelivery(
       token,
       token ? 'X-Hakengaisya-Member' : 'X-Hakengaisya-Owner',
     );
-  return { director, lead, producer, read, decide, id, qid, ref, route };
+  return { director, lead, producer, read, decide, id, qid, ref, route, question: linked.question };
 }
 
 const decision = {
@@ -2547,11 +2547,53 @@ test('personal decisions never ask the owner to sign a peer ballot or act on a r
   assert.deepEqual(await forViewer(h), []);
 });
 
+test('a peer delivery asks the owner only about merge while votes stay in Work', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const { question, read, lead, id, decide } = await submittedDelivery(hub, false, {
+    mode: 'cross_review',
+    required_count: 1,
+    pass_ratio: 100,
+  });
+  assert.deepEqual(
+    question.items.map((x: { id: string }) => x.id),
+    ['merge'],
+  );
+  assert.match(question.description, /independent peers.*op=vote/i);
+  assert.doesNotMatch(question.description, /invoice|Totals match|director|Engineering lead/i);
+  await decide({ merge: 'allow', request_id: 'merge-before-vote' });
+  const pending = await read();
+  assert.equal(pending.state, 'review');
+  assert.equal(pending.review, undefined);
+  assert.equal(pending.merge?.decision, 'allow');
+  assert.equal(pending.can_merge, false);
+  assert.equal(pending.can_review, false);
+  assert.equal((await lead.inbox()).items[0].action, 'vote');
+  await lead.act({
+    op: 'vote',
+    id,
+    version: 3,
+    decision: 'approve',
+    note: 'Checked',
+    evidence: 'Passed',
+  });
+  const done = await read();
+  assert.equal(done.review?.decision, 'accept');
+  assert.equal(done.merge?.decision, 'allow');
+  assert.equal(done.closed, true);
+});
+
 test('a linked delivery records separate decisions and safely replays after restart', async (t) => {
   const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-card-')), 'room.db');
   let h = await launch(db);
   t.after(() => h.stop());
-  const { director, lead, read, decide, ref, qid, id, route } = await submittedDelivery(h);
+  const { director, lead, read, decide, ref, qid, id, route, question } =
+    await submittedDelivery(h);
+  assert.deepEqual(
+    question.items.map((x: { id: string }) => x.id),
+    ['review', 'merge'],
+  );
+  assert.match(question.description, /owner decides acceptance/);
   const before = await read();
   assert.equal(before.reviewer, 'human_general');
   assert.equal(before.worker, director.member);

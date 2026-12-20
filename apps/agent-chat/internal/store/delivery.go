@@ -31,10 +31,10 @@ CREATE TABLE IF NOT EXISTS delivery_requests (
  PRIMARY KEY(question_id,request_id)
 );`
 
-func deliveryQuestion(in domain.AskUserInput) domain.AskUserInput {
+func deliveryQuestion(in domain.AskUserInput, c domain.DeliveryCard) domain.AskUserInput {
 	in.Kind = domain.QuestionKindApproval
 	in.Title = "Delivery review and local merge"
-	in.Description = "Choose each decision separately. Only the designated reviewer can accept work. No Git operation is performed."
+	in.Description = "The assigned supervisor reviews the delivery. The owner decides local merge permission separately. No Git operation runs."
 	in.Questions = []domain.QuestionItemInput{
 		{ID: "review", Kind: domain.QuestionKindApproval, Prompt: "Accept this delivery?", Options: []domain.QuestionOption{
 			{ID: "accept", Label: "Accept"}, {ID: "return", Label: "Return for changes"}, {ID: "defer", Label: "Decide later"},
@@ -42,6 +42,17 @@ func deliveryQuestion(in domain.AskUserInput) domain.AskUserInput {
 		{ID: "merge", Kind: domain.QuestionKindApproval, Prompt: "Authorize a local merge?", Options: []domain.QuestionOption{
 			{ID: "allow", Label: "Allow"}, {ID: "deny", Label: "Do not allow"}, {ID: "defer", Label: "Decide later"},
 		}},
+	}
+	// The discussion may have a wider audience than the project.
+	switch {
+	case peerSignoff(c):
+		in.Title = "Peer review and local merge"
+		in.Description = "Independent peers decide acceptance in Work. Vote there or use company_action with op=vote. A chat reply does not count. Only the owner can allow a local merge. No Git operation runs."
+		in.Questions = in.Questions[1:]
+	case c.Reviewer == "human_"+c.Project:
+		in.Description = "The workspace owner decides acceptance and local merge permission separately. No Git operation runs."
+	case c.ReviewPolicy != nil && c.ReviewPolicy.Mode == "cross_review" && (c.ReviewPolicy.Required > 1 || len(c.ReviewPolicy.Reviewers) > 0 || len(c.ReviewVotes) > 0):
+		in.Description = "Independent reviewers vote in Work. The supervisor signs after the ballot. The owner decides local merge permission separately. No Git operation runs."
 	}
 	return in
 }
@@ -182,26 +193,32 @@ func maySeeDelivery(ctx context.Context, db historyReader, chat, project string)
 	return "human_" + project, nil
 }
 
-func createDeliveryCard(ctx context.Context, tx *sql.Tx, chat, member, qid string, ref domain.DeliveryRef) error {
+func prepareDeliveryCard(ctx context.Context, tx *sql.Tx, chat, member, qid string, ref domain.DeliveryRef) (domain.DeliveryCard, error) {
+	var empty domain.DeliveryCard
 	actor, err := maySeeDelivery(ctx, tx, chat, ref.Project)
 	if err != nil {
-		return err
+		return empty, err
 	}
 	c, err := deliverySnapshot(ctx, tx, ref.Project, ref.Task)
 	if err != nil {
-		return err
+		return empty, err
 	}
 	if c.State != "review" || c.DeliveryRef != ref || c.Worker == "" || c.Reviewer == "" || c.Worker == c.Reviewer || c.Result == "" || c.Evidence == "" {
-		return staleDelivery()
+		return empty, staleDelivery()
 	}
 	if a := domain.Scope(ctx); a != nil {
 		if member != a.Seats[chat] || actor != c.Worker && actor != c.Reviewer {
-			return deliveryForbidden()
+			return empty, deliveryForbidden()
 		}
 	} else if member != "human_"+chat {
-		return deliveryForbidden()
+		return empty, deliveryForbidden()
 	}
 	c.QuestionID, c.Chat = qid, chat
+	return c, nil
+}
+
+func createDeliveryCard(ctx context.Context, tx *sql.Tx, c domain.DeliveryCard) error {
+	ref, qid := c.DeliveryRef, c.QuestionID
 	data, err := json.Marshal(c)
 	if err != nil {
 		return err

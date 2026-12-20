@@ -940,11 +940,11 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
                 )}
                 <span className="q-banner-text">
                   <strong>
-                    {openQuestions.length === 1
-                      ? openQuestions[0]?.kind === "approval"
-                        ? "1 pending approval"
-                        : "1 unanswered question"
-                      : `${openQuestions.length} pending requests`}
+                    {openQuestions.length > 1
+                      ? `${openQuestions.length} pending requests`
+                      : openQuestions[0]?.delivery
+                        ? "Open delivery"
+                        : openQuestions[0]?.kind === "approval" ? "1 pending approval" : "1 unanswered question"}
                   </strong>
                   {" · "}
                   <span className="mono">#{openQuestions[0]?.message_seq}</span>{" "}
@@ -977,9 +977,9 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
                   <span>
                     {openQuestions.length > 1
                       ? "Next request"
-                      : openQuestions[0]?.kind === "approval"
-                        ? "Review"
-                        : "Respond"}
+                      : openQuestions[0]?.delivery
+                        ? "View"
+                        : openQuestions[0]?.kind === "approval" ? "Review" : "Respond"}
                   </span>
                   <ArrowDown size={12} />
                 </button>
@@ -1002,7 +1002,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
                     >
                       <span className="q-banner-list-seq mono">#{oq.message_seq}</span>
                       <span className={isApp ? "q-banner-kind approval" : "q-banner-kind"}>
-                        {isApp ? "Approval" : "Question"}
+                        {oq.delivery ? "Delivery" : isApp ? "Approval" : "Question"}
                       </span>
                       <span className="q-banner-list-title">
                         {oq.author_name}：{oq.title}
@@ -1121,7 +1121,12 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
           (playbackQueue.length > 0 ||
             unreadMentions.length > 0 ||
             (!pinnedBottom && visibleMessages.length > 0)) && (
-            <div className="stream-floating-dock">
+            <div
+              className="stream-floating-dock"
+              style={rendered.at(-1)?.question?.delivery && (unreadMentions.length || playbackQueue.length)
+                ? { position: "static", flexWrap: "wrap", padding: "5px 14px 8px" }
+                : undefined}
+            >
               {playbackQueue.length > 0 ? (
                 <div className="mention-player" role="region" aria-label="Mention playback">
                   <span className="mention-player-badge mono tabular">
@@ -1190,7 +1195,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo(
                     onClick={() => startMentionPlayback(unreadMentions)}
                   >
                     <AtSign size={13} />
-                    <span className="tabular">{unreadMentions.length} mentions · Review</span>
+                    <span className="tabular">{unreadMentions.length} {unreadMentions.length === 1 ? "mention" : "mentions"} · Review</span>
                   </button>
                   <button
                     type="button"

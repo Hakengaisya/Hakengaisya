@@ -224,9 +224,6 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 	if err != nil {
 		return domain.Question{}, domain.Message{}, domain.Room{}, domain.Member{}, err
 	}
-	if in.Delivery != nil {
-		in = deliveryQuestion(in)
-	}
 	if strings.TrimSpace(in.MemberID) == "" {
 		return domain.Question{}, domain.Message{}, domain.Room{}, domain.Member{}, domain.NewError(
 			domain.ErrInvalidArgument,
@@ -234,16 +231,6 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 			"Call join_room first to obtain your member_id.",
 		)
 	}
-	title, desc, kind, items, err := domain.ValidateQuestionSpec(in.Title, in.Description, in.Kind, in.Questions)
-	if err != nil {
-		return domain.Question{}, domain.Message{}, domain.Room{}, domain.Member{}, err
-	}
-
-	itemsBytes, err := json.Marshal(items)
-	if err != nil {
-		return domain.Question{}, domain.Message{}, domain.Room{}, domain.Member{}, fmt.Errorf("marshal question items: %w", err)
-	}
-
 	s.writeMu.Lock()
 	var (
 		createdQ domain.Question
@@ -341,6 +328,22 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 		mentionsBytes, _ := json.Marshal(mentions)
 
 		qid := domain.NewID("qst")
+		var delivery domain.DeliveryCard
+		if in.Delivery != nil {
+			delivery, err = prepareDeliveryCard(ctx, tx, slug, in.MemberID, qid, *in.Delivery)
+			if err != nil {
+				return err
+			}
+			in = deliveryQuestion(in, delivery)
+		}
+		title, desc, kind, items, err := domain.ValidateQuestionSpec(in.Title, in.Description, in.Kind, in.Questions)
+		if err != nil {
+			return err
+		}
+		itemsBytes, err := json.Marshal(items)
+		if err != nil {
+			return fmt.Errorf("marshal question items: %w", err)
+		}
 		content := domain.FormatQuestionMarkdown(humanName, title, desc, items)
 		newSeq := latestSeq + 1
 
@@ -369,7 +372,7 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 		}
 
 		if in.Delivery != nil {
-			if err := createDeliveryCard(ctx, tx, slug, in.MemberID, qid, *in.Delivery); err != nil {
+			if err := createDeliveryCard(ctx, tx, delivery); err != nil {
 				return err
 			}
 		}
