@@ -57,17 +57,18 @@ func leadCanAssign(board *taskBoard, b domain.WorkBrief) bool {
 	return found && lead == b.MemberID && (lead == b.Worker || slices.Contains(staff, b.Worker))
 }
 
+func workPolicySpace(r rune) bool {
+	return (r >= '\t' && r <= '\r') || r == '\ufeff' || r == '\u2028' || r == '\u2029' || unicode.Is(unicode.Zs, r)
+}
+
 // Match taskConstraints in the Work policy, including JavaScript trim and UTF-16 length.
 func normalizeBriefConstraints(values []string) ([]string, error) {
 	if len(values) > 12 {
 		return nil, planProblem("Supply up to 12 task constraints.")
 	}
-	trim := func(r rune) bool {
-		return (r >= '\t' && r <= '\r') || r == '\ufeff' || r == '\u2028' || r == '\u2029' || unicode.Is(unicode.Zs, r)
-	}
 	var out []string
 	for _, value := range values {
-		rule := strings.TrimFunc(value, trim)
+		rule := strings.TrimFunc(value, workPolicySpace)
 		if rule == "" || len(utf16.Encode([]rune(rule))) > 500 {
 			return nil, planProblem("Supply a task constraint of up to 500 characters.")
 		}
@@ -338,6 +339,23 @@ func (s *Service) withPlanningOptions(ctx context.Context, out domain.Continuati
 	return out, nil
 }
 
+// Prepared deliveries use create without a handoff source. Match the controller before attempting a new link.
+func matchingDelivery(tb *taskBoard, p domain.PreparedWork) string {
+	key := taskScopeKey(p.Title, p.Acceptance, p.Writes)
+	for _, j := range tb.Jobs {
+		if closedTask(j.State) || j.From != "" {
+			continue
+		}
+		if r := j.Replacement; j.State == "stopping" && r != nil && r.Department == p.Department && taskScopeKey(r.Title, r.Acceptance, r.Writes) == key {
+			return j.ID
+		}
+		if j.Department == p.Department && taskScopeKey(j.Title, j.Acceptance, j.Writes) == key {
+			return j.ID
+		}
+	}
+	return ""
+}
+
 func workerHold(tb *taskBoard, p domain.PreparedWork, worker domain.Member, roles map[string][]string) (string, string) {
 	if tb.occupiedSeats()[p.Worker] {
 		return "worker_busy", ""
@@ -347,6 +365,9 @@ func workerHold(tb *taskBoard, p domain.PreparedWork, worker domain.Member, role
 	}
 	if assigned, ok := roles[p.Worker]; ok && !slices.Contains(assigned, domain.WorkExecute) {
 		return "worker_missing_execute", ""
+	}
+	if id := matchingDelivery(tb, p); id != "" {
+		return "matching_task", id
 	}
 	if conflict := reservedBy(tb, p.Writes); conflict != "" {
 		return "write_conflict", conflict

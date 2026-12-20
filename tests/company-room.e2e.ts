@@ -2653,6 +2653,113 @@ test('a quiet wait surfaces independent planning options without replacing a hel
   assert.deepEqual(after.tasks[0].checklist, { room: todo, item: entries[0].id });
 });
 
+for (const trigger of ['wait', 'delivery'] as const) {
+  test(`a matching read-only review does not block independent work on ${trigger}`, {
+    timeout: 30000,
+  }, async (t) => {
+    const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-match-')), 'project.db');
+    let hub = await launch(db);
+    t.after(() => hub.stop());
+    const { lead, worker, source, todo, item, prepare, wait } = await continuationProject(hub);
+    const deliver = async (title: string) => {
+      const assigned = await lead.act({
+        op: 'create',
+        department: prepare.department,
+        worker: worker.member,
+        title,
+        acceptance: prepare.acceptance,
+        writes: [],
+      });
+      const id = assigned.receipt?.id;
+      assert.ok(id);
+      await worker.act({ op: 'start', id, version: 1 });
+      await worker.act({ op: 'submit', id, version: 2, result: 'Preview', evidence: 'PDF' });
+      return id;
+    };
+    const original = await deliver('Read  the\nproof');
+    const reviewID = trigger === 'delivery' ? await deliver('An earlier report') : undefined;
+    const blocked = await lead.tool('continue_work', {
+      ...prepare,
+      ...(reviewID ? { requirements: { task_type: 'testing', difficulty: 'routine' } } : {}),
+    });
+    const prior = (await hub.owner()).board.jobs[0];
+    const held = (await wait(lead, true)).continuation;
+    assert.equal(held.action, 'held');
+    assert.equal(held.plan_id, blocked.plan_id);
+    assert.equal(held.reason, 'matching_task');
+    assert.equal(held.task, original);
+    assert.deepEqual((await lead.tool('read_roadmap', { room: todo })).items, []);
+    const independent = (
+      await lead.tool('update_roadmap', {
+        room: source,
+        changes: [{ op: 'add', title: 'Index pages' }],
+      })
+    ).items[1];
+    const next = await lead.tool('continue_work', {
+      ...prepare,
+      item: independent.id,
+      expected_updated_at: independent.updated_at,
+      title: 'Check the index',
+    });
+    await hub.stop();
+    hub = await launch(db);
+    await hub.join('Reviewer', worker.token);
+    const planner = await hub.join('Planner', lead.token);
+    const preview = await hub.request<{ items: { reason: string; task?: string }[] }>(
+      'rooms/general/upcoming-work',
+      'GET',
+      undefined,
+      lead.token,
+    );
+    assert.deepEqual(
+      preview.items.map((r) => [r.reason, r.task]),
+      [
+        ['matching_task', original],
+        ['ready', undefined],
+      ],
+    );
+    const inspect = await planner.tool('continue_work', {
+      member_id: planner.member,
+      op: 'inspect',
+    });
+    assert.equal(inspect.plan_id, next.plan_id);
+    const step = reviewID
+      ? (
+          await planner.tool('company_action', {
+            member_id: planner.member,
+            change: {
+              op: 'accept',
+              id: reviewID,
+              version: 3,
+              note: 'Complete',
+              evidence: 'Checked the report',
+            },
+            compact: true,
+            continue_work: true,
+          })
+        ).receipt.continuation
+      : (await wait(planner, true)).continuation;
+    assert.equal(step.action, 'assigned');
+    assert.equal(step.plan_id, next.plan_id);
+    const jobs = (await hub.owner()).board.jobs;
+    assert.deepEqual(jobs[0], prior);
+    assert.equal(jobs.length, reviewID ? 3 : 2);
+    assert.equal(jobs.at(-1)?.id, step.task);
+    const todoItems = (await planner.tool('read_roadmap', { room: todo })).items;
+    assert.equal(todoItems.length, 1);
+    assert.equal(todoItems[0].source.id, independent.id);
+    assert.equal(todoItems[0].tasks[0].id, step.task);
+    const sourceItems = (await planner.tool('read_roadmap', { room: source })).items;
+    assert.equal(sourceItems[0].id, item.id);
+    assert.equal(sourceItems[0].status, 'pending');
+    await planner.tool('continue_work', {
+      op: 'withdraw',
+      member_id: planner.member,
+      plan_id: blocked.plan_id,
+    });
+  });
+}
+
 test('a quiet all-channel wait refills Todo once and preserves the assignment across restarts', {
   timeout: 30000,
 }, async (t) => {

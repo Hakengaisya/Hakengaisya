@@ -137,8 +137,12 @@ type taskBoard struct {
 		SignedBy      string                `json:"signed_by"`
 		ReviewPolicy  *domain.ReviewPolicy  `json:"review_policy"`
 		Replacement   *struct {
-			GoalVersion int    `json:"goal_version"`
-			Worker      string `json:"worker"`
+			GoalVersion int      `json:"goal_version"`
+			Worker      string   `json:"worker"`
+			Department  string   `json:"department"`
+			Title       string   `json:"title"`
+			Acceptance  string   `json:"acceptance"`
+			Writes      []string `json:"writes"`
 		} `json:"replacement"`
 	} `json:"jobs"`
 }
@@ -419,9 +423,20 @@ type taskHold struct {
 	DuplicateOf string
 }
 
+func taskScopeKey(title, acceptance string, writes []string) string {
+	clean := func(v string) string { return strings.Join(strings.FieldsFunc(v, workPolicySpace), " ") }
+	paths := make([]string, len(writes))
+	for i, w := range writes {
+		paths[i] = strings.ToLower(w)
+	}
+	slices.Sort(paths)
+	key, _ := json.Marshal([]any{clean(title), clean(acceptance), paths})
+	return string(key)
+}
+
 // Match originalTask and claimBlocker in the controller, including separate proposal worktrees.
 func (tb *taskBoard) queueStatus() map[string]taskHold {
-	first := make(map[string]string)
+	first := make(map[[4]string]string)
 	held := make(map[string]taskHold)
 	var reserved []int
 	accepted := make(map[string]string)
@@ -438,15 +453,10 @@ func (tb *taskBoard) queueStatus() map[string]taskHold {
 		if closedTask(j.State) {
 			continue
 		}
-		paths := make([]string, len(j.Writes))
-		for i, w := range j.Writes {
-			paths[i] = strings.ToLower(w)
-		}
-		slices.Sort(paths)
-		key, _ := json.Marshal([]any{j.Department, j.From, j.Dispute, strings.Join(strings.Fields(j.Title), " "), strings.Join(strings.Fields(j.Acceptance), " "), paths})
-		previous := first[string(key)]
+		key := [4]string{j.Department, j.From, j.Dispute, taskScopeKey(j.Title, j.Acceptance, j.Writes)}
+		previous := first[key]
 		if previous == "" {
-			first[string(key)] = j.ID
+			first[key] = j.ID
 		}
 		if j.State != "queued" {
 			continue
@@ -470,7 +480,7 @@ func (tb *taskBoard) queueStatus() map[string]taskHold {
 			if j.Workspace.PathKey != other.Workspace.PathKey {
 				continue
 			}
-			if writePathsOverlap(paths, other.Writes) {
+			if writePathsOverlap(j.Writes, other.Writes) {
 				held[j.ID] = taskHold{BlockedBy: other.ID}
 				break
 			}

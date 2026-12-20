@@ -257,6 +257,57 @@ func TestContinuationCommitsExactlyOnceAfterRollback(t *testing.T) {
 	}
 }
 
+func TestPreparedWorkMatchesPendingReplacement(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	peerCtx, peer := h.grant("", "Peer", "worker", b.Room)
+	if _, err := h.svc.JoinRoom(peerCtx, domain.JoinRoomInput{Room: b.Room, AgentName: "Peer", MCPSessionID: "peer"}); err != nil {
+		t.Fatal(err)
+	}
+	act := func(who context.Context, session, op string, fields map[string]any) string {
+		t.Helper()
+		fields["op"] = op
+		data, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		view, err := h.svc.CompanyAction(who, b.Room, domain.Scope(who).Seats[b.Room], session, false, data)
+		if err != nil {
+			t.Fatalf("%s: %v", op, err)
+		}
+		return view.Receipt.ID
+	}
+	partner := peer.Seats[b.Room]
+	act(ctx, "lead", "staff", map[string]any{"department": b.Department, "member": partner})
+	task := act(ctx, "lead", "create", map[string]any{"department": b.Department, "worker": partner, "title": "Index", "acceptance": "Check pages", "writes": []string{"index"}})
+	act(peerCtx, "peer", "start", map[string]any{"id": task, "version": 1})
+	act(ctx, "lead", "revise", map[string]any{"id": task, "version": 2, "department": b.Department, "worker": partner, "title": "Verify  the proof", "acceptance": "No missing\npages.", "writes": []string{"Print/B", "Print/A"}})
+	b.Writes = []string{"print/a", "PRINT/b"}
+	p, err := h.svc.PrepareWork(ctx, b, "lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, advance := range []bool{false, true} {
+		next, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", advance)
+		if err != nil || next.Action != "held" || next.Reason != "matching_task" || next.Task != task || next.PlanID != p.PlanID {
+			t.Fatalf("replacement not held: %+v %v", next, err)
+		}
+	}
+	preview, err := h.svc.UpcomingWork(ctx, b.Room)
+	if err != nil || len(preview) != 1 || preview[0].Reason != "matching_task" || preview[0].Task != task {
+		t.Fatalf("preview: %+v %v", preview, err)
+	}
+	if _, err = h.svc.WithdrawWork(ctx, b.Room, b.MemberID, "lead", p.PlanID); err != nil {
+		t.Fatal(err)
+	}
+	b.Writes = []string{"proof.txt"}
+	if _, err = h.svc.PrepareWork(ctx, b, "lead"); err != nil {
+		t.Fatal(err)
+	}
+	if other, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", false); err != nil || other.Action != "advance" {
+		t.Fatalf("unrelated scope blocked: %+v %v", other, err)
+	}
+}
+
 func TestContinuationRejectsOverlappingNormalizedScopes(t *testing.T) {
 	h, ctx, b := workPlanFixture(t)
 	for _, path := range []string{"../other", "folder//file", "folder/./file", "/outside", "D:\\outside", "src/*"} {
