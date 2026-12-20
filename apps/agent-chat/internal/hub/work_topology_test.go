@@ -130,6 +130,48 @@ func TestWorkTopologyUsesOnlyVisibleSeatsAndTasks(t *testing.T) {
 	}
 }
 
+func TestWorkTopologyDistinguishesRetiredInputAndConfirmedReplacement(t *testing.T) {
+	var tb taskBoard
+	err := json.Unmarshal([]byte(`{"jobs":[
+      {"id":"T1","state":"cancelled","department":"D1","superseded_by":"T2"},
+      {"id":"T2","state":"cancelled","department":"D1","supersedes":{"id":"T1"},"superseded_by":"T3"},
+      {"id":"T3","state":"accepted","department":"D1","supersedes":{"id":"T2"},"result":"published"},
+      {"id":"T4","state":"stopping","department":"D1","replacement":{"worker":"future"}},
+      {"id":"T5","state":"queued","department":"D1","title":"Downstream","depends_on":["T1","T4","T90"]},
+      {"id":"T6","state":"queued","department":"D1","title":"Sibling","depends_on":["T1"]}]
+    }`), &tb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := func() domain.TopologyRoom { return projectTopology(domain.Room{Slug: "team"}, &tb, nil) }
+	result := view()
+	if len(result.Tasks) != 5 || result.Tasks[1].ID != "T3" || result.Tasks[3].ID != "T5" {
+		t.Fatalf("unexpected projection: %+v", result.Tasks)
+	}
+	refs := result.Tasks[3].Retired
+	if len(refs) != 3 || refs[0].Replacement != "T3" || refs[1].Reason != "stopping" || refs[1].Replacement != "" || refs[2].Reason != "missing" {
+		t.Fatalf("wrong causes: %+v", refs)
+	}
+	if result.Tasks[3].DependsOn[0] != "T1" || result.Tasks[3].WaitingFor[0] != "T1" || tb.Jobs[4].DependsOn[0] != "T1" {
+		t.Fatal("dependency silently redirected")
+	}
+	tb.Jobs[2].Department = "D2"
+	if got := view(); got.Tasks[2].Retired[0].Replacement != "" {
+		t.Fatal("cross-team candidate")
+	}
+	tb.Jobs[2].Department = "D1"
+	tb.Jobs[2].Supersedes.ID = "other"
+	if got := view(); got.Tasks[2].Retired[0].Replacement != "" {
+		t.Fatal("unconfirmed candidate")
+	}
+	tb.Jobs[1].SupersededBy = "T1"
+	tb.Jobs[0].Supersedes = tb.Jobs[2].Supersedes
+	tb.Jobs[0].Supersedes.ID = "T2"
+	if got := view(); got.Tasks[2].Retired[0].Replacement != "" {
+		t.Fatal("cyclic candidate")
+	}
+}
+
 func TestWorkTopologyOmitsPrivateWaitDiagnostics(t *testing.T) {
 	var tb taskBoard
 	if err := json.Unmarshal([]byte(`{"jobs":[{"id":"T3","state":"working","worker":"W"}]}`), &tb); err != nil {

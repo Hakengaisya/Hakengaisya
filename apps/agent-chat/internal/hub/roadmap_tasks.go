@@ -81,6 +81,10 @@ type taskBoard struct {
 		Workspace struct {
 			PathKey string `json:"path_key"`
 		} `json:"workspace"`
+		SupersededBy string `json:"superseded_by"`
+		Supersedes   *struct {
+			ID string `json:"id"`
+		} `json:"supersedes"`
 		DependsOn     []string              `json:"depends_on"`
 		Result        string                `json:"result"`
 		From          string                `json:"from"`

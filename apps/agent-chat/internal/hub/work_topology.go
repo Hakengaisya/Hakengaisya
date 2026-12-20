@@ -133,13 +133,41 @@ func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.Task
 			needed[j.From] = true
 		}
 	}
+	byID := map[string]int{}
+	for index, j := range tb.Jobs {
+		byID[j.ID] = index
+	}
+	retired := map[string][]domain.RetiredInput{}
+	for _, job := range tb.Jobs {
+		if job.State != "queued" {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, id := range job.DependsOn {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			input, ok := retiredInput(tb, byID, job.Department, id)
+			if !ok {
+				continue
+			}
+			if input.Replacement == job.ID {
+				input.Replacement = ""
+			}
+			retired[job.ID] = append(retired[job.ID], input)
+			if input.Replacement != "" {
+				needed[input.Replacement] = true
+			}
+		}
+	}
 	holds := tb.queueStatus()
 	for _, j := range tb.Jobs {
 		if closedTask(j.State) && !needed[j.ID] {
 			continue
 		}
 		hold := holds[j.ID]
-		t := domain.TopologyTask{ID: j.ID, Version: j.Version, Title: j.Title, State: j.State,
+		t := domain.TopologyTask{ID: j.ID, Version: j.Version, Title: j.Title, State: j.State, Retired: retired[j.ID],
 			Department: j.Department, Worker: j.Worker, Reviewer: j.Reviewer,
 			PeerReview: j.State == "review" && j.ReviewPolicy.PeerSignoff(j.Reviewer, r.Slug),
 			DependsOn:  append([]string{}, j.DependsOn...), From: j.From,
@@ -155,4 +183,45 @@ func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.Task
 		out.Tasks = append(out.Tasks, t)
 	}
 	return out
+}
+
+// Follow only confirmed reciprocal links in the original team. This is a suggestion, never an input change.
+func retiredInput(tb *taskBoard, byID map[string]int, department, id string) (domain.RetiredInput, bool) {
+	ref := domain.RetiredInput{ID: id, Reason: "missing"}
+	i, ok := byID[id]
+	if !ok || tb.Jobs[i].Department != department || tb.Jobs[i].Dispute != "" {
+		return ref, true
+	}
+	seen := map[string]bool{}
+	for {
+		job := tb.Jobs[i]
+		if seen[job.ID] {
+			return ref, true
+		}
+		seen[job.ID] = true
+		switch job.State {
+		case "stopping":
+			ref.Reason = "stopping"
+			return ref, true
+		case "cancelled":
+			ref.Reason = "cancelled"
+			next, found := byID[job.SupersededBy]
+			if !found || job.SupersededBy == "" {
+				return ref, true
+			}
+			replacement := tb.Jobs[next]
+			if replacement.Department != department || replacement.Dispute != "" || replacement.Supersedes == nil || replacement.Supersedes.ID != job.ID {
+				return ref, true
+			}
+			i = next
+		case "queued", "assigned", "working", "review", "accepted":
+			if job.ID == id {
+				return ref, false
+			}
+			ref.Replacement = job.ID
+			return ref, true
+		default:
+			return ref, true
+		}
+	}
 }

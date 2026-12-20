@@ -94,6 +94,9 @@ const roomKey = (p: Project) => "room:" + p.room;
 const reason = (j: Job) => {
   const t = j.task;
   if (j.missingExecution) return "Execution role required to start";
+  if (t.retired_inputs?.length && (!t.wait || t.wait.reason === "inputs_pending")) {
+    return t.retired_inputs.some(ref => ref.reason === "stopping") ? "Stop pending" : "Retired input";
+  }
   if (t.wait) return waitDescription(t.wait).reason;
   if (j.project.held) return "Channel on hold";
   if (t.blocked_by) return "Write scope held by " + t.blocked_by;
@@ -189,6 +192,7 @@ function TaskMap({ project, model, jobs, pick, selected }: Plot) {
   return <>
     <div className="wt-map-tools">
       <span>Input</span><span>Handoff</span><span>Conflict</span>
+      {links.some(l => l.type === "replacement") && <span className="wt-replacement-key">Replacement</span>}
       <button aria-label="Zoom out" disabled={zoom < .65} onClick={() => setZoom(zoom - .2)}>−</button>
       <button aria-label="Reset zoom" onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
       <button aria-label="Zoom in" disabled={zoom > 1.35} onClick={() => setZoom(zoom + .2)}>+</button>
@@ -268,7 +272,7 @@ function Inspector({ model, data, selected, pick, openWork }: {
         return <div key={s.room} className="wt-detail-item">
           <button onClick={() => pick(roomKey(p))}>{p.title}<ChevronRight size={14} /></button>
           <small>{listenerState(s)}
-            {p.held && " · On hold"}{s.muted && " · Muted"}
+            {p.held && " · On hold"}{s.muted && s.status === "offline" && " · Muted"}{s.muted && s.listener_active && " · Listening"}
             {s.chat_only ? " · Chat only" : !s.can_execute && " · No execution role"}</small>
           {s.delivery && <div className="wt-delivery" data-gap={ahead(s)}>
             <span>Delivered #{s.delivery.delivered} · Read #{s.delivery.read}</span>
@@ -294,9 +298,23 @@ function Inspector({ model, data, selected, pick, openWork }: {
           <strong>{reason(job)}</strong>
           {task.wait?.since && <p title={task.wait.since}>{messageAge(task.wait.since, Date.now())}</p>}
           {job.missingExecution ? <p>Restore the execution role or reassign this task to an eligible employee.</p>
-            : task.wait?.next && <p>{task.wait.next}</p>}
+            : task.wait?.next && !(task.retired_inputs?.length && task.wait.reason === "inputs_pending") && <p>{task.wait.next}</p>}
           {task.wait?.notice && <small>{waitDescription(task.wait).notice}</small>}
         </div>}
+        {task.retired_inputs?.map(ref => {
+          const candidate = ref.replacement ? local.find(item => item.task.id === ref.replacement &&
+            item.task.department === task.department && !["cancelled","stopping"].includes(item.task.state)) : undefined;
+          return <div className="wt-retired" key={ref.id}>
+            <strong>{ref.id} · {ref.reason === "stopping" ? "Stop pending" :
+              ref.reason === "missing" ? "Input unavailable" : "Cancelled input"}</strong>
+            <p>{ref.reason === "stopping" ? "Wait for the employee to confirm the stop." :
+              candidate ? "The original dependency remains in place. Review the replacement before changing this task in Work."
+              : "A lead must replace or remove this input in Work."}</p>
+            {candidate && <button onClick={() => pick(taskKey(candidate))}>
+              Review replacement {candidate.task.id}<ChevronRight size={14} />
+            </button>}
+          </div>;
+        })}
         {section("Inputs", local.filter(j => task.depends_on.includes(j.task.id)))}
         {section("Handed off from", inputs(task.from))}
         {section("Write conflict", inputs(task.blocked_by ?? ""))}
@@ -383,7 +401,7 @@ function TopologyBody({ data: snapshot, openWork, openHistory, openUsage, owner,
     const focus = tasks.filter(j => matchesJob(j) && (!filter || (filter === "blocked" ? j.blocked :
       filter === j.task.state && (filter !== "working" || !j.blocked))));
     if (!focus.length) return [];
-    const adjacent = new Set(focus.flatMap(({ task:t }) => [t.id,...t.depends_on,t.from,t.blocked_by,t.duplicate_of]));
+    const adjacent = new Set(focus.flatMap(({ task:t }) => [t.id,...t.depends_on,t.from,t.blocked_by,t.duplicate_of,...(t.retired_inputs ?? []).map(ref => ref.replacement)]));
     return [{project:p, jobs:tasks.filter(j => adjacent.has(j.task.id))}];
   });
   const changeView = (v: View) => {

@@ -144,6 +144,10 @@
 }
 .wt-plot { position: relative; transform-origin: top left; }
 .wt-plot svg { position: absolute; inset: 0; fill: none; stroke: var(--ink-tertiary); stroke-width: 1.7; }
+.wt-plot [data-edge="replacement"] { stroke: var(--mint); stroke-dasharray: 2 3; }
+.wt-map-tools span.wt-replacement-key::before { border-color: var(--mint); border-top-style: dotted; }
+.wt-retired { margin-top: 14px; border-left: 2px solid var(--gold); padding-left: 12px; }
+.wt-retired strong { font-size: 13px; color: var(--gold); }
 .wt-plot [data-edge="handoff"] { stroke: var(--signal-accent); stroke-dasharray: 4 3; }
 .wt-plot :is([data-edge="conflict"], [data-edge="duplicate"]) { stroke: var(--gold); }
 .wt-node {

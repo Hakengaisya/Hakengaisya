@@ -49,20 +49,27 @@ type TopologyDepartment struct {
 	Staff  []string `json:"staff"`
 }
 
+type RetiredInput struct {
+	ID          string `json:"id"`
+	Reason      string `json:"reason"`
+	Replacement string `json:"replacement,omitempty"`
+}
+
 type TopologyTask struct {
-	ID          string    `json:"id"`
-	Version     int       `json:"version"`
-	Title       string    `json:"title"`
-	State       string    `json:"state"`
-	Worker      string    `json:"worker"`
-	Replacement string    `json:"replacement,omitempty"`
-	Reviewer    string    `json:"reviewer"`
-	PeerReview  bool      `json:"peer_review,omitempty"`
-	Department  string    `json:"department"`
-	DependsOn   []string  `json:"depends_on"`
-	From        string    `json:"from"`
-	WaitingFor  []string  `json:"waiting_for,omitempty"`
-	BlockedBy   string    `json:"blocked_by,omitempty"`
-	DuplicateOf string    `json:"duplicate_of,omitempty"`
-	Wait        *TaskWait `json:"wait,omitempty"`
+	Retired     []RetiredInput `json:"retired_inputs,omitempty"`
+	ID          string         `json:"id"`
+	Version     int            `json:"version"`
+	Title       string         `json:"title"`
+	State       string         `json:"state"`
+	Worker      string         `json:"worker"`
+	Replacement string         `json:"replacement,omitempty"`
+	Reviewer    string         `json:"reviewer"`
+	PeerReview  bool           `json:"peer_review,omitempty"`
+	Department  string         `json:"department"`
+	DependsOn   []string       `json:"depends_on"`
+	From        string         `json:"from"`
+	WaitingFor  []string       `json:"waiting_for,omitempty"`
+	BlockedBy   string         `json:"blocked_by,omitempty"`
+	DuplicateOf string         `json:"duplicate_of,omitempty"`
+	Wait        *TaskWait      `json:"wait,omitempty"`
 }

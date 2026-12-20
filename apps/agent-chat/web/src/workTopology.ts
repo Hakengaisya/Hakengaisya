@@ -41,6 +41,7 @@ export type Task = {
   worker: string; replacement?: string; reviewer: string; peer_review?: boolean;
   from: string; depends_on: string[]; waiting_for?: string[]; blocked_by?: string;
   duplicate_of?: string; wait?: WaitReason;
+  retired_inputs?: { id: string; reason: "stopping" | "cancelled" | "missing"; replacement?: string }[];
 };
 export type Project = {
   room: string; title: string; held: boolean; director: string;
@@ -81,7 +82,7 @@ export function summarize(data: Snapshot, blockedWait: (wait: WaitReason) => boo
       const seat = worker?.seats.find(s => s.room === project.room);
       const executing = ["working", "assigned", "stopping"].includes(task.state);
       const missingExecution = task.state === "assigned" && !!seat && !seat.can_execute;
-      const blocked = !closed(task) && Boolean(missingExecution || project.held || task.waiting_for?.length || task.blocked_by ||
+      const blocked = !closed(task) && Boolean(missingExecution || project.held || task.retired_inputs?.length || task.waiting_for?.length || task.blocked_by ||
         task.duplicate_of || (task.wait && (blockedWait(task.wait) || task.wait.reason === "question_wait")) ||
         (executing && (seat?.muted || seat?.status === "offline")));
       const job = { project, task, blocked, missingExecution };
@@ -110,12 +111,13 @@ export function summarize(data: Snapshot, blockedWait: (wait: WaitReason) => boo
 }
 
 export type Model = ReturnType<typeof summarize>;
-export type Link = { from: string; to: string; type: "input" | "handoff" | "conflict" | "duplicate" };
+export type Link = { from: string; to: string; type: "input" | "handoff" | "conflict" | "duplicate" | "replacement" };
 export const box = { width: 216, height: 100, dx: 264, dy: 122 };
 
 export function dependencies(jobs: Job[]) {
   const ids = new Map(jobs.map(job => [job.task.id, job]));
   const links: Link[] = [];
+  const suggestions = new Set<string>();
   for (const { task: t } of jobs) {
     const add = (from: string | undefined, type: Link["type"]) => {
       if (from && from !== t.id && ids.has(from)) links.push({ from, to: t.id, type });
@@ -124,6 +126,13 @@ export function dependencies(jobs: Job[]) {
     add(t.from, "handoff");
     add(t.blocked_by, "conflict");
     add(t.duplicate_of, "duplicate");
+    for (const ref of t.retired_inputs ?? []) {
+      if (!ref.replacement || !t.depends_on.includes(ref.id) || !ids.has(ref.id) || !ids.has(ref.replacement)) continue;
+      const key = ref.id + "/" + ref.replacement;
+      if (suggestions.has(key)) continue;
+      suggestions.add(key);
+      links.push({ from:ref.id, to:ref.replacement, type:"replacement" });
+    }
   }
   const fanout = new Map<string, string[]>();
   const remaining = new Map<string, number>();

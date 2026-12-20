@@ -12,6 +12,12 @@ Use a disposable project for the first run. Give each participant a separate, sc
 2. Require ten named reviewers at 80%. Stop at nine votes, then observe eight approvals in ten. Repeat with seven approvals. Check the responsible reviewer, dissent, version, correction and evidence. A stale retry must leave the recorded outcome intact.
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
+## D43 · Replaced inputs in topology
+
+1. In one department, queue two tasks on the same input. Revise the working input, then confirm the stop. Verify the graph shows the original dependencies and just one distinct replacement line. The downstream tasks stay blocked.
+2. Replace the input again, then accept the replacement. Check the inspector points to the latest confirmed ticket and opens the correct room. Reject missing or cyclic links and mismatched departments. Check narrow and desktop screens.
+3. Verify the inspector shows a single muted label on an online seat and preserves both offline and muted when both apply.
+
 ## D42 · Delivery positions in topology
 
 1. Use two visible channels and one hidden channel. With an employee's all-channel wait open, check the Listening filter and deliver a directed question. Confirm the employee remains assigned while the delivery position leads the read position.

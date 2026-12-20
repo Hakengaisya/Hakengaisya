@@ -96,6 +96,18 @@ test("review obligations are separate and peer decisions do not reserve an indiv
   assert.equal(inspect([p]).people[0].reviews.length,0);
 });
 
+test("retired dependencies remain blocked with one distinct replacement edge", () => {
+  const previous = task("T1",{state:"cancelled"});
+  const candidate = task("T2",{state:"accepted"});
+  const dependent = (id: string) => task(id,{depends_on:["T1"],retired_inputs:[{id:"T1",reason:"cancelled",replacement:"T2"}]});
+  const {jobs} = inspect([room("main",previous,candidate,dependent("T3"),dependent("T4"))]);
+  const graph = dependencies(jobs);
+  assert.equal(graph.links.filter(edge=>edge.type==="replacement").length,1);
+  assert.deepEqual(graph.links.filter(edge=>edge.type==="input").map(e=>[e.from,e.to]),[["T1","T3"],["T1","T4"]]);
+  assert.deepEqual(jobs.map(j=>j.blocked),[false,false,true,true]);
+  assert.equal(dependencies(jobs.filter(j=>j.task.id!=="T2")).links.length,2);
+});
+
 test("handoffs, inputs and write conflicts retain their own edge type and order", () => {
   const p = room("a", task("T4",{blocked_by:"T3"}),task("T2",{from:"T1"}),
     task("T1",{state:"accepted"}),task("T3",{depends_on:["T2","absent"],waiting_for:["T2"]}));
