@@ -280,7 +280,7 @@ export function TaskDesk({
             <p>
               {search || channel
                 ? "Try a different search or project channel."
-                : personal ? "Questions and delivery cards that need your response will appear here."
+                : personal ? "Questions, reviews and seat requests that need your response will appear here."
                 : activeFilter === "Blocked" ? "Active turns and ordinary waits stay in Open."
                 : activeFilter === "Available"
                   ? "Tasks appear here when your team has unassigned work you can claim."

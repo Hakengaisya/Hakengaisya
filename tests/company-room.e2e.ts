@@ -1540,6 +1540,33 @@ test('seat approvals survive a restart and concurrent decisions keep the worker 
   const created = await manager.web(ask);
   const pending = created.board.departments[0].capacity_request;
   assert.ok(pending);
+  const approvals = async (token?: string) => {
+    const rows = await hub.request<{ decisions: { action: string }[] }>(
+      'tasks?include_decisions=true',
+      'GET',
+      undefined,
+      token,
+    );
+    return rows.decisions.filter((row) => row.action === 'capacity');
+  };
+  const card = (version: number) => ({
+    room: 'general',
+    action: 'capacity',
+    title: 'Reporting',
+    author: 'Manager',
+    department,
+    version,
+    current_capacity: 1,
+    requested_capacity: 2,
+  });
+  assert.deepEqual(await approvals(), [card(pending.revision)]);
+  assert.deepEqual(await approvals(director.token), [card(pending.revision)]);
+  const pendingRows = (await director.tool('list_tasks', { include_decisions: true })).decisions;
+  assert.deepEqual(pendingRows, [card(pending.revision)]);
+  assert.equal((await director.tool('list_tasks', {})).decisions, undefined);
+  for (const member of [manager, worker, other]) {
+    assert.deepEqual(await approvals(member.token), []);
+  }
   const seats = async (token?: string, operation?: string, revision?: number) => {
     type Team = {
       id: string;
@@ -1593,6 +1620,8 @@ test('seat approvals survive a restart and concurrent decisions keep the worker 
   };
   await hub.request('rooms/general', 'PATCH', { paused: true });
   await assert.rejects(hub.owner({ ...review, topology: selection }), /on hold/);
+  assert.deepEqual(await approvals(), []);
+  assert.deepEqual(await approvals(director.token), []);
   await hub.request('rooms/general', 'PATCH', { paused: false });
   assert.equal((await hub.owner()).revision, created.revision);
   await assert.rejects(other.act(review), /direct supervisor/);
@@ -1604,6 +1633,7 @@ test('seat approvals survive a restart and concurrent decisions keep the worker 
     note: 'Narrow the scope first',
   });
   assert.equal(declined.board.departments[0].capacity, 1);
+  assert.deepEqual(await approvals(), []);
   assert.deepEqual(await seats(manager.token, 'request_capacity', declined.revision), [
     1,
     undefined,
@@ -1621,6 +1651,7 @@ test('seat approvals survive a restart and concurrent decisions keep the worker 
   const resumed = await hub.join('Sam', worker.token);
   assert.deepEqual(await seats(director.token, 'review_capacity', request.revision), [1, 2]);
   assert.deepEqual(await seats(worker.token), [1, undefined]);
+  assert.deepEqual(await approvals(director.token), [card(request.revision)]);
   const [item] = (await parent.inbox()).capacity_requests;
   assert.equal(item.revision, request.revision);
   assert.equal(item.requested_by, manager.member);
@@ -1638,7 +1669,88 @@ test('seat approvals survive a restart and concurrent decisions keep the worker 
   assert.deepEqual(await seats(undefined, 'capacity', board.revision), [2, undefined]);
   assert.deepEqual(await seats(worker.token), [2, undefined]);
   assert.equal((await parent.inbox()).capacity_requests, undefined);
+  assert.deepEqual(await approvals(), []);
+  assert.deepEqual(await approvals(director.token), []);
   assert.deepEqual((await resumed.inbox()).items, before);
+});
+
+test('a child team without tasks can request seats from a dispatch-only supervisor', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const director = await hub.invite('Director');
+  const parent = await hub.invite('Publisher');
+  const child = await hub.invite('Copy lead');
+  await director.act({ op: 'open', title: 'New issue' });
+  const root = (
+    await director.act({
+      op: 'department',
+      title: 'Publishing',
+      member: parent.member,
+      capacity: 1,
+    })
+  ).receipt?.id;
+  assert.ok(root);
+  const team = (
+    await parent.act({
+      op: 'department',
+      title: 'Copy',
+      member: child.member,
+      parent: root,
+      capacity: 1,
+    })
+  ).receipt?.id;
+  assert.ok(team);
+  const parentSeat = (
+    await hub.request<{ self: { id: string } }>('directory', 'GET', undefined, parent.token)
+  ).self;
+  const group = await hub.request<{ id: string; revision: number }>('groups', 'POST', {
+    server_id: 'home',
+    name: 'Staff managers',
+    color: 'blue',
+    work: ['dispatch'],
+    access_ids: [parentSeat.id],
+  });
+  const ask = await child.act({
+    op: 'request_capacity',
+    department: team,
+    capacity: 3,
+    version: 0,
+    note: 'Private request detail',
+  });
+  assert.equal(ask.board.jobs.length, 0);
+  const read = async (token?: string) =>
+    (
+      await hub.request<{ decisions: unknown[] }>(
+        'tasks?include_decisions=true',
+        'GET',
+        undefined,
+        token,
+      )
+    ).decisions;
+  const expected = [
+    {
+      action: 'capacity',
+      room: 'general',
+      department: team,
+      version: ask.revision,
+      title: 'Copy',
+      author: 'Copy lead',
+      current_capacity: 1,
+      requested_capacity: 3,
+    },
+  ];
+  assert.deepEqual(await read(), expected);
+  assert.deepEqual(await read(parent.token), expected);
+  assert.deepEqual(await read(director.token), []);
+  assert.deepEqual(await read(child.token), []);
+  await parent.tool('set_status', { member_id: parent.member, status: 'offline' });
+  assert.deepEqual(await read(parent.token), []);
+  await parent.tool('set_status', { member_id: parent.member, status: 'online' });
+  await hub.request(`groups/${group.id}`, 'PATCH', { ...group, work: ['plan'] });
+  assert.deepEqual(await read(parent.token), []);
+  assert.deepEqual(await read(), expected);
+  await child.act({ op: 'withdraw_capacity', department: team, version: ask.revision });
+  assert.deepEqual(await read(), []);
 });
 
 test('a vacant staff seat takes one unassigned channel employee and never starts work', async (t) => {

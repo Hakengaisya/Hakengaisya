@@ -18,7 +18,7 @@ import (
 // TaskList is shared by the desktop client and list_tasks. Never add a second
 // review for a submission that already has a visible decision card.
 func (s *Service) TaskList(ctx context.Context, serverID string, includeDecisions bool) (map[string]any, error) {
-	tasks, err := s.Tasks(ctx, serverID)
+	tasks, requests, err := s.taskRows(ctx, serverID, includeDecisions)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ func (s *Service) TaskList(ctx context.Context, serverID string, includeDecision
 		cards = append(cards, domain.PendingDecision{Room: t.Room, Project: t.Room, Task: t.ID, Version: t.Version,
 			Action: "review", Title: t.Title, Author: t.WorkerName})
 	}
-	result["decisions"] = cards
+	result["decisions"] = append(cards, requests...)
 	return result, nil
 }
 
@@ -487,6 +487,12 @@ func writePathsOverlap(paths, other []string) bool {
 // Tasks lists the Work tasks of a server's channels the caller may see. The owner sees every
 // channel; an invitation sees its own channels and learns which queued tasks it may claim.
 func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntry, error) {
+	tasks, _, err := s.taskRows(ctx, serverID, false)
+	return tasks, err
+}
+
+func (s *Service) taskRows(ctx context.Context, serverID string, includeDecisions bool) ([]domain.TaskEntry, []domain.PendingDecision, error) {
+	var requests []domain.PendingDecision
 	a := domain.Scope(ctx)
 	if a != nil {
 		serverID = a.ServerID
@@ -495,7 +501,7 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 	}
 	rooms, err := s.store.ListRooms(ctx, false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	b := boards{s: s}
 	roadmaps := map[string][]domain.RoadmapItem{}
@@ -507,30 +513,18 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 		}
 		tb, err := b.get(ctx, r.Slug)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if len(tb.Jobs) == 0 {
+		if len(tb.Jobs) == 0 && (!includeDecisions || len(tb.Departments) == 0) {
 			continue
 		}
 		members, err := s.store.ListMembers(ctx, r.Slug, true)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		names := map[string]string{"human_" + r.Slug: "Owner"}
 		for _, m := range members {
 			names[m.MemberID] = m.DisplayName
-		}
-		hints, err := s.store.LinkableTasks(ctx, r.Slug)
-		if err != nil {
-			return nil, err
-		}
-		candidates := map[string]domain.RoadmapLinkCandidate{}
-		for _, h := range hints {
-			candidates[h.Task.ID] = h.Task
-		}
-		links, err := s.store.RoadmapLinksIntoRoom(domain.WithAccess(ctx, nil), r.Slug)
-		if err != nil {
-			return nil, err
 		}
 		seat := ""
 		if a != nil {
@@ -541,12 +535,36 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 				}
 			}
 		}
+		if includeDecisions && (a == nil || seat != "") {
+			teams, _ := topologyDepartments(r, tb, a)
+			for _, team := range teams {
+				if step := team.SeatAction; step != nil && step.Operation == "review_capacity" {
+					requests = append(requests, domain.PendingDecision{Room: r.Slug, Department: team.ID, Version: step.Revision,
+						Title: team.Name, Author: names[team.Lead], Action: "capacity", Current: *team.Capacity, Requested: team.Requested})
+				}
+			}
+		}
+		if len(tb.Jobs) == 0 {
+			continue
+		}
+		hints, err := s.store.LinkableTasks(ctx, r.Slug)
+		if err != nil {
+			return nil, nil, err
+		}
+		candidates := map[string]domain.RoadmapLinkCandidate{}
+		for _, h := range hints {
+			candidates[h.Task.ID] = h.Task
+		}
+		links, err := s.store.RoadmapLinksIntoRoom(domain.WithAccess(ctx, nil), r.Slug)
+		if err != nil {
+			return nil, nil, err
+		}
 		busy := tb.occupiedSeats()[seat]
 		holds := tb.queueStatus()
 		var waits map[string]*domain.TaskWait
 		if waitViewer(ctx) {
 			if waits, err = s.taskWaits(ctx, r, tb, members); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		for _, j := range tb.Jobs {
@@ -597,7 +615,7 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 				if show {
 					if _, ok := roadmaps[l.Room]; !ok {
 						if roadmaps[l.Room], err = s.store.Roadmap(ctx, l.Room); err != nil {
-							return nil, err
+							return nil, nil, err
 						}
 					}
 					for _, it := range roadmaps[l.Room] {
@@ -610,5 +628,5 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 			out = append(out, e)
 		}
 	}
-	return out, nil
+	return out, requests, nil
 }

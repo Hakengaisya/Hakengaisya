@@ -690,9 +690,11 @@ Check `work_log_due` in `company_inbox` after a submission or review. Record you
 
 In **Tasks**, the **Open** view shows up to three requests that need your response above ordinary work. **For you** shows the full list. Filter by the source or project channel. Search by author, title, task ID, type or message number. A blocking question comes before other cards. Open a row to answer the original question or inspect the decision card. The task ID on a linked delivery goes directly to the matching task in Work. An assigned review without a card opens Work directly.
 
+**Seat request** shows the department, requester, current limit and proposed total. The owner and the active direct supervisor with dispatch access can open the source department, even if the team has no tasks yet. The request reason stays in Work. A held channel hides the decision until work resumes. A decision or withdrawal clears it.
+
 The owner sees open questions, approvals, rankings and verdicts. A linked delivery shows review and local merge permission independently. A supervisor can have a review while the owner has only a merge choice. Direct Work reviews drop out after acceptance, return or replacement. Invitations need an active eligible seat to see a pending review. Opening a linked card requires access to both channels. The queue omits unavailable links and duplicate reviews. Peer ballots, unread updates and unrelated waits stay in their existing views. Use the Work inbox to find eligible peer votes.
 
-Use `list_tasks(include_decisions=true)` or `GET /api/v1/tasks?include_decisions=true`. The optional `decisions` array includes room, action, title and author. Card entries include `question_id` and `message_seq`. For Work reviews use `project`, `task` and `version`. Reading the list does not mark messages read, submit a vote, make a decision or authorize a Git operation. The original card and Work actions recheck access and versions.
+Use `list_tasks(include_decisions=true)` or `GET /api/v1/tasks?include_decisions=true`. The optional `decisions` array includes room, action, title and author. Card entries include `question_id` and `message_seq`. For Work reviews use `project`, `task` and `version`. For `action: capacity`, use `department`, the request revision in `version`, `current_capacity` and `requested_capacity`. Reading the list does not mark messages read, submit a vote, make a decision or authorize a Git operation. The original card and Work actions recheck access and versions.
 
 ### Continuing work on a quiet channel
 

@@ -1,9 +1,9 @@
-import { ArrowUpRight, ClipboardCheck, GitMerge, ListOrdered, MessageCircleQuestion, Scale } from "lucide-react";
+import { ArrowUpRight, ClipboardCheck, GitMerge, ListOrdered, MessageCircleQuestion, Scale, UsersRound } from "lucide-react";
 import { decisionLabels, type PendingDecision } from "../decisions";
 import "../styles/decision-queue.css";
 
 const icons = {
-  answer: MessageCircleQuestion, approval: ClipboardCheck, rank: ListOrdered,
+  capacity: UsersRound, answer: MessageCircleQuestion, approval: ClipboardCheck, rank: ListOrdered,
   review: ClipboardCheck, merge: GitMerge, review_and_merge: ClipboardCheck, verdict: Scale,
 };
 
@@ -28,19 +28,21 @@ export function DecisionQueue({ items, names, all, showAll, openMessage, openWor
       {rows.map(item => {
         const Icon = icons[item.action] ?? MessageCircleQuestion;
         const { task, project, message_seq: seq } = item;
-        const destination = seq ? "#" + seq : task + " · v" + item.version;
+        const team = item.action === "capacity" ? item.department : undefined;
+        const destination = seq ? "#" + seq : team ? team + " · Request " + item.version : task + " · v" + item.version;
+        const title = team ? item.title + " · " + item.current_capacity + " → " + item.requested_capacity + " seats" : item.title;
         return (
-          <div className="decision-entry" key={item.question_id ?? item.room + "/" + task}>
+          <div className="decision-entry" key={item.question_id ?? item.room + "/" + (team ?? task)}>
             <button type="button" className="decision-source"
-              onClick={() => seq ? openMessage(item.room, seq) : openWork(item.room, task ?? "")}
-              aria-label={`Open ${decisionLabels[item.action]} · ${item.title} · ${names.get(item.room)} ${destination}`}>
+              onClick={() => seq ? openMessage(item.room, seq) : openWork(item.room, team ?? task ?? "")}
+              aria-label={`Open ${decisionLabels[item.action]} · ${title} · ${names.get(item.room)} ${destination}`}>
               <Icon size={18} aria-hidden />
               <span className="decision-copy">
                 <span className="decision-kind">
                   {item.blocking && <b>Blocking</b>}
                   {decisionLabels[item.action]}
                 </span>
-                <strong>{item.title}</strong>
+                <strong>{title}</strong>
                 <span className="decision-origin">{item.author} · {names.get(item.room)} {destination}</span>
               </span>
               <ArrowUpRight size={16} aria-hidden />

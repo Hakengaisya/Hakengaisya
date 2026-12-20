@@ -123,6 +123,12 @@ Hold a disposable staging directory open without delete sharing. Release it duri
 2. In People, verify the owner and responsible lead can see the figures and another worker cannot. Switch the channel filter and check that a gap in another channel is not attributed to this one. Mute and disconnect a seat in the test fixture.
 3. Rejoin after restart, mark the question read and watch the receipt change without opening a new client. A read alone must not clear the unanswered question.
 
+## D47 · Seat decisions in Tasks
+
+1. Request an increase for a child department before assigning any tasks. Only the owner and the direct supervisor with dispatch access should see **Seat request** under **For you**. Check that hiding Review but keeping Dispatch preserves the request. Removing Dispatch should hide it.
+2. Search by department name, ID and requester. Change the project channel filter and check the count. On a narrow screen, follow the request to its exact department. Opening the row leaves the request pending.
+3. Pause and resume the channel. Reopen after restarting the fixture Hub. Confirm that a withdrawal, approval or decline clears the item. A second decision must not commit after the first.
+
 ## D47 · Personal questions in Tasks
 
 1. Address a follow-up to an employee. Mark it read, restart and open **Tasks → For you** as the worker, supervisor, another employee and owner. Check that only the recipient sees the outstanding reference. A question must not change the approval count.

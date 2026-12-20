@@ -209,23 +209,14 @@ func (s *Service) topologyActions(ctx context.Context, project domain.TopologyRo
 	return nil
 }
 
-func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.TaskWait, viewer *domain.Access) domain.TopologyRoom {
-	out := domain.TopologyRoom{Room: r.Slug, Title: r.Title, Director: tb.Director,
-		Held:        r.Paused || r.MaxAutoTurns > 0 && r.AutoTurnsUsed >= r.MaxAutoTurns,
-		Departments: []domain.TopologyDepartment{}, Tasks: []domain.TopologyTask{}}
-	if tb.Director != "" || len(tb.Jobs) > 0 || len(tb.Goals) > 0 {
-		out.GoalVersion = max(1, len(tb.Goals))
-	}
+func topologyDepartments(r domain.Room, tb *taskBoard, viewer *domain.Access) ([]domain.TopologyDepartment, map[string]string) {
+	held := roomHeld(r)
+	teams := make([]domain.TopologyDepartment, 0, len(tb.Departments))
 	leads := map[string]string{"": tb.Director}
 	for _, d := range tb.Departments {
 		leads[d.ID] = d.Lead
 	}
-	supervisors := map[string]string{}
 	for _, d := range tb.Departments {
-		supervisors[d.Lead] = leads[d.Parent]
-		for _, member := range d.Staff {
-			supervisors[member] = d.Lead
-		}
 		team := domain.TopologyDepartment{
 			ID: d.ID, Name: d.Name, Lead: d.Lead, Parent: d.Parent, Staff: append([]string{}, d.Staff...), Capacity: d.Capacity,
 		}
@@ -237,7 +228,7 @@ func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.Task
 			}
 		}
 		supervisor := leads[d.Parent]
-		if !out.Held && d.Capacity != nil && *d.Capacity > 0 && d.Lead != "" && supervisor != "" &&
+		if !held && d.Capacity != nil && *d.Capacity > 0 && d.Lead != "" && supervisor != "" &&
 			(viewer == nil || viewer.Writable[r.Slug] && viewer.May(domain.WorkDispatch)) {
 			if (viewer == nil || viewer.Seats[r.Slug] == d.Lead) && len(d.Staff) < *d.Capacity && *d.Capacity <= 1000 {
 				team.StaffRevision = &d.CapacityRevision
@@ -263,7 +254,26 @@ func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.Task
 				team.SeatAction = &step
 			}
 		}
-		out.Departments = append(out.Departments, team)
+		teams = append(teams, team)
+	}
+	return teams, leads
+}
+
+func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.TaskWait, viewer *domain.Access) domain.TopologyRoom {
+	out := domain.TopologyRoom{Room: r.Slug, Title: r.Title, Director: tb.Director,
+		Held:  roomHeld(r),
+		Tasks: []domain.TopologyTask{}}
+	if tb.Director != "" || len(tb.Jobs) > 0 || len(tb.Goals) > 0 {
+		out.GoalVersion = max(1, len(tb.Goals))
+	}
+	departments, leads := topologyDepartments(r, tb, viewer)
+	out.Departments = departments
+	supervisors := map[string]string{}
+	for _, d := range tb.Departments {
+		supervisors[d.Lead] = leads[d.Parent]
+		for _, member := range d.Staff {
+			supervisors[member] = d.Lead
+		}
 	}
 	// Keep a completed input or handoff only while a live task references it.
 	needed := map[string]bool{}

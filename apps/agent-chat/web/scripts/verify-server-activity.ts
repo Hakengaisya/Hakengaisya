@@ -45,6 +45,21 @@ test("personal decisions respect both room grants and match the task, author or 
   }
 });
 
+test("seat decisions stay in the visible channel and match the department or requesting lead", () => {
+  const names = new Map([["general","General"],["other","Other"]]);
+  const request:PendingDecision = {room:"general", action:"capacity", department:"D1", title:"Proofs",
+    author:"Robin", version:4, current_capacity:1, requested_capacity:3};
+  for (const term of ["Seat request","D1","Proofs","Robin","general"]) {
+    assert.deepEqual(visibleDecisions([request],names,"general",term),[request]);
+  }
+  assert.deepEqual(visibleDecisions([request],names,"other",""),[]);
+  assert.deepEqual(visibleDecisions([request],new Map(),"",""),[]);
+  for (const changes of [{department:""},{version:0},{task:"T5"},{message_seq:2},{requested_capacity:1},
+    {requested_capacity:1.5},{requested_capacity:1001},{current_capacity:0}]) {
+    assert.deepEqual(visibleDecisions([{...request,...changes}],names,"",""),[]);
+  }
+});
+
 test("a live listener can have delivered messages beyond its read position", () => {
   const member = { is_human: false, removed: false, last_read_seq: 43, last_delivered_seq: 47 };
   assert.match(deliveryGap(member) ?? "", /#43.*#47/);
