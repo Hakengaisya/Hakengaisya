@@ -1132,6 +1132,175 @@ test('a free employee claims a queued task once and its own supervisor reviews i
   );
 });
 
+test('review frees execution but keeps the submission, path and dependency gates intact', () => {
+  const { input, apply } = fixture();
+  const department = apply('director', {
+    op: 'department',
+    member: 'manager',
+    title: 'Work',
+    capacity: 1,
+  }).id;
+  apply('manager', { op: 'staff', department, member: 'producer' });
+  const create = { op: 'create', department, ...scope };
+  const first = apply('manager', { ...create, worker: 'producer' }).id;
+  apply('producer', { op: 'start', id: first, version: 1 });
+  const conflict = apply('manager', { ...create, title: 'Nested', writes: ['SRC/export/sub'] }).id;
+  const dependent = apply('manager', {
+    ...create,
+    title: 'Verify',
+    writes: ['proof'],
+    depends_on: [first],
+  }).id;
+  const independent = apply('manager', { ...create, title: 'Report', writes: ['docs'] }).id;
+  const submission = {
+    op: 'submit',
+    id: first,
+    version: 2,
+    result: 'First export',
+    evidence: 'First evidence',
+  };
+  const submitted = apply('producer', submission);
+  assert.ok('nextClaim' in submitted);
+  assert.deepEqual(submitted.nextClaim, { id: independent, version: 1 });
+  const original = structuredClone(submitted.board.jobs[0]);
+  const inbox = () => nextCompanyWork({ ...input, actor: 'producer', workerOnly: true });
+  assert.deepEqual(inbox().pending_reviews, [
+    { id: first, version: 3, department, reviewer: 'manager' },
+  ]);
+  assert.deepEqual(
+    inbox().items.map((j) => [j.id, j.action]),
+    [[independent, 'claim']],
+  );
+  assert.deepEqual(nextCompanyWork({ ...input, actor: 'manager' }).pending_reviews, undefined);
+  assert.throws(() => apply('producer', { op: 'claim', id: conflict, version: 1 }), /overlaps/);
+  assert.throws(
+    () => apply('manager', { op: 'assign', id: conflict, version: 1, worker: 'producer' }),
+    /overlaps/,
+  );
+  assert.throws(
+    () => apply('producer', { op: 'claim', id: dependent, version: 1 }),
+    /accepted inputs/,
+  );
+  assert.throws(() => apply('producer', { op: 'accept', id: first, version: 3 }), /direct lead/);
+  const assigned = apply('producer', { op: 'claim', id: independent, version: 1 });
+  assert.equal(assigned.board.jobs[3].reuse, true);
+  assert.deepEqual(assigned.board.jobs[0], original);
+  const newer = apply('producer', { op: 'start', id: independent, version: 2 }).board.jobs[3];
+  assert.throws(() => apply('producer', submission), /task changed/);
+  assert.throws(
+    () =>
+      apply('manager', { ...create, title: 'Third task', writes: ['other'], worker: 'producer' }),
+    /still assigned/,
+  );
+  assert.throws(
+    () =>
+      apply('manager', {
+        ...create,
+        op: 'revise',
+        id: independent,
+        version: 3,
+        worker: 'producer',
+        title: 'Clashing replacement',
+        writes: ['src/export'],
+      }),
+    /overlaps/,
+  );
+  const returned = apply('manager', {
+    op: 'return',
+    id: first,
+    version: 3,
+    note: 'Check totals',
+    evidence: 'One row missing',
+  });
+  assert.deepEqual(returned.board.jobs[3], newer);
+  assert.equal(returned.board.jobs[0].state, 'queued');
+  assert.equal(returned.board.jobs[0].review_history?.[0].worker, 'producer');
+  assert.equal(inbox().pending_reviews, undefined);
+  assert.deepEqual(
+    inbox().items.map((j) => [j.id, j.action]),
+    [[independent, 'submit']],
+  );
+  assert.throws(() => apply('producer', { op: 'claim', id: first, version: 4 }), /still assigned/);
+  const second = apply('producer', {
+    ...submission,
+    id: independent,
+    version: 3,
+    result: 'Revised report',
+  });
+  assert.ok('nextClaim' in second);
+  assert.deepEqual(second.nextClaim, { id: first, version: 4 });
+  apply('producer', { op: 'claim', id: first, version: 4 });
+  const active = apply('producer', { op: 'start', id: first, version: 5 });
+  assert.ok('dispatch' in active);
+  assert.deepEqual(active.dispatch?.inputs.find((i) => i.id === 'correction')?.external, {
+    version: 3,
+    revision: returned.revision,
+    goal_version: 1,
+    criterion: scope.acceptance,
+    result: submission.result,
+    note: 'Check totals',
+    evidence: 'One row missing',
+  });
+  const last = apply('manager', {
+    op: 'accept',
+    id: independent,
+    version: 4,
+    note: 'OK',
+    evidence: 'Verified',
+  });
+  assert.deepEqual(last.board.jobs[0], active.board.jobs[0]);
+  assert.equal(inbox().items[0].id, first);
+});
+
+test('a director may register another task while the original independent panel keeps its vote', () => {
+  const { input, apply } = fixture();
+  const register: CompanyRequest['change'] = {
+    op: 'intake',
+    ...scope,
+    review_policy: {
+      mode: 'cross_review',
+      required_count: 1,
+      pass_ratio: 100,
+      reviewers: ['manager'],
+    },
+  };
+  const first = apply('director', { ...register, request_id: 'first' }).id;
+  apply('director', { op: 'start', id: first, version: 1 });
+  const submitted = apply('director', {
+    op: 'submit',
+    id: first,
+    version: 2,
+    result: 'Report',
+    evidence: 'Passed checks',
+  });
+  assert.match(submitted.message, /Vote in Work.*op=vote.*chat reply/);
+  assert.throws(
+    () => apply('director', { ...register, request_id: 'overlap', title: 'Other' }),
+    /overlaps/,
+  );
+  const second = apply('director', {
+    ...register,
+    request_id: 'second',
+    title: 'Other report',
+    writes: ['assets'],
+  }).id;
+  const current = apply('director', { op: 'start', id: second, version: 1 }).board.jobs[1];
+  const vote: CompanyRequest['change'] = {
+    op: 'vote',
+    id: first,
+    version: 3,
+    decision: 'approve',
+    note: 'Verified',
+    evidence: 'Checked output',
+  };
+  assert.throws(() => apply('director', vote), /eligible independent/);
+  assert.throws(() => apply('producer', vote), /eligible independent/);
+  const closed = apply('manager', vote);
+  assert.equal(closed.board.jobs[0].state, 'accepted');
+  assert.deepEqual(closed.board.jobs[1], current);
+  assert.equal(nextCompanyWork(input).items[0].action, 'submit');
+});
+
 test('a worker finishing the last write can find unrelated queued work in the stop receipt', () => {
   const { input, apply } = fixture();
   apply('director', { op: 'department', member: 'manager', title: 'Build', capacity: 2 });

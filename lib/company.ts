@@ -492,9 +492,43 @@ function reporting(board: Board) {
   );
 }
 // A member is free when no live task holds it as worker or as the replacement worker.
-function busy(board: Board, member: string) {
+// A submitted version reserves its paths and reviewer, but no longer executes.
+function executing(j: Job) {
+  return j.state === 'assigned' || j.state === 'working' || j.state === 'stopping';
+}
+
+function busy(board: Board, member: string, binding?: string, except?: string) {
   return board.jobs.some(
-    (j) => live(j) && (j.worker === member || j.replacement?.worker === member),
+    (j) =>
+      j.id !== except &&
+      executing(j) &&
+      (j.worker === member ||
+        j.replacement?.worker === member ||
+        (!!binding && j.binding === binding)),
+  );
+}
+
+function namedReviewer(input: CompanyRequest, job: Scope, seat: Seat) {
+  return job.review_policy?.reviewers?.some(
+    (id) =>
+      id === seat.member_id ||
+      input.roster.some((peer) => peer.member_id === id && peerContext(peer) === peerContext(seat)),
+  );
+}
+
+function reviewConflict(
+  board: Board,
+  job: Scope & Pick<Job, 'workspace'>,
+  seat: Seat,
+  except: string,
+) {
+  const binding = context(seat);
+  return board.jobs.find(
+    (other) =>
+      other.id !== except &&
+      other.state === 'review' &&
+      (other.worker === seat.member_id || other.binding === binding) &&
+      writesConflict(job, other),
   );
 }
 
@@ -527,7 +561,7 @@ function taskKey(scope: Pick<Scope, 'title' | 'acceptance' | 'writes'>) {
 }
 
 // Jobs in different workspaces never share files: competing proposals each own a worktree.
-function writesConflict(a: Job, b: Job) {
+function writesConflict(a: Pick<Job, 'workspace' | 'writes'>, b: Job) {
   return (
     (a.workspace?.path_key ?? '') === (b.workspace?.path_key ?? '') &&
     scopesConflict(a.writes, b.writes)
@@ -697,7 +731,11 @@ export function nextCompanyWork(input: CompanyRequest) {
     (actor === board.director || board.departments.some((d) => d.lead === actor))
       ? goalAtHead(board)
       : undefined;
+  const pendingReviews = board?.jobs
+    .filter((j) => j.state === 'review' && j.worker === actor)
+    .map((j) => ({ id: j.id, version: j.version, department: j.department, reviewer: j.reviewer }));
   const view = {
+    ...(pendingReviews?.length ? { pending_reviews: pendingReviews } : {}),
     ...(requests?.length ? { capacity_requests: requests } : {}),
     room,
     member_id: actor,
@@ -872,8 +910,8 @@ export function nextCompanyWork(input: CompanyRequest) {
       j.state === 'queued' &&
       d.staff.includes(actor) &&
       executes &&
-      !j.review_policy?.reviewers?.includes(actor) &&
-      !busy(board, actor) &&
+      !namedReviewer(input, j, seat) &&
+      !busy(board, actor, context(seat)) &&
       availableForClaim(board, j)
     ) {
       // A free employee of the department may take a queued task itself.
@@ -1133,24 +1171,12 @@ export function changeCompany(input: CompanyRequest) {
     const s = seat(job.worker);
     const binding = context(s);
     check(
-      !board.jobs.some(
-        (other) =>
-          other.id !== job.id &&
-          live(other) &&
-          (other.worker === s.member_id ||
-            other.binding === binding ||
-            other.replacement?.worker === s.member_id),
-      ),
+      !busy(board, s.member_id, binding, job.id),
       'This session is still assigned. Change its current task or wait for release.',
     );
-    check(
-      !job.review_policy?.reviewers?.some(
-        (id) =>
-          id === job.worker ||
-          roster.some((peer) => peer.member_id === id && peerContext(peer) === peerContext(s)),
-      ),
-      'A producer cannot review its own work',
-    );
+    const conflict = reviewConflict(board, job, s, job.id);
+    check(!conflict, `Write scope overlaps ${conflict?.id} under review`);
+    check(!namedReviewer(input, job, s), 'A producer cannot review its own work');
     job.reviewer = reviewerFor(job.worker, job.review_policy);
     delete job.review_votes;
     delete job.excluded_votes;
@@ -2037,25 +2063,15 @@ export function changeCompany(input: CompanyRequest) {
         requireInputs(board, replacement);
         const nextWorker = seat(replacement.worker);
         check(
-          !replacement.review_policy?.reviewers?.some(
-            (id) =>
-              id === nextWorker.member_id ||
-              roster.some(
-                (peer) => peer.member_id === id && peerContext(peer) === peerContext(nextWorker),
-              ),
-          ),
+          !namedReviewer(input, replacement, nextWorker),
           'A producer cannot review its own work',
         );
         check(
-          !board.jobs.some(
-            (other) =>
-              other.id !== j.id &&
-              live(other) &&
-              (other.worker === replacement.worker ||
-                other.replacement?.worker === replacement.worker),
-          ),
+          !busy(board, replacement.worker, context(nextWorker), j.id),
           'Replacement employee is busy',
         );
+        const conflict = reviewConflict(board, replacement, nextWorker, j.id);
+        check(!conflict, `Write scope overlaps ${conflict?.id} under review`);
       }
       const prior = describe(j);
       j.change_request = { actor: human ? ownerID : actor, revision, version: j.version };
@@ -2302,6 +2318,13 @@ export function changeCompany(input: CompanyRequest) {
         }
       }
       message = `Review needed · ${describe(j)} · ${j.result} · ${j.evidence}`;
+      if (panelReview(board, j) || needsPeerVotes(j)) {
+        message +=
+          ' · Vote in Work or use company_action with op=vote. A chat reply does not record a vote.';
+        if (!panelReview(board, j)) message += ' The assigned reviewer signs after the ballot.';
+      } else if (j.reviewer === ownerID) {
+        message += ' · Awaiting owner review.';
+      }
       if (panelReview(board, j) && targets.size < (j.review_policy?.required_count ?? 1))
         message += ' · Waiting for independent reviewers. Add eligible peers in this channel.';
       break;
@@ -2601,7 +2624,9 @@ export function changeCompany(input: CompanyRequest) {
   }
   if (!input.board && !board.goals) board.goals = [{ ...goalAtHead(board), actor, revision }];
   // Recheck after replacements are installed. A stop request alone releases no writes.
-  const released = ['accept', 'return', 'stopped', 'revise', 'cancel'].includes(peerResult ?? c.op)
+  const released = ['submit', 'accept', 'return', 'stopped', 'revise', 'cancel'].includes(
+    peerResult ?? c.op,
+  )
     ? input.board?.jobs.find((job) => job.id === c.id && job.state !== 'queued')
     : undefined;
   const freed = released?.worker && !busy(board, released.worker) ? released.worker : undefined;
@@ -2633,7 +2658,8 @@ export function changeCompany(input: CompanyRequest) {
       tell(team.lead);
       unlocked = true;
     }
-    for (const member of team.staff) {
+    const candidates = returning && freed === team.lead ? [team.lead, ...team.staff] : team.staff;
+    for (const member of candidates) {
       if (!opened && member !== freed) continue;
       const s = roster.find((entry) => entry.member_id === member);
       if (
@@ -2641,8 +2667,9 @@ export function changeCompany(input: CompanyRequest) {
         !s.muted &&
         s.status !== 'offline' &&
         !chatOnly(s) &&
-        !job.review_policy?.reviewers?.includes(member) &&
-        !busy(board, member)
+        holdsWork(input, member, 'execute') &&
+        !namedReviewer(input, job, s) &&
+        !busy(board, member, context(s))
       ) {
         if (member === freed) {
           unlocked = true;

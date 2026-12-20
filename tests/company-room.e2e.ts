@@ -1322,6 +1322,129 @@ test('a prerequisite keeps the queue on hold across restart until an independent
   ]);
 });
 
+test('a producer claims independent work while the original review survives restart and return', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-review-slot-')), 'hub.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Print lead');
+  const producer = await hub.invite('Printer', 'worker');
+  await lead.act({ op: 'open', title: 'Print run' });
+  const department = (
+    await lead.act({ op: 'department', title: 'Print', member: lead.member, capacity: 1 })
+  ).receipt?.id;
+  assert.ok(department);
+  await lead.act({ op: 'staff', department, member: producer.member });
+  const create = async (title: string, scope: string, worker?: string, depends_on?: string[]) => {
+    const id = (
+      await lead.act({
+        op: 'create',
+        department,
+        title,
+        acceptance: 'Proof signed',
+        writes: [scope],
+        worker,
+        depends_on,
+      })
+    ).receipt?.id;
+    assert.ok(id);
+    return id;
+  };
+  const first = await create('Proofs', 'proof', producer.member);
+  await producer.act({ op: 'start', id: first, version: 1 });
+  const clash = await create('Row detail', 'PROOF/rows');
+  const waiting = await create('Bind pages', 'binding', undefined, [first]);
+  const next = await create('Print index', 'index');
+  const dispatch = await producer.tool('company_action', {
+    member_id: producer.member,
+    compact: true,
+    change: {
+      op: 'submit',
+      id: first,
+      version: 2,
+      result: 'Draft',
+      evidence: 'Checked all rows',
+    },
+  });
+  assert.deepEqual(dispatch.receipt.next_claim, { id: next, version: 1 });
+  const original = await producer.inbox();
+  assert.deepEqual(original.pending_reviews, [
+    { id: first, version: 3, department, reviewer: lead.member },
+  ]);
+  assert.equal(original.items.length, 1);
+  assert.equal(original.items[0].id, next);
+  assert.equal(original.items[0].action, 'claim');
+  assert.deepEqual(original.items[0].writes, []);
+  type Entry = { id: string; can_claim: boolean; blocked_by?: string; waiting_for?: string[] };
+  const list = async (who: Pick<typeof producer, 'tool'>) =>
+    (await who.tool('list_tasks', {})).tasks as Entry[];
+  const tasks = await list(producer);
+  assert.equal(tasks.find((j) => j.id === next)?.can_claim, true);
+  assert.equal(tasks.find((j) => j.id === clash)?.blocked_by, first);
+  assert.deepEqual(tasks.find((j) => j.id === waiting)?.waiting_for, [first]);
+  const compare = await lead.tool('company_board', { compare_task: next });
+  assert.equal(
+    compare.members.find((x: { member: string }) => x.member === producer.member).availability,
+    'available',
+  );
+  await assert.rejects(producer.act({ op: 'claim', id: clash, version: 1 }), /overlaps/);
+  await assert.rejects(producer.act({ op: 'claim', id: waiting, version: 1 }), /accepted inputs/);
+  const wins = await Promise.all([
+    producer.act({ op: 'claim', id: next, version: 1 }),
+    producer.act({ op: 'claim', id: next, version: 1 }),
+  ]);
+  assert.equal(wins[0].receipt?.seq, wins[1].receipt?.seq);
+  const active = await producer.act({ op: 'start', id: next, version: 2 });
+  assert.equal(active.receipt?.state, 'working');
+  await hub.stop();
+  hub = await launch(db);
+  const who = await hub.join('Printer', producer.token);
+  const reviewer = await hub.join('Print lead', lead.token);
+  const resumed = await who.inbox();
+  assert.deepEqual(resumed.pending_reviews, original.pending_reviews);
+  assert.deepEqual(
+    resumed.items.map((i: { id: string; action: string }) => [i.id, i.action]),
+    [[next, 'submit']],
+  );
+  const card = (await reviewer.inbox()).items.find((i: { id: string }) => i.id === first);
+  assert.equal(card.action, 'review');
+  await reviewer.act({
+    op: 'return',
+    id: first,
+    version: 3,
+    note: 'Check the footer',
+    evidence: 'Mismatch on page 5',
+  });
+  const returned = await who.inbox();
+  assert.equal(returned.pending_reviews, undefined);
+  assert.deepEqual(returned.items, resumed.items);
+  assert.equal((await list(who)).find((j) => j.id === first)?.can_claim, false);
+  await assert.rejects(who.act({ op: 'claim', id: first, version: 4 }), /still assigned/);
+  await assert.rejects(
+    who.act({ op: 'submit', id: first, version: 2, result: 'Stale', evidence: 'Old' }),
+    /task changed/,
+  );
+  const second = await who.tool('company_action', {
+    member_id: who.member,
+    compact: true,
+    change: { op: 'submit', id: next, version: 3, result: 'Index', evidence: 'Line count' },
+  });
+  assert.deepEqual(second.receipt.next_claim, { id: first, version: 4 });
+  await who.act({ op: 'claim', id: first, version: 4 });
+  const back = await who.act({ op: 'start', id: first, version: 5 });
+  assert.match(JSON.stringify(back.dispatch?.inputs), /Mismatch on page 5/);
+  await reviewer.act({
+    op: 'accept',
+    id: next,
+    version: 4,
+    note: 'Checked',
+    evidence: 'All lines present',
+  });
+  assert.equal((await who.inbox()).items[0].id, first);
+  assert.equal((await who.inbox()).pending_reviews, undefined);
+});
+
 test('a stopped employee receives a claim hint without taking unrelated queued work', async (t) => {
   const hub = await launch(':memory:');
   t.after(() => hub.stop());

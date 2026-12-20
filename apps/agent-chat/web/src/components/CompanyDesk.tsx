@@ -191,6 +191,7 @@ const states: Record<string, string> = {
   cancelled: "Cancelled",
 };
 const isLive = (job: Task) => job.state !== "accepted" && job.state !== "cancelled";
+const executing = (job: Task) => ["assigned", "working", "stopping"].includes(job.state);
 
 export function CompanyDesk({
   rooms,
@@ -294,8 +295,10 @@ export function CompanyDesk({
   const selectedTeam = teams.find((t) => t.id === draft?.team?.id);
   const isBusy = (id: string) =>
     jobs.some(
-      (j) => isLive(j) && (j.worker === id || j.replacement?.worker === id) && j.id !== draft?.job?.id,
+      (j) => executing(j) && (j.worker === id || j.replacement?.worker === id) && j.id !== draft?.job?.id,
     );
+  const reviewHold = (id: string) => draft?.op === "assign" && draft.job?.blocked_by &&
+    jobs.some(j => j.id === draft.job!.blocked_by && j.state === "review" && j.worker === id);
   const unavailableReason = (id: string) => {
     const member = employees.find((m) => m.member_id === id);
     if (!member) return "Removed";
@@ -392,7 +395,8 @@ export function CompanyDesk({
       else if (v.receipt?.reused)
         setNotice("Already registered · " + (v.receipt.id ?? "Work") + " · See #" + v.receipt.seq);
       else if (v.receipt?.next_claim)
-        setNotice("Work stopped. Check " + v.receipt.next_claim.id + " for the next available task.");
+        setNotice((op === "submit" ? "Submitted for review. " : op === "stopped" ? "Work stopped. " : "") +
+          "Check " + v.receipt.next_claim.id + " for the next available task.");
       exit();
       setShow(true);
     } catch (e) {
@@ -508,7 +512,8 @@ export function CompanyDesk({
     const waiting = work.filter((j) => j.state === "queued");
     const blocked = waiting.filter((j) => j.blocked_by || j.duplicate_of || j.waiting_for?.length || (j.from && !j.handoff_offer));
     const openCount = waiting.length - blocked.length;
-    const activeCount = work.filter((j) => isLive(j) && j.state !== "queued").length;
+    const activeCount = work.filter(executing).length;
+    const reviewCount = work.filter(j => j.state === "review").length;
     const freeSeats = d.capacity - d.staff.length;
     const pending = d.capacity_request;
     const decision = d.capacity_decision;
@@ -578,6 +583,7 @@ export function CompanyDesk({
         {(manage || supervise) && (
           <div className="company-load company-note">
             <span>{activeCount} active</span>
+            {reviewCount > 0 && <span>{reviewCount} in review</span>}
             <span>{openCount} open {openCount === 1 ? "task" : "tasks"}</span>
             {!!blocked.length && <span>{blocked.length} on hold</span>}
             <span>{freeSeats} free {freeSeats === 1 ? "seat" : "seats"}</span>
@@ -611,21 +617,25 @@ export function CompanyDesk({
         {d.staff.length > 0 && (
           <div className="company-people">
             {d.staff.map((id) => {
-              const active = jobs.find((j) => isLive(j) && (j.worker === id || j.replacement?.worker === id));
+              const active = jobs.find((j) => executing(j) && (j.worker === id || j.replacement?.worker === id));
+              const reviews = jobs.filter(j => j.state === "review" && j.worker === id).length;
+              const retained = !!active || reviews > 0;
               const detail = active?.worker === id ? active.id : active ? "Reserved" : "";
-              const availability = up(id) ? detail || "Available" : [unavailableReason(id), detail].filter(Boolean).join(" · ");
+              const availability = [!up(id) && unavailableReason(id), detail || (up(id) && "Available"),
+                reviews > 0 && reviews + " in review"].filter(Boolean).join(" · ");
               return (
                 <button
                   className="company-person"
-                  disabled={!manage || locked || !!active}
-                  title={active ? "Finish or transfer this assignment before release" : manage ? "Release from department" : undefined}
+                  disabled={!manage || locked || retained}
+                  title={active ? "Finish or transfer this assignment before release" :
+                    reviews ? "Wait for review before removing this employee" : manage ? "Release from department" : undefined}
                   key={id}
                   onClick={() => begin({ op: "release", team: d, member: id })}
                 >
                   <span className={"company-dot " + (up(id) ? (active ? "active" : "available") : "")} />
                   {name(id)}
                   <small>{availability}</small>
-                  {manage && !locked && !active && <X size={12} />}
+                  {manage && !locked && !retained && <X size={12} />}
                 </button>
               );
             })}
@@ -1435,7 +1445,7 @@ export function CompanyDesk({
                         value={id}
                         disabled={
                           !up(id) ||
-                          isBusy(id) ||
+                          isBusy(id) || !!reviewHold(id) ||
                           (op === "assign" && draft.job?.review_policy?.reviewers?.includes(id))
                         }
                       >
@@ -1443,7 +1453,9 @@ export function CompanyDesk({
                         {id === selectedTeam.lead ? " · Lead" : ""}
                         {!up(id)
                           ? " · " + unavailableReason(id)
-                          : isBusy(id)
+                          : reviewHold(id)
+                            ? " · Waiting on " + draft.job?.blocked_by
+                            : isBusy(id)
                             ? " · Busy"
                             : id === draft.job?.worker
                               ? " · Keep session"

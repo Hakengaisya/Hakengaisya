@@ -104,14 +104,8 @@ func compareSeats(board *taskBoard, team string, ids []string, requirements task
 		}
 	}
 	matching := map[string]bool{}
-	occupied := map[string]bool{}
+	occupied := board.occupiedSeats()
 	for _, j := range board.Jobs {
-		if !closedTask(j.State) {
-			occupied[j.Worker] = true
-			if j.Replacement != nil {
-				occupied[j.Replacement.Worker] = true
-			}
-		}
 		var req taskRequirements
 		if j.Department == team && j.Dispute == "" && json.Unmarshal(j.Requirements, &req) == nil && req == requirements {
 			matching[j.ID] = true

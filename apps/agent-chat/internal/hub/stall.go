@@ -315,16 +315,7 @@ func (s *Service) taskWaits(ctx context.Context, room domain.Room, tb *taskBoard
 	} else if room.MaxAutoTurns > 0 && room.AutoTurnsUsed >= room.MaxAutoTurns {
 		held = waitTurnLimit
 	}
-	occupied := map[string]bool{}
-	for _, j := range tb.Jobs {
-		if closedTask(j.State) {
-			continue
-		}
-		occupied[j.Worker] = true
-		if j.Replacement != nil {
-			occupied[j.Replacement.Worker] = true
-		}
-	}
+	occupied := tb.occupiedSeats()
 	holds := tb.queueStatus()
 	out := map[string]*domain.TaskWait{}
 	for i, j := range tb.Jobs {

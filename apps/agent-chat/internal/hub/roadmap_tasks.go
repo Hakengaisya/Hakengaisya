@@ -99,6 +99,23 @@ type taskBoard struct {
 
 func closedTask(state string) bool { return state == "accepted" || state == "cancelled" }
 
+// Review reserves the submitted paths in queueStatus, not an execution slot.
+func (tb *taskBoard) occupiedSeats() map[string]bool {
+	occupied := map[string]bool{}
+	for _, j := range tb.Jobs {
+		switch j.State {
+		case "assigned", "working", "stopping":
+			if j.Worker != "" {
+				occupied[j.Worker] = true
+			}
+			if j.Replacement != nil && j.Replacement.Worker != "" {
+				occupied[j.Replacement.Worker] = true
+			}
+		}
+	}
+	return occupied
+}
+
 // boards loads Work boards once per channel; a channel without a project has an empty board.
 type boards struct {
 	s     *Service
@@ -485,12 +502,7 @@ func (s *Service) Tasks(ctx context.Context, serverID string) ([]domain.TaskEntr
 				}
 			}
 		}
-		busy := false
-		for _, j := range tb.Jobs {
-			if !closedTask(j.State) && seat != "" && (j.Worker == seat || j.Replacement != nil && j.Replacement.Worker == seat) {
-				busy = true
-			}
-		}
+		busy := tb.occupiedSeats()[seat]
 		holds := tb.queueStatus()
 		var waits map[string]*domain.TaskWait
 		if waitViewer(ctx) {
