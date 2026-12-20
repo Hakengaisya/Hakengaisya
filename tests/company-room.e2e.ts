@@ -424,7 +424,20 @@ test('server work history preserves scoped employee and team notes through rewor
   const id = (await make(staff.member, 'First proof', ['proof'])).receipt?.id;
   assert.ok(id);
   await staff.act({ op: 'start', id, version: 1 });
-  await staff.act({ op: 'submit', id, version: 2, result: 'Output 1', evidence: '41 entries' });
+  await staff.act({
+    op: 'submit',
+    id,
+    version: 2,
+    result: 'Output 1',
+    evidence: '41 entries',
+    usage: {
+      input_tokens: 1000,
+      cached_input_tokens: 400,
+      output_tokens: 55,
+      cost_usd: 0.35,
+      wall_seconds: 32,
+    },
+  });
   const history = (token?: string, filter = '') =>
     h.request<{ records: RecordItem[]; next_before?: number }>(
       `work-history?server_id=home${filter}`,
@@ -512,7 +525,14 @@ test('server work history preserves scoped employee and team notes through rewor
   await lead.act({ op: 'return', id, version: 3, note: 'Missing row', evidence: 'Failed sample' });
   await lead.act({ op: 'assign', id, version: 4, worker: staff.member });
   await staff.act({ op: 'start', id, version: 5 });
-  await staff.act({ op: 'submit', id, version: 6, result: 'Output 2', evidence: '42 entries' });
+  await staff.act({
+    op: 'submit',
+    id,
+    version: 6,
+    result: 'Output 2',
+    evidence: '42 entries',
+    usage: { input_tokens: 500, cached_input_tokens: 350, output_tokens: 45, wall_seconds: 8 },
+  });
   await lead.act({ op: 'accept', id, version: 7, note: 'All rows', evidence: 'Compared totals' });
   const records = await read(lead);
   const accepted = records[0];
@@ -604,6 +624,13 @@ test('server work history preserves scoped employee and team notes through rewor
     version: 2,
     result: 'New proof',
     evidence: 'Counted rows',
+    usage: {
+      input_tokens: 950,
+      cached_input_tokens: 760,
+      output_tokens: 80,
+      cost_usd: 0,
+      wall_seconds: 19,
+    },
   });
   await back.act({ op: 'accept', id: nextId, version: 3, note: 'OK', evidence: '42 entries' });
   const follow = (await history(undefined, `&task=${nextId}`)).records[0];
@@ -613,6 +640,40 @@ test('server work history preserves scoped employee and team notes through rewor
     earlier_returns: 1,
     current_returns: 0,
   });
+  const usageFor = (task: string, token?: string) =>
+    h.request<{
+      scope: string;
+      groups?: { key: string }[];
+      total: { submissions: number; cost_reported: number };
+      accepted: {
+        complete: number;
+        mean_input: number | null;
+        mean_output: number | null;
+        mean_wall_seconds: number | null;
+        mean_cost_usd: number | null;
+        cache_hit_rate: number | null;
+      };
+    }>(`usage?room=general&server_id=home&group_by=task&task=${task}`, 'GET', undefined, token);
+  const earlier = await usageFor(id, lead.token);
+  assert.equal(earlier.scope, 'lead');
+  assert.equal(earlier.groups?.[0].key, `general/${id}`);
+  assert.equal(earlier.total.submissions, 2);
+  assert.equal(earlier.total.cost_reported, 1);
+  assert.equal(earlier.accepted.complete, 1);
+  assert.equal(earlier.accepted.mean_cost_usd, null);
+  assert.equal(earlier.accepted.mean_wall_seconds, 40);
+  assert.equal(earlier.accepted.mean_input, 1500);
+  assert.equal(earlier.accepted.mean_output, 100);
+  assert.equal(earlier.accepted.cache_hit_rate, 0.5);
+  const laterUsage = await usageFor(nextId);
+  assert.equal(laterUsage.scope, 'owner');
+  assert.equal(laterUsage.accepted.mean_cost_usd, 0);
+  assert.equal(laterUsage.accepted.mean_wall_seconds, 19);
+  assert.equal(laterUsage.accepted.cache_hit_rate, 0.8);
+  const hidden = await usageFor(id, next.token);
+  assert.equal(hidden.scope, 'self');
+  assert.equal(hidden.total.submissions, 0);
+  assert.equal(hidden.accepted.mean_input, null);
   const worker = await h.join('First writer', staff.token);
   const different = await back.act({
     op: 'create',

@@ -11,6 +11,7 @@ import {
   type HistoryPage, type WorkNote, type WorkRecord,
 } from "../workHistory";
 import { Dialog } from "./Workspace";
+import { WorkUsageComparison } from "./WorkUsageComparison";
 import "../styles/work-history.css";
 
 const actions = [
@@ -222,6 +223,9 @@ export default function WorkHistory({ server, rooms, self, revision, openWork, o
                     <span>→ {r.task} · {r.comparison.current_returns}</span>
                     <small>Same team, type and difficulty. Counts alone do not establish improvement.</small>
                   </div>}
+                  {r.comparison && r.task && <WorkUsageComparison
+                    server={server.id} self={self} room={r.room} earlier={r.comparison.task} current={r.task}
+                  />}
                   {r.attempt && <p>Submission {r.attempt}{r.attempt > 1 && " · Rework"}</p>}
                   {notes.map(n => (
                     <div key={n.id} className="history-note" data-replaced={n.replaced}>

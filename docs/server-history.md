@@ -32,6 +32,10 @@ An assigned or working employee can receive up to three `prior_lessons` from ear
 
 On a later acceptance, the timeline can compare visible return counts with the previous comparable accepted task that already had a department entry. A later edit cannot establish that the entry existed earlier. A comparison establishes neither adoption nor causation. Missing measurements stay unknown.
 
+Choose **Compare usage** on a matched acceptance to read both tasks from Usage. This action is available to the owner and Lead invitations with access to the channel. Worker invitations keep their existing personal Usage view. No usage requests run just from browsing the timeline.
+
+The table includes all submissions for each accepted task. Each figure needs complete coverage for that measure. If only one of two attempts reports cost, the cost cell shows a dash and **1/2 reported**. A reported zero stays zero. Cache hits use the ratio of cached input tokens to eligible input tokens across attempts. Work time sums reported attempt durations and does not include idle review time. No difference is attributed to a suggestion without separate evidence.
+
 ## Integration contract
 
 - Read the server timeline with `GET /api/v1/work-history?server_id=home`. Narrow it by `room`, `member`, `department` or `task`. The HTTP and room tools support `view` values `all`, `notes`, `missing`, `decisions` and `rework`. Existing `notes_only=true` requests still require a visible note. The default page size is 40 and the maximum is 100. Pass `next_before` as `before` for the next page.

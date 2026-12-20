@@ -242,6 +242,26 @@ export function verifyUsage(
   );
 }
 
+export type AcceptedTaskUsage = { accepted: AcceptedUsage; total: UsageTotals };
+
+export function acceptedTaskUsage(
+  data: Summary, server: string, room: string, task: string, scope: "owner" | "lead", seat?: string,
+): AcceptedTaskUsage | undefined {
+  if (scope === "lead" && !seat) return;
+  if (!verifyUsage(data, server, scope, "task", seat ? { [room]: seat } : undefined, room)) return;
+  const row = data.groups?.[0];
+  const a = data.accepted;
+  if (data.groups?.length !== 1 || row?.room !== room || row.key !== room + "/" + task ||
+      a?.tasks !== 1 || a.complete !== 1 || data.total.rework !== data.total.submissions - 1) return;
+  const t = data.total;
+  if ((a.mean_input !== null && (t.input_reported !== t.submissions || a.mean_input !== t.input_tokens)) ||
+      (a.mean_output !== null && (t.output_reported !== t.submissions || a.mean_output !== t.output_tokens)) ||
+      (a.mean_cost_usd !== null && (t.cost_reported !== t.submissions || a.mean_cost_usd !== t.cost_usd)) ||
+      (a.mean_wall_seconds !== null && (t.wall_reported !== t.submissions || a.mean_wall_seconds !== t.wall_seconds)) ||
+      (a.cache_hit_rate !== null && (a.cache_input !== t.input_tokens || a.cached_input !== t.cached_input_tokens))) return;
+  return { accepted: a, total: t };
+}
+
 export function usageLabel(row: UsageRow) {
   if (!row.room && (!row.key || row.key === "unknown")) return "Unknown client";
   if (row.label) return row.label;

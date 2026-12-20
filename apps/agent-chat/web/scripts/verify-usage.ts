@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  acceptedTaskUsage,
   collectionStatus,
   cost,
   dollars,
@@ -58,6 +59,36 @@ test("per-task evidence excludes partial attempts and inconsistent cache reports
     { cache_hit_rate: 0.5 }, { cache_tasks: 0 }, { cached_input: 1501 }, { cache_input: 0 },
   ]) assert.equal(valid(bad), false);
 });
+test("a work comparison binds one complete accepted task and keeps partial measures unknown", () => {
+  const totals = { ...total, submissions: 2, input_reported: 2, output_reported: 2,
+    cost_reported: 1, wall_reported: 2 };
+  const accepted = {
+    tasks: 1, complete: 1, input_tasks: 1, output_tasks: 1, cost_tasks: 0, wall_tasks: 1, cache_tasks: 1,
+    mean_input: 1500, mean_output: 35, mean_cost_usd: null, mean_wall_seconds: 0,
+    cache_input: 1500, cached_input: 700, cache_hit_rate: 0.4667,
+  };
+  const data: Summary = {
+    ...result, total: totals, accepted, scope: "lead", group_by: "task",
+    groups: [{ ...totals, room: "general", key: "general/T5" }],
+  };
+  const read = (update: Partial<Summary>) =>
+    acceptedTaskUsage({ ...data, ...update }, "home", "general", "T5", "lead", "a");
+  assert.equal(read({})?.accepted.mean_cost_usd, null);
+  assert.equal(read({})?.accepted.mean_wall_seconds, 0);
+  assert.equal(read({})?.accepted.cache_hit_rate, 0.4667);
+  assert.ok(acceptedTaskUsage({ ...data, scope: "owner" }, "home", "general", "T5", "owner"));
+  assert.equal(acceptedTaskUsage(data, "home", "general", "T5", "lead"), undefined);
+  assert.equal(acceptedTaskUsage(data, "home", "other", "T5", "lead", "a"), undefined);
+  assert.equal(acceptedTaskUsage(data, "home", "general", "T6", "lead", "a"), undefined);
+  for (const changed of [
+    { server_id: "other" }, { scope: "self" as const }, { accepted: undefined }, { groups: [] },
+    { accepted: { ...accepted, mean_input: 12 } },
+    { accepted: { ...accepted, cost_tasks: 1, mean_cost_usd: 0.5 } },
+    { accepted: { ...accepted, complete: 0 } },
+    { total: { ...totals, rework: 0 } },
+  ]) assert.equal(read(changed), undefined);
+});
+
 test("unknown values differ from a measured zero", () => {
   const empty = {
     ...total,
