@@ -210,7 +210,7 @@ Employees can take queued work themselves. The department lead sees queued work.
 
 ### Comparing handoffs and revisions
 
-In Work, choose **Compare handoff** on a receiving task to see the source department's accepted delivery next to the new assignment. Choose **Compare revision** to compare a replacement with its direct predecessor. A revised handoff can offer both comparisons. **Changes only** hides unchanged fields. Path highlights compare declared write scopes, including case-insensitive matches and equivalent path separators.
+In Work, choose **Compare handoff** on a receiving task to see the source department's accepted delivery next to the new assignment. Choose **Compare revision** to compare a replacement with its direct predecessor. A revised handoff can offer both comparisons. **Changes only** hides unchanged fields. **Highlight edits** marks removed words with a strike and added words with an underline. Use it to compare objectives, acceptance checks, delivery references, evidence and feedback. Turn it off to read the original text without the marks. A field with only one value or unusually long text retains the whole-field comparison. Path highlights compare declared write scopes, including case-insensitive matches and equivalent path separators.
 
 While the previous worker is stopping, **Preview change** shows the proposal. It grants no permission to edit. The preview closes if the task version changes. After the stop receipt, reopen the comparison on the new task to see the recorded evidence. Each column shows the current department lead, the task version and its own acceptance check. On smaller screens the values are stacked under the same field name.
 

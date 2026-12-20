@@ -169,6 +169,7 @@ Hold a disposable staging directory open without delete sharing. Release it duri
 1. Accept work from one department and hand it to another. Revise the receiving task. Compare its accepted source, then its immediate predecessor. Check the two pairs, workers, teams, goals, evidence and changed paths. A missing source or mismatched predecessor must not generate a comparison.
 2. Revise a working task. Check the proposed change while the employee is stopping. Confirm the stop and ensure that the old view closes, the replacement appears and the new comparison includes the stop evidence.
 3. Check the field filter and Escape on desktop and a narrow viewport. Switching channels or replacing a task must not reuse a previous selection. No local files, external page, command or credentials are needed to show a comparison.
+4. Change two words in a long objective and one number in an acceptance check. Confirm only those edits are marked and both texts retain all spaces and punctuation. Toggle **Highlight edits** and **Changes only** independently. Check repeated words, multiline values, unbroken scripts and an oversized record. Confirm the task version, acceptance, identity and path checks are unaffected.
 
 ## D54 · Model directory
 

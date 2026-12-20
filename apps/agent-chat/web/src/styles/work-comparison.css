@@ -27,7 +27,8 @@
 .wc-side span { color: var(--ink-secondary); }
 .wc-side span:last-child { text-transform: capitalize; font-size: 12px; color: var(--ink-tertiary); }
 .wc-side small, .wc-value small { color: var(--signal-accent); font-size: 12px; }
-.wc-tools { justify-content: space-between; padding: 12px 20px; color: var(--ink-secondary); border-block: 1px solid var(--hairline); }
+.wc-tools > div { display: flex; gap: 8px; flex-wrap: wrap; }
+.wc-tools { flex-wrap: wrap; justify-content: space-between; padding: 12px 20px; color: var(--ink-secondary); border-block: 1px solid var(--hairline); }
 .wc-report { padding: 9px 20px; border-bottom: 1px solid var(--hairline); }
 .wc-report button { color: var(--signal-accent); display: flex; gap: 7px; align-items: center; font-size: 12px; padding: 5px 0; }
 .wc-usage { padding: 6px 0; }
@@ -49,6 +50,17 @@
 .wc-value[data-side="left"] { --color: var(--gold); }
 .wc-value[data-side="right"] { --color: var(--mint); }
 .wc-value [data-changed="true"] { background: color-mix(in srgb,var(--color) 9%, transparent); border-left: 2px solid var(--color); }
+.wc-value :is(del,ins) {
+  color: var(--ink-primary);
+  background: color-mix(in srgb,var(--color) 25%,transparent);
+  border-radius: 3px;
+  text-decoration-color: var(--color);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  box-decoration-break: clone;
+}
+.wc-value ins { text-decoration-thickness: 2px; }
+.wc-tools button:focus-visible { outline: 2px solid var(--signal-accent); outline-offset: 2px; }
 .wc-value small { display: none; }
 .wc-value em { color: var(--ink-tertiary); font-style: normal; }
 .wc-view p { padding: 14px 20px; margin: 0; }

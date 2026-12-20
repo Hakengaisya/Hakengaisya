@@ -60,7 +60,49 @@ export function diffValues(left: readonly string[], right: readonly string[], pa
   };
 }
 
-export type WorkPair = ReturnType<typeof diffValues> & { label: string; empty: string; paths: boolean };
+type Fragment = { value: string; changed: boolean };
+const words = typeof Intl.Segmenter === "function" ? new Intl.Segmenter("en",{granularity:"word"}) : undefined;
+
+function append(parts: Fragment[], value: string, changed: boolean) {
+  const last = parts.at(-1);
+  if (last && last.changed === changed) last.value += value;
+  else parts.push({value,changed});
+}
+
+// Align words in order. Bound the table for older records that exceed today's brief limits.
+export function compareWording(before: string, after: string) {
+  if (!words || !before || !after || before === after || before.length > 4096 || after.length > 4096) return;
+  const a = Array.from(words.segment(before),s => s.segment);
+  const b = Array.from(words.segment(after),s => s.segment);
+  const width = b.length + 1;
+  if ((a.length + 1) * width > 262144) return;
+  const scores = new Uint32Array((a.length + 1) * width);
+  for (let i = a.length - 1; i >= 0; i--) {
+    const weight = a[i]!.trim() ? 4 : 1;
+    for (let j = b.length - 1; j >= 0; j--) {
+      const k = i * width + j;
+      scores[k] = a[i] === b[j] ? scores[k+width+1]! + weight : Math.max(scores[k+width]!,scores[k+1]!);
+    }
+  }
+  const left: Fragment[] = [], right: Fragment[] = [];
+  let i = 0, j = 0;
+  while (i < a.length || j < b.length) {
+    const k = i * width + j;
+    if (a[i] === b[j]) {
+      append(left,a[i++]!,false);
+      append(right,b[j++]!,false);
+    } else if (j === b.length || (i < a.length && scores[k+width]! >= scores[k+1]!)) {
+      append(left,a[i++]!,true);
+    } else {
+      append(right,b[j++]!,true);
+    }
+  }
+  return {left,right};
+}
+
+export type WorkPair = ReturnType<typeof diffValues> & {
+  label: string; empty: string; paths: boolean; wording?: ReturnType<typeof compareWording>;
+};
 
 export function compareWork(choice: Comparison, person: (id: string) => string, team: (id: string) => string) {
   const { previous: a, current: b } = choice;
@@ -70,6 +112,10 @@ export function compareWork(choice: Comparison, person: (id: string) => string, 
   };
   const text = (label: string, left?: string, right?: string, empty?: string) =>
     add(label, left ? [left] : [], right ? [right] : [], empty);
+  const prose = (label: string, left = "", right = "", empty = "None") => {
+    rows.push({label,empty,paths:false,...diffValues(left ? [left] : [],right ? [right] : []),
+      wording:compareWording(left,right)});
+  };
   const identity = (label: string, left: string, right: string, resolve: (id: string) => string) => {
     const diff = diffValues(left ? [left] : [], right ? [right] : []);
     for (const v of [...diff.left,...diff.right]) v.value = resolve(v.value);
@@ -78,15 +124,15 @@ export function compareWork(choice: Comparison, person: (id: string) => string, 
   identity("Department", a.department, b.department, team);
   identity("Employee", a.worker ?? "", b.worker ?? "", person);
   text("Goal version", "v" + (a.goal_version ?? 1), "v" + (b.goal_version ?? 1));
-  text("Objective", a.title, b.title);
-  text("Acceptance", a.acceptance, b.acceptance);
+  prose("Objective", a.title, b.title);
+  prose("Acceptance", a.acceptance, b.acceptance);
   const type = (t: WorkRecord) => t.requirements && [t.requirements.task_type, t.requirements.difficulty].join(" · ");
   if (a.requirements || b.requirements) text("Work type", type(a), type(b), "Unknown");
   if (a.depends_on?.length || b.depends_on?.length) add("Inputs", a.depends_on ?? [], b.depends_on ?? []);
   if (a.constraints?.length || b.constraints?.length) add("Constraints", a.constraints ?? [], b.constraints ?? []);
   add("Write scope",a.writes,b.writes,"Read only",true);
-  if (a.result || b.result) text("Delivery", a.result, b.result, "No delivery recorded");
-  if (a.evidence || b.evidence) text("Evidence", a.evidence, b.evidence, "No evidence recorded");
-  if (a.feedback || b.feedback) text("Review feedback", a.feedback, b.feedback);
+  if (a.result || b.result) prose("Delivery", a.result, b.result, "No delivery recorded");
+  if (a.evidence || b.evidence) prose("Evidence", a.evidence, b.evidence, "No evidence recorded");
+  if (a.feedback || b.feedback) prose("Review feedback", a.feedback, b.feedback);
   return rows;
 }

@@ -18,6 +18,7 @@ function ComparisonDialog({ choice, teams, name, close, server, room, self }: Pi
   choice: Comparison; close: () => void;
 }) {
   const [changes, filter] = useState(false);
+  const [highlight, setHighlight] = useState(true);
   const { previous, current, kind, originalVersion } = choice;
   const [title, before, after] = labels[kind];
   const department = (id: string) => teams.find(t => t.id === id);
@@ -41,7 +42,11 @@ function ComparisonDialog({ choice, teams, name, close, server, room, self }: Pi
       </div>
       <div className="wc-tools">
         <span>{changed.length} of {rows.length} fields differ</span>
-        <button type="button" aria-pressed={changes} onClick={() => filter(!changes)}>Changes only</button>
+        <div>
+          {changed.some(row => row.wording) && <button type="button" aria-pressed={highlight}
+            onClick={() => setHighlight(!highlight)}>Highlight edits</button>}
+          <button type="button" aria-pressed={changes} onClick={() => filter(!changes)}>Changes only</button>
+        </div>
       </div>
       <ComparisonUsage server={server} room={room} self={self} earlier={previous.id} current={current.id}/>
       <div className="wc-fields">
@@ -52,7 +57,9 @@ function ComparisonDialog({ choice, teams, name, close, server, room, self }: Pi
               <small>{side === "left" ? before : after}</small>
               {row[side].length ? row[side].map(({ value,changed },i) =>
                 <div key={i} data-changed={changed} className={row.paths ? "mono" : ""}>
-                  {row.paths && changed && <b aria-hidden="true">{side === "left" ? "−" : "+"}</b>}{value}
+                  {row.paths && changed && <b aria-hidden="true">{side === "left" ? "−" : "+"}</b>}
+                  {highlight && row.wording ? row.wording[side].map((part,n) => !part.changed ? part.value :
+                    side === "left" ? <del key={n}>{part.value}</del> : <ins key={n}>{part.value}</ins>) : value}
                 </div>) : <em>{row.empty}</em>}
             </div>)}
           </div>
