@@ -204,7 +204,7 @@
   background: var(--signal-accent-soft); border-radius: 7px; font-weight: 600; }
 .wt-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 9px; }
 .wt-inspector button.wt-pending { color: var(--gold); font-size: 12px; }
-.wt-actions button:is(.wt-change,.wt-ask,.wt-assign) { gap: 5px; padding: 5px 8px; border-radius: 6px; background: var(--signal-accent-soft); font-weight: 600; }
+.wt-actions button:is(.wt-change,.wt-ask,.wt-assign,.wt-seats) { gap: 5px; padding: 5px 8px; border-radius: 6px; background: var(--signal-accent-soft); font-weight: 600; }
 .wt-revision { border-left: 2px solid var(--mint); padding-left: 10px; margin: 12px 0; }
 .wt-revision[data-pending="true"] { border-color: var(--gold); }
 .wt-revision strong { font-size: 13px; }

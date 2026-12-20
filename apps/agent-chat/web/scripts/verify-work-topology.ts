@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ahead, deliveryMatches, listenerState, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, matchesAssignment, pendingFollowUp, queuedIntent, reportingLine, revisionIntent, sourceLinks, staffCapacity, summarize, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
+import { ahead, deliveryMatches, listenerState, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, matchesAssignment, matchesSeats, pendingFollowUp, queuedIntent, reportingLine, revisionIntent, seatIntent, sourceLinks, staffCapacity, summarize, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
 
 function seat(room: string, extra: Partial<Seat> = {}): Seat {
   return { room, member_id: room + "-member", status: "online", listener_active: true,
@@ -186,6 +186,34 @@ test("a revision draft targets the original live assignment in its own channel",
   assert.equal(revisionIntent(true,"home",p,{...active,can_revise:undefined}),undefined);
   for (const state of ["queued","stopping","review","cancelled","accepted"] as const)
     assert.equal(revisionIntent(true,"home",p,{...active,state}),undefined);
+});
+
+test("a department draft checks the original reporting line, capacity and request revision", () => {
+  const parent = {id:"D1",name:"Studio",lead:"parent",parent:"",staff:[]};
+  const child = {id:"D2",name:"Proof",lead:"editor",parent:"D1",capacity:2,staff:[]};
+  const p = {...room("a"),director:"director",departments:[parent,child]};
+  const step = {operation:"request_capacity" as const,supervisor:"parent",revision:0};
+  const ask = seatIntent("home",p,{...child,seat_action:step});
+  assert.ok(ask);
+  assert.equal(matchesSeats(ask,"home","a","parent",child),true);
+  assert.equal(matchesSeats(ask,"other","a","parent",child),false);
+  assert.equal(matchesSeats(ask,"home","b","parent",child),false);
+  assert.equal(matchesSeats(ask,"home","a","boss",child),false);
+  assert.equal(matchesSeats(ask,"home","a","parent",{...child,capacity_revision:8}),false);
+  const team = {...child,requested_capacity:4,seat_action:{...step,operation:"review_capacity" as const,revision:8}};
+  const request = {supervisor:"parent",requested_by:"editor",revision:8,current:2,requested:4};
+  const review = seatIntent("home",p,team);
+  assert.ok(review);
+  const current = {...child,capacity_request:request};
+  assert.equal(matchesSeats(ask,"home","a","parent",current),false);
+  assert.equal(matchesSeats(review,"home","a","parent",current),true);
+  assert.equal(matchesSeats(review,"home","a","parent",child),false);
+  for (const changed of [{revision:9},{requested_by:"new"},{requested:5},{current:3},{supervisor:"boss"}])
+    assert.equal(matchesSeats(review,"home","a","parent",{...current,capacity_request:{...request,...changed}}),false);
+  assert.equal(seatIntent("home",{...p,held:true},team),undefined);
+  assert.equal(seatIntent("home",p,child),undefined);
+  assert.equal(seatIntent("home",p,{...team,requested_capacity:2}),undefined);
+  assert.equal(seatIntent("home",p,{...team,seat_action:{...team.seat_action,supervisor:"director"}}),undefined);
 });
 
 test("staff seats exclude the lead, count once and distinguish review from execution", () => {

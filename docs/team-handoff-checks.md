@@ -77,6 +77,8 @@ Hold a disposable staging directory open without delete sharing. Release it duri
 1. Add a child team with one employee and a spare seat. Confirm both leads are excluded. Assign the employee in a second visible channel and check the first team's available count. Submit for review, mute a seat and hold the channel in turn. Confirm the seat limit is unchanged.
 2. Request two more positions. Check the current and proposed totals as owner, requesting lead and parent. Confirm the employee and an unrelated lead see no pending total in topology. No viewer should receive the reason in this projection.
 3. Restart the Hub, approve once and verify the total refreshes while an existing task stays active. On a narrow screen open the correct team in Work.
+4. In a nested department, verify that **Review request** opens the current request for the parent supervisor or owner. More senior leads outside this direct relationship must have no decision button. Check that opening, choosing a decision and going back leave the board unchanged.
+5. Withdraw and request the same total with a different reason during review. The earlier approval must become unavailable. Decline the new request with a reason. Check direct capacity editing, held channels and return to the same department. Confirm no staff or session was added.
 
 ## D07 · Reporting lines and handoff responsibility
 

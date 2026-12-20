@@ -51,7 +51,15 @@ type TopologyRoom struct {
 	Tasks       []TopologyTask       `json:"tasks"`
 }
 
+type TopologySeatAction struct {
+	Operation  string `json:"operation"`
+	Revision   int    `json:"revision"`
+	Supervisor string `json:"supervisor"`
+}
+
 type TopologyDepartment struct {
+	SeatAction *TopologySeatAction `json:"seat_action,omitempty"`
+
 	Capacity  *int     `json:"capacity,omitempty"`
 	Requested int      `json:"requested_capacity,omitempty"`
 	ID        string   `json:"id"`

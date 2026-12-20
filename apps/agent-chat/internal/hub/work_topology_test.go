@@ -478,10 +478,37 @@ func TestWorkTopologyChecksCurrentCapacityAndSupervisor(t *testing.T) {
 	var tb taskBoard
 	if err := json.Unmarshal([]byte(`{"director":"boss","departments":[
 		{"id":"B","parent":"A","lead":"requester","capacity":2,
-		"capacity_request":{"requested_by":"requester","supervisor":"parent","current":2,"requested":4}},
+		"capacity_request":{"revision":9,"requested_by":"requester","supervisor":"parent","current":2,"requested":4}},
 		{"id":"A","lead":"parent","capacity":1}]}`), &tb); err != nil {
 		t.Fatal(err)
 	}
+	room := domain.Room{Slug: "dev"}
+	viewer := &domain.Access{Role: "lead", Seats: map[string]string{"dev": "parent"}, Writable: map[string]bool{"dev": true}}
+	check := func(a *domain.Access, operation string, revision int) {
+		t.Helper()
+		got := projectTopology(room, &tb, nil, a).Departments[0].SeatAction
+		if operation == "" && got == nil {
+			return
+		}
+		if got == nil || got.Operation != operation || got.Supervisor != "parent" || got.Revision != revision {
+			t.Fatalf("seat action = %+v, want %q at %d", got, operation, revision)
+		}
+	}
+	check(nil, "review_capacity", 9)
+	check(viewer, "review_capacity", 9)
+	viewer.Seats["dev"] = "requester"
+	check(viewer, "withdraw_capacity", 9)
+	viewer.Work = []string{domain.WorkReview}
+	check(viewer, "", 0)
+	viewer.Work = nil
+	viewer.Writable["dev"] = false
+	check(viewer, "", 0)
+	viewer.Writable["dev"] = true
+	room.Paused = true
+	check(nil, "", 0)
+	room.Paused = false
+	viewer.Seats["dev"] = "boss"
+	check(viewer, "", 0)
 	requested := func(member string, work ...string) int {
 		a := &domain.Access{Role: "lead", Seats: map[string]string{"dev": member}, Work: work}
 		return projectTopology(domain.Room{Slug: "dev"}, &tb, nil, a).Departments[0].Requested
@@ -498,6 +525,14 @@ func TestWorkTopologyChecksCurrentCapacityAndSupervisor(t *testing.T) {
 	if requested("parent") != 0 {
 		t.Fatal("stale seat count")
 	}
+	check(nil, "", 0)
+	tb.Departments[0].CapacityRequest = nil
+	tb.Departments[0].CapacityRevision = 10
+	check(nil, "capacity", 10)
+	viewer.Seats["dev"] = "requester"
+	check(viewer, "request_capacity", 10)
+	*tb.Departments[0].Capacity = 1000
+	check(viewer, "", 0)
 }
 
 func TestWorkTopologyUsesBoardGoalsWithoutChangingLegacyAssignments(t *testing.T) {

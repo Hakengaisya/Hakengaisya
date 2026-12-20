@@ -9,8 +9,8 @@ import { messageAge } from "../messageTime";
 import { workRoles } from "../workRoles";
 import type { Server } from "../types/domain";
 import {
-  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, listenerState, pendingFollowUp, queuedIntent, reportingLine, revisionIntent, seatKey, sourceLinks, staffCapacity, statusText, summarize, taskState, waitLinks, wakeReceipt,
-  type Department, type Employee, type Job, type Model, type Project, type AssignmentIntent, type Snapshot, type State, type TopologyTarget,
+  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, listenerState, pendingFollowUp, queuedIntent, reportingLine, revisionIntent, seatIntent, seatKey, sourceLinks, staffCapacity, statusText, summarize, taskState, waitLinks, wakeReceipt,
+  type Department, type Employee, type Job, type Model, type Project, type TopologyIntent, type Snapshot, type State, type TopologyTarget,
 } from "../workTopology";
 import "../styles/work-topology.css";
 import { ProjectViews } from "./ProjectViews";
@@ -24,7 +24,7 @@ type Props = {
   openHistory: (project: string) => void;
   owner: boolean;
   server: Server; revision: number; refresh: RefObject<(() => void) | undefined>;
-  nav: () => void; close: () => void; openWork: (room: string, id?: string, change?: AssignmentIntent) => void;
+  nav: () => void; close: () => void; openWork: (room: string, id?: string, change?: TopologyIntent) => void;
 };
 
 function useTopology({ server, revision, refresh }: Props) {
@@ -285,6 +285,7 @@ function Inspector({ model, data, selected, pick, openWork, openMessage, openChe
   const successor = task && local.find(j => j.task.prior?.id === task.id);
   const active = local.filter(j => !closed(j.task) && (!dept || j.task.department === dept.id));
   const staffing = room && dept && staffCapacity(room,dept,model);
+  const seats = room && dept && seatIntent(data.server_id,room,dept);
   const inputs = (id: string) => local.filter(j => j.task.id === id);
   return <aside className="wt-inspector" aria-label="Selection details">
     <div className="wt-detail-header">
@@ -453,6 +454,12 @@ function Inspector({ model, data, selected, pick, openWork, openMessage, openChe
           </dl>
           <p>{staffing.queued} queued · {staffing.review} in review</p>
           {!!dept.requested_capacity && <p className="wt-capacity-request">Requested total · {dept.requested_capacity} seats</p>}
+          {seats && <div className="wt-actions">
+            <button className="wt-seats" onClick={() => openWork(room.room,dept.id,seats)}>
+              {{capacity:"Change capacity",request_capacity:"Request seats",review_capacity:"Review request",
+                withdraw_capacity:"Withdraw request"}[seats.operation]}<ArrowUpRight size={14}/>
+            </button>
+          </div>}
           <small>A vacant seat needs an employee. Reviews can still reserve write paths.</small>
         </section>}
         {dept && reporting(room,dept.id,dept.lead)}
@@ -494,7 +501,7 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openCheck
   const questionsOnly = attention === "questions";
   const earlierOnly = attention === "earlier";
   const [search, setSearch] = useState("");
-  const [selected, pick] = useState(() => target ? "task:" + seatKey(target.room,target.id) : "");
+  const [selected, pick] = useState(() => target ? (target.departmentTarget ? "department:" : "task:") + seatKey(target.room,target.id) : "");
   const layout = useRef<HTMLDivElement>(null);
   const selectedMatch = useRef("");
   const selectProject = (id: string) => {

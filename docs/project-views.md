@@ -72,7 +72,13 @@ Changing a running task requires a stop receipt. **Waiting for stop confirmation
 
 Select a department to inspect **Staff capacity**. The limit applies to that team's staff. Its lead and child teams have their own responsibilities. **Available** counts idle employees who can execute in that channel. **Reserved** counts employees holding an execution slot anywhere you can see. **Unavailable** includes offline, muted, ineligible or busy seats without a reservation. **Vacant** counts positions the lead could fill. These positions need people before they can take work.
 
-A submitted task may still hold its write paths during review. Check the proposed scope before assigning another task. **Open department in Work** jumps to the source team, where current permissions determine who can request or approve more seats.
+A submitted task may still hold its write paths during review. Check the proposed scope before assigning another task. **Open department in Work** jumps to the source team.
+
+A lead with dispatch access can use **Request seats** to propose a new total. For example, to add two seats to a team of three, request five. Explain the workload in Work. The explanation is visible in that channel. The department inspector shows only the requested total and the available action.
+
+The immediate supervisor with dispatch access or the owner can choose **Review request**. Read the request in Work, choose a decision and confirm it. A decline needs a reason. The requesting lead can withdraw a pending request. If someone replaced the request, reopen it even if the new total looks identical.
+
+With no request pending, the supervisor or owner can choose **Change capacity** directly. The new limit does not invite people, assign work or start clients. Use **Staff** in Work to fill a vacancy.
 
 ## Inspect project history
 

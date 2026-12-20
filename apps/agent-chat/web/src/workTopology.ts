@@ -58,8 +58,49 @@ export function deliveryMatches(seats: Seat[], channel: string, filter: string) 
 }
 
 export type Person = { id: string; name: string; seats: Seat[] };
-export type Department = { capacity?: number; requested_capacity?: number; id: string; name: string; lead: string; staff: string[]; parent: string };
-export type TopologyTarget = { room: string; id: string; project?: string; channel?: string };
+type SeatAction = {
+  operation: "capacity" | "request_capacity" | "review_capacity" | "withdraw_capacity";
+  revision: number; supervisor: string;
+};
+export type Department = {
+  capacity?: number; requested_capacity?: number; seat_action?: SeatAction;
+  id: string; name: string; lead: string; staff: string[]; parent: string;
+};
+export type TopologyTarget = { room: string; id: string; project?: string; channel?: string; departmentTarget?: boolean };
+export type SeatIntent = TopologyTarget & SeatAction & {
+  departmentTarget: true; server: string; capacity: number; requested?: number; lead: string; parent: string;
+};
+export type TopologyIntent = AssignmentIntent | SeatIntent;
+
+export function seatIntent(server: string, p: Project, d: Department): SeatIntent | undefined {
+  const step = d.seat_action;
+  const supervisor = d.parent ? p.departments.find(parent => parent.id === d.parent)?.lead : p.director;
+  if (p.held || !step || !d.capacity || !Number.isSafeInteger(d.capacity) || d.capacity < 1 ||
+      d.capacity > 1000 || !d.lead || !step.supervisor || supervisor !== step.supervisor ||
+      !Number.isSafeInteger(step.revision) || step.revision < 0) return;
+  const pending = step.operation === "review_capacity" || step.operation === "withdraw_capacity";
+  if (pending) {
+    if (!d.requested_capacity || !Number.isSafeInteger(d.requested_capacity) || d.requested_capacity > 1000 ||
+      d.requested_capacity <= d.capacity || !step.revision || d.lead === supervisor) return;
+  } else if (d.requested_capacity || (step.operation !== "capacity" && step.operation !== "request_capacity") ||
+    (step.operation === "request_capacity" && (d.capacity === 1000 || d.lead === supervisor))) return;
+  return {...step,departmentTarget:true,server,room:p.room,id:d.id,lead:d.lead,parent:d.parent,
+    capacity:d.capacity,requested:d.requested_capacity};
+}
+
+export function matchesSeats(intent: SeatIntent, server: string, room: string, supervisor: string | undefined, team?: {
+  id: string; lead: string; parent: string; capacity: number; capacity_revision?: number;
+  capacity_request?: { revision:number; requested_by:string; supervisor:string; requested:number; current:number };
+}) {
+  if (!team || intent.server !== server || intent.room !== room || team.id !== intent.id ||
+      team.lead !== intent.lead || team.parent !== intent.parent ||
+      supervisor !== intent.supervisor || team.capacity !== intent.capacity) return false;
+  const pending = team.capacity_request;
+  if (intent.operation === "capacity" || intent.operation === "request_capacity")
+    return !pending && (team.capacity_revision ?? 0) === intent.revision;
+  return !!pending && pending.revision === intent.revision && pending.requested_by === intent.lead &&
+    pending.supervisor === supervisor && pending.current === intent.capacity && pending.requested === intent.requested;
+}
 const validSequence = (seq?: number) => seq && Number.isSafeInteger(seq) && seq > 0 ? seq : undefined;
 
 export function sourceLinks(task: Task) {
@@ -82,6 +123,7 @@ export function waitLinks(task: Task) {
 }
 
 export type AssignmentIntent = TopologyTarget & {
+  departmentTarget?: false;
   op: "assign" | "revise" | "follow_up";
   goal: number; currentGoal: number;
   server: string; version: number; state: "queued" | "assigned" | "working";

@@ -20,7 +20,7 @@ import { canExecute, canLead, teamAccess, workAccess, type WorkSeats } from "../
 import { isChatWorker, type Access, type Member, type Room } from "../types/domain";
 import { TaskWait, useTaskList } from "./TaskWait";
 import { WorkComparison } from "./WorkComparison";
-import { matchesAssignment, type AssignmentIntent } from "../workTopology";
+import { matchesAssignment, matchesSeats, type AssignmentIntent, type SeatIntent, type TopologyIntent } from "../workTopology";
 import { UpcomingWork } from "./UpcomingWork";
 import { currentWait, type ListedJob } from "../taskWait";
 import "../styles/company.css";
@@ -141,6 +141,7 @@ interface View extends WorkSeats {
 }
 type Form = {
   fromTopology?: AssignmentIntent;
+  seatIntent?: SeatIntent;
   followUpID?: string;
   op: string;
   goal?: Goal;
@@ -170,6 +171,7 @@ const labels: Record<string, string> = {
   department: "Create department",
   capacity: "Change capacity",
   request_capacity: "Request seats",
+  review_capacity: "Review seat request",
   approve_capacity: "Approve seats",
   decline_capacity: "Decline request",
   withdraw_capacity: "Withdraw request",
@@ -216,7 +218,7 @@ export function CompanyDesk({
   openChat: (slug: string, seq?: number) => void;
   refresh: number;
   focus?: string;
-  change?: AssignmentIntent;
+  change?: TopologyIntent;
   clearChange: () => void;
   returnToTopology: (id: string, receipt?: string) => void;
   members: Member[];
@@ -339,12 +341,29 @@ export function CompanyDesk({
   };
   const mayAssign = (team: Team) => !readonly && !followHeld && access.dispatch &&
     (owner || (!!actor && up(actor) && actor === team.lead));
-  const consumed = useRef<AssignmentIntent | undefined>(undefined);
+  const currentSeatAction = (intent: SeatIntent, team?: Team) => {
+    if (!team || readonly || followHeld || !access.dispatch || (!owner && (!actor || !up(actor)))) return false;
+    const supervisor = team.parent ? teams.find(t => t.id === team.parent)?.lead : board?.director;
+    if (!matchesSeats(intent,room.server_id,room.slug,supervisor,team)) return false;
+    if (intent.operation === "request_capacity" || intent.operation === "withdraw_capacity")
+      return !owner && actor === team.lead && actor !== supervisor;
+    return owner || (actor === supervisor && (intent.operation === "capacity" || actor !== team.lead));
+  };
+  const consumed = useRef<TopologyIntent | undefined>(undefined);
   useEffect(() => {
     if (!change || !view || consumed.current === change) return;
     consumed.current = change;
     clearChange();
     if (busy || draft) return;
+    if (change.departmentTarget) {
+      const team = teams.find(d => d.id === change.id);
+      if (!team || focus !== change.id || !currentSeatAction(change,team)) {
+        setNotice("This department or seat request changed. Check the current team in Work.");
+        return;
+      }
+      begin({op:change.operation,team,seatIntent:change});
+      return;
+    }
     const job = jobs.find(j => j.id === change.id);
     const team = teams.find(d => d.id === change.department);
     const allowed = job && team && (
@@ -360,6 +379,7 @@ export function CompanyDesk({
     begin({op:change.op,team,job,fromTopology:change});
   }, [change,view,owner,readonly,locked,focus,room.server_id,room.slug,busy,draft]);
   const exit = (saved?: View, receipt?: string) => {
+    if (draft?.seatIntent) returnToTopology(draft.seatIntent.id,receipt);
     if (draft?.fromTopology && draft.job) {
       const updated = saved?.board?.jobs.find(j => j.id === draft.job?.id);
       returnToTopology(updated?.superseded_by ?? draft.job.id,receipt);
@@ -369,7 +389,8 @@ export function CompanyDesk({
   };
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!draft || busy || followError || staleRevision || staleAssignment || invalidWorker ||
+    if (!draft || busy || followError || staleRevision || staleAssignment || staleSeats || invalidWorker ||
+        op === "review_capacity" ||
         (op === "assign" && !worker)) return;
     const form = new FormData(e.currentTarget);
     const goal = form.has("goal-criteria") ? takeGoal(form, draft.op === "open" ? 0 : draft.goalVersion ?? 1) : undefined;
@@ -444,7 +465,12 @@ export function CompanyDesk({
       else if (v.receipt?.next_claim)
         setNotice((op === "submit" ? "Submitted for review. " : op === "stopped" ? "Work stopped. " : "") +
           "Check " + v.receipt.next_claim.id + " for the next available task.");
-      exit(v,op === "assign" && v.receipt?.id ? `Assigned ${v.receipt.id} to ${name(worker)} · Waiting for start` : receipt);
+      let confirmation = receipt;
+      if (op === "assign" && v.receipt?.id)
+        confirmation = `Assigned ${v.receipt.id} to ${name(worker)} · Waiting for start`;
+      if (draft.seatIntent && v.receipt)
+        confirmation = `${draft.team?.name} · ${labels[draft.op]} · Saved #${v.receipt.seq}`;
+      exit(v,confirmation);
       setShow(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to save. Check the room and try again.");
@@ -471,6 +497,7 @@ export function CompanyDesk({
   const unanswered = draft?.job ? view?.unanswered_follow_ups?.[draft.job.id]?.length ?? 0 : 0;
   const followTarget = employees.find(m => m.member_id === draft?.job?.worker);
   const currentJob = jobs.find(j => j.id === draft?.job?.id);
+  const staleSeats = !!draft?.seatIntent && !currentSeatAction(draft.seatIntent,selectedTeam);
   const staleAssignment = op === "assign" && !!draft?.fromTopology && (!selectedTeam || !mayAssign(selectedTeam) ||
     !matchesAssignment(draft.fromTopology,room.server_id,room.slug,currentJob,board?.goal_version ?? 1));
   const staleRevision = op === "revise" && (!currentJob || !selectedTeam || currentJob.version !== draft?.job?.version ||
@@ -1227,6 +1254,8 @@ export function CompanyDesk({
             {draft.fromTopology && op !== "assign" && <p className="company-note">{op === "follow_up"
               ? "After sending, return to this task in Work topology."
               : "After saving, follow this assignment in Work topology."}</p>}
+            {staleSeats && <div role="alert" className="company-error">This department or request changed. Reopen the current team before continuing.</div>}
+            {draft.seatIntent && !staleSeats && <small>{selectedTeam?.staff.length} of {selectedTeam?.capacity} staff seats filled · Supervisor {name(draft.seatIntent.supervisor)}</small>}
             {staleAssignment && <div role="alert" className="company-error">This task is no longer ready to assign or its goal changed. Reopen it in Work.</div>}
             {op === "assign" && draft.fromTopology && draft.job && <div className="task-source">
               <strong>{draft.job.title}</strong>
@@ -1377,6 +1406,7 @@ export function CompanyDesk({
                 {op === "request_capacity" ? "Requested total seats" : "Employee seats"}
                 <input
                   name="capacity"
+                  disabled={staleSeats}
                   className="input"
                   type="number"
                   min={op === "request_capacity" ? (draft.team?.capacity ?? 0) + 1 : Math.max(selectedTeam?.staff.length ?? 0, 1)}
@@ -1389,17 +1419,18 @@ export function CompanyDesk({
             {op === "request_capacity" && (
               <p className="company-note">Your supervisor or the owner can approve more seats. Reasons are visible in this channel.</p>
             )}
-            {(op === "approve_capacity" || op === "decline_capacity" || op === "withdraw_capacity") && draft.team?.capacity_request && (
+            {(op === "review_capacity" || op === "approve_capacity" || op === "decline_capacity" || op === "withdraw_capacity") && draft.team?.capacity_request && (
               <div className="company-request-review">
                 <strong>{draft.team.capacity_request.current} → {draft.team.capacity_request.requested} seats</strong>
                 <p>{name(draft.team.capacity_request.requested_by)} · {draft.team.capacity_request.reason}</p>
+                {op === "review_capacity" && <p className="company-note">Approval raises the staff limit. The lead chooses employees separately.</p>}
                 {op === "approve_capacity" && <p className="company-note">This raises the seat limit. The lead still chooses employees. No invitations or sessions will start.</p>}
               </div>
             )}
             {(op === "request_capacity" || op === "decline_capacity") && (
               <label>
                 {op === "request_capacity" ? "Why are more seats needed?" : "Reason for declining"}
-                <textarea className="input" name="note" rows={3} maxLength={500} required />
+                <textarea className="input" name="note" rows={3} maxLength={500} required disabled={staleSeats} />
               </label>
             )}
             {op === "release" && (
@@ -1682,19 +1713,29 @@ export function CompanyDesk({
               </div>
             )}
             <footer className="company-row">
-              <button type="button" className="btn" disabled={busy} onClick={() => exit()}>
+              <button type="button" className="btn" disabled={busy} onClick={() => {
+                if (draft.seatIntent?.operation === "review_capacity" && op !== "review_capacity" && !staleSeats) {
+                  setError("");
+                  setDraft({...draft,op:"review_capacity"});
+                } else exit();
+              }}>
                 Back
               </button>
-              <button
+              {op === "review_capacity" ? <>
+                <button type="button" className="btn" disabled={staleSeats || busy}
+                  onClick={() => setDraft({...draft,op:"decline_capacity"})}>Decline…</button>
+                <button type="button" className="btn btn-primary" disabled={staleSeats || busy}
+                  onClick={() => setDraft({...draft,op:"approve_capacity"})}>Approve…</button>
+              </> : <button
                 type="submit"
                 className={
                   op === "cancel" || op === "remove_department" ? "btn btn-danger" : "btn btn-primary"
                 }
-                disabled={busy || readonly || !!followError || staleRevision || staleAssignment || invalidWorker ||
+                disabled={busy || readonly || !!followError || staleRevision || staleAssignment || staleSeats || invalidWorker ||
                   (op === "assign" && !worker) || (locked && op !== "stopped")}
               >
                 {busy ? "Saving…" : labels[draft.op]}
-              </button>
+              </button>}
             </footer>
           </form>
         )}

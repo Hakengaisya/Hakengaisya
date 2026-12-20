@@ -164,7 +164,7 @@ func (s *Service) WorkTopology(ctx context.Context, serverID string) (domain.Wor
 }
 
 func (s *Service) topologyActions(ctx context.Context, project domain.TopologyRoom, members []domain.Member, revision int64) error {
-	if len(project.Tasks) == 0 {
+	if len(project.Tasks) == 0 && len(project.Departments) == 0 {
 		return nil
 	}
 	online := make(map[string]bool, len(members))
@@ -173,6 +173,11 @@ func (s *Service) topologyActions(ctx context.Context, project domain.TopologyRo
 	}
 	viewer := domain.Scope(ctx)
 	canAct := !project.Held && (viewer == nil || online[viewer.Seats[project.Room]])
+	if !canAct {
+		for i := range project.Departments {
+			project.Departments[i].SeatAction = nil
+		}
+	}
 	tracked := map[string]*domain.TopologyTask{}
 	for i := range project.Tasks {
 		task := &project.Tasks[i]
@@ -227,6 +232,30 @@ func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.Task
 			req.Requester != "" && req.Requester == d.Lead && req.Supervisor != "" && req.Supervisor == leads[d.Parent] {
 			if viewer == nil || viewer.May(domain.WorkDispatch) && (viewer.Seats[r.Slug] == req.Supervisor || viewer.Seats[r.Slug] == req.Requester) {
 				team.Requested = req.Requested
+			}
+		}
+		supervisor := leads[d.Parent]
+		if !out.Held && d.Capacity != nil && *d.Capacity > 0 && d.Lead != "" && supervisor != "" &&
+			(viewer == nil || viewer.Writable[r.Slug] && viewer.May(domain.WorkDispatch)) {
+			manages := viewer == nil || viewer.Seats[r.Slug] == supervisor
+			requester := viewer != nil && viewer.Seats[r.Slug] == d.Lead && d.Lead != supervisor
+			step := domain.TopologySeatAction{Supervisor: supervisor, Revision: d.CapacityRevision}
+			if req := d.CapacityRequest; req == nil {
+				if manages {
+					step.Operation = "capacity"
+				} else if requester && *d.Capacity < 1000 {
+					step.Operation = "request_capacity"
+				}
+			} else if team.Requested > 0 && req.Revision > 0 && req.Requester != req.Supervisor {
+				step.Revision = req.Revision
+				if manages {
+					step.Operation = "review_capacity"
+				} else if requester {
+					step.Operation = "withdraw_capacity"
+				}
+			}
+			if step.Operation != "" {
+				team.SeatAction = &step
 			}
 		}
 		out.Departments = append(out.Departments, team)

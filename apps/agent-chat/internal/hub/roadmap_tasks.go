@@ -70,13 +70,15 @@ type taskBoard struct {
 	Goals       []json.RawMessage `json:"goals"`
 	Director    string            `json:"director"`
 	Departments []struct {
-		ID              string   `json:"id"`
-		Name            string   `json:"name"`
-		Lead            string   `json:"lead"`
-		Parent          string   `json:"parent"`
-		Staff           []string `json:"staff"`
-		Capacity        *int     `json:"capacity"`
-		CapacityRequest *struct {
+		ID               string   `json:"id"`
+		Name             string   `json:"name"`
+		Lead             string   `json:"lead"`
+		Parent           string   `json:"parent"`
+		Staff            []string `json:"staff"`
+		Capacity         *int     `json:"capacity"`
+		CapacityRevision int      `json:"capacity_revision"`
+		CapacityRequest  *struct {
+			Revision   int    `json:"revision"`
 			Current    int    `json:"current"`
 			Requested  int    `json:"requested"`
 			Requester  string `json:"requested_by"`

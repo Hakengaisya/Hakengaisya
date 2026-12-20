@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AssignmentIntent, TopologyTarget } from "./workTopology";
+import type { TopologyIntent, TopologyTarget } from "./workTopology";
 import { mergeMessages, missingAfter, timelineAuthors, upsertMessage, type Author } from "./timeline";
 import {
   APIError,
@@ -222,7 +222,7 @@ export const App: React.FC = () => {
   const [usageProject, setUsageProject] = useState("");
   const showServerPage = workspacePage !== null;
   const [taskFocus, setTaskFocus] = useState<string>();
-  const [taskChange, setTaskChange] = useState<AssignmentIntent>();
+  const [taskChange, setTaskChange] = useState<TopologyIntent>();
   const [topologyTarget, setTopologyTarget] = useState<TopologyTarget>();
   useEffect(() => {
     if (!work || showServerPage || taskChange?.room !== activeSlug) setTaskChange(undefined);
@@ -1022,7 +1022,7 @@ export const App: React.FC = () => {
     setSearchResults(null);
     setDecisionTarget(seq ? { slug, seq } : undefined);
   };
-  const openProjectTask = (slug: string, id?: string, change?: AssignmentIntent) => {
+  const openProjectTask = (slug: string, id?: string, change?: TopologyIntent) => {
     if (!rooms.some((r) => r.slug === slug && !r.archived)) {
       notify("This channel is unavailable.");
       return;
@@ -1031,7 +1031,7 @@ export const App: React.FC = () => {
     setWorkspacePage(null);
     setTaskFocus(id);
     setTaskChange(change);
-    if (change) setTopologyTarget({room:slug,id:change.id,project:change.project,channel:change.channel});
+    if (change) setTopologyTarget({room:slug,id:change.id,project:change.project,channel:change.channel,departmentTarget:change.departmentTarget});
     changeView("work");
     setSearchQuery("");
     setSearchResults(null);
