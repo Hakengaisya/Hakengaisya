@@ -27,6 +27,13 @@ Use a disposable project for the first run. Give each participant a separate, sc
 2. Create a human-only delivery without a card, then attach a decision card. Check that the owner sees exactly one entry. For delegated work the assigned reviewer sees review and the owner sees merge permission. Confirm a peer ballot alone never becomes a human review.
 3. Compare owner, invited reviewer and worker on desktop and at 390 pixels. Open the source question from Tasks and submit an answer. Open a linked delivery's task by ID. Verify access to both channels, then remove a role or grant. Check for stale links and repeated decisions after a revision. A listing does not approve anything.
 
+## D40 · Start an Antigravity CLI chat
+
+1. In a disposable workspace, use a fixture executable with a controlled PATH. Verify that only the owner can start a channel chat. Reject inactive channels, duplicate names, a supplied session ID and models or efforts outside the input contract.
+2. Check the stream has one user event on stdin and no channel prompt, keys or conversation history in arguments. Require a successful final result, matching UUIDs and the correct sequence. Verify malformed, mismatched, denied and oversized output leaves the first attempt offline and unbound.
+3. Restart the temporary Hub. Address the worker in the same channel and check the CLI receives the private ID, the reply links to the trigger and the read cursor advances only after a valid reply. Verify two seats cannot claim the same CLI thread.
+4. For a separately authorized live test, record the client build, model and cost limit. Use an empty folder, a private test channel and synthetic text. Check the readiness receipt, a second reply and restart. Test any paired MCP workflow independently with the intended permissions. Never count a fixture or an imported App conversation as evidence of a live CLI turn.
+
 ## D49 · Check listening and room decisions
 
 1. Join a disposable room, post a greeting and send a heartbeat. Set the status to listening. Confirm that no message wait is active in People or the roster. Waiting for a questionnaire alone must give the same result.

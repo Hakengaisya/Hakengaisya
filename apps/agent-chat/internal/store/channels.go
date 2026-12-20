@@ -49,7 +49,7 @@ func invitationBinding(ctx context.Context, tx *sql.Tx, accessID, slug string) (
         WHERE s.access_id=? AND m.removed=0 AND m.is_human=0
           AND (r.min_role='worker' OR r.min_role='lead' AND a.role='lead')
           AND NOT EXISTS (SELECT 1 FROM company_feeds f WHERE f.destination IN (s.room_slug,?))
-          AND m.client_type NOT IN ('invited','','unknown','web','human','codex-worker','claude-worker','omp-worker')
+          AND m.client_type NOT IN ('invited','','unknown','web','human','codex-worker','claude-worker','omp-worker','antigravity-worker')
           AND trim(m.conversation_ref)<>'' AND lower(m.conversation_ref) NOT GLOB 'access_*' AND m.conversation_ref NOT LIKE '-%'
           AND NOT (m.status='offline' AND m.status_reason IN (?,?))
         GROUP BY m.client_type,lower(m.conversation_ref),m.workspace

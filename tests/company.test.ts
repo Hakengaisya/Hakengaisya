@@ -752,7 +752,7 @@ test('changing supervisors retires the exact request and leaves other teams alon
 });
 
 test('dedicated chat sessions stay out of work, including assignment and review', () => {
-  for (const client of ['codex-worker', 'omp-worker', 'claude-worker']) {
+  for (const client of ['codex-worker', 'omp-worker', 'claude-worker', 'antigravity-worker']) {
     const { input, apply } = fixture();
     const producer = input.roster.find((seat) => seat.member_id === 'producer');
     assert.ok(producer);
@@ -784,7 +784,13 @@ test('dedicated chat sessions stay out of work, including assignment and review'
       /chat-only/,
     );
     producer.client_type =
-      client === 'omp-worker' ? 'omp' : client === 'claude-worker' ? 'claude-code' : 'codex';
+      client === 'antigravity-worker'
+        ? 'antigravity'
+        : client === 'omp-worker'
+          ? 'omp'
+          : client === 'claude-worker'
+            ? 'claude-code'
+            : 'codex';
     apply('manager', { op: 'staff', department: 'D2', member: 'producer' });
     const queued = apply('manager', { op: 'create', department: 'D2', ...scope });
     assert.deepEqual(queued.targets, ['producer']);

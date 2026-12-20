@@ -21,16 +21,17 @@ import (
 const (
 	claudeWorkerClient = "claude-worker"
 	ompWorkerClient    = "omp-worker"
+	agyWorkerClient    = "antigravity-worker"
 )
 
 func managedClient(name string) bool {
-	return name == codexWorkerClient || name == claudeWorkerClient || name == ompWorkerClient
+	return name == codexWorkerClient || name == claudeWorkerClient || name == ompWorkerClient || name == agyWorkerClient
 }
 
 var agentModel = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,119}$")
 
 func agentOptions(in CLIRequest) (string, store.AgentOptions, error) {
-	client := map[string]string{"codex": codexWorkerClient, "omp": ompWorkerClient, "claude-code": claudeWorkerClient}[in.Client]
+	client := map[string]string{"codex": codexWorkerClient, "omp": ompWorkerClient, "claude-code": claudeWorkerClient, "antigravity": agyWorkerClient}[in.Client]
 	opts := store.AgentOptions{Model: strings.TrimSpace(in.Model), Effort: in.Effort}
 	if client == "" || in.MemberID != "" || in.Conversation != "" {
 		return "", opts, cliError("Choose a supported client for a new agent.")
@@ -44,6 +45,9 @@ func agentOptions(in CLIRequest) (string, store.AgentOptions, error) {
 	}
 	if client == ompWorkerClient {
 		levels = append(levels, "minimal", "off", "auto")
+	}
+	if client == agyWorkerClient {
+		levels = append(levels, "none")
 	}
 	if !slices.Contains(levels, opts.Effort) {
 		return "", opts, cliError("Choose an available reasoning level.")
@@ -157,6 +161,9 @@ func (s *Service) runLocalWorker(ctx context.Context, m domain.Member, prompt st
 		prompt += "\n" + events
 	}
 	saved, err := s.store.WorkerThread(ctx, m)
+	if m.ClientType == agyWorkerClient && err == nil {
+		return s.runAntigravityWorker(ctx, m, opts, path, saved, prompt, seq)
+	}
 	if err != nil || saved != "" && saved != m.ConversationRef {
 		return 0, nil, cliError("Worker session changed.")
 	}

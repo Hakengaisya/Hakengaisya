@@ -184,12 +184,12 @@ export interface WakeMemberResult {
 }
 
 export function isChatWorker(clientType: string): boolean {
-  return ["codex-worker", "omp-worker", "claude-worker"].includes(clientType.trim().toLowerCase());
+  return ["codex-worker", "omp-worker", "claude-worker", "antigravity-worker"].includes(clientType.trim().toLowerCase());
 }
 
 export function supportsAutoResume(clientType: string): boolean {
   const norm = clientType.trim().toLowerCase();
-  return ["codex", "codex-worker", "claude-code", "claude-worker", "antigravity", "omp", "omp-worker", "pi", "oh-my-pi"].includes(norm);
+  return ["codex", "codex-worker", "claude-code", "claude-worker", "antigravity", "antigravity-worker", "omp", "omp-worker", "pi", "oh-my-pi"].includes(norm);
 }
 
 export interface InviteAgentResult {

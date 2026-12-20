@@ -443,8 +443,8 @@ export function CLIClients({ room, members, messages, wakeResults }: CLIProps) {
           </div>
           {client.client === "antigravity" && (
             <p>
-              Antigravity Desktop and CLI use separate session stores. Only a CLI conversation can resume
-              here.
+              Link an existing agy CLI conversation here. To create a separate channel chat, use Start agent.
+              For an MCP denial, check the CLI pairing and permission rules for this server. A Desktop tab cannot be resumed here.
             </p>
           )}
           {client.client === "omp" && (

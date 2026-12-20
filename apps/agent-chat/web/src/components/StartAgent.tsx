@@ -40,6 +40,7 @@ export function StartAgent({ room, members, wakeResults, close }: Props) {
     "xhigh",
     ...(client === "codex" ? [] : ["max"]),
     ...(client === "omp" ? ["minimal", "off", "auto"] : []),
+    ...(client === "antigravity" ? ["none"] : []),
   ];
   const agentID = (
     name
@@ -68,9 +69,8 @@ export function StartAgent({ room, members, wakeResults, close }: Props) {
       redirect: "error",
     })
       .then(({ clients: all }) => {
-        const supported = all.filter((c) => c.client !== "antigravity");
-        setClients(supported);
-        select(supported.find((c) => !!c.path)?.client || "");
+        setClients(all);
+        select(all.find((c) => !!c.path)?.client || "");
       })
       .catch((e) => {
         if (!life.signal.aborted) setError(e.message);
@@ -148,11 +148,13 @@ export function StartAgent({ room, members, wakeResults, close }: Props) {
             </div>
             <p>
               {receipt === "finished"
-                ? "Mention @" +
-                  started.member.display_name +
-                  " in this channel to send a task. Check the reply before accepting work."
+                ? client === "antigravity"
+                  ? "Private CLI conversation ready. Mention @" + started.member.display_name + " in this channel to chat. Work assignments require a paired session."
+                  : "Mention @" + started.member.display_name + " in this channel to send a task. Check the reply before accepting work."
                 : receipt === "failed"
-                  ? "Check the local sign-in, model, effort and CLI version. Set the failed member to idle and choose Wake now to retry."
+                  ? client === "antigravity"
+                    ? "Check agy sign-in and stream-json support. The channel chat requires a private CLI conversation ID. Review the failure notice before retrying."
+                    : "Check the local sign-in, model, effort and CLI version. Set the failed member to idle and choose Wake now to retry."
                   : "A local process started. Check the member in this channel if you reconnect."}
             </p>
             <div className="app-actions">
@@ -250,6 +252,13 @@ export function StartAgent({ room, members, wakeResults, close }: Props) {
               Starts a private chat session using the CLI’s own account. The Hub forwards mentions and
               undirected human messages. No invitation link is needed.
             </p>
+            {client === "antigravity" && (
+              <p>
+                Starts a new agy CLI conversation with automatic replies in this channel.
+                The Hub requests a restricted session without file, shell, web or MCP access.
+                Use a trusted empty folder. Your Desktop conversation stays separate.
+              </p>
+            )}
             {client === "omp" && <p>Requires an OMP build with --session-id. This worker has no tools.</p>}
             {client === "claude-code" && <p>Claude Code starts without tools or MCP servers.</p>}
             {client === "codex" && (

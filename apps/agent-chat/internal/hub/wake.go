@@ -63,7 +63,7 @@ func SupportsAutoResume(clientType string) (string, string, bool) {
 		return "codex", "codex", true
 	case "claude-code", claudeWorkerClient:
 		return "claude-code", "claude", true
-	case "antigravity":
+	case "antigravity", agyWorkerClient:
 		return "antigravity", "agy", true
 	case "omp", ompWorkerClient:
 		return "omp", "omp", true
@@ -355,52 +355,24 @@ func parseAntigravityJSONOutcome(rawStdout, rawStderr string, waitErr error, ses
 	var env agyJSONEnvelope
 	parsed := trimmedOut != "" && json.Unmarshal([]byte(trimmedOut), &env) == nil
 
+	if agyPermissionDenied(trimmedErr) || agyPermissionDenied(env.Error) {
+		return errAgyMCP
+	}
 	if len(env.DeniedActions) > 0 {
-		actions := make([]string, 0, len(env.DeniedActions))
 		for _, d := range env.DeniedActions {
-			if strings.TrimSpace(d.Action) != "" {
-				actions = append(actions, d.Action)
-			} else if strings.TrimSpace(d.DisplayName) != "" {
-				actions = append(actions, d.DisplayName)
+			if strings.Contains(strings.ToLower(d.Action+" "+d.DisplayName), "mcp") {
+				return errAgyMCP
 			}
 		}
-		detail := trimmedErr
-		if detail == "" {
-			detail = "headless agy run denied required tool permissions"
-		}
-		return fmt.Errorf("agy denied action(s) [%s]: %s", strings.Join(actions, ", "), detail)
+		return errors.New("Antigravity denied a tool. Check the CLI permission rules before retrying.")
 	}
-
-	if parsed && (strings.EqualFold(env.Status, "ERROR") || strings.TrimSpace(env.Error) != "") {
-		msg := strings.TrimSpace(env.Error)
-		if msg == "" {
-			msg = trimmedErr
-		}
-		if strings.Contains(strings.ToLower(msg), "not found") {
+	if !parsed || !strings.EqualFold(env.Status, "SUCCESS") || strings.TrimSpace(env.Error) != "" || waitErr != nil {
+		if strings.Contains(strings.ToLower(env.Error+" "+trimmedErr), "not found") {
 			if diag := diagnoseAntigravityDesktopSession(sessionID, homeDir); diag != "" {
 				return errors.New(diag)
 			}
 		}
-		if waitErr != nil {
-			return fmt.Errorf("%w: %s", waitErr, msg)
-		}
-		return errors.New(msg)
-	}
-
-	if waitErr != nil {
-		msg := trimmedErr
-		if msg == "" {
-			msg = trimmedOut
-		}
-		if strings.Contains(strings.ToLower(msg), "not found") {
-			if diag := diagnoseAntigravityDesktopSession(sessionID, homeDir); diag != "" {
-				return errors.New(diag)
-			}
-		}
-		if msg != "" {
-			return fmt.Errorf("%w: %s", waitErr, msg)
-		}
-		return waitErr
+		return errors.New("Antigravity CLI failed. Check sign-in, the conversation and JSON output support.")
 	}
 	return nil
 }
@@ -603,7 +575,7 @@ func (s *Service) WakeMember(ctx context.Context, in domain.WakeMemberInput) (do
 		}
 	}
 
-	if s.resumeRunner == nil && normHarness == "antigravity" {
+	if s.resumeRunner == nil && normHarness == "antigravity" && !managedClient(member.ClientType) {
 		if diag := diagnoseAntigravityDesktopSession(member.ConversationRef, ""); diag != "" {
 			return domain.WakeMemberResult{
 				Woken:           false,
@@ -676,7 +648,7 @@ func (s *Service) validateAutoWakeConfig(clientType, conversationRef string) err
 			"Set conversation_ref to the real session/thread UUID before enabling auto_wake.",
 		)
 	}
-	if s.resumeRunner == nil && normHarness == "antigravity" {
+	if s.resumeRunner == nil && normHarness == "antigravity" && !managedClient(clientType) {
 		if diag := diagnoseAntigravityDesktopSession(conversationRef, ""); diag != "" {
 			return domain.NewError(
 				domain.ErrInvalidArgument,

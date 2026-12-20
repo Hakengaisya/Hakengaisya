@@ -141,6 +141,23 @@ func TestParseAntigravityJSONOutcomeAndDesktopDiagnostic(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "mcp") {
 		t.Fatalf("expected denied_actions error mentioning mcp, got %v", err)
 	}
+	for _, fixture := range []struct{ stdout, stderr string }{
+		{`{"status":"SUCCESS","denied_actions":[{"action":"mcp","display_name":"private fixture"}]}`, "private fixture"},
+		{`{"status":"ERROR","error":"denied mcp private fixture"}`, ""},
+		{"", "private fixture: permission denied for mcp"},
+	} {
+		err := parseAntigravityJSONOutcome(fixture.stdout, fixture.stderr, errors.New("exit 1"), sessionID, home)
+		if !errors.Is(err, errAgyMCP) || strings.Contains(err.Error(), "private fixture") {
+			t.Fatal("expected scoped MCP guidance without raw output")
+		}
+	}
+
+	for _, raw := range []string{"private fixture", `{"status":"ERROR","error":"private fixture"}`, `{"status":"SUCCESS","denied_actions":[{"action":"private fixture"}]}`} {
+		err := parseAntigravityJSONOutcome(raw, "private fixture", nil, sessionID, home)
+		if err == nil || strings.Contains(err.Error(), "private fixture") {
+			t.Fatal("failed CLI output should stay private")
+		}
+	}
 
 	// Desktop-app-only not_found diagnostic
 	err = parseAntigravityJSONOutcome(

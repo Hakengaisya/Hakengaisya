@@ -28,6 +28,10 @@ func init() {
 		os.Exit(3)
 	}
 	prompt, _ := io.ReadAll(os.Stdin)
+	if slices.Contains(os.Args, "--input-format") {
+		runAgyFixture(dir, prompt)
+		os.Exit(0)
+	}
 	if !strings.Contains(string(prompt), "Return exactly one JSON object") || strings.Contains(string(prompt), "join_code") {
 		os.Exit(4)
 	}
@@ -96,7 +100,7 @@ func TestNewAgentCommandValidation(t *testing.T) {
 	for _, in := range []CLIRequest{
 		{Client: "codex", Model: "--unsafe"}, {Client: "omp", Model: "x y"}, {Client: "omp", Effort: "--foo"},
 		{Client: "claude-code", Effort: "off"}, {Client: "codex", Effort: "max"}, {Client: "omp", Conversation: "previous"},
-		{Client: "claude-code", MemberID: "existing"}, {Client: "antigravity"}, {Client: "unknown"},
+		{Client: "claude-code", MemberID: "existing"}, {Client: "antigravity", Conversation: "existing"}, {Client: "antigravity", Effort: "auto"}, {Client: "unknown"},
 	} {
 		if _, _, err := agentOptions(in); err == nil {
 			t.Fatal("accepted invalid start settings")
@@ -105,7 +109,7 @@ func TestNewAgentCommandValidation(t *testing.T) {
 }
 
 func TestNewLocalWorkerLifecycle(t *testing.T) {
-	for _, client := range []string{"omp", "claude-code"} {
+	for _, client := range []string{"omp", "claude-code", "antigravity"} {
 		t.Run(client, func(t *testing.T) {
 			dir := t.TempDir()
 			_, bin, _ := SupportsAutoResume(client)
@@ -183,6 +187,11 @@ func TestNewLocalWorkerLifecycle(t *testing.T) {
 			if _, err = svc.UpdateMember(ctx, "general", started.Member.MemberID, domain.UpdateMemberInput{Workspace: new(dir + "x")}); err == nil {
 				t.Fatal("changed a dedicated session")
 			}
+			if client == "antigravity" {
+				if thread, err := svc.store.WorkerThread(ctx, started.Member); err != nil || thread != agyTestID || thread == started.Member.ConversationRef {
+					t.Fatal("expected a private CLI-issued session")
+				}
+			}
 			closeHub()
 			open()
 			post("Please check")
@@ -197,6 +206,16 @@ func TestNewLocalWorkerLifecycle(t *testing.T) {
 				if err != nil || json.Unmarshal(b, &args) != nil {
 					t.Fatal("missing args")
 				}
+				if client == "antigravity" {
+					saved := ""
+					if seq != 0 {
+						saved = agyTestID
+					}
+					if !slices.Equal(args, agyChatArgs(store.AgentOptions{Model: in.Model, Effort: in.Effort}, saved)) || slices.Contains(args, started.Member.ConversationRef) {
+						t.Fatal("unexpected agy arguments")
+					}
+					continue
+				}
 				expected := agentArgs(started.Member, store.AgentOptions{Model: in.Model, Effort: in.Effort}, seq == 0)
 				if !slices.Equal(args, expected) || !slices.Contains(args, in.Model) || !slices.Contains(args, in.Effort) || !slices.Contains(args, started.Member.ConversationRef) {
 					t.Fatal("agent options were lost")
@@ -208,7 +227,11 @@ func TestNewLocalWorkerLifecycle(t *testing.T) {
 					t.Fatal("unexpected Claude flags")
 				}
 			}
-			for _, fault := range []string{"bad", "wrong"} {
+			faults := []string{"bad", "wrong"}
+			if client == "antigravity" {
+				faults = append(faults, "denied", "unexpected-id", "missing-init", "oversize")
+			}
+			for _, fault := range faults {
 				t.Setenv("TEST_ROOM_FAULT", fault)
 				in.Name = "Failed-" + fault
 				failed, err := svc.LocalCLI(ctx, "general", in)

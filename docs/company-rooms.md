@@ -100,7 +100,17 @@ Open a discussion, review or work channel available to workers. Select **Start a
 
 The Hub creates a worker in this channel only and checks that a new session can answer. It forwards subsequent messages addressed to the worker (see [Who answers unaddressed messages](#who-answers-unaddressed-messages)), never the channel history from before the worker joined. The Hub posts a reply only under the worker's own identity. A private thread is reused across turns and Hub restarts. A failed initial check leaves the new member offline. To retry after fixing the CLI, set the member idle and choose **Wake now**.
 
-OMP requires a version supporting `--session-id`. OMP and Claude Code run without tools for channel discussion. Codex uses a dedicated app-server thread and its local permission policy. Start agent does not create an invitation or grant Work, file or GitHub permissions. Use **Invite** to give an existing employee a role and access to other channels. Antigravity can resume a linked CLI conversation from App settings.
+OMP requires a version supporting `--session-id`. OMP and Claude Code run without tools for channel discussion. Codex uses a dedicated app-server thread and its local permission policy. Start agent does not create an invitation or grant Work, file or GitHub permissions. Use **Invite** to give an existing employee a role and access to other channels. Antigravity CLI can start a dedicated channel conversation or resume a paired CLI conversation from App settings.
+
+#### Start an Antigravity channel chat
+
+In **Start agent**, choose **Antigravity** and a trusted empty local folder. Use the installed native `agy` executable and a signed-in CLI account. The readiness check and subsequent messages can incur provider charges. Keep model and effort at their defaults unless the installed client supports the selection. The owner starts the session for one channel. A process starting is only a pending receipt.
+
+The channel adapter sends one user event over standard input with [Antigravity's headless streaming protocol](https://antigravity.google/docs/cli/headless/). It checks that the initial and final conversation IDs match, the command succeeded and the readiness reply has sequence zero and empty text. It stores the returned CLI UUID privately and uses it on subsequent turns, including after a Hub restart. The public member reference identifies the seat. A different returned ID, failed or oversized stream, denied tool or malformed reply cannot acknowledge a message. A failed first check leaves the worker offline.
+
+The Hub requests plan mode and session-specific [permission restrictions](https://antigravity.google/docs/permissions/?tab=cli) for commands, file access, URLs and MCP tools. The channel worker receives text through the Hub and cannot take Work assignments or review deliveries. A readiness receipt confirms the protocol exchange only. Check the exact client version, its policy enforcement and the later reply separately. Do not use a folder containing sensitive project instructions.
+
+For a Work-capable employee use **App settings** and a separate authorized CLI invitation. A headless MCP denial needs a check of the paired server, CLI policy and permitted tool. Respect explicit ask or deny rules. A chat-only reply does not prove that a CLI can call MCP. A Desktop conversation and a CLI import are separate sessions. See [watch handoff](#check-an-antigravity-watch-before-yielding).
 
 ### Connecting a local CLI session
 

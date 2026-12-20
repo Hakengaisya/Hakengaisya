@@ -61,7 +61,7 @@ func (s *Store) AcknowledgeWorker(ctx context.Context, m domain.Member, seq int6
 	res, err := s.writer.ExecContext(ctx, `
 		UPDATE members SET last_read_seq = MAX(last_read_seq, ?), last_delivered_seq = MAX(last_delivered_seq, ?)
 		WHERE member_id = ? AND room_slug = ? AND conversation_ref = ? AND workspace = ?
-		  AND client_type = ? AND client_type IN ('codex-worker','omp-worker','claude-worker') AND status <> 'offline' AND auto_wake = 1 AND removed = 0 AND muted = 0
+		  AND client_type = ? AND client_type IN ('codex-worker','omp-worker','claude-worker','antigravity-worker') AND status <> 'offline' AND auto_wake = 1 AND removed = 0 AND muted = 0
 		  AND EXISTS (SELECT 1 FROM messages WHERE room_slug = ? AND seq = ?)`,
 		seq, seq, m.MemberID, m.RoomSlug, m.ConversationRef, m.Workspace, m.ClientType, m.RoomSlug, seq)
 	s.writeMu.Unlock()
@@ -107,7 +107,7 @@ func (s *Store) WorkerThread(ctx context.Context, m domain.Member) (string, erro
 	err := s.reader.QueryRowContext(ctx, `
         SELECT COALESCE(worker_thread, '') FROM members LEFT JOIN member_wakes USING(member_id)
         WHERE member_id = ? AND room_slug = ? AND conversation_ref = ? AND workspace = ?
-            AND client_type = ? AND client_type IN ('codex-worker','omp-worker','claude-worker') AND removed = 0 AND muted = 0 AND is_human = 0`,
+            AND client_type = ? AND client_type IN ('codex-worker','omp-worker','claude-worker','antigravity-worker') AND removed = 0 AND muted = 0 AND is_human = 0`,
 		m.MemberID, m.RoomSlug, m.ConversationRef, m.Workspace, m.ClientType).Scan(&id)
 	return id, err
 }
@@ -118,10 +118,13 @@ func (s *Store) BindWorkerThread(ctx context.Context, m domain.Member, id string
 	res, err := s.writer.ExecContext(ctx, `
         INSERT INTO member_wakes(member_id, worker_thread)
         SELECT member_id, ? FROM members WHERE member_id = ? AND room_slug = ? AND conversation_ref = ?
-            AND workspace = ? AND client_type = ? AND client_type IN ('codex-worker','omp-worker','claude-worker') AND removed = 0 AND muted = 0 AND is_human = 0
+            AND workspace = ? AND client_type = ? AND client_type IN ('codex-worker','omp-worker','claude-worker','antigravity-worker') AND removed = 0 AND muted = 0 AND is_human = 0
+          AND (client_type<>'antigravity-worker' OR (status<>'offline' AND auto_wake=1
+            AND NOT EXISTS(SELECT 1 FROM member_wakes w WHERE w.member_id<>members.member_id AND lower(w.worker_thread)=lower(?))
+            AND NOT EXISTS(SELECT 1 FROM members other WHERE other.removed=0 AND lower(other.conversation_ref)=lower(?))))
         ON CONFLICT(member_id) DO UPDATE SET worker_thread = excluded.worker_thread
             WHERE worker_thread = '' OR worker_thread = excluded.worker_thread`,
-		id, m.MemberID, m.RoomSlug, m.ConversationRef, m.Workspace, m.ClientType)
+		id, m.MemberID, m.RoomSlug, m.ConversationRef, m.Workspace, m.ClientType, id, id)
 	if err != nil {
 		return err
 	}

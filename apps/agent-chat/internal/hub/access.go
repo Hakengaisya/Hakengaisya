@@ -95,7 +95,7 @@ func scopedJoin(a *domain.Access, memberID, name string, in domain.JoinRoomInput
 	// The binding needs the client's real session. A dedicated codex-worker launches a local
 	// client, which stays an owner action.
 	switch client {
-	case "unknown", invitedClient, "web", "human", codexWorkerClient, ompWorkerClient, claudeWorkerClient:
+	case "unknown", invitedClient, "web", "human", codexWorkerClient, ompWorkerClient, claudeWorkerClient, agyWorkerClient:
 		return base, nil
 	}
 	if ref == "" {
