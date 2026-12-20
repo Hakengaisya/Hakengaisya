@@ -19,6 +19,7 @@ import { request } from "../api/client";
 import { canExecute, canLead, teamAccess, workAccess, type WorkSeats } from "../workRoles";
 import { isChatWorker, type Access, type Member, type Room } from "../types/domain";
 import { TaskWait, useTaskList } from "./TaskWait";
+import { WorkComparison } from "./WorkComparison";
 import { currentWait, type ListedJob } from "../taskWait";
 import "../styles/company.css";
 import { TaskFollowUps, followUpBlocker, sessionLabel, type FollowUp } from "./TaskFollowUp";
@@ -743,6 +744,9 @@ export function CompanyDesk({
                     ? " · Opened for team claims by " + name(j.handoff_offer.actor)
                     : " · Waiting for " + name(d.lead) + " to assign or open for claims")}
                 </p>
+              )}
+              {(j.from || j.supersedes || j.replacement) && (
+                <WorkComparison job={j} jobs={jobs} teams={teams} name={name} room={room.slug} />
               )}
               {j.writes.length > 0 && <p className="company-note mono">{j.writes.join(" · ")}</p>}
               {j.usage && (owner || self?.role === "lead" || (actor && actor === j.worker)) && (

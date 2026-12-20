@@ -1,0 +1,92 @@
+export interface Brief {
+  title: string;
+  acceptance: string;
+  worker?: string;
+  goal_version?: number;
+  constraints?: string[];
+  depends_on?: string[];
+  writes: string[];
+  requirements?: { task_type: string; difficulty: string };
+}
+
+export interface WorkRecord extends Brief {
+  id: string;
+  version: number;
+  department: string;
+  state: string;
+  from?: string;
+  supersedes?: { id: string; version: number; revision: number };
+  superseded_by?: string;
+  replacement?: Brief;
+  stop_receipt?: { actor: string; revision: number; evidence: string };
+  result?: string;
+  evidence?: string;
+  feedback?: string;
+}
+
+export type ComparisonKind = "handoff" | "revision" | "pending";
+export type Comparison = { kind: ComparisonKind; previous: WorkRecord; current: WorkRecord; originalVersion: number };
+
+export function taskComparisons(task: WorkRecord, board: readonly WorkRecord[]) {
+  const choices: Comparison[] = [];
+  if (task.from) {
+    const source = board.find(t => t.id === task.from);
+    if (source && source.department !== task.department && source.state === "accepted") {
+      choices.push({ kind: "handoff", previous: source, current: task, originalVersion: source.version });
+    }
+  }
+  if (task.supersedes) {
+    const replaced = board.find(t => t.id === task.supersedes!.id);
+    if (replaced && replaced.department === task.department && replaced.state === "cancelled" &&
+        replaced.superseded_by === task.id) {
+      choices.push({ kind: "revision", previous: replaced, current: task, originalVersion: task.supersedes.version });
+    }
+  }
+  if (task.state === "stopping" && task.replacement) {
+    const proposed = { ...task.replacement, id: "", version: 0, department: task.department, state: "proposed" };
+    choices.push({ kind: "pending", previous: task, current: proposed, originalVersion: task.version });
+  }
+  return choices;
+}
+
+export function diffValues(left: readonly string[], right: readonly string[], paths = false) {
+  const key = (v: string) => paths ? v.replaceAll("\\","/").replace(/\/+$/, "").toLowerCase() : v;
+  const a = new Set(left.map(key));
+  const b = new Set(right.map(key));
+  return {
+    left: left.map(value => ({ value, changed: !b.has(key(value)) })),
+    right: right.map(value => ({ value, changed: !a.has(key(value)) })),
+    changed: a.size !== b.size || [...a].some(v => !b.has(v)),
+  };
+}
+
+export type WorkPair = ReturnType<typeof diffValues> & { label: string; empty: string; paths: boolean };
+
+export function compareWork(choice: Comparison, person: (id: string) => string, team: (id: string) => string) {
+  const { previous: a, current: b } = choice;
+  const rows: WorkPair[] = [];
+  const add = (label: string, left: string[], right: string[], empty = "None", paths = false) => {
+    rows.push({ label, empty, paths, ...diffValues(left, right, paths) });
+  };
+  const text = (label: string, left?: string, right?: string, empty?: string) =>
+    add(label, left ? [left] : [], right ? [right] : [], empty);
+  const identity = (label: string, left: string, right: string, resolve: (id: string) => string) => {
+    const diff = diffValues(left ? [left] : [], right ? [right] : []);
+    for (const v of [...diff.left,...diff.right]) v.value = resolve(v.value);
+    rows.push({ ...diff, label, empty: "Unassigned", paths: false });
+  };
+  identity("Department", a.department, b.department, team);
+  identity("Employee", a.worker ?? "", b.worker ?? "", person);
+  text("Goal version", "v" + (a.goal_version ?? 1), "v" + (b.goal_version ?? 1));
+  text("Objective", a.title, b.title);
+  text("Acceptance", a.acceptance, b.acceptance);
+  const type = (t: WorkRecord) => t.requirements && [t.requirements.task_type, t.requirements.difficulty].join(" · ");
+  if (a.requirements || b.requirements) text("Work type", type(a), type(b), "Unknown");
+  if (a.depends_on?.length || b.depends_on?.length) add("Inputs", a.depends_on ?? [], b.depends_on ?? []);
+  if (a.constraints?.length || b.constraints?.length) add("Constraints", a.constraints ?? [], b.constraints ?? []);
+  add("Write scope",a.writes,b.writes,"Read only",true);
+  if (a.result || b.result) text("Delivery", a.result, b.result, "No delivery recorded");
+  if (a.evidence || b.evidence) text("Evidence", a.evidence, b.evidence, "No evidence recorded");
+  if (a.feedback || b.feedback) text("Review feedback", a.feedback, b.feedback);
+  return rows;
+}

@@ -200,6 +200,14 @@ An employee's submission or stop acknowledgement can include `receipt.next_claim
 
 Employees can take queued work themselves. The department lead sees queued work. Idle, connected employees receive a claim notification when the work becomes available. If another task reserves the same path, the offer waits until the conflict clears. A stop request keeps the reservation until writes have stopped. Any of them can send `{"op":"claim","id":"T7","version":1}`. The first claim wins. Retrying the same version from the same assigned session returns the original receipt until work starts. Other employees see who holds the task. Each seat may execute one task at a time. The claimer's direct supervisor reviews the delivery. A claim never grants acceptance. Worker invitations can claim, start and submit. `list_tasks` (MCP) or `GET /api/v1/tasks` lists the tasks of every channel the caller can see on its server, with department, worker and reviewer names, and `can_claim` marks the tasks it may take now.
 
+### Comparing handoffs and revisions
+
+In Work, choose **Compare handoff** on a receiving task to see the source department's accepted delivery next to the new assignment. Choose **Compare revision** to compare a replacement with its direct predecessor. A revised handoff can offer both comparisons. **Changes only** hides unchanged fields. Path highlights compare declared write scopes, including case-insensitive matches and equivalent path separators.
+
+While the previous worker is stopping, **Preview change** shows the proposal. It grants no permission to edit. The preview closes if the task version changes. After the stop receipt, reopen the comparison on the new task to see the recorded evidence. Each column shows the current department lead, the task version and its own acceptance check. On smaller screens the values are stacked under the same field name.
+
+The paired view draws on the split panes shown by [Orca](https://orca.dev/). It uses the current channel's existing Work records and requests no repository or filesystem access. A write path describes permission. It does not establish which files changed or what a process ran. Worktree diffs, browser previews and process isolation need separate verification.
+
 ### Working during review
 
 After submission, the producer can take independent work in the same department. **Work** distinguishes active work from work in review. The producer's `company_inbox` lists the submitted versions in `pending_reviews` separately from actions. Retain the original result, evidence, author and reviewer. The submitted paths stay reserved through review. Tasks that depend on the submission wait for acceptance. Existing assignments, stop requests and pending replacements still occupy their execution slots.
