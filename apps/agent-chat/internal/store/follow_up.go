@@ -82,6 +82,52 @@ func (s *Store) OpenFollowUps(ctx context.Context, slug string, revision int64, 
 	return out, rows.Err()
 }
 
+// PersonalFollowUps uses the active Work snapshot. A task list needs an invitation but never an MCP session.
+func (s *Store) PersonalFollowUps(ctx context.Context, tasks []domain.TaskEntry) ([]domain.OpenFollowUp, error) {
+	a := domain.Scope(ctx)
+	if a == nil || a.Digest == "" {
+		return nil, nil
+	}
+	var out []domain.OpenFollowUp
+	type key struct{ room, task string }
+	active := map[key]domain.TaskEntry{}
+	for _, job := range tasks {
+		if job.Worker != "" && a.Seats[job.Room] == job.Worker && a.Writable[job.Room] && (job.State == "assigned" || job.State == "working") {
+			active[key{job.Room, job.ID}] = job
+		}
+	}
+	checked := map[string]bool{}
+	for _, t := range tasks {
+		if _, ok := active[key{t.Room, t.ID}]; !ok || checked[t.Room] {
+			continue
+		}
+		checked[t.Room] = true
+		seat, err := s.GetMember(ctx, t.Room, t.Worker)
+		if err != nil || seat.Muted || seat.IsHuman || seat.Removed || seat.Status == domain.StatusOffline {
+			continue
+		}
+		view, err := s.Company(ctx, t.Room)
+		if err != nil {
+			return nil, err
+		}
+		refs, err := s.OpenFollowUps(ctx, t.Room, view.Revision, "", "")
+		if err != nil {
+			return nil, err
+		}
+		for _, ref := range refs {
+			if ref.Worker != t.Worker {
+				continue
+			}
+			job, ok := active[key{ref.Room, ref.Task}]
+			if ok && job.Worker == ref.Worker && job.GoalVersion == ref.GoalVersion &&
+				(job.Version == ref.Version || job.State == "working" && job.Version == ref.Version+1) {
+				out = append(out, ref)
+			}
+		}
+	}
+	return out, nil
+}
+
 // Only an explicit, visible reply from the targeted employee counts as a response.
 func (s *Store) FollowUps(ctx context.Context, slug string, revision int64) (map[string][]domain.FollowUp, error) {
 	rows, err := s.reader.QueryContext(ctx, `WITH recent AS (

@@ -26,6 +26,13 @@ func (s *Service) TaskList(ctx context.Context, serverID string, includeDecision
 	if !includeDecisions {
 		return result, nil
 	}
+	follow, err := s.store.PersonalFollowUps(ctx, tasks)
+	if err != nil {
+		return nil, err
+	}
+	if len(follow) > 0 {
+		result["unanswered_follow_ups"] = follow
+	}
 	cards, err := s.store.PendingDecisions(ctx, serverID)
 	if err != nil {
 		return nil, err

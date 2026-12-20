@@ -24,6 +24,8 @@ import { RequirementsForm, readRequirements, requirementsLabel, type TaskRequire
 import { TaskWait, useTaskList } from "./TaskWait";
 import { waitDescription, type WaitReason } from "../taskWait";
 import { DecisionQueue } from "./DecisionQueue";
+import { TaskQuestions } from "./TaskQuestions";
+import { personalQuestions } from "../taskQuestions";
 import { visibleDecisions } from "../decisions";
 import "../styles/tasks.css";
 
@@ -165,6 +167,8 @@ export function TaskDesk({
   };
   const visible = matches.filter((t) => inFilter(t, activeFilter));
   const personal = activeFilter === "For you";
+  const follow = personalQuestions(list?.questions ?? [],tasks ?? [],names,self?.seats,channel,search);
+  const showQuestions = (activeFilter === "Open" || personal) && follow.length > 0;
   const showDecisions = (activeFilter === "Open" || personal) && decisions.length > 0;
   const canCreate =
     workAccess(self).plan && projectRooms.some((r) => !self || self.writable[r.slug]);
@@ -219,7 +223,7 @@ export function TaskDesk({
             .map((f) => (
               <button key={f} aria-pressed={activeFilter === f} onClick={() => select(f)}>
                 {!self && f === "Available" ? "Unassigned" : f}
-                <span>{f === "For you" ? decisions.length : matches.filter((t) => inFilter(t, f)).length}</span>
+                <span>{f === "For you" ? decisions.length + follow.length : matches.filter((t) => inFilter(t, f)).length}</span>
               </button>
             ))}
         </div>
@@ -260,11 +264,13 @@ export function TaskDesk({
           <DecisionQueue items={decisions} names={names} all={personal}
             showAll={() => select("For you")} openMessage={openMessage} openWork={openWork} />
         )}
-        {tasks && !visible.length && !showDecisions && (
+        {showQuestions && <TaskQuestions rows={follow} all={personal} showAll={() => select("For you")}
+          openMessage={openMessage} openWork={openWork} />}
+        {tasks && !visible.length && !showDecisions && !showQuestions && (
           <div className="task-empty">
             <Inbox size={34} />
             <h2>
-              {personal ? (search || channel ? "No matching decisions" : "No decisions waiting for you")
+              {personal ? (search || channel ? "No matching requests" : "No requests waiting for you")
                 : search || channel
                 ? "No matching tasks"
                 : activeFilter === "Open"

@@ -12,6 +12,11 @@ Use a disposable project for the first run. Give each participant a separate, sc
 2. Require ten named reviewers at 80%. Stop at nine votes, then observe eight approvals in ten. Repeat with seven approvals. Check the responsible reviewer, dissent, version, correction and evidence. A stale retry must leave the recorded outcome intact.
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
+## D47 · Personal questions in Tasks
+
+1. Address a follow-up to an employee. Mark it read, restart and open **Tasks → For you** as the worker, supervisor, another employee and owner. Check that only the recipient sees the outstanding reference. A question must not change the approval count.
+2. Reuse a message number in a second channel. Check separate links, unread-first ordering, channel and task filters, reply, recall and removal on submission. Verify that a personal question contains no message body and its links open the original channel.
+
 ## D46 · Recover unanswered questions
 
 1. Send a follow-up before start, then start and add 13 more. Mark all read, restart the disposable Hub and rejoin. Check that the assigned worker receives 12 oldest references with a continuation flag. The board retains the three recent items and a separate list of outstanding references.

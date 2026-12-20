@@ -3,12 +3,13 @@ import { CircleAlert, Clock3 } from "lucide-react";
 import { request } from "../api/client";
 import { waitDescription, type ListedJob, type WaitReason } from "../taskWait";
 import type { PendingDecision } from "../decisions";
+import type { TaskQuestion } from "../taskQuestions";
 import "../styles/task-wait.css";
 
 // One request at a time. Wake completion and idle transitions can occur without a board revision.
 export function useTaskList<T extends ListedJob>(server: string, scope: string, version: string, live: boolean, includeDecisions = false) {
-  type Result = { tasks: T[]; decisions?: PendingDecision[] };
-  const [data, setData] = useState<{ scope: string; tasks?: T[]; decisions?: PendingDecision[]; error?: string }>();
+  type Result = { tasks: T[]; decisions?: PendingDecision[]; unanswered_follow_ups?: TaskQuestion[] };
+  const [data, setData] = useState<{ scope: string; tasks?: T[]; decisions?: PendingDecision[]; questions?: TaskQuestion[]; error?: string }>();
   useEffect(() => {
     if (!scope) return;
     const controller = new AbortController();
@@ -23,7 +24,7 @@ export function useTaskList<T extends ListedJob>(server: string, scope: string, 
         const result = await request<Result>(url, {
           signal: controller.signal,
         });
-        if (!controller.signal.aborted) setData({ scope, tasks: result.tasks ?? [], decisions: result.decisions });
+        if (!controller.signal.aborted) setData({ scope, tasks: result.tasks ?? [], decisions: result.decisions, questions:result.unanswered_follow_ups });
       } catch (e) {
         if (!controller.signal.aborted) setData({ scope, error: e instanceof Error ? e.message : "Task status unavailable." });
       } finally {

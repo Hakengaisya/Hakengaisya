@@ -719,8 +719,8 @@ export const App: React.FC = () => {
           notify(`唤醒 ${ev.payload.display_name} 失败（#${ev.room_slug}）：${ev.payload.error}`, 7000);
           break;
         case "message.created":
+          if (ev.payload.reply_to_seq) setReplyRefresh((n) => n + 1);
           if (ev.room_slug === activeSlugRef.current) {
-            if (ev.payload.reply_to_seq) setReplyRefresh((n) => n + 1);
             setMessages((prev) => upsertMessage(prev, ev.payload));
             setTypingMap((prev) => {
               if (!prev[ev.payload.member_id]) return prev;
@@ -732,7 +732,7 @@ export const App: React.FC = () => {
           }
           break;
         case "message.updated":
-          if (ev.room_slug === activeSlugRef.current && (ev.payload.reply_to_seq || ev.payload.recalled_at))
+          if (ev.payload.reply_to_seq || ev.payload.recalled_at)
             setReplyRefresh((n) => n + 1);
           if (ev.room_slug !== activeSlugRef.current) {
             setSourceChange({ room: ev.room_slug, id: ev.payload.id });
@@ -1709,7 +1709,7 @@ export const App: React.FC = () => {
           </React.Suspense>
         ) : showServerPage ? (
           <TaskDesk key={server.id} server={server} rooms={rooms} self={self} active={activeSlug}
-            revision={boardRefresh + roadmapReconnect} openWork={openProjectTask} notify={notify}
+            revision={boardRefresh + roadmapReconnect + replyRefresh} openWork={openProjectTask} notify={notify}
             openMessage={openChatMessage}
             openList={(slug) => { setWorkspacePage(null); handleSelectRoom(slug); }}
             nav={() => setNavOpen(true)} close={() => setWorkspacePage(null)} />

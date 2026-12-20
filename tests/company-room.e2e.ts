@@ -924,6 +924,26 @@ test('read follow-ups survive assignment start and reconnect until answered by t
   assert.equal(snapshot.unanswered_follow_ups[0].read, true);
   assert.equal(snapshot.pending_mentions, undefined);
   assert.doesNotMatch(JSON.stringify(snapshot.unanswered_follow_ups), /Source-only/);
+  const mine = () => returned.tool('list_tasks', { include_decisions: true });
+  const personal = await mine();
+  assert.equal(personal.unanswered_follow_ups.length, 14);
+  assert.equal(personal.unanswered_follow_ups[0].seq, first);
+  assert.deepEqual(personal.decisions, []);
+  assert.doesNotMatch(JSON.stringify(personal.unanswered_follow_ups), /Source-only/);
+  const rest = (key?: string) =>
+    hub.request<{ unanswered_follow_ups?: { seq: number }[] }>(
+      'tasks?include_decisions=true',
+      'GET',
+      undefined,
+      key,
+    );
+  assert.deepEqual(
+    (await rest(employee.token)).unanswered_follow_ups,
+    personal.unanswered_follow_ups,
+  );
+  assert.equal((await rest(lead.token)).unanswered_follow_ups, undefined);
+  assert.equal((await rest()).unanswered_follow_ups, undefined);
+  assert.equal((await returned.tool('list_tasks', {})).unanswered_follow_ups, undefined);
   await returned.tool('post_message', {
     member_id: returned.member,
     reply_to_seq: first,
@@ -933,6 +953,7 @@ test('read follow-ups survive assignment start and reconnect until answered by t
   assert.equal(refreshed.unanswered_follow_ups.length, 12);
   assert.notEqual(refreshed.unanswered_follow_ups[0].seq, first);
   assert.equal((await hub.owner()).unanswered_follow_ups?.[task.id]?.length, 13);
+  assert.equal((await mine()).unanswered_follow_ups.length, 13);
   await returned.act({
     op: 'submit',
     id: task.id,
@@ -941,6 +962,7 @@ test('read follow-ups survive assignment start and reconnect until answered by t
     evidence: 'Counted',
   });
   assert.equal((await returned.inbox()).unanswered_follow_ups, undefined);
+  assert.equal((await mine()).unanswered_follow_ups, undefined);
 });
 
 test('supervisors follow up in one live conversation across retries, restart and redirection', {
