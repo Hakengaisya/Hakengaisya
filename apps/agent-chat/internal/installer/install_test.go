@@ -23,6 +23,8 @@ func TestGroupchatDocsCodexDesktopForegroundWatch(t *testing.T) {
 		"Codex Desktop",
 		"OMP watch duty",
 		profile.Current.CLIName + " wait --all-channels --as <name> --follow --only-wake --format jsonl --timeout 30",
+		"--wake-summary 45s",
+		"wake_seqs values are hints",
 		"processed cursor per channel",
 		"muted or rate-limited notifications",
 		"Do not depend on job completion",

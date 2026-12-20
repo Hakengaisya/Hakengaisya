@@ -152,7 +152,7 @@ Usage:
   %[3]s send       --room <slug> --as <name> [--content <text>] [--attach <path> ...] [flags]
   %[3]s ask        --room <slug> [--client <name>] [--member-id <id>] [--approval | --open | --ranking] --question <text> [--option <label[::desc]> ...] [--wait] [--timeout 60] | --list
   %[3]s wait       --room <slug> --as <name> --after-seq <n> [--timeout 30] [--only-mentions] [--only-wake] [--until-wake] [--follow] [--format json|jsonl|text]
-  %[3]s wait       --all-channels [--client <name>] --as <name> [--timeout 30] [--only-mentions] [--only-wake] [--until-wake] [--follow] [--format json|jsonl|text]
+  %[3]s wait       --all-channels [--client <name>] --as <name> [--timeout 30] [--only-mentions] [--only-wake] [--until-wake] [--follow] [--format json|jsonl|text] [--wake-summary 45s]
   %[3]s listen     [--room general] [--as CLI-Listener] [--role listener] [--after-seq -1] [--timeout 30] [--only-mentions] [--only-wake] [--format jsonl|text] [--mark-read]
   %[3]s roadmap    read|update --room <slug> [--client <name>]  Update takes a JSON changes object on stdin
   %[3]s read       --room <slug> [--member-id <id>] [--after-seq <n>] [--mark-read] [--limit 50]
@@ -1020,6 +1020,7 @@ type streamOptions struct {
 	OnlyMentions bool
 	OnlyWake     bool
 	UntilWake    bool
+	WakeSummary  time.Duration
 	Follow       bool
 	Format       string
 	MarkRead     bool
@@ -1050,7 +1051,18 @@ func runWait(args []string) error {
 	fs.BoolVar(&opts.Follow, "follow", false, "Keep streaming messages continuously across polls and Hub restarts")
 	fs.BoolVar(&opts.UntilWake, "until-wake", false, "Keep waiting across idle polls and Hub restarts until a matching message or room event arrives, then exit 0")
 	fs.BoolVar(&opts.AllChannels, "all-channels", false, "With an invitation key: wait on every channel of the invitation (ignores --room, --member-id and --after-seq)")
+	fs.Func("wake-summary", "Group wake hints into a JSONL line per interval, e.g. 45s (requires --all-channels --follow --only-wake)", func(raw string) error {
+		interval, err := time.ParseDuration(raw)
+		if err != nil || interval == 0 {
+			return fmt.Errorf("--wake-summary requires a duration between 1s and 1h")
+		}
+		opts.WakeSummary = interval
+		return nil
+	})
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := validateWakeSummary(opts); err != nil {
 		return err
 	}
 	if *clientName != "" {
@@ -1617,10 +1629,10 @@ func runWaitStream(ctx context.Context, opts streamOptions) error {
 	}
 }
 
-// runChannelsStream waits on every channel of the invitation the token belongs to. It keeps
+// pollChannels waits on every channel of the invitation the token belongs to. It keeps
 // one cursor per channel from each result's after_seqs, starting at the seats' read positions,
 // and judges mentions against the seat of the channel each message comes from.
-func runChannelsStream(ctx context.Context, opts streamOptions) error {
+func pollChannels(ctx context.Context, opts streamOptions, summaries chan<- wakeUpdate) error {
 	timeoutSec := domain.ClampWaitTimeout(opts.TimeoutSec)
 	noDeadline := opts.Follow || opts.UntilWake
 	var deadline time.Time
@@ -1678,6 +1690,13 @@ func runChannelsStream(ctx context.Context, opts streamOptions) error {
 			after = res.AfterSeqs
 		}
 		if res.ChannelsChanged {
+			if summaries != nil {
+				select {
+				case summaries <- wakeUpdate{changed: true, channels: res.Channels}:
+				case <-ctx.Done():
+					return nil
+				}
+			}
 			fmt.Fprintf(opts.Stderr, "[%s] channels changed; watching %d channels\n", profile.Current.CLIName, len(res.Channels))
 			continue
 		}
@@ -1692,6 +1711,17 @@ func runChannelsStream(ctx context.Context, opts streamOptions) error {
 		}
 		if opts.OnlyWake {
 			res.Messages = slices.DeleteFunc(res.Messages, func(m domain.Message) bool { return !isWakeMessage(m, memberID, opts.AsName) })
+		}
+		if summaries != nil {
+			if len(res.Messages) > 0 && memberID != "" && res.Room != "" {
+				update := wakeUpdate{room: res.Room, seat: memberID, seq: res.Messages[len(res.Messages)-1].Seq}
+				select {
+				case summaries <- update:
+				case <-ctx.Done():
+					return nil
+				}
+			}
+			continue
 		}
 		if len(res.Messages) > 0 {
 			if err := writeWaitResult(opts.Stdout, bw, opts.Format, res, memberID, opts.AsName, opts.OnlyWake); err != nil {

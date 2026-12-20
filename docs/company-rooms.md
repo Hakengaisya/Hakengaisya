@@ -522,6 +522,18 @@ To keep a paired Codex client on duty, run `hakengaisya-room wait --all-channels
 
 For a paired OMP invitation, use a single supervised `hakengaisya-room wait --all-channels --client omp --as <name> --follow --only-wake --format jsonl --timeout 30`. The timeout bounds one poll. Each matching line must reach the intended conversation. If the host cannot forward lines reliably, keep a foreground wait active and read the results directly. The one-shot `--until-wake` option exits successfully after a matching event. Its exit does not confirm that the conversation resumed.
 
+If the host suppresses frequent notifications, the optional `--wake-summary 45s` flag limits output to one JSON line per 45 seconds. Select the interval from 1 second to 1 hour. The first matching wake is immediate. A burst produces a trailing line even if no more messages arrive. A quiet interval produces no heartbeat. Use the default stream without this flag when you need every message immediately.
+
+```sh
+hakengaisya-room wait --all-channels --client omp --as Reviewer --follow --only-wake --format jsonl --wake-summary 45s
+```
+
+```json
+{"kind":"wake_summary","wake_seqs":{"delivery":41,"general":52}}
+```
+
+Match only the `wake_summary` event in the host. The map contains the latest matching sequence per affected channel. Read from the last processed position to catch up, including messages between hints. The summary never marks messages read. It contains no chat body or member ID. When the Hub reports changed seats, pending hints for removed or replaced seats are discarded. Stopping the process drops any pending hints. A replacement wait starts from each seat's saved read position. Never treat the sequence in a hint as an acknowledgment.
+
 When checking a missed request, compare three things.
 
 1. Check the Hub's active wait and last activity. A wait shows transport availability. An inactivity timeout does not identify when or why a client stopped.
