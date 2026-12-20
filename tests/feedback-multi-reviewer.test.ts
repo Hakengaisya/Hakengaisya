@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { once } from 'node:events';
 import { mkdtemp, readdir, rmdir, unlink, writeFile } from 'node:fs/promises';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -10,6 +8,7 @@ import { commands } from '../lib/commands.ts';
 import { flushPeerFeedbackLocal } from '../lib/feedback.ts';
 import type { BatchEvent, BriefInput, Run, WorkflowEvent } from '../lib/types.ts';
 import { applyEvent, createRun } from '../lib/workflow.ts';
+import { listenFixture } from '../packages/evaluator/scripts/fixture-server.ts';
 import { createApp } from '../packages/evaluator/src/server.ts';
 import { Store } from '../packages/evaluator/src/store.ts';
 
@@ -100,8 +99,6 @@ test('mixed queued feedback uses only the selected reviewer identity and never a
   const runs = ids.map((id) => path.join(directory, `${id}-run.json`));
   const store = new Store(':memory:');
   const server = createApp(store);
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
   t.after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     store.close();
@@ -133,7 +130,7 @@ test('mixed queued feedback uses only the selected reviewer identity and never a
     }
     await rmdir(directory);
   });
-  const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const endpoint = await listenFixture(server);
   const keysA = generateKeyPairSync('ed25519');
   const keysB = generateKeyPairSync('ed25519');
   for (const [id, model, keys] of [

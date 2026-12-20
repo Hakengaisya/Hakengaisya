@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { once } from 'node:events';
 import { mkdtemp, readFile, rmdir, unlink, writeFile } from 'node:fs/promises';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -10,6 +8,7 @@ import { commands } from '../lib/commands.ts';
 import type { ExternalEvidence } from '../lib/evaluator-bridge.ts';
 import { type IntegrationInput, prepareIntegratedPlan } from '../lib/integrated.ts';
 import type { BriefInput } from '../lib/types.ts';
+import { listenFixture } from '../packages/evaluator/scripts/fixture-server.ts';
 import { prepareReport, submitReport } from '../packages/evaluator/sdk/client.ts';
 import { createApp } from '../packages/evaluator/src/server.ts';
 import { Store } from '../packages/evaluator/src/store.ts';
@@ -212,13 +211,11 @@ test('a preflighted existing context is marked for reuse instead of a false fres
 test('isolated real evaluator service feeds planning and receives a reviewed local feedback record', async (t) => {
   const store = new Store(':memory:');
   const server = createApp(store);
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
   t.after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     store.close();
   });
-  const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const endpoint = await listenFixture(server);
   const peers = ['reviewer-one', 'reviewer-two'].map((model, index) => {
     const keys = generateKeyPairSync('ed25519');
     store.enroll({

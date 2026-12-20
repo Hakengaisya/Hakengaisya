@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
-import { once } from 'node:events';
 import { mkdir, readFile, unlink } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import type { TestContext } from 'node:test';
 import test from 'node:test';
 import { replayExample } from '../scripts/example.ts';
+import { listenFixture } from '../scripts/fixture-server.ts';
 import type { SignedRequestOptions } from '../sdk/client.ts';
 import {
   collectAndSubmit,
@@ -59,37 +58,17 @@ function report(overrides: Partial<Report> = {}): Report {
 async function harness(t: TestContext) {
   const store = new Store(':memory:');
   const server = createApp(store);
-  for (let attempt = 0; ; attempt += 1) {
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    const port = (server.address() as AddressInfo).port;
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/`);
-      await response.arrayBuffer();
-      break;
-    } catch (error) {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-      if (
-        !(error instanceof TypeError) ||
-        (error.cause as Error)?.message !== 'bad port' ||
-        attempt >= 15
-      ) {
-        store.close();
-        throw error;
-      }
-    }
-  }
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  t.after(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    store.close();
+  });
+  const base = await listenFixture(server);
   const keys = generateKeyPairSync('ed25519');
   store.enroll({
     id: 'test-agent',
     collection_id: 'test-collection',
     model: 'reviewer-B',
     public_key: keys.publicKey.export({ type: 'spki', format: 'pem' }) as string,
-  });
-  t.after(async () => {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    store.close();
   });
   return {
     store,
@@ -451,28 +430,27 @@ test('signed evaluation uploads refuse redirects without forwarding the report',
     request.resume();
     response.end('{}');
   });
-  destination.listen(0, '127.0.0.1');
-  await once(destination, 'listening');
+  const target = await listenFixture(destination);
+  t.after(() => new Promise<void>((resolve) => destination.close(() => resolve())));
+  let redirectRequests = 0;
   const redirect = createServer((request, response) => {
+    redirectRequests++;
     request.resume();
     response.writeHead(307, {
-      location: `http://127.0.0.1:${(destination.address() as AddressInfo).port}/forwarded`,
+      location: `${target}/forwarded`,
     });
     response.end();
   });
-  redirect.listen(0, '127.0.0.1');
-  await once(redirect, 'listening');
-  t.after(async () => {
-    await new Promise<void>((resolve) => redirect.close(() => resolve()));
-    await new Promise<void>((resolve) => destination.close(() => resolve()));
-  });
+  const origin = await listenFixture(redirect);
+  t.after(() => new Promise<void>((resolve) => redirect.close(() => resolve())));
   const keys = generateKeyPairSync('ed25519');
   await assert.rejects(
-    submitReport(`http://127.0.0.1:${(redirect.address() as AddressInfo).port}`, report(), {
+    submitReport(origin, report(), {
       clientId: 'fixture-client',
       privateKey: keys.privateKey,
     }),
   );
+  assert.equal(redirectRequests, 1);
   assert.equal(destinationRequests, 0);
   await assert.rejects(
     submitReport('http://user:password@127.0.0.1', report(), {} as never),

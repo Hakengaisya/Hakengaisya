@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
-import type { AddressInfo } from 'node:net';
 import type { TestContext } from 'node:test';
 import test from 'node:test';
 import { replayExample } from '../scripts/example.ts';
+import { listenFixture } from '../scripts/fixture-server.ts';
 import type { Dimension } from '../src/contract.ts';
 import { DIMENSIONS } from '../src/contract.ts';
 import {
@@ -55,13 +54,11 @@ interface TaxonomyResponse {
 async function harness(t: TestContext) {
   const store = new Store(':memory:');
   const server = createApp(store);
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
   t.after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     store.close();
   });
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const base = await listenFixture(server);
   await replayExample(store, base);
   return { base, store };
 }

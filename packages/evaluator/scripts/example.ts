@@ -1,7 +1,5 @@
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
-import { once } from 'node:events';
 import { mkdir, readFile } from 'node:fs/promises';
-import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { LocalReport } from '../sdk/client.ts';
@@ -10,6 +8,7 @@ import type { Dimension, TaskContext } from '../src/contract.ts';
 import { createApp } from '../src/server.ts';
 import { Store } from '../src/store.ts';
 import type { ProfilesResponse, RegistryEntry } from '../src/types.ts';
+import { listenFixture } from './fixture-server.ts';
 
 interface HistoryExample {
   report_id: string;
@@ -90,14 +89,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   );
   const store = new Store(path.join(directory, 'evaluator.sqlite'), registry);
   const server = createApp(store);
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
   try {
-    console.log(
-      JSON.stringify(
-        await replayExample(store, `http://127.0.0.1:${(server.address() as AddressInfo).port}`),
-      ),
-    );
+    const base = await listenFixture(server);
+    console.log(JSON.stringify(await replayExample(store, base)));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     store.close();

@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { mkdtemp, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { prepareIntegratedPlan } from '../lib/integrated.ts';
+import { listenFixture } from '../packages/evaluator/scripts/fixture-server.ts';
 import { prepareReport } from '../packages/evaluator/sdk/client.ts';
 
 const dimensions = () =>
@@ -46,12 +45,10 @@ test('qualified ability can use fresh locally estimated API cost without inventi
     response.setHeader('content-type', 'application/json');
     response.end(JSON.stringify({ total: values.length, offset: 0, profiles: values }));
   });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
+  const endpoint = await listenFixture(server);
   t.after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
-  const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const dir = await mkdtemp(path.join(tmpdir(), 'hak-integrated-cost-'));
   const file = path.join(dir, 'cost-record.json');
   t.after(async () => {

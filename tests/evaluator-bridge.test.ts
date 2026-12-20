@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import type { ExternalEvidence, HostInventory } from '../lib/evaluator-bridge.ts';
 import { buildWorkerCatalog, fetchEvaluatorProfiles } from '../lib/evaluator-bridge.ts';
 import { planWork } from '../lib/planning.ts';
 import type { BriefInput } from '../lib/types.ts';
+import { listenFixture } from '../packages/evaluator/scripts/fixture-server.ts';
 
 const inventory: HostInventory = {
   complete: true,
@@ -259,10 +259,9 @@ test('fetches complete paginated local-work profiles with GET only and no creden
       JSON.stringify({ total: rows.length, offset, profiles: rows.slice(offset, offset + 100) }),
     );
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const endpoint = await listenFixture(server);
   try {
-    const port = (server.address() as AddressInfo).port;
-    const result = await fetchEvaluatorProfiles(`http://127.0.0.1:${port}`, { timeout_ms: 2000 });
+    const result = await fetchEvaluatorProfiles(endpoint, { timeout_ms: 2000 });
     assert.equal(result.status, 'available');
     if (result.status === 'available') assert.equal(result.profiles.length, 101);
     assert.equal(seen.length, 2);
@@ -282,22 +281,15 @@ test('invalid pages, inaccessible endpoint and non-loopback origins are not mist
   const server = createServer((_request, response) =>
     response.end(JSON.stringify({ total: 1, offset: 0, profiles: [] })),
   );
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const port = (server.address() as AddressInfo).port;
+  const endpoint = await listenFixture(server);
   try {
-    assert.equal(
-      (await fetchEvaluatorProfiles(`http://127.0.0.1:${port}`)).status,
-      'invalid_response',
-    );
+    assert.equal((await fetchEvaluatorProfiles(endpoint)).status, 'invalid_response');
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve())),
     );
   }
-  assert.equal(
-    (await fetchEvaluatorProfiles(`http://127.0.0.1:${port}`, { timeout_ms: 200 })).status,
-    'unavailable',
-  );
+  assert.equal((await fetchEvaluatorProfiles(endpoint, { timeout_ms: 200 })).status, 'unavailable');
   await assert.rejects(fetchEvaluatorProfiles('https://example.com'), /loopback/);
   await assert.rejects(fetchEvaluatorProfiles('http://user:pass@127.0.0.1:4317'), /clean origin/);
 });

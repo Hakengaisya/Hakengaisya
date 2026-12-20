@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { once } from 'node:events';
 import { mkdtemp, readdir, readFile, rmdir, unlink } from 'node:fs/promises';
-import { type AddressInfo, createServer } from 'node:net';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -14,6 +13,7 @@ import {
   submitPeerFeedbackLocal,
 } from '../lib/feedback.ts';
 import type { Run } from '../lib/types.ts';
+import { listenFixture } from '../packages/evaluator/scripts/fixture-server.ts';
 import { createApp } from '../packages/evaluator/src/server.ts';
 import { Store } from '../packages/evaluator/src/store.ts';
 
@@ -185,12 +185,11 @@ test('queues once and submits a de-identified observation to a real loopback eva
   assert.ok(!JSON.stringify(stored).includes('C:\\private'));
   const store = new Store(':memory:');
   const server = createApp(store);
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
   t.after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     store.close();
   });
+  const endpoint = await listenFixture(server);
   const keys = generateKeyPairSync('ed25519');
   store.enroll({
     id: 'reviewer-client',
@@ -198,11 +197,8 @@ test('queues once and submits a de-identified observation to a real loopback eva
     model: 'model-b',
     public_key: keys.publicKey.export({ type: 'spki', format: 'pem' }) as string,
   });
-  const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const unused = createServer();
-  unused.listen(0, '127.0.0.1');
-  await once(unused, 'listening');
-  const unavailable = `http://127.0.0.1:${(unused.address() as AddressInfo).port}`;
+  const unavailable = await listenFixture(unused);
   await new Promise<void>((resolve) => unused.close(() => resolve()));
   const offline = await flushPeerFeedbackLocal(
     directory,

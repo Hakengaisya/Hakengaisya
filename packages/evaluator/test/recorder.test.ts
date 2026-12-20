@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import type { TestContext } from 'node:test';
 import test from 'node:test';
@@ -13,6 +11,7 @@ import type {
   RecorderUpload,
 } from '../plugins/hakengaisya-evaluator/recorder.ts';
 import { Recorder } from '../plugins/hakengaisya-evaluator/recorder.ts';
+import { listenFixture } from '../scripts/fixture-server.ts';
 import { createApp } from '../src/server.ts';
 import { Store } from '../src/store.ts';
 
@@ -50,11 +49,14 @@ async function setup(t: TestContext, upload?: RecorderUpload) {
   const keys = generateKeyPairSync('ed25519');
   const store = new Store(':memory:');
   const server = createApp(store);
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
+  t.after(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    store.close();
+  });
+  const base = await listenFixture(server);
   const config: RecorderConfig = {
     version: 1,
-    server_url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    server_url: base,
     client_id: 'test-recorder',
     reviewer_model: 'test-reviewer',
   };
@@ -70,10 +72,6 @@ async function setup(t: TestContext, upload?: RecorderUpload) {
     collection_id: 'recorder-tests',
     model: config.reviewer_model,
     public_key: keys.publicKey.export({ type: 'spki', format: 'pem' }) as string,
-  });
-  t.after(async () => {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    store.close();
   });
   return { home, store, recorder: new Recorder(home, upload), config };
 }
