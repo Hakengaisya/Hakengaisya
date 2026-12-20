@@ -218,6 +218,7 @@ export const App: React.FC = () => {
   const [workspacePage, setWorkspacePage] = useState<"tasks" | "usage" | "history" | "topology" | "models" | null>(null);
   const refreshTopology = useRef<(() => void) | undefined>(undefined);
   const [historyProject, setHistoryProject] = useState("");
+  const [usageProject, setUsageProject] = useState("");
   const showServerPage = workspacePage !== null;
   const [taskFocus, setTaskFocus] = useState<string>();
   const [roadmapFocus, setRoadmapFocus] = useState<string>();
@@ -1606,7 +1607,7 @@ export const App: React.FC = () => {
         history={workspacePage === "history"}
         onHistory={() => { setHistoryProject(""); setWorkspacePage("history"); }}
         onTasks={() => setWorkspacePage("tasks")}
-        onUsage={() => setWorkspacePage("usage")}
+        onUsage={() => { setUsageProject(""); setWorkspacePage("usage"); }}
         onAppSettings={() => setShowAppSettings(true)}
         startAgent={() => setShowStartAgent(true)}
         select={(slug) => { setWorkspacePage(null); handleSelectRoom(slug); }}
@@ -1686,7 +1687,8 @@ export const App: React.FC = () => {
           </React.Suspense>
         ) : workspacePage === "topology" ? (
           <React.Suspense fallback={<p role="status">Loading work topology…</p>}>
-            <WorkTopology openHistory={project => { setHistoryProject(project); setWorkspacePage("history"); }}
+            <WorkTopology openUsage={project => { setUsageProject(project); setWorkspacePage("usage"); }}
+              openHistory={project => { setHistoryProject(project); setWorkspacePage("history"); }}
               owner={owner && !!meta?.token_required} key={JSON.stringify([server.id, self?.id, self?.role, self?.seats, self?.work])}
               server={server} revision={boardRefresh + roadmapReconnect} refresh={refreshTopology}
               nav={() => setNavOpen(true)} close={() => setWorkspacePage(null)} openWork={openProjectTask} />
@@ -1701,7 +1703,7 @@ export const App: React.FC = () => {
           </React.Suspense>
         ) : workspacePage === "usage" ? (
           <React.Suspense fallback={<p role="status" className="usage-loading">Loading usage…</p>}>
-            <UsageDesk key={JSON.stringify([server.id, self?.id, self?.role, self?.seats])}
+            <UsageDesk initialProject={usageProject} key={JSON.stringify([server.id, self?.id, self?.role, self?.seats, usageProject])}
               server={server} rooms={rooms} self={self} revision={boardRefresh + roadmapReconnect}
               nav={() => setNavOpen(true)} close={() => setWorkspacePage(null)} openWork={openProjectTask} />
           </React.Suspense>

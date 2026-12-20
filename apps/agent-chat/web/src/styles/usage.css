@@ -5,6 +5,9 @@
 .workspace .usage-nav {
   margin-top: 3px;
 }
+.usage-project-note { color: var(--ink-tertiary); font-size: 12px; line-height: 1.55; padding: 6px 0 12px; }
+.usage-top select[aria-label="Project view"] { max-width: min(240px, 100%); }
+.usage-views button:disabled { cursor: default; opacity: .55; }
 .usage-body {
   flex: 1;
   min-height: 0;

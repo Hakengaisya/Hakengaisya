@@ -160,6 +160,13 @@ func TestCountedSessionsSplitCallsInsideAndOutsideTasks(t *testing.T) {
 	if got := append(sessions(leadCtx, domain.UsageQuery{}), sessions(testerCtx, domain.UsageQuery{})...); len(got) != 0 {
 		t.Fatalf("another invitation read a session's whole usage: %+v", got)
 	}
+	viewScope, err := h.svc.SaveProjectView(owner, "", domain.ProjectViewInput{ServerID: "home", Name: "Reporting", Rooms: []string{"delivery"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sessions(owner, domain.UsageQuery{Project: viewScope.ID}); len(got) != 0 {
+		t.Fatal("project usage included unallocated session calls")
+	}
 	if got := sessions(owner, domain.UsageQuery{Room: "delivery"}); len(got) != 0 {
 		t.Fatalf("a session total was returned for one channel: %+v", got)
 	}

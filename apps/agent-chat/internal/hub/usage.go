@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"errors"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -42,6 +43,31 @@ func (s *Service) Usage(ctx context.Context, q domain.UsageQuery) (domain.UsageS
 	if !q.To.IsZero() {
 		out.To = &q.To
 	}
+	var included map[string]bool
+	if q.Project != "" || q.IncludeProjects {
+		if q.ServerID != "" && out.ServerID != q.ServerID {
+			return domain.UsageSummary{}, domain.NewError(domain.ErrPermissionDenied, "Select a project on this server.", "")
+		}
+		projects, err := s.store.ProjectViews(ctx, out.ServerID)
+		if err != nil {
+			return domain.UsageSummary{}, err
+		}
+		if q.IncludeProjects {
+			out.Projects = projects
+		}
+		if q.Project != "" {
+			out.Project = q.Project
+			included = map[string]bool{}
+			for _, view := range projects {
+				if view.ID == q.Project {
+					for _, room := range view.Rooms {
+						included[room] = true
+					}
+					break
+				}
+			}
+		}
+	}
 	events, err := s.store.UsageEvents(ctx, out.ServerID, q.From, q.To)
 	if err != nil {
 		return domain.UsageSummary{}, err
@@ -49,6 +75,9 @@ func (s *Service) Usage(ctx context.Context, q domain.UsageQuery) (domain.UsageS
 	groups := map[string]*domain.UsageGroup{}
 	var accepted taskReport
 	for _, e := range events {
+		if included != nil && !included[e.Room] {
+			continue
+		}
 		if a != nil && (a.Seats[e.Room] == "" || out.Scope == "self" && a.Seats[e.Room] != e.MemberID) {
 			continue
 		}
@@ -80,22 +109,50 @@ func (s *Service) Usage(ctx context.Context, q domain.UsageQuery) (domain.UsageS
 	}
 	out.Accepted = accepted.acceptedSummary()
 	finishUsage(&out.Total)
-	if s.sessionHome != "" && q.Room == "" {
+	if s.sessionHome != "" && q.Room == "" && q.Project == "" {
 		if out.Sessions, err = s.sessionUsage(ctx, a, out.ServerID, q.From, q.To); err != nil {
 			return domain.UsageSummary{}, err
 		}
 	}
-	if len(groups) == 0 {
-		return out, nil
+	if len(groups) > 0 {
+		if err := s.labelUsage(ctx, q.GroupBy, groups); err != nil {
+			return domain.UsageSummary{}, err
+		}
+		for _, g := range groups {
+			finishUsage(&g.UsageTotals)
+			out.Groups = append(out.Groups, *g)
+		}
+		slices.SortFunc(out.Groups, func(x, y domain.UsageGroup) int { return strings.Compare(x.Key, y.Key) })
 	}
-	if err := s.labelUsage(ctx, q.GroupBy, groups); err != nil {
-		return domain.UsageSummary{}, err
+	if q.Project != "" || q.IncludeProjects {
+		if a != nil {
+			fresh, err := s.ResolveAccess(ctx, a.Digest)
+			if err != nil || fresh.ID != a.ID || fresh.Role != a.Role || fresh.ServerID != a.ServerID ||
+				!maps.Equal(fresh.Seats, a.Seats) || !maps.Equal(fresh.Writable, a.Writable) || !slices.Equal(fresh.Work, a.Work) {
+				return domain.UsageSummary{}, domain.NewError(domain.ErrPermissionDenied, "Access changed. Refresh usage.", "")
+			}
+		}
+		fresh, err := s.store.ProjectViews(ctx, out.ServerID)
+		if err != nil {
+			return domain.UsageSummary{}, err
+		}
+		if q.IncludeProjects {
+			out.Projects = fresh
+		}
+		if included != nil {
+			current := map[string]bool{}
+			for _, project := range fresh {
+				if project.ID == q.Project {
+					for _, slug := range project.Rooms {
+						current[slug] = true
+					}
+				}
+			}
+			if !maps.Equal(included, current) {
+				return domain.UsageSummary{}, domain.NewError(domain.ErrRoomMismatch, "Project channels changed. Refresh usage.", "")
+			}
+		}
 	}
-	for _, g := range groups {
-		finishUsage(&g.UsageTotals)
-		out.Groups = append(out.Groups, *g)
-	}
-	slices.SortFunc(out.Groups, func(x, y domain.UsageGroup) int { return strings.Compare(x.Key, y.Key) })
 	return out, nil
 }
 

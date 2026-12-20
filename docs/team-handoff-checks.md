@@ -50,6 +50,12 @@ Use a disposable project for the first run. Give each participant a separate, sc
 3. Queue a task with an input, another with a write conflict, and a handoff from an accepted ticket. Check edges, status filters, wait reasons and the links to Work. Pause a channel and verify that idle employees there are unavailable unless another visible seat is usable.
 4. With the page open, start a pending assignment and change a listener. Confirm the inspector updates without losing selection. Test a narrow viewport, keyboard controls, reconnect, access removal, a restricted invitation and a second server. Verify hidden seats and client diagnostics never appear in the response.
 
+## D18 · Usage by project
+
+1. Create overlapping project views with visible, restricted and unrelated channels. Record two attempts in one channel with paired cache and input counts, a second ticket with the same ID in another channel, and one unreported submission. Verify the cache denominator, rework and cost coverage.
+2. Check totals as owner, lead and worker. Drill down through the department, employee and task. Compare the same report over HTTP and MCP. Check whole-session usage is absent from project totals even when a synthetic session is counted separately.
+3. Narrow the selected view and revoke an invitation. Old results and hidden names must disappear. Verify the time range, desktop and narrow layouts, and that selecting a project makes no changes to usage collection.
+
 ## D53 · Project history across channels
 
 1. In a disposable Hub, put two public boards and one restricted board in a project. Interleave their events with another project. Reuse the same ticket number in all four channels. Verify timeline order and page boundaries for a restricted member, a manager and the owner.

@@ -161,14 +161,16 @@ func AllTools() []ToolDefinition {
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"server_id":  map[string]any{"type": "string", "description": "Owner only: server to read (default home)."},
-					"from":       map[string]any{"type": "string", "description": "Include submissions at or after this RFC 3339 time."},
-					"to":         map[string]any{"type": "string", "description": "Include submissions before this RFC 3339 time."},
-					"group_by":   map[string]any{"type": "string", "enum": []string{"room", "department", "member", "task", "client"}},
-					"room":       map[string]any{"type": "string", "description": "Only this channel."},
-					"department": map[string]any{"type": "string", "description": "Only this department ID of room."},
-					"member":     map[string]any{"type": "string", "description": "Only this member ID of room."},
-					"task":       map[string]any{"type": "string", "description": "Only this task ID of room."},
+					"server_id":        map[string]any{"type": "string", "description": "Owner only: server to read (default home)."},
+					"project":          map[string]any{"type": "string", "description": "Optional project view ID. Limit submissions and accepted work to the view's currently accessible channels. Whole-session reports are excluded."},
+					"include_projects": map[string]any{"type": "boolean", "description": "Include accessible project choices for this server."},
+					"from":             map[string]any{"type": "string", "description": "Include submissions at or after this RFC 3339 time."},
+					"to":               map[string]any{"type": "string", "description": "Include submissions before this RFC 3339 time."},
+					"group_by":         map[string]any{"type": "string", "enum": []string{"room", "department", "member", "task", "client"}},
+					"room":             map[string]any{"type": "string", "description": "Only this channel."},
+					"department":       map[string]any{"type": "string", "description": "Only this department ID of room."},
+					"member":           map[string]any{"type": "string", "description": "Only this member ID of room."},
+					"task":             map[string]any{"type": "string", "description": "Only this task ID of room."},
 				},
 				"additionalProperties": false,
 			},
@@ -792,19 +794,21 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		return toolJSONResult(result, false), nil
 	case "usage_summary":
 		var p struct {
-			ServerID   string `json:"server_id"`
-			From       string `json:"from"`
-			To         string `json:"to"`
-			GroupBy    string `json:"group_by"`
-			Room       string `json:"room"`
-			Department string `json:"department"`
-			Member     string `json:"member"`
-			Task       string `json:"task"`
+			Project         string `json:"project"`
+			IncludeProjects bool   `json:"include_projects"`
+			ServerID        string `json:"server_id"`
+			From            string `json:"from"`
+			To              string `json:"to"`
+			GroupBy         string `json:"group_by"`
+			Room            string `json:"room"`
+			Department      string `json:"department"`
+			Member          string `json:"member"`
+			Task            string `json:"task"`
 		}
 		if err := decodeStrict(args, &p); err != nil {
 			return wrapDomainErr(err), nil
 		}
-		q := domain.UsageQuery{ServerID: p.ServerID, GroupBy: p.GroupBy, Room: p.Room, Department: p.Department, Member: p.Member, Task: p.Task}
+		q := domain.UsageQuery{Project: p.Project, IncludeProjects: p.IncludeProjects, ServerID: p.ServerID, GroupBy: p.GroupBy, Room: p.Room, Department: p.Department, Member: p.Member, Task: p.Task}
 		var err error
 		if q.From, err = domain.UsageBound(p.From); err != nil {
 			return wrapDomainErr(err), nil

@@ -2252,6 +2252,35 @@ test('the usage ledger preserves partial and missing reports under each invitati
   assert.equal(writerOnly.accepted?.mean_input, null);
   const tool = await hub.session(checker.token);
   assert.deepEqual(await tool('usage_summary', { group_by: 'member' }), self);
+  const project = (name: string, rooms: string[]) =>
+    hub.request<{ id: string }>(
+      'project-views',
+      'POST',
+      { server_id: 'home', name, rooms },
+      'local-company-owner',
+      'X-Hakengaisya-Owner',
+    );
+  const view = await project('Published', ['general', 'leads']);
+  await project('Overlapping', ['general']);
+  const hidden = await project('Hidden', ['leads']);
+  const scoped = await tool('usage_summary', {
+    group_by: 'member',
+    project: view.id,
+    include_projects: true,
+  });
+  assert.deepEqual(scoped.total, self.total);
+  assert.deepEqual(scoped.accepted, self.accepted);
+  assert.equal(scoped.project, view.id);
+  assert.equal(scoped.sessions, undefined);
+  assert.equal(scoped.projects.length, 2);
+  assert.ok(!JSON.stringify(scoped).includes('leads'));
+  const combined = await summary(undefined, `&project=${view.id}`);
+  assert.deepEqual(combined.total, before.total);
+  assert.deepEqual(combined.accepted, before.accepted);
+  const empty = await summary(checker.token, `&project=${hidden.id}`);
+  assert.equal(empty.total.submissions, 0);
+  assert.equal(empty.total.cache_hit_rate, null);
+  assert.equal(empty.accepted?.tasks, 0);
   assert.equal((await summary(checker.token, `&member=${writer.member}`)).total.submissions, 0);
   const board = await hub.request<Board>('rooms/general/company', 'GET', undefined, checker.token);
   assert.equal(Object.hasOwn(board.board.jobs[0], 'usage'), false);

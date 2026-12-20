@@ -41,6 +41,7 @@ import {
 import "../styles/usage.css";
 
 type Props = {
+  initialProject: string;
   server: Server;
   self?: Access;
   rooms: Room[];
@@ -376,7 +377,8 @@ function GroupTable({
   );
 }
 
-export default function UsageDesk({ server, self, rooms, revision, nav, close, openWork }: Props) {
+export default function UsageDesk({ server, self, rooms, revision, nav, close, openWork, initialProject }: Props) {
+  const [project, setProject] = useState(initialProject);
   const [days, period] = useState(7);
   const [sessions, showSessions] = useState(false);
   const [by, group] = useState<Dimension>("room");
@@ -387,7 +389,7 @@ export default function UsageDesk({ server, self, rooms, revision, nav, close, o
   const [result, setResult] = useState<Result>();
   const scope: UsageScope = !self ? "owner" : self.role === "lead" ? "lead" : "self";
   const selected = steps.at(-1)?.selection ?? {};
-  const url = usageURL(server.id, by, dateRange(days), selected);
+  const url = usageURL(server.id, by, dateRange(days), selected, project);
   const key = JSON.stringify([url, scope, revision, retry, self?.id, self?.seats]);
   useEffect(() => {
     const life = new AbortController();
@@ -399,8 +401,13 @@ export default function UsageDesk({ server, self, rooms, revision, nav, close, o
     })
       .then((summary) => {
         if (life.signal.aborted) return;
-        if (!verifyUsage(summary, server.id, scope, by, self?.seats, selected.room))
+        if (!verifyUsage(summary, server.id, scope, by, self?.seats, selected.room, project))
           throw Error("Unexpected usage scope");
+        const active = summary.projects?.find(p => p.id === project);
+        if (project && selected.room && !active?.rooms.includes(selected.room)) {
+          drill([]); group("room"); search("");
+          return;
+        }
         setResult({ key, summary });
       })
       .catch((e) => {
@@ -491,6 +498,8 @@ export default function UsageDesk({ server, self, rooms, revision, nav, close, o
             </button>
             <button
               aria-pressed={sessions}
+              disabled={!!project}
+              title={project ? "Choose All projects for separate whole-session totals" : undefined}
               onClick={() => {
                 showSessions(true);
                 back(0);
@@ -499,6 +508,13 @@ export default function UsageDesk({ server, self, rooms, revision, nav, close, o
               Sessions
             </button>
           </div>
+          {!sessions && (!!summary?.projects?.length || project) && <select aria-label="Project view"
+            value={project} onChange={e => { setProject(e.target.value); drill([]); change("room"); }}>
+            <option value="">All projects</option>
+            {project && !summary?.projects?.some(p => p.id === project) &&
+              <option disabled value={project}>{report ? "Project unavailable" : "Loading…"}</option>}
+            {summary?.projects?.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>}
           {!sessions && steps.length > 0 && (
             <nav aria-label="Usage filters">
               <button onClick={() => back(0)} disabled={!steps.length}>
@@ -522,6 +538,11 @@ export default function UsageDesk({ server, self, rooms, revision, nav, close, o
             ))}
           </select>
         </div>
+        {project && report && <p className="usage-project-note">
+          {summary?.projects?.some(p => p.id === project)
+            ? "Only task submissions in this project's current channels. Whole-session calls are separate."
+            : "The selected project is unavailable. Choose another project or All projects."}
+        </p>}
         {!report ? (
           <p className="usage-blank" role="status">
             Loading usage…

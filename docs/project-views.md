@@ -16,6 +16,14 @@ Select a view, then choose **Project history**. Work history opens with the same
 
 Each page uses the current channel membership. If it changes while loading older pages, refresh the timeline to avoid mixing two scopes. Losing access to the last channel removes the project selector entry. Notes and decisions keep the permissions of their original channel.
 
+## Inspect project usage
+
+Choose **Project usage** to see task submissions in the selected project's current visible channels. The date range and channel, department, employee, task or client grouping operate within that set. An owner sees all selected channels, a lead sees channels they have joined and an employee sees only their own submissions. The project filter also applies to retries, accepted work and measurement coverage.
+
+A submission appears once in a view even if its channel is shared with a second project. Adding two overlapping views will double count shared submissions. Use **All projects** for a combined server total. The weighted cache rate divides cached inputs by inputs for reports with both figures. Unknown measurements remain unknown. Whole-session data includes calls outside work and is available separately from **All projects**. Selecting a project never enables collection.
+
+For MCP, set `include_projects=true` on `usage_summary` to list visible choices. Send a selected ID as `project` on each request, including drill-down. A view that loses its last visible channel returns no submissions.
+
 ## Authority and record identity
 
 The project identifier persists through a rename. Each channel keeps its own Work objective, department hierarchy, task identifiers, delivery evidence, read positions and permissions. An identical ticket number in two channels refers to two separate tasks. Opening one goes to its source channel. Editing a view cannot change invitations, dispatch a worker, sign a delivery or grant access to other channels.

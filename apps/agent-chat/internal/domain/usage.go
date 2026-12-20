@@ -46,13 +46,15 @@ type UsageEvent struct {
 
 // UsageQuery narrows a summary. An empty field does not filter.
 type UsageQuery struct {
-	From       time.Time
-	To         time.Time
-	ServerID   string
-	Room       string
-	Department string
-	Member     string
-	Task       string
+	Project         string
+	IncludeProjects bool
+	From            time.Time
+	To              time.Time
+	ServerID        string
+	Room            string
+	Department      string
+	Member          string
+	Task            string
 	// GroupBy is "", room, department, member, task or client.
 	GroupBy string
 }
@@ -206,6 +208,8 @@ type AcceptedUsage struct {
 }
 
 type UsageSummary struct {
+	Project  string        `json:"project,omitempty"`
+	Projects []ProjectView `json:"projects,omitempty"`
 	Accepted AcceptedUsage `json:"accepted"`
 	From     *time.Time    `json:"from,omitempty"`
 	To       *time.Time    `json:"to,omitempty"`

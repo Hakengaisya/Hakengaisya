@@ -16,6 +16,7 @@ import { ProjectViews } from "./ProjectViews";
 import { projectSnapshot, type ProjectView } from "../projectViews";
 
 type Props = {
+  openUsage: (project: string) => void;
   openHistory: (project: string) => void;
   owner: boolean;
   server: Server; revision: number; refresh: RefObject<(() => void) | undefined>;
@@ -313,8 +314,9 @@ function Inspector({ model, data, selected, pick, openWork }: {
   </aside>;
 }
 
-function TopologyBody({ data: snapshot, openWork, openHistory, owner, applyView }: {
+function TopologyBody({ data: snapshot, openWork, openHistory, openUsage, owner, applyView }: {
   openHistory: Props["openHistory"];
+  openUsage: Props["openUsage"];
   data: Snapshot; openWork: Props["openWork"]; owner: boolean; applyView: (view: ProjectView) => void;
 }) {
   const [project, setProject] = useState("");
@@ -389,7 +391,7 @@ function TopologyBody({ data: snapshot, openWork, openHistory, owner, applyView 
       {(Object.keys(views) as View[]).map(k => <button key={k} aria-pressed={k === view}
         onClick={() => changeView(k)}>{views[k]}</button>)}
     </div>
-    <ProjectViews data={snapshot} openHistory={openHistory} owner={owner} active={project} select={selectProject}
+    <ProjectViews data={snapshot} openHistory={openHistory} openUsage={openUsage} owner={owner} active={project} select={selectProject}
       saved={view => { applyView(view); selectProject(view.id); }} />
     <div className="wt-summary" role="group" aria-label="Filter by work state">
       {flags.map(k => <button key={k} data-state={k} aria-pressed={filter === k}
@@ -460,6 +462,6 @@ export default function WorkTopology(props: Props) {
     </header>
     {error && <p className="wt-error" role="alert">{error}</p>}
     {!error && !data && <p className="wt-error" role="status">Loading work topology…</p>}
-    {data && <TopologyBody data={data} openWork={props.openWork} openHistory={props.openHistory} owner={props.owner} applyView={applyView} />}
+    {data && <TopologyBody data={data} openWork={props.openWork} openHistory={props.openHistory} openUsage={props.openUsage} owner={props.owner} applyView={applyView} />}
   </section>;
 }

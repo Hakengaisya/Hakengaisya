@@ -43,6 +43,22 @@ const result: Summary = {
   total,
 };
 const seats = { general: "author" };
+test("a project report rejects stale project IDs, foreign rooms and whole-session calls", () => {
+  const project = { id:"p1", server_id:"home", name:"Publishing", rooms:["general"] };
+  const summary = {...result,project:project.id,projects:[project]};
+  const check = (report: Summary) => verifyUsage(report,"home","self","member",seats,undefined,project.id);
+  assert.equal(check(summary),true);
+  assert.equal(check({...summary, project:"other"}),false);
+  assert.equal(check({...summary, projects:[]}),false);
+  assert.equal(check({...summary, projects:[{...project,rooms:["delivery"]}]}),false);
+  assert.equal(check({...summary,sessions:[{} as UsageSession]}),false);
+  const path = usageURL("home","member",{}, { room:"general" },project.id);
+  const params = new URL(path,"http://localhost").searchParams;
+  assert.equal(params.get("project"),project.id);
+  assert.equal(params.get("room"),"general");
+  assert.equal(params.get("include_projects"),"true");
+});
+
 test("per-task evidence excludes partial attempts and inconsistent cache reports", () => {
   const accepted = {
     tasks: 2, complete: 1, input_tasks: 1, output_tasks: 1, cost_tasks: 0, wall_tasks: 1, cache_tasks: 1,

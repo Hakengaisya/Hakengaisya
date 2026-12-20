@@ -1,3 +1,5 @@
+type UsageProject = { id: string; server_id: string; name: string; rooms: string[] };
+
 export const dimensions = {
   room: "Channels",
   department: "Departments",
@@ -60,6 +62,8 @@ export type AcceptedUsage = {
   cache_hit_rate: number | null;
 };
 export type Summary = {
+  project?: string;
+  projects?: UsageProject[];
   accepted?: AcceptedUsage;
   sessions?: UsageSession[];
   server_id: string;
@@ -197,8 +201,15 @@ export function verifyUsage(
   by: Dimension,
   seats?: Record<string, string>,
   room?: string,
+  project = "",
 ) {
   const groups = data?.groups ?? [];
+  if ((data?.project ?? "") !== project) return false;
+  if (data?.projects && (!Array.isArray(data.projects) || data.projects.some(p =>
+      !p || p.server_id !== server || !p.id || typeof p.name !== "string" || !Array.isArray(p.rooms) ||
+      p.rooms.some(slug => !slug || typeof slug !== "string" || (scope !== "owner" && !Object.hasOwn(seats ?? {},slug)))))) return false;
+  const selected = project ? data?.projects?.find(p => p.id === project) : undefined;
+  if (project && (data?.sessions?.length || !selected && data?.total?.submissions)) return false;
   if (
     data?.server_id !== server ||
     data?.scope !== scope ||
@@ -230,6 +241,7 @@ export function verifyUsage(
     if (
       !row.room ||
       typeof row.room !== "string" ||
+      (!!project && !selected?.rooms.includes(row.room)) ||
       (scope !== "owner" && (!seats || !Object.hasOwn(seats, row.room)))
     )
       return false;
@@ -308,8 +320,10 @@ export function dateRange(days: number, now = new Date()): WindowRange {
   return { from: date.toISOString() };
 }
 
-export function usageURL(server: string, by: Dimension, range: WindowRange, filters: Selection) {
+export function usageURL(server: string, by: Dimension, range: WindowRange, filters: Selection, project?: string) {
   const p = new URLSearchParams({ server_id: server, group_by: by });
+  if (project !== undefined) p.set("include_projects","true");
+  if (project) p.set("project",project);
   for (const [k, v] of Object.entries({ ...range, ...filters })) if (v) p.set(k, v);
   return "/api/v1/usage?" + p;
 }

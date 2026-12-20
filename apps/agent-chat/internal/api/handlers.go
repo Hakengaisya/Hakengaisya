@@ -230,6 +230,7 @@ func (h *Handlers) Usage(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
 	q := domain.UsageQuery{
 		ServerID: v.Get("server_id"), GroupBy: v.Get("group_by"), Room: v.Get("room"),
+		Project: v.Get("project"), IncludeProjects: v.Get("include_projects") == "true",
 		Department: v.Get("department"), Member: v.Get("member"), Task: v.Get("task"),
 	}
 	var err error

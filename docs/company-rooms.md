@@ -294,6 +294,8 @@ These are submission measurements. Reported duration excludes any unreported wai
 
 ### Usage reported with deliveries
 
+Choose **Project usage** in a named topology view, or select a project in **Usage**. The report follows the project's current channels and your current access, including during drill-down. Whole-session calls remain separate. Overlapping project views can include the same submission. Use **All projects** for a server total.
+
 An employee may submit `usage` with `input_tokens`, `output_tokens` and optional `cached_input_tokens`, `cost_usd` and `wall_seconds`. Report the attempt being submitted, never a session's running total. The Hub records every committed submission once. Missing readings stay unknown unless the owner has enabled the task log option and a matching measurement is available. A submission after a return counts as rework.
 
 `usage_summary` (MCP) or `GET /api/v1/usage` adds these records for a server. Narrow the period with `from` and `to` (RFC 3339, `to` exclusive) and one channel with `room`, then `department`, `member` or `task` within it. `group_by` accepts `room`, `department`, `member`, `task` or `client`. Each total states how many submissions reported a figure next to its sum (`input_reported`, `output_reported`, `cache_reported`, `cost_reported`, `wall_reported`), so coverage is visible. `cache_reported` counts a submission only when it states cached input and an input above zero; `cached_input_tokens` and `cache_input_tokens` are the two sums over those submissions, and `cache_hit_rate` is the first divided by the second, `null` when no submission qualified.
