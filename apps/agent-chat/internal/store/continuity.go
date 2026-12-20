@@ -61,14 +61,25 @@ func verifyWorkBrief(ctx context.Context, tx *sql.Tx, p domain.PreparedWork, ses
 	return name, nil
 }
 
-func (s *Store) CheckPrepared(ctx context.Context, p domain.PreparedWork, session string) error {
+// Check the source and destination together without loading the Todo history on every idle poll.
+func (s *Store) CheckPrepared(ctx context.Context, p domain.PreparedWork, session string) (pending string, full bool, err error) {
 	tx, err := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	defer tx.Rollback()
-	_, err = verifyWorkBrief(ctx, tx, p, session)
-	return err
+	if _, err = verifyWorkBrief(ctx, tx, p, session); err != nil {
+		return "", false, err
+	}
+	err = tx.QueryRowContext(ctx, `SELECT id FROM roadmap_items
+		WHERE room_slug=? AND archived_at='' AND status<>'done'
+		ORDER BY position, id LIMIT 1`, p.TodoRoom).Scan(&pending)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return pending, false, err
+	}
+	var count int
+	err = tx.QueryRowContext(ctx, "SELECT count(*) FROM roadmap_items WHERE room_slug=?", p.TodoRoom).Scan(&count)
+	return "", count >= domain.MaxRoadmapItems, err
 }
 
 func (s *Store) PrepareWork(ctx context.Context, p domain.PreparedWork, session string) error {
@@ -213,6 +224,7 @@ func (s *Store) VisibleWorkPlans(ctx context.Context, project string, revision i
        OR EXISTS(SELECT 1 FROM roadmap_task_links WHERE item_id=p.source_id AND round=p.round)
        OR EXISTS(SELECT 1 FROM roadmap_routes WHERE (source_id=p.source_id AND round=p.round) OR target_id=p.source_id),
        EXISTS(SELECT 1 FROM roadmap_items WHERE room_slug=p.todo_room AND archived_at='' AND status<>'done'),
+       (SELECT count(*) FROM roadmap_items WHERE room_slug=p.todo_room),
        EXISTS(SELECT 1 FROM rooms c WHERE c.slug IN (i.room_slug,p.todo_room) AND
         (c.paused OR c.archived OR c.channel_type<>'roadmap' OR (c.max_auto_turns>0 AND c.auto_turns_used>=c.max_auto_turns))),
        (SELECT count(*) FROM workspace_seats x JOIN rooms r ON r.slug=x.room_slug AND r.server_id=a.server_id
@@ -232,8 +244,8 @@ func (s *Store) VisibleWorkPlans(ctx context.Context, project string, revision i
 	for rows.Next() {
 		var raw, accessID, role, stamp string
 		var changed, pending, held bool
-		var grants int
-		if err = rows.Scan(&raw, &accessID, &role, &stamp, &changed, &pending, &held, &grants); err != nil {
+		var size, grants int
+		if err = rows.Scan(&raw, &accessID, &role, &stamp, &changed, &pending, &size, &held, &grants); err != nil {
 			return nil, err
 		}
 		var p domain.PreparedWork
@@ -254,6 +266,8 @@ func (s *Store) VisibleWorkPlans(ctx context.Context, project string, revision i
 			row.Reason = "source_changed"
 		case pending:
 			row.Reason = "todo_pending"
+		case size >= domain.MaxRoadmapItems:
+			row.Reason = "todo_full"
 		}
 		out = append(out, row)
 	}

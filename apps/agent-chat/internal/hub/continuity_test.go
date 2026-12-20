@@ -784,6 +784,50 @@ func TestContinuationRespectsExistingBoardWorkBeforeRefill(t *testing.T) {
 	}
 }
 
+func TestPreparedTodoCapacityKeepsPendingRowsFirst(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	planned, err := h.svc.PrepareWork(ctx, b, "lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(n int, status string) []domain.RoadmapItem {
+		t.Helper()
+		var items []domain.RoadmapItem
+		for n > 0 {
+			changes := make([]domain.RoadmapChange, min(n, 100))
+			for i := range changes {
+				changes[i] = domain.RoadmapChange{Op: "add", Title: new("Proof"), Status: &status}
+			}
+			items, err = h.svc.UpdateRoadmap(ctx, b.TodoRoom, changes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n -= len(changes)
+		}
+		return items
+	}
+	check := func(reason, action, id string) {
+		t.Helper()
+		preview, err := h.svc.UpcomingWork(ctx, b.Room)
+		if err != nil || len(preview) != 1 || preview[0].Reason != reason {
+			t.Fatalf("preview: %+v %v", preview, err)
+		}
+		step, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", false)
+		if err != nil || step.PlanID != planned.PlanID || step.Reason != reason || step.Action != action || step.Todo != id {
+			t.Fatalf("continuation: %+v %v", step, err)
+		}
+	}
+	add(domain.MaxRoadmapItems-1, domain.RoadmapDone)
+	check("ready", "advance", "")
+	items := add(1, domain.RoadmapPending)
+	last := items[len(items)-1]
+	check("todo_pending", "dispatch_existing", last.ID)
+	if _, err = h.svc.UpdateRoadmap(ctx, b.TodoRoom, []domain.RoadmapChange{{Op: "update", ID: last.ID, Status: new(domain.RoadmapDone)}}); err != nil {
+		t.Fatal(err)
+	}
+	check("todo_full", "held", "")
+}
+
 func TestContinuationChecksIndependentTodoLists(t *testing.T) {
 	h, ctx, b := workPlanFixture(t)
 	owner := context.Background()

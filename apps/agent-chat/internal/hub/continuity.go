@@ -234,9 +234,9 @@ func (s *Service) continueWork(ctx context.Context, room, id, session string, ad
 		return current, nil
 	}
 	var fallback domain.Continuation
-	pending := make(map[string]bool)
+	blockedLists := make(map[string]bool)
 	for _, p := range plans {
-		if pending[p.TodoRoom] {
+		if blockedLists[p.TodoRoom] {
 			continue
 		}
 		next, err := s.tryPrepared(ctx, board, p, session, advance)
@@ -246,11 +246,14 @@ func (s *Service) continueWork(ctx context.Context, room, id, session string, ad
 		switch next.Action {
 		case "dispatch_existing":
 			// A pending Todo takes priority only in its own destination.
-			pending[p.TodoRoom] = true
+			blockedLists[p.TodoRoom] = true
 			if fallback.Action != "dispatch_existing" {
 				fallback = next
 			}
 		case "held":
+			if next.Reason == "todo_full" {
+				blockedLists[p.TodoRoom] = true
+			}
 			if fallback.Action == "" {
 				fallback = next
 			}
@@ -502,19 +505,21 @@ func (s *Service) tryPrepared(ctx context.Context, tb *taskBoard, p domain.Prepa
 			return result, nil
 		}
 	}
-	if err := s.store.CheckPrepared(ctx, p, session); err != nil {
+	pending, full, err := s.store.CheckPrepared(ctx, p, session)
+	if err != nil {
+		if _, ok := domain.AsError(err); !ok {
+			return result, err
+		}
 		result.Reason = "source_changed"
 		return result, nil
 	}
-	items, err := s.store.Roadmap(ctx, p.TodoRoom)
-	if err != nil {
-		return result, err
+	if pending != "" {
+		result.Action, result.Reason, result.Todo = "dispatch_existing", "todo_pending", pending
+		return result, nil
 	}
-	for _, item := range items {
-		if item.Status != domain.RoadmapDone && item.ArchivedAt == nil {
-			result.Action, result.Reason, result.Todo = "dispatch_existing", "todo_pending", item.ID
-			return result, nil
-		}
+	if full {
+		result.Reason = "todo_full"
+		return result, nil
 	}
 	worker, err := s.store.GetMember(ctx, p.Room, p.Worker)
 	if err != nil {

@@ -733,6 +733,8 @@ The Hub stores one brief per source round. A source must be pending, unarchived 
 
 **Matching task open** identifies an existing task or a pending replacement with the same title, acceptance and write scope in this department. This includes read-only work in review. Changing the task type or rules alone does not create a separate task. A check skips that brief and can dispatch an independent one, even to the same Todo list. Review the original task before withdrawing or revising the brief. The original task and its links stay unchanged.
 
+**Todo list full** means all 500 slots are occupied and no active item remains. Completed and archived entries still use slots. The Hub keeps this history and checks independent lists. The planner can withdraw the unused brief and prepare it for another Todo list. If an open entry remains, the existing Todo takes priority.
+
 The scheduler never launches a client. It notifies connected listeners while preserving the supervisor's unread chat. On CLI duty, `wait --all-channels --follow --only-wake --format jsonl --timeout 30 --work-check 60s` emits a separate `work_check` line. The host must act on this hint and call the inbox and advancement tools. One-shot duty can use `--until-wake` in place of `--follow` and must rearm after return. Omit the flag for message-only operation. Neither a timeout nor a hint proves that a host resumed an agent.
 
 ### Tasks and linked checklists

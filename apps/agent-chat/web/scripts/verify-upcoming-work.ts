@@ -15,6 +15,10 @@ test("incoming briefs separate readiness from listening and start authority", ()
   assert.equal(match.ready,false);
   assert.equal(match.label,"Matching task open");
   assert.match(match.hint,/Other ready briefs/);
+  const full = describePlan({...plan,reason:"todo_full"});
+  assert.equal(full.label,"Todo list full");
+  assert.equal(full.ready,false);
+  assert.match(full.hint,/another list/);
   const pending = describePlan({...plan,reason:"todo_pending"});
   assert.equal(pending.ready,false);
   assert.match(pending.hint,/Other ready lists/);

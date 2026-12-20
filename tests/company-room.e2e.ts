@@ -2760,6 +2760,63 @@ for (const trigger of ['wait', 'delivery'] as const) {
   });
 }
 
+test('a full Todo list holds its own plan across restart without losing completed history', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-full-todo-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const { lead, worker, source, todo, blockedList, prepare, wait } = await continuationProject(hub);
+  for (let batch = 0; batch < 5; batch++) {
+    await lead.tool('update_roadmap', {
+      room: blockedList,
+      changes: Array.from({ length: 100 }, (_, i) => ({
+        op: 'add',
+        title: `Page ${batch * 100 + i}`,
+        status: 'done',
+      })),
+    });
+  }
+  const full = (await lead.tool('read_roadmap', { room: blockedList })).items;
+  assert.equal(full.length, 500);
+  const blocked = await lead.tool('continue_work', { ...prepare, todo_room: blockedList });
+  const held = (await wait(lead, true)).continuation;
+  assert.equal(held.reason, 'todo_full');
+  assert.equal(held.plan_id, blocked.plan_id);
+  assert.equal((await hub.owner()).board.jobs.length, 0);
+  const other = (
+    await lead.tool('update_roadmap', { room: source, changes: [{ op: 'add', title: 'Index' }] })
+  ).items[1];
+  const ready = await lead.tool('continue_work', {
+    ...prepare,
+    item: other.id,
+    expected_updated_at: other.updated_at,
+    title: 'Check the index',
+  });
+  await hub.stop();
+  hub = await launch(db);
+  await hub.join('Reviewer', worker.token);
+  const planner = await hub.join('Planner', lead.token);
+  const queue = await hub.request<{ items: { reason: string }[] }>(
+    'rooms/general/upcoming-work',
+    'GET',
+    undefined,
+    lead.token,
+  );
+  assert.deepEqual(
+    queue.items.map((row) => row.reason),
+    ['todo_full', 'ready'],
+  );
+  const step = (await wait(planner, true)).continuation;
+  assert.equal(step.action, 'assigned');
+  assert.equal(step.plan_id, ready.plan_id);
+  const results = (await planner.tool('read_roadmap', { room: todo })).items;
+  assert.equal(results.length, 1);
+  assert.equal(results[0].source.id, other.id);
+  assert.deepEqual((await planner.tool('read_roadmap', { room: blockedList })).items, full);
+  assert.equal((await hub.owner()).board.jobs.length, 1);
+});
+
 test('a quiet all-channel wait refills Todo once and preserves the assignment across restarts', {
   timeout: 30000,
 }, async (t) => {
