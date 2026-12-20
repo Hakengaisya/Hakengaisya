@@ -144,6 +144,9 @@ func (s *Service) WorkTopology(ctx context.Context, serverID string) (domain.Wor
 		if err := s.store.AttachTopologySources(ctx, room, view.Revision, project.Tasks); err != nil {
 			return domain.WorkTopology{}, err
 		}
+		if err := s.topologyFollowUps(ctx, project, members, view.Revision); err != nil {
+			return domain.WorkTopology{}, err
+		}
 		out.Rooms = append(out.Rooms, project)
 	}
 	out.Projects, err = s.store.ProjectViews(ctx, serverID)
@@ -160,6 +163,43 @@ func (s *Service) WorkTopology(ctx context.Context, serverID string) (domain.Wor
 	return out, nil
 }
 
+func (s *Service) topologyFollowUps(ctx context.Context, project domain.TopologyRoom, members []domain.Member, revision int64) error {
+	tracked := map[string]*domain.TopologyTask{}
+	for i := range project.Tasks {
+		if task := &project.Tasks[i]; task.FollowUp != nil {
+			tracked[task.ID] = task
+		}
+	}
+	if len(tracked) == 0 {
+		return nil
+	}
+	online := make(map[string]bool, len(members))
+	for _, m := range members {
+		online[m.MemberID] = !m.IsHuman && !m.Removed && !m.Muted && m.Status != domain.StatusOffline && !managedClient(m.ClientType)
+	}
+	viewer := domain.Scope(ctx)
+	canSend := !project.Held && (viewer == nil || online[viewer.Seats[project.Room]])
+	for _, task := range tracked {
+		task.FollowUp.CanSend = canSend && online[task.Worker]
+	}
+	refs, err := s.store.OpenFollowUps(ctx, project.Room, revision, "", "")
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		t := tracked[ref.Task]
+		if t == nil || t.Worker != ref.Worker || t.GoalVersion != ref.GoalVersion || ref.Seq <= 0 {
+			continue
+		}
+		pending := t.FollowUp
+		if pending.Count == 0 || ref.Seq < pending.Oldest {
+			pending.Oldest = ref.Seq
+		}
+		pending.Count++
+	}
+	return nil
+}
+
 func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.TaskWait, viewer *domain.Access) domain.TopologyRoom {
 	out := domain.TopologyRoom{Room: r.Slug, Title: r.Title, Director: tb.Director,
 		Held:        r.Paused || r.MaxAutoTurns > 0 && r.AutoTurnsUsed >= r.MaxAutoTurns,
@@ -171,7 +211,12 @@ func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.Task
 	for _, d := range tb.Departments {
 		leads[d.ID] = d.Lead
 	}
+	supervisors := map[string]string{}
 	for _, d := range tb.Departments {
+		supervisors[d.Lead] = leads[d.Parent]
+		for _, member := range d.Staff {
+			supervisors[member] = d.Lead
+		}
 		team := domain.TopologyDepartment{
 			ID: d.ID, Name: d.Name, Lead: d.Lead, Parent: d.Parent, Staff: append([]string{}, d.Staff...), Capacity: d.Capacity,
 		}
@@ -238,6 +283,13 @@ func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.Task
 		if !closedTask(j.State) && j.Dispute == "" {
 			t.CanRevise = viewer == nil && (j.State == "assigned" || j.State == "working")
 			t.Prior = priorAssignment(tb, byID, i)
+			if j.Worker != "" && (j.State == "assigned" || j.State == "working") {
+				supervisor := supervisors[j.Worker]
+				if viewer == nil || viewer.Writable[r.Slug] && viewer.May(domain.WorkDispatch) && supervisor != "" &&
+					supervisor != j.Worker && supervisor == viewer.Seats[r.Slug] {
+					t.FollowUp = &domain.TopologyFollowUp{}
+				}
+			}
 		}
 		if j.State == "stopping" && j.Replacement != nil {
 			t.ChangePending = true

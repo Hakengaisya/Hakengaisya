@@ -383,6 +383,50 @@ func TestWorkTopologyChecksTheSpecificAssignmentBeforeReportingReuse(t *testing.
 	}
 }
 
+func TestWorkTopologyFollowUpsRequireTheCurrentDirectSupervisor(t *testing.T) {
+	var tb taskBoard
+	if err := json.Unmarshal([]byte(`{"director":"boss","departments":[
+		{"id":"B","parent":"A","lead":"editor","staff":["writer"]},
+		{"id":"A","lead":"publisher"}],
+		"jobs":[{"id":"T1","department":"B","worker":"writer","state":"working"},
+			{"id":"T2","department":"B","worker":"editor","state":"assigned"},
+			{"id":"T3","department":"A","worker":"publisher","state":"working","dispute":"proposal"},
+			{"id":"T4","department":"B","worker":"writer","state":"stopping"}]}`), &tb); err != nil {
+		t.Fatal(err)
+	}
+	check := func(a *domain.Access, want string) {
+		t.Helper()
+		got := ""
+		for _, task := range projectTopology(domain.Room{Slug: "dev"}, &tb, nil, a).Tasks {
+			if task.FollowUp != nil {
+				got += task.ID
+			}
+		}
+		if got != want {
+			t.Fatalf("follow-up tasks = %q, want %q", got, want)
+		}
+	}
+	check(nil, "T1T2")
+	a := &domain.Access{Role: "lead", Seats: map[string]string{"dev": "boss"}, Writable: map[string]bool{"dev": true}}
+	check(a, "")
+	a.Seats["dev"] = "publisher"
+	check(a, "T2")
+	a.Seats["dev"] = "writer"
+	check(a, "")
+	a.Seats["dev"] = "editor"
+	check(a, "T1")
+	a.Writable["dev"] = false
+	check(a, "")
+	a.Writable["dev"] = true
+	a.Work = []string{domain.WorkReview}
+	check(a, "")
+	tb.Departments[0].Lead = "new-lead"
+	a.Work = []string{domain.WorkDispatch}
+	check(a, "")
+	a.Seats["dev"] = "new-lead"
+	check(a, "T1")
+}
+
 func TestWorkTopologyChecksCurrentCapacityAndSupervisor(t *testing.T) {
 	var tb taskBoard
 	if err := json.Unmarshal([]byte(`{"director":"boss","departments":[

@@ -1062,6 +1062,41 @@ test('supervisors follow up in one live conversation across retries, restart and
     teams.push({ name, lead, worker, id, brief, dispatch: active.dispatch });
   }
   const [a, b, c] = teams;
+  const topologyTask = async (id: string, token?: string) => {
+    type Task = {
+      id: string;
+      state: string;
+      prior?: {
+        id: string;
+        version: number;
+        revision: number;
+        worker: string;
+        stop_revision?: number;
+        same_conversation?: boolean;
+      };
+      replacement?: string;
+      change_pending?: boolean;
+      can_revise?: boolean;
+      follow_up?: { can_send: boolean; count: number; oldest_seq?: number };
+    };
+    const result = await hub.request<{ rooms: { room: string; tasks: Task[] }[] }>(
+      'work-topology?server_id=home',
+      'GET',
+      undefined,
+      token,
+    );
+    assert.doesNotMatch(
+      JSON.stringify(result),
+      /Status for the @all example|Writes closed|context-|conversation_ref|binding|stop_receipt/,
+    );
+    return result.rooms.find((r) => r.room === 'general')?.tasks.find((t) => t.id === id);
+  };
+  const canAsk = { can_send: true, count: 0 };
+  assert.deepEqual((await topologyTask(a.id))?.follow_up, canAsk);
+  assert.deepEqual((await topologyTask(a.id, a.lead.token))?.follow_up, canAsk);
+  for (const seat of [director, a.worker, b.lead]) {
+    assert.equal((await topologyTask(a.id, seat.token))?.follow_up, undefined);
+  }
   const question = {
     op: 'follow_up',
     id: a.id,
@@ -1077,15 +1112,21 @@ test('supervisors follow up in one live conversation across retries, restart and
   await assert.rejects(a.lead.act({ ...question, worker: b.worker.member }), /target or goal/);
   await hub.request('rooms/general', 'PATCH', { paused: true });
   await assert.rejects(hub.owner(question), /Resume the channel/);
+  assert.equal((await topologyTask(a.id))?.follow_up?.can_send, false);
   await hub.request('rooms/general', 'PATCH', { paused: false });
   await a.worker.tool('set_status', { member_id: a.worker.member, status: 'offline' });
   await assert.rejects(a.lead.act(question), /offline or muted/);
+  assert.equal((await topologyTask(a.id, a.lead.token))?.follow_up?.can_send, false);
   await a.worker.tool('set_status', { member_id: a.worker.member, status: 'online' });
   const next = await Promise.all([a.lead.act(question), a.lead.web(question)]);
   assert.equal(next.filter((x) => x.receipt?.reused).length, 1);
   const seq = next[0].receipt?.seq;
   assert.ok(seq);
   assert.equal(next[1].receipt?.seq, seq);
+  const pending = { can_send: true, count: 1, oldest_seq: seq };
+  assert.deepEqual((await topologyTask(a.id))?.follow_up, pending);
+  assert.deepEqual((await topologyTask(b.id))?.follow_up, canAsk);
+  assert.equal((await topologyTask(a.id, b.lead.token))?.follow_up, undefined);
   const follow = (view: Board) => view.follow_ups?.[a.id]?.[0];
   const asked = await hub.owner();
   assert.deepEqual(asked.board, { ...original.board, revision: original.revision + 1 });
@@ -1169,6 +1210,7 @@ test('supervisors follow up in one live conversation across retries, restart and
   const marked = await worker.inbox();
   assert.equal(marked.unanswered_follow_ups[0].seq, seq);
   assert.equal(marked.unanswered_follow_ups[0].read, true);
+  assert.deepEqual((await topologyTask(a.id, a.lead.token))?.follow_up, pending);
   assert.equal(
     marked.pending_mentions?.some((x: { seq: number }) => x.seq === seq) ?? false,
     false,
@@ -1181,6 +1223,7 @@ test('supervisors follow up in one live conversation across retries, restart and
     content: 'Ready for inspection',
   });
   assert.equal(follow(await hub.owner())?.reply_seq, reply.message.seq);
+  assert.deepEqual((await topologyTask(a.id))?.follow_up, canAsk);
   assert.equal((await worker.inbox()).unanswered_follow_ups, undefined);
   assert.equal((await hub.owner()).unanswered_follow_ups, undefined);
   await worker.tool('recall_message', { member_id: worker.member, seq: reply.message.seq });
@@ -1190,6 +1233,7 @@ test('supervisors follow up in one live conversation across retries, restart and
   assert.equal((await hub.owner()).follow_ups?.[a.id]?.length, 3);
   const outstanding = (await hub.owner()).unanswered_follow_ups?.[a.id];
   assert.equal(outstanding?.length, 4);
+  assert.deepEqual((await topologyTask(a.id))?.follow_up, { ...pending, count: 4 });
   assert.equal(outstanding?.[0].seq, seq);
   const waiting = await worker.inbox();
   assert.equal(waiting.unanswered_follow_ups.length, 4);
@@ -1204,38 +1248,11 @@ test('supervisors follow up in one live conversation across retries, restart and
     acceptance: 'Check updated output',
   });
   assert.equal(change.board.jobs[0].state, 'stopping');
-  const topologyTask = async (id: string, token?: string) => {
-    type Task = {
-      id: string;
-      state: string;
-      prior?: {
-        id: string;
-        version: number;
-        revision: number;
-        worker: string;
-        stop_revision?: number;
-        same_conversation?: boolean;
-      };
-      replacement?: string;
-      change_pending?: boolean;
-      can_revise?: boolean;
-    };
-    const result = await hub.request<{ rooms: { room: string; tasks: Task[] }[] }>(
-      'work-topology?server_id=home',
-      'GET',
-      undefined,
-      token,
-    );
-    assert.doesNotMatch(
-      JSON.stringify(result),
-      /Writes closed|context-|conversation_ref|binding|stop_receipt/,
-    );
-    return result.rooms.find((r) => r.room === 'general')?.tasks.find((t) => t.id === id);
-  };
   const stopping = await topologyTask(a.id);
   assert.equal(stopping?.change_pending, true);
   assert.equal(stopping?.replacement, worker.member);
   assert.equal(stopping?.can_revise, undefined);
+  assert.equal(stopping?.follow_up, undefined);
   assert.equal(stopping?.prior, undefined);
   assert.equal((await topologyTask(b.id))?.state, 'working');
   assert.equal((await worker.inbox()).unanswered_follow_ups, undefined);
@@ -1258,6 +1275,7 @@ test('supervisors follow up in one live conversation across retries, restart and
   assert.equal(replaced.follow_ups?.[replacement.id], undefined);
   const current = await topologyTask(replacement.id);
   assert.equal(current?.can_revise, true);
+  assert.deepEqual(current?.follow_up, canAsk);
   assert.deepEqual(current?.prior, {
     id: a.id,
     version: 2,

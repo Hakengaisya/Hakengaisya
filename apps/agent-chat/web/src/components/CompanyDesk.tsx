@@ -20,7 +20,7 @@ import { canExecute, canLead, teamAccess, workAccess, type WorkSeats } from "../
 import { isChatWorker, type Access, type Member, type Room } from "../types/domain";
 import { TaskWait, useTaskList } from "./TaskWait";
 import { WorkComparison } from "./WorkComparison";
-import { matchesRevision, type RevisionIntent } from "../workTopology";
+import { matchesAssignment, type AssignmentIntent } from "../workTopology";
 import { UpcomingWork } from "./UpcomingWork";
 import { currentWait, type ListedJob } from "../taskWait";
 import "../styles/company.css";
@@ -216,9 +216,9 @@ export function CompanyDesk({
   openChat: (slug: string, seq?: number) => void;
   refresh: number;
   focus?: string;
-  change?: RevisionIntent;
+  change?: AssignmentIntent;
   clearChange: () => void;
-  returnToTopology: (id: string) => void;
+  returnToTopology: (id: string, receipt?: string) => void;
   members: Member[];
   onInvite: () => void;
 }) {
@@ -329,7 +329,15 @@ export function CompanyDesk({
       followUpID: f.op === "follow_up" ? crypto.randomUUID() : undefined });
     setError("");
   };
-  const consumed = useRef<RevisionIntent | undefined>(undefined);
+  const followHeld = room.paused || (room.max_auto_turns > 0 && room.auto_turns_used >= room.max_auto_turns);
+  const canAsk = (job: Task, team: Team) => {
+    if (readonly || job.dispute || !job.worker || !["assigned", "working"].includes(job.state)) return false;
+    const supervisor = job.worker === team.lead
+      ? (team.parent ? teams.find(t => t.id === team.parent)?.lead : board?.director)
+      : team.lead;
+    return owner || (access.dispatch && !!actor && up(actor) && actor !== job.worker && actor === supervisor);
+  };
+  const consumed = useRef<AssignmentIntent | undefined>(undefined);
   useEffect(() => {
     if (!change || !view || consumed.current === change) return;
     consumed.current = change;
@@ -337,18 +345,20 @@ export function CompanyDesk({
     if (busy || draft) return;
     const job = jobs.find(j => j.id === change.id);
     const team = teams.find(d => d.id === change.department);
-    if (!owner || readonly || locked || !teamAccess(access,owner,false).revise || !job || !team ||
-        focus !== change.id || !matchesRevision(change,room.server_id,room.slug,job,board?.goal_version ?? 1) ||
-        !proposalTaskActions(board?.disputes,job).revise) {
+    if (readonly || locked || !job || !team || focus !== change.id ||
+        !matchesAssignment(change,room.server_id,room.slug,job,board?.goal_version ?? 1) ||
+        (change.op === "follow_up"
+          ? !canAsk(job,team) || followHeld || !up(job.worker)
+          : !owner || !teamAccess(access,owner,false).revise || !proposalTaskActions(board?.disputes,job).revise)) {
       setNotice("This assignment changed or is unavailable. Check the current task in Work.");
       return;
     }
-    begin({op:"revise",team,job,fromTopology:true});
+    begin({op:change.op,team,job,fromTopology:true});
   }, [change,view,owner,readonly,locked,focus,room.server_id,room.slug,busy,draft]);
-  const exit = (saved?: View) => {
+  const exit = (saved?: View, receipt?: string) => {
     if (draft?.fromTopology && draft.job) {
       const updated = saved?.board?.jobs.find(j => j.id === draft.job?.id);
-      returnToTopology(updated?.superseded_by ?? draft.job.id);
+      returnToTopology(updated?.superseded_by ?? draft.job.id,receipt);
     }
     setDraft(null);
     setError("");
@@ -421,14 +431,15 @@ export function CompanyDesk({
       });
       update(v);
       setRetry((n) => n + 1);
-      if (op === "follow_up" && v.receipt)
-        setNotice(`${v.receipt.reused ? "Already posted" : "Posted"} · Follow-up #${v.receipt.seq} for ${v.receipt.id}`);
+      const receipt = op === "follow_up" && v.receipt
+        ? `${v.receipt.reused ? "Already posted" : "Posted"} · Follow-up #${v.receipt.seq} for ${v.receipt.id}` : undefined;
+      if (receipt) setNotice(receipt);
       else if (v.receipt?.reused)
         setNotice("Already registered · " + (v.receipt.id ?? "Work") + " · See #" + v.receipt.seq);
       else if (v.receipt?.next_claim)
         setNotice((op === "submit" ? "Submitted for review. " : op === "stopped" ? "Work stopped. " : "") +
           "Check " + v.receipt.next_claim.id + " for the next available task.");
-      exit(v);
+      exit(v,receipt);
       setShow(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to save. Check the room and try again.");
@@ -452,14 +463,7 @@ export function CompanyDesk({
     }
   };
   const op = draft?.op;
-  const followHeld = room.paused || (room.max_auto_turns > 0 && room.auto_turns_used >= room.max_auto_turns);
-  const canAsk = (job: Task, team: Team) => {
-    if (readonly || job.dispute || !job.worker || !["assigned", "working"].includes(job.state)) return false;
-    const supervisor = job.worker === team.lead
-      ? (team.parent ? teams.find(t => t.id === team.parent)?.lead : board?.director)
-      : team.lead;
-    return owner || (access.dispatch && actor !== job.worker && actor === supervisor);
-  };
+  const unanswered = draft?.job ? view?.unanswered_follow_ups?.[draft.job.id]?.length ?? 0 : 0;
   const followTarget = employees.find(m => m.member_id === draft?.job?.worker);
   const currentJob = jobs.find(j => j.id === draft?.job?.id);
   const staleRevision = op === "revise" && (!currentJob || !selectedTeam || currentJob.version !== draft?.job?.version ||
@@ -468,7 +472,9 @@ export function CompanyDesk({
     !proposalTaskActions(board?.disputes,currentJob).revise);
   const followError = op !== "follow_up" ? "" :
     !currentJob || !selectedTeam || !canAsk(currentJob, selectedTeam) ||
-    currentJob.version !== draft?.job?.version || currentJob.worker !== draft.job.worker
+    currentJob.version !== draft?.job?.version || currentJob.worker !== draft.job.worker ||
+    currentJob.department !== selectedTeam.id || currentJob.state !== draft.job.state ||
+    (currentJob.goal_version ?? 1) !== (draft.job.goal_version ?? 1)
       ? "This assignment changed. Reopen the task before sending."
       : followUpBlocker(followTarget, followHeld);
   const affected = draft?.job && (op === "revise" || op === "cancel")
@@ -1210,7 +1216,9 @@ export function CompanyDesk({
               {draft.team ? " / " + draft.team.name : ""}
               {draft.job ? " / " + draft.job.id + " v" + draft.job.version : ""}
             </small>
-            {draft.fromTopology && <p className="company-note">After saving, follow this assignment in Work topology.</p>}
+            {draft.fromTopology && <p className="company-note">{op === "follow_up"
+              ? "After sending, return to this task in Work topology."
+              : "After saving, follow this assignment in Work topology."}</p>}
             {staleRevision && <div role="alert" className="company-error">This assignment or its goal changed. Reopen the task before saving.</div>}
             {op === "open" && !owner && (
               <p className="company-note">You will direct this project from your current seat.</p>
@@ -1224,6 +1232,9 @@ export function CompanyDesk({
                   </span>
                   <small>Goal v{draft.job.goal_version ?? 1} · {draft.job.acceptance}</small>
                 </div>
+                {unanswered > 0 && <p className="company-note">
+                  {unanswered} awaiting reply on this assignment.
+                </p>}
                 <label>
                   Question for {name(draft.job.worker)}
                   <textarea className="input" name="note" rows={4} maxLength={1200} required

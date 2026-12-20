@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { RevisionIntent, TopologyTarget } from "./workTopology";
+import type { AssignmentIntent, TopologyTarget } from "./workTopology";
 import { mergeMessages, missingAfter, timelineAuthors, upsertMessage, type Author } from "./timeline";
 import {
   APIError,
@@ -222,7 +222,7 @@ export const App: React.FC = () => {
   const [usageProject, setUsageProject] = useState("");
   const showServerPage = workspacePage !== null;
   const [taskFocus, setTaskFocus] = useState<string>();
-  const [taskChange, setTaskChange] = useState<RevisionIntent>();
+  const [taskChange, setTaskChange] = useState<AssignmentIntent>();
   const [topologyTarget, setTopologyTarget] = useState<TopologyTarget>();
   useEffect(() => {
     if (!work || showServerPage || taskChange?.room !== activeSlug) setTaskChange(undefined);
@@ -727,7 +727,10 @@ export const App: React.FC = () => {
           notify(`唤醒 ${ev.payload.display_name} 失败（#${ev.room_slug}）：${ev.payload.error}`, 7000);
           break;
         case "message.created":
-          if (ev.payload.reply_to_seq) setReplyRefresh((n) => n + 1);
+          if (ev.payload.reply_to_seq) {
+            setReplyRefresh((n) => n + 1);
+            refreshTopology.current?.();
+          }
           if (ev.room_slug === activeSlugRef.current) {
             setMessages((prev) => upsertMessage(prev, ev.payload));
             setTypingMap((prev) => {
@@ -1019,7 +1022,7 @@ export const App: React.FC = () => {
     setSearchResults(null);
     setDecisionTarget(seq ? { slug, seq } : undefined);
   };
-  const openProjectTask = (slug: string, id?: string, change?: RevisionIntent) => {
+  const openProjectTask = (slug: string, id?: string, change?: AssignmentIntent) => {
     if (!rooms.some((r) => r.slug === slug && !r.archived)) {
       notify("This channel is unavailable.");
       return;
@@ -1801,7 +1804,8 @@ export const App: React.FC = () => {
             focus={taskFocus}
             change={loadedRoom === activeSlug ? taskChange : undefined}
             clearChange={() => setTaskChange(undefined)}
-            returnToTopology={(id) => {
+            returnToTopology={(id,receipt) => {
+              if (receipt) notify(receipt);
               setTopologyTarget(previous => ({...previous,room:activeSlug,id}));
               setTaskFocus(undefined);
               setWorkspacePage("topology");

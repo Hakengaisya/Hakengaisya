@@ -81,13 +81,15 @@ export function waitLinks(task: Task) {
   };
 }
 
-export type RevisionIntent = TopologyTarget & {
+export type AssignmentIntent = TopologyTarget & {
+  op: "revise" | "follow_up";
   goal: number; currentGoal: number;
   server: string; version: number; state: "assigned" | "working";
   department: string; worker: string;
 };
 export type Task = {
   message_seq?: number; message_changed?: boolean; checklist?: {room:string;item:string};
+  follow_up?: {can_send:boolean;count:number;oldest_seq?:number};
   goal_version?: number; next_goal_version?: number;
   can_revise?: boolean; change_pending?: boolean;
   prior?: { id: string; version: number; revision: number; worker?: string; stop_revision?: number; same_conversation?: boolean };
@@ -110,13 +112,31 @@ export function earlierGoal(p: Project, task: Task) {
     Number.isSafeInteger(assigned) && assigned > 0 && assigned < current;
 }
 
-export function revisionIntent(owner: boolean, server: string, project: Project, task: Task): RevisionIntent | undefined {
-  if (!owner || !task.can_revise || !task.worker || (task.state !== "assigned" && task.state !== "working")) return;
-  return { server, room:project.room, id:task.id, version:task.version, state:task.state,
+function assignmentIntent(op: AssignmentIntent["op"], server: string, project: Project, task: Task): AssignmentIntent | undefined {
+  if (!task.worker || (task.state !== "assigned" && task.state !== "working")) return;
+  return { op, server, room:project.room, id:task.id, version:task.version, state:task.state,
     department:task.department, worker:task.worker, goal:task.goal_version ?? 1, currentGoal:project.goal_version ?? 1 };
 }
 
-export function matchesRevision(intent: RevisionIntent, server: string, room: string, task?: {
+export function revisionIntent(owner: boolean, server: string, project: Project, task: Task) {
+  if (!owner || !task.can_revise) return;
+  return assignmentIntent("revise",server,project,task);
+}
+
+export function followUpIntent(server: string, project: Project, task: Task) {
+  if (project.held || !task.follow_up?.can_send) return;
+  return assignmentIntent("follow_up",server,project,task);
+}
+
+export function pendingFollowUp(task: Task) {
+  const pending = task.follow_up;
+  const seq = validSequence(pending?.oldest_seq);
+  if (seq && pending && Number.isSafeInteger(pending.count) && pending.count > 0 &&
+    (task.state === "assigned" || task.state === "working")) return {seq, count:pending.count};
+  return;
+}
+
+export function matchesAssignment(intent: AssignmentIntent, server: string, room: string, task?: {
   id: string; version: number; state: string; department: string; worker: string; dispute?: string; goal_version?: number;
 }, currentGoal = 1) {
   return !!task && !task.dispute && server === intent.server && room === intent.room &&

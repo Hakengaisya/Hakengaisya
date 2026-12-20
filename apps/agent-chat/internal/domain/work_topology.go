@@ -82,7 +82,14 @@ type TopologyChecklist struct {
 	Item string `json:"item"`
 }
 
+type TopologyFollowUp struct {
+	CanSend bool  `json:"can_send"`
+	Count   int   `json:"count"`
+	Oldest  int64 `json:"oldest_seq,omitempty"`
+}
+
 type TopologyTask struct {
+	FollowUp       *TopologyFollowUp  `json:"follow_up,omitempty"`
 	MessageSeq     int64              `json:"message_seq,omitempty"`
 	MessageChanged bool               `json:"message_changed,omitempty"`
 	Checklist      *TopologyChecklist `json:"checklist,omitempty"`

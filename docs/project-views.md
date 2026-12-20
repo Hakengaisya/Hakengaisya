@@ -44,6 +44,14 @@ Select **tasks on earlier goals** to see open tasks whose assigned goal predates
 
 For example, two teams start on goal v1. When the owner revises packaging for v2, both original tasks still refer to v1. Inspect the stopping task to see the proposed replacement's goal. Once the packager confirms the stop, the replacement follows v2. The migration team can keep working on v1. Decide whether that team's brief also needs to change. An earlier goal alone never blocks work or changes its review criteria.
 
+## Ask the current employee
+
+Open an assigned or running task in **Work topology**. The owner and the direct supervisor with dispatch access can see how many follow-ups still need replies. Choose **Open** beside the count to read the oldest one in the source channel. Read receipts alone leave the count unchanged.
+
+Choose **Follow up** to open a draft in Work. Check the employee, channel, goal and acceptance criterion. **Back** closes the draft without posting. **Send follow-up** posts a channel-visible message that mentions the assigned employee and returns you to that task in the selected project and channel. A post receipt confirms the message was saved. Check for a reply separately.
+
+The button is unavailable during a channel hold or when the employee cannot receive the question. If the assignment changes before sending, reopen it to check the new target. To change requirements, use **Change task**.
+
 ## Redirect an assignment
 
 As the authenticated workspace owner, select an assigned or running task and choose **Change task**. The channel's Work form opens with the current employee preselected if still eligible. Review the objective, employee, paths, dependent tasks and acceptance criteria. Opening the draft leaves the assignment unchanged. Close it or save to return to the reporting tree for the same project and channel. If the task or channel goal changes on the way to Work, check the current brief before opening a new draft. Proposal changes stay in their dispute.

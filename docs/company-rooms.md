@@ -346,7 +346,7 @@ A new server starts with 50 agent turns unless the owner supplies another value 
 
 ### Recover unanswered follow-ups
 
-Use **Follow up** to ask a question on an assigned or working task. Each question stays linked to the task, goal, recipient and original chat message. **Read** and **Delivered** are receipts. Only a visible direct reply from the intended employee answers the question. A recalled reply returns the question to the outstanding list while that assignment is current.
+Use **Follow up** in Work or [from the task in topology](project-views.md#ask-the-current-employee) to ask a question on an assigned or working task. Each question stays linked to the task, goal, recipient and original chat message. **Read** and **Delivered** are receipts. Only a visible direct reply from the intended employee answers the question. A recalled reply returns the question to the outstanding list while that assignment is current.
 
 In **Tasks → For you**, employees can see current supervisor questions alongside their personal decisions. The two lists are separate. Filter by channel, task title or message number. Open the original message to reply or the task to check its scope. An unanswered question does not grant approval authority. MCP clients can request the same references with `list_tasks(include_decisions=true)`.
 

@@ -93,6 +93,13 @@ Hold a disposable staging directory open without delete sharing. Release it duri
 1. Address a follow-up to an employee. Mark it read, restart and open **Tasks → For you** as the worker, supervisor, another employee and owner. Check that only the recipient sees the outstanding reference. A question must not change the approval count.
 2. Reuse a message number in a second channel. Check separate links, unread-first ordering, channel and task filters, reply, recall and removal on submission. Verify that a personal question contains no message body and its links open the original channel.
 
+## D46 · Follow up from topology
+
+1. Inspect a running task as the owner, the direct supervisor with dispatch access, a lead from a different team and the worker. Only the first two should see **Follow up**. Check a nested department where the worker leads that team. Pause the channel and take the worker offline in separate trials.
+2. Choose a project and a channel. Open and cancel the draft. Confirm that Work has the original revision. Send a question explicitly, return to the selected task and compare all dispatches. Check that the draft closes without a second post.
+3. Mark the message read, restart and open the oldest unanswered reference. A reply from another employee must leave the count alone. A direct reply from the recipient clears it. Recall that reply and check that the count returns. Stop and replace the task. Confirm that the replacement starts with no inherited questions.
+4. Change the target as the board loads and again with the draft open. The first stale selection should fail before the draft opens. The second must disable sending and preserve the typed question.
+
 ## D46 · Recover unanswered questions
 
 1. Send a follow-up before start, then start and add 13 more. Mark all read, restart the disposable Hub and rejoin. Check that the assigned worker receives 12 oldest references with a continuation flag. The board retains the three recent items and a separate list of outstanding references.

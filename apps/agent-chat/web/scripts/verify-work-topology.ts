@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ahead, deliveryMatches, listenerState, dependencies, earlierGoal, handoffTeams, jobKey, matchesRevision, reportingLine, revisionIntent, sourceLinks, staffCapacity, summarize, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
+import { ahead, deliveryMatches, listenerState, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, matchesAssignment, pendingFollowUp, reportingLine, revisionIntent, sourceLinks, staffCapacity, summarize, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
 
 function seat(room: string, extra: Partial<Seat> = {}): Seat {
   return { room, member_id: room + "-member", status: "online", listener_active: true,
@@ -116,9 +116,36 @@ test("an earlier goal flags open work in its own channel without blocking execut
     assert.equal(earlierGoal({...project,goal_version},active),false);
   const intent = revisionIntent(true,"home",project,active);
   assert.ok(intent);
-  assert.equal(matchesRevision(intent,"home","a",active,2),true);
-  assert.equal(matchesRevision(intent,"home","a",active,3),false);
-  assert.equal(matchesRevision(intent,"home","a",{...active,goal_version:2},2),false);
+  assert.equal(matchesAssignment(intent,"home","a",active,2),true);
+  assert.equal(matchesAssignment(intent,"home","a",active,3),false);
+  assert.equal(matchesAssignment(intent,"home","a",{...active,goal_version:2},2),false);
+});
+
+test("a follow-up reuses only the live target and keeps pending references separate", () => {
+  const follow_up = {can_send:true,count:2,oldest_seq:9};
+  const active = task("T1",{worker:"a-member",state:"working",goal_version:1,follow_up});
+  const p = {...room("a",active),goal_version:3};
+  const ask = followUpIntent("home",p,active);
+  assert.ok(ask);
+  assert.equal(ask.op,"follow_up");
+  assert.equal(ask.goal,1);
+  assert.equal(revisionIntent(true,"home",p,active),undefined);
+  assert.equal(matchesAssignment(ask,"home","a",active,3),true);
+  assert.equal(matchesAssignment(ask,"home","a",active,4),false);
+  assert.equal(matchesAssignment(ask,"home","a",{...active,worker:"other"},3),false);
+  assert.equal(followUpIntent("home",{...p,held:true},active),undefined);
+  assert.equal(followUpIntent("home",p,{...active,follow_up:undefined}),undefined);
+  const paused = {...active,follow_up:{...follow_up,can_send:false}};
+  assert.equal(followUpIntent("home",p,paused),undefined);
+  assert.deepEqual(pendingFollowUp(paused),{seq:9,count:2});
+  for (const state of ["queued","stopping","review","cancelled","accepted"] as const) {
+    assert.equal(followUpIntent("home",p,{...active,state}),undefined);
+    assert.equal(pendingFollowUp({...active,state}),undefined);
+  }
+  for (const value of [-1,0,0.5,Number.MAX_SAFE_INTEGER+1]) {
+    assert.equal(pendingFollowUp({...active,follow_up:{...follow_up,count:value}}),undefined);
+    assert.equal(pendingFollowUp({...active,follow_up:{...follow_up,oldest_seq:value}}),undefined);
+  }
 });
 
 test("a revision draft targets the original live assignment in its own channel", () => {
@@ -126,12 +153,12 @@ test("a revision draft targets the original live assignment in its own channel",
   const p = room("a",active);
   const intent = revisionIntent(true,"home",p,active);
   assert.ok(intent);
-  assert.equal(matchesRevision(intent,"home","a",active),true);
-  assert.equal(matchesRevision(intent,"other","a",active),false);
-  assert.equal(matchesRevision(intent,"home","b",active),false);
-  assert.equal(matchesRevision(intent,"home","a"),false);
+  assert.equal(matchesAssignment(intent,"home","a",active),true);
+  assert.equal(matchesAssignment(intent,"other","a",active),false);
+  assert.equal(matchesAssignment(intent,"home","b",active),false);
+  assert.equal(matchesAssignment(intent,"home","a"),false);
   for (const stale of [{id:"T2"},{worker:"other"},{department:"D2"},{version:2},{state:"stopping"},{dispute:"contest"}])
-    assert.equal(matchesRevision(intent,"home","a",{...active,...stale}),false);
+    assert.equal(matchesAssignment(intent,"home","a",{...active,...stale}),false);
   assert.equal(revisionIntent(false,"home",p,active),undefined);
   assert.equal(revisionIntent(true,"home",p,{...active,can_revise:undefined}),undefined);
   for (const state of ["queued","stopping","review","cancelled","accepted"] as const)

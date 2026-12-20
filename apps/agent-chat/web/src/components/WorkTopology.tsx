@@ -9,8 +9,8 @@ import { messageAge } from "../messageTime";
 import { workRoles } from "../workRoles";
 import type { Server } from "../types/domain";
 import {
-  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, handoffTeams, jobKey, listenerState, reportingLine, revisionIntent, seatKey, sourceLinks, staffCapacity, statusText, summarize, taskState, waitLinks, wakeReceipt,
-  type Department, type Employee, type Job, type Model, type Project, type RevisionIntent, type Snapshot, type State, type TopologyTarget,
+  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, listenerState, pendingFollowUp, reportingLine, revisionIntent, seatKey, sourceLinks, staffCapacity, statusText, summarize, taskState, waitLinks, wakeReceipt,
+  type Department, type Employee, type Job, type Model, type Project, type AssignmentIntent, type Snapshot, type State, type TopologyTarget,
 } from "../workTopology";
 import "../styles/work-topology.css";
 import { ProjectViews } from "./ProjectViews";
@@ -24,7 +24,7 @@ type Props = {
   openHistory: (project: string) => void;
   owner: boolean;
   server: Server; revision: number; refresh: RefObject<(() => void) | undefined>;
-  nav: () => void; close: () => void; openWork: (room: string, id?: string, change?: RevisionIntent) => void;
+  nav: () => void; close: () => void; openWork: (room: string, id?: string, change?: AssignmentIntent) => void;
 };
 
 function useTopology({ server, revision, refresh }: Props) {
@@ -279,6 +279,8 @@ function Inspector({ model, data, selected, pick, openWork, openMessage, openChe
   if (!person && !room) return null;
   const local = model.jobs.filter(j => j.project === room);
   const revision = room && task && revisionIntent(owner,data.server_id,room,task);
+  const ask = room && task && followUpIntent(data.server_id,room,task);
+  const pending = task && pendingFollowUp(task);
   const successor = task && local.find(j => j.task.prior?.id === task.id);
   const active = local.filter(j => !closed(j.task) && (!dept || j.task.department === dept.id));
   const staffing = room && dept && staffCapacity(room,dept,model);
@@ -348,9 +350,17 @@ function Inspector({ model, data, selected, pick, openWork, openMessage, openChe
           {earlierGoal(room,task) && <p>This task keeps its earlier requirements until explicitly revised.</p>}
           {task.change_pending && !!task.next_goal_version && <small>Proposed replacement · Goal v{task.next_goal_version}</small>}
         </div>}
-        {revision && <button className="wt-change" onClick={() => openWork(room.room,task.id,revision)}>
-          Change task<ArrowUpRight size={15} />
+        {pending && <button className="wt-pending" onClick={() => openMessage(room.room,pending.seq)}>
+          {pending.count} awaiting reply · Open #{pending.seq}<ArrowUpRight size={14}/>
         </button>}
+        {(ask || revision) && <div className="wt-actions">
+          {ask && <button className="wt-ask" onClick={() => openWork(room.room,task.id,ask)}>
+            Follow up<MessageCircleQuestion size={14}/>
+          </button>}
+          {revision && <button className="wt-change" onClick={() => openWork(room.room,task.id,revision)}>
+            Change task<ArrowUpRight size={15} />
+          </button>}
+        </div>}
         {task.state === "stopping" && <section className="wt-revision" data-pending="true">
           <strong>Waiting for stop confirmation</strong>
           {task.change_pending && <p>Proposed employee · {seatLink(room,task.replacement ?? "")}</p>}
@@ -389,7 +399,7 @@ function Inspector({ model, data, selected, pick, openWork, openMessage, openChe
             {question && <button onClick={() => openMessage(room.room,question)}>
               <MessageCircleQuestion size={15} />Open question #{question}
             </button>}
-            {notice ? <button onClick={() => openMessage(room.room,notice)}>
+            {notice && notice !== pending?.seq ? <button onClick={() => openMessage(room.room,notice)}>
               Notice #{notice} · {waitDescription(task.wait).notice}
             </button> : task.wait.notice && <small>{waitDescription(task.wait).notice}</small>}
           </div>}
