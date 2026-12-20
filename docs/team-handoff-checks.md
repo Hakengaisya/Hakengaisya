@@ -67,6 +67,12 @@ In a temporary profile, install the built package. Remove its private Node execu
 
 Hold a disposable staging directory open without delete sharing. Release it during the retry window and verify the entire version arrives. Repeat with a persistent lock, a competing destination and modified staged contents. Failures must leave the original version selected. Never test against a live installation.
 
+## D10 · Preview invitation changes
+
+1. Edit a temporary worker and add Plan and Review groups. Confirm both roles appear, the roadmap permits editing and a lead-only channel remains locked. Remove the groups and verify the worker defaults return.
+2. Choose Team lead and a group with an explicitly empty Work list. Verify read-only roadmaps, the separate announcement publishing right, chat restrictions and the number of linked feeds. Check a narrow display.
+3. Cancel and compare the invitation with its starting state. In a disposable Hub, save one change and compare the resolved roles and channel access with the preview. Replace a group during editing and check the warning before saving.
+
 ## D50 · Channel roles in topology
 
 1. Check an employee, a lead, a seat with no explicit grant and a chat-only client. Compare owner, lead and employee views. Verify an explicitly empty group differs from a role set hidden from the viewer. Switch between projects and check that no grant from another channel appears.

@@ -42,6 +42,7 @@ import { api, request, setStoredToken } from "../api/client";
 import { DEFAULT_TURN_LIMIT } from "../types/domain";
 import { dutyGroupName, replyMode, replyModeText, replyModes } from "../replyMode";
 import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
+import { channelContribution, invitationPreview } from "../workRoles";
 import type {
   Access,
   AccessGroup,
@@ -976,8 +977,8 @@ export function Editor({
   const linked = rooms.filter(
     (r) =>
       r.feed &&
-      !r.archived &&
-      (r.feed.shared ? r.server_id === server.id && picked.length > 0 : picked.some((s) => s.slug === r.feed?.source)),
+      !r.archived && r.server_id === server.id && level[r.min_role] <= level[role] &&
+      (r.feed.shared ? picked.length > 0 : picked.some((s) => s.slug === r.feed?.source)),
   );
   // Work update channels that belong to one project instead of the pair the server shares.
   const ownFeeds = rooms.filter((r) => r.server_id === server.id && r.feed && !r.feed.shared && !r.archived);
@@ -986,9 +987,10 @@ export function Editor({
   const legacyFeeds = edit && !room.feed && !project && hasOwnFeeds;
   const [folding, confirmFold] = useState(false);
   const visible = [...picked, ...linked];
-  const readonly = visible.filter(
-    (r) => !!r.feed || ((r.channel_type === "announcement" && !r.comments_enabled || r.channel_type === "roadmap") && role === "worker"),
-  ).length;
+  const preview = invitationPreview(role,groups,person?.id,groupEdits);
+  const contributions = visible.map(r => channelContribution(r,preview));
+  const readonly = contributions.filter(value => value === "Read only").length;
+  const silent = contributions.filter(value => value === "Chat disabled").length;
   const prefix = server.id === "home" ? "" : server.id + "-";
   const suggested = name
     .toLowerCase()
@@ -1051,7 +1053,7 @@ export function Editor({
       for (const feed of ownFeeds) await api.updateRoom(feed.slug, { archived: true });
     });
   async function save(data: FormData, revoke = false) {
-    if (busy) return;
+    if (busy || (invite && !revoke && preview.stale)) return;
     report("");
     pending(true);
     try {
@@ -1572,12 +1574,18 @@ export function Editor({
                   </button>
                 ))}
               </div>
-              <WorkRoles work={person?.work} />
               <GroupPicker groups={groups} member={person} edits={groupEdits} setEdits={setGroupEdits} />
+              <section className="grant-preview" aria-label="Invitation preview" aria-live="polite">
+                <strong>After saving · {preview.fromGroups ? "Group roles" : "Role defaults"}</strong>
+                <WorkRoles work={preview.work} />
+                <small>Chat · {{free:"Free",addressed:"Replies only",queue:"Speaking queue",silent:"Disabled"}[preview.speech]}
+                  {" · "}Wake · {{normal:"Channel default",priority:"Priority",mentions:"Mentions only"}[preview.wake]}</small>
+                {preview.stale && <small role="alert">A selected group changed. Reopen the invitation to review it.</small>}
+              </section>
               <section className="channel-picker">
                 <strong>Channel access</strong>
                 <small>
-                  Selected channels include their Work updates and reviews. Drag across rows to select several.
+                  Drag across rows to select channels. Work feeds are included. Chat restrictions do not change Work roles.
                 </small>
                 <div className="form-buttons">
                   <button
@@ -1644,13 +1652,7 @@ export function Editor({
                               ? r.min_role === "owner"
                                 ? "Owner only"
                                 : "Lead only"
-                              : r.channel_type === "announcement" && r.comments_enabled && role === "worker"
-                                ? "Read & comment"
-                              : (r.channel_type === "announcement" || r.channel_type === "roadmap") && role === "worker"
-                                ? "Read only"
-                                : r.channel_type === "roadmap"
-                                  ? "Read & edit"
-                                  : "Read & post"}
+                              : channelContribution(r,preview)}
                           </small>
                         </label>
                       );
@@ -1659,7 +1661,8 @@ export function Editor({
               </section>
               <div className="preview" aria-live="polite">
                 <ShieldCheck size={16} />
-                {visible.length} visible · {visible.length - readonly} can contribute · {readonly} read only
+                <span>{visible.length} visible · {visible.length - readonly - silent} allow contributions · {readonly} read only
+                  {silent > 0 && <> · {silent} chat disabled</>}</span>
               </div>
               {person && (
                 <button
@@ -1696,7 +1699,7 @@ export function Editor({
             <button type="button" className="secondary" disabled={busy} onClick={() => showList()}>
               Cancel
             </button>
-            <button className="primary" disabled={busy || (!invite && !name.trim()) || (invite && !picked.length) || chosen.length > 64}>
+            <button className="primary" disabled={busy || (!invite && !name.trim()) || (invite && (!picked.length || preview.stale)) || chosen.length > 64}>
               {busy
                 ? "Saving…"
                 : panel === "invite"

@@ -1961,6 +1961,62 @@ test('project views combine authorized channels without changing the underlying 
   assert.equal((await hub.owner()).revision, 0);
 });
 
+test('invitation changes resolve pending groups independently of channel rank', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const member = await hub.invite('Editor', 'worker');
+  const self = async () =>
+    (
+      await hub.request<{
+        self: { id: string; work: string[]; writable: Record<string, boolean> };
+      }>('directory', 'GET', undefined, member.token)
+    ).self;
+  const before = await self();
+  const channel = await hub.request<{ room: { slug: string } }>('channels', 'POST', {
+    server_id: 'home',
+    title: 'Delivery plan',
+    key: 'role-preview-plan',
+    channel_type: 'roadmap',
+    members: [member.member],
+  });
+  const plan = channel.room.slug;
+  const group = async (name: string, work: string[]) =>
+    hub.request<{ id: string; revision: number }>('groups', 'POST', {
+      server_id: 'home',
+      name,
+      color: 'green',
+      work,
+      access_ids: [],
+    });
+  const writer = await group('Authors', ['plan']);
+  const review = await group('Reviewers', ['review']);
+  const empty = await group('No Work', []);
+  const edit = (g: { id: string; revision: number }, assign = true) => ({
+    id: g.id,
+    revision: g.revision + (assign ? 0 : 1),
+    assign,
+  });
+  const save = async (role: string, group_changes: ReturnType<typeof edit>[]) => {
+    await hub.request(`access/${before.id}`, 'PATCH', {
+      server_id: 'home',
+      role,
+      name: 'Editor',
+      channels: ['general', plan],
+      group_changes,
+    });
+    return self();
+  };
+  const merged = await save('worker', [edit(writer), edit(review)]);
+  assert.deepEqual(merged.work, ['plan', 'review']);
+  assert.equal(merged.writable[plan], true);
+  const narrowed = await save('lead', [edit(writer, false), edit(review, false), edit(empty)]);
+  assert.deepEqual(narrowed.work, []);
+  assert.equal(narrowed.writable[plan], false);
+  const reset = await save('lead', [edit(empty, false)]);
+  assert.deepEqual(reset.work, ['plan', 'execute', 'review', 'dispatch']);
+  assert.equal(reset.writable[plan], true);
+});
+
 test('only the owner can read model connections and revocation keeps the other server intact', async (t) => {
   const h = await launch(':memory:');
   t.after(() => h.stop());

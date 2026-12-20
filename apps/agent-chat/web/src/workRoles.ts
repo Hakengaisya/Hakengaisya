@@ -1,4 +1,4 @@
-import type { Access, WorkRole } from "./types/domain";
+import type { Access, AccessGroup, Level, Room, WorkRole } from "./types/domain";
 
 // Work roles in their contract order; the editor, summaries and resolved grants all list them this way.
 export const workRoles: readonly { role: WorkRole; label: string; hint: string }[] = [
@@ -40,6 +40,33 @@ export function workAccess(self?: Pick<Access, "role" | "work">) {
   const plan = roles.includes("plan");
   const execute = roles.includes("execute");
   return { plan, execute, dispatch: roles.includes("dispatch"), intake: !!self && plan && execute };
+}
+
+export function invitationPreview(role: Level, groups: readonly AccessGroup[], member: string | undefined,
+  edits: readonly {id:string;revision:number;assign:boolean}[]) {
+  const pending = new Map(edits.map(edit => [edit.id,edit]));
+  const stale = edits.some(edit => !groups.some(g => g.id === edit.id && g.revision === edit.revision));
+  const chosen = groups.filter(g => pending.get(g.id)?.assign ?? (!!member && g.access_ids?.includes(member)));
+  const sets = chosen.flatMap(g => g.work == null ? [] : [g.work]);
+  const work = sets.length ? allWork.filter(role => sets.some(set => set.includes(role))) :
+    role === "worker" ? [...defaultChosenWork] : [...allWork];
+  const speech = (["free","queue","addressed","silent"] as const).find(s => chosen.some(g => g.speech === s)) ?? "free";
+  const wake = (["priority","normal","mentions"] as const).find(w => chosen.some(g => g.wake === w)) ?? "normal";
+  return {role,work,speech,wake,stale,fromGroups:sets.length > 0};
+}
+
+export function channelContribution(channel: Pick<Room,"channel_type"|"comments_enabled"|"feed">,
+  grant: Pick<ReturnType<typeof invitationPreview>,"role"|"work"|"speech">) {
+  if (channel.feed) return "Read only";
+  if (channel.channel_type === "roadmap") return grant.work.includes("plan") ? "Read & edit" : "Read only";
+  if (channel.channel_type === "announcement") {
+    if (grant.role !== "worker") return "Publish";
+    return channel.comments_enabled ? "Read & comment" : "Read only";
+  }
+  if (grant.speech === "silent") return "Chat disabled";
+  if (grant.speech === "addressed") return "Replies only";
+  if (grant.speech === "queue") return "Speaking queue";
+  return "Read & post";
 }
 
 export interface WorkSeats {

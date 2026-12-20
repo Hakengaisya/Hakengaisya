@@ -3,7 +3,9 @@ import test from "node:test";
 import {
   canExecute,
   canLead,
+  channelContribution,
   chooseWork,
+  invitationPreview,
   normalizeWork,
   teamAccess,
   toggleWork,
@@ -13,6 +15,41 @@ import {
   workRolesText,
   workSummary,
 } from "../src/workRoles.ts";
+
+test("invitation previews combine pending edits and respect an explicitly empty Work list", () => {
+  const group = {id:"A",name:"Staff",color:"blue" as const,server_id:"home",revision:4,access_ids:["member"]};
+  const edits = (id:string,assign=true) => ({id,revision:4,assign});
+  const groups = [
+    {...group,work:[],speech:"silent" as const,wake:"mentions" as const},
+    {...group,id:"B",work:["plan" as const],access_ids:[],speech:"addressed" as const},
+    {...group,id:"C",work:["review" as const],access_ids:[],speech:"queue" as const,wake:"priority" as const},
+    {...group,id:"D",work:null},
+  ];
+  const before = structuredClone(groups);
+  const limited = invitationPreview("lead",groups,"member",[]);
+  assert.deepEqual(limited.work,[]);
+  assert.equal(limited.fromGroups,true);
+  assert.equal(channelContribution({channel_type:"roadmap"},limited),"Read only");
+  assert.equal(channelContribution({channel_type:"work"},limited),"Chat disabled");
+  assert.equal(channelContribution({channel_type:"announcement"},limited),"Publish");
+  const draft = invitationPreview("worker",groups,"member",[edits("B"),edits("C")]);
+  assert.deepEqual(draft.work,["plan","review"]);
+  assert.equal(draft.wake,"priority");
+  assert.equal(channelContribution({channel_type:"work"},draft),"Speaking queue");
+  assert.equal(channelContribution({channel_type:"roadmap"},draft),"Read & edit");
+  assert.equal(channelContribution({channel_type:"announcement",comments_enabled:true},draft),"Read & comment");
+  assert.equal(channelContribution({channel_type:"announcement",feed:{source:"",shared:true,purpose:"progress"}},limited),"Read only");
+  assert.equal(channelContribution({channel_type:"review",feed:{source:"a",purpose:"review"}},draft),"Read only");
+  const reset = invitationPreview("worker",groups,"member",[edits("A",false)]);
+  assert.deepEqual(reset.work,["execute","review"]);
+  assert.equal(reset.fromGroups,false);
+  assert.equal(channelContribution({channel_type:"announcement"},reset),"Read only");
+  assert.equal(channelContribution({channel_type:"work"},reset),"Read & post");
+  assert.deepEqual(invitationPreview("lead",groups,undefined,[]).work,workRoles.map(r=>r.role));
+  assert.equal(invitationPreview("worker",groups,undefined,[{...edits("B"),revision:3}]).stale,true);
+  assert.equal(invitationPreview("worker",groups,undefined,[edits("removed")]).stale,true);
+  assert.deepEqual(groups,before);
+});
 
 test("work roles list the contract roles in order", () => {
   assert.deepEqual(

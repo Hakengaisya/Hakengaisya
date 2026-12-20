@@ -1433,6 +1433,17 @@
 .starter > div {
   cursor: default;
 }
+.grant-preview {
+  display: grid;
+  gap: 5px;
+  border-left: 2px solid var(--signal-accent);
+  padding: 8px 12px;
+  background: var(--soft);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.grant-preview small { color: var(--ink-secondary); }
+.grant-preview [role="alert"] { color: var(--gold); }
 .preview {
   display: flex;
   align-items: center;
