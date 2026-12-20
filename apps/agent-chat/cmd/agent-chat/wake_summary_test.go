@@ -17,6 +17,7 @@ import (
 )
 
 func TestWakeSummaryNeedsContinuousInvitationJSONL(t *testing.T) {
+	isolateFlagEnvironment(t)
 	for _, args := range [][]string{
 		{"--wake-summary", "45s"},
 		{"--all-channels", "--only-wake", "--wake-summary", "45s"},

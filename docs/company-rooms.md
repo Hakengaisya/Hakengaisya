@@ -624,6 +624,10 @@ Use **Reopen** to return an item to the active list with the same identifier and
 
 This is application access control on a trusted local computer. A process with direct filesystem access to the Hub database or owner key can bypass it. Separate OS accounts, host sandboxing, remote transport and identity verification are outside this release.
 
+### Handling CLI diagnostics
+
+Use a paired client for local access and keep credentials out of command arguments. The CLI keeps the environment token outside printable flag defaults. Help and flag errors can still include ordinary arguments, paths and configuration, so inspect diagnostics before sharing them. Run tests with disposable markers in an isolated environment. If a real invitation was printed, keep the output private and have the owner replace the affected invitation.
+
 ## Connection recovery and transport
 
 A browser loads up to 200 recent messages. The initial view renders the latest 28 visible rows. Scroll up to reveal earlier rows. A missing message triggers a channel history request before the client advances the read marker.

@@ -23,7 +23,7 @@ func runRoadmap(args []string) error {
 	}
 	fs := flag.NewFlagSet("roadmap "+args[0], flag.ContinueOnError)
 	hubURL := fs.String("hub", envOr(profile.Current.EnvKeys("HUB"), bridge.DefaultHubURL), "Hub base URL")
-	token := fs.String("token", envOr(profile.Current.EnvKeys("TOKEN"), ""), "Personal invitation")
+	token := tokenFlag(fs, nil, "Personal invitation")
 	name := fs.String("client", "", "Use the stored personal invitation for this client")
 	room := fs.String("room", "", "Roadmap channel slug")
 	if err := fs.Parse(args[1:]); err != nil {
