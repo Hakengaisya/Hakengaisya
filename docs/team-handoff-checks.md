@@ -29,7 +29,8 @@ Use a disposable project for the first run. Give each participant a separate, sc
 1. Use a disposable Hub with a joined lead, two workers and separate source and Todo channels. Prepare a pending item with an exact revision and scope. Verify an inbox read and a plain timeout create nothing. Rejoin after restart, enable continuation on an all-channel wait and send no chat. Verify one Todo, one source route, one assigned Work ticket and a separate worker start.
 2. Prepare a second delivery. Accept the first using an independent reviewer with continuation enabled. Confirm the first receipt and the next assignment remain separate. Reopen the Hub and inspect both links. Check no automatic task consumed unread chat or created a provider wake.
 3. Exercise concurrent advances, interrupted final link insertion, retries and a withdrawn plan. Check pauses, turn limits, access loss, changed source, existing Todo, missing execution authority and overlapping parent paths during review. An unrelated ready employee should keep moving.
-4. With one-shot CLI duty, deliver a real mention when the work check is due. The mention must win. A quiet check must carry no message text, cursor or seat ID. Test host notification and active-turn resumption separately.
+4. In Work, inspect the same prepared brief as owner, planner, another lead and an employee. Only the owner and responsible planner should see it. Confirm listener status is separate from readiness. Move the worker to review, narrow its roles, edit the source and remove checklist access. Check that reading never creates work or advances the chat cursor.
+5. With one-shot CLI duty, deliver a real mention when the work check is due. The mention must win. A quiet check must carry no message text, cursor or seat ID. Test host notification and active-turn resumption separately.
 
 ## D02 · Work topology
 

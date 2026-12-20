@@ -134,6 +134,8 @@ func granted(r *http.Request, a *domain.Access) bool {
 	}
 	if r.Method == "GET" {
 		switch action {
+		case "upcoming-work":
+			return a.Writable[slug] && a.May(domain.WorkPlan) && a.May(domain.WorkDispatch)
 		case "", "wait", "messages", "questions", "members", "search", "company", "export.md", "roadmap":
 			return true
 		}

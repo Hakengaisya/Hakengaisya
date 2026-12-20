@@ -435,11 +435,15 @@ func (tb *taskBoard) queueStatus() map[string]taskHold {
 	return held
 }
 
+func normalizeScopePath(path string) string {
+	return strings.ToLower(strings.TrimRight(strings.ReplaceAll(path, "\\", "/"), "/"))
+}
+
 func writePathsOverlap(paths, other []string) bool {
 	for _, path := range paths {
-		path = strings.ToLower(path)
+		path = normalizeScopePath(path)
 		for _, w := range other {
-			reserved := strings.ToLower(w)
+			reserved := normalizeScopePath(w)
 			if path == reserved || strings.HasPrefix(path, reserved+"/") || strings.HasPrefix(reserved, path+"/") {
 				return true
 			}

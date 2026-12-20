@@ -185,6 +185,80 @@ func commitContinuation(ctx context.Context, tx *sql.Tx, slug string, c *domain.
 	return nil
 }
 
+type WorkPlanPreview struct {
+	Plan   domain.PreparedWork
+	Reason string
+}
+
+// The owner sees the project queue. A planner sees only their own plans while all three seats remain valid.
+func (s *Store) VisibleWorkPlans(ctx context.Context, project string) ([]WorkPlanPreview, error) {
+	a := domain.Scope(ctx)
+	if a != nil && (!a.May(domain.WorkPlan) || !a.May(domain.WorkDispatch) || !a.Writable[project]) {
+		return nil, domain.NewError(domain.ErrPermissionDenied, "Only a responsible lead can view upcoming work.", "")
+	}
+	tx, err := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	filter := ""
+	params := []any{project}
+	if a != nil {
+		filter = " AND p.access_id=?"
+		params = append(params, a.ID)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT p.brief, p.access_id, a.role, i.updated_at,
+       i.status<>'pending' OR i.archived_at<>'' OR i.rework_count<>p.round
+       OR EXISTS(SELECT 1 FROM roadmap_task_links WHERE item_id=p.source_id AND round=p.round)
+       OR EXISTS(SELECT 1 FROM roadmap_routes WHERE (source_id=p.source_id AND round=p.round) OR target_id=p.source_id),
+       EXISTS(SELECT 1 FROM roadmap_items WHERE room_slug=p.todo_room AND archived_at='' AND status<>'done'),
+       EXISTS(SELECT 1 FROM rooms c WHERE c.slug IN (i.room_slug,p.todo_room) AND
+        (c.paused OR c.archived OR c.channel_type<>'roadmap' OR (c.max_auto_turns>0 AND c.auto_turns_used>=c.max_auto_turns))),
+       (SELECT count(*) FROM workspace_seats x JOIN rooms r ON r.slug=x.room_slug AND r.server_id=a.server_id
+         JOIN members m ON m.member_id=x.member_id AND m.room_slug=r.slug
+         WHERE x.access_id=a.id AND x.room_slug IN (i.room_slug,p.todo_room,p.project)
+         AND (x.room_slug<>p.project OR x.member_id=json_extract(p.brief,'$.member_id'))
+         AND m.removed=0 AND m.muted=0 AND r.archived=0 AND (r.min_role='worker' OR (r.min_role='lead' AND a.role='lead')))
+       FROM prepared_work p JOIN roadmap_items i ON p.source_id=i.id
+       JOIN workspace_access a ON p.access_id=a.id
+       JOIN rooms r ON r.slug=p.project AND r.server_id=a.server_id AND r.archived=0
+       WHERE p.project=?`+filter+" ORDER BY p.rowid", params...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []WorkPlanPreview
+	for rows.Next() {
+		var raw, accessID, role, stamp string
+		var changed, pending, held bool
+		var grants int
+		if err = rows.Scan(&raw, &accessID, &role, &stamp, &changed, &pending, &held, &grants); err != nil {
+			return nil, err
+		}
+		var p domain.PreparedWork
+		if err = json.Unmarshal([]byte(raw), &p); err != nil {
+			return nil, err
+		}
+		if a != nil && (grants != 3 || a.Role != role || a.ID != accessID || p.MemberID != a.Seats[project] ||
+			!a.Writable[p.SourceRoom] || !a.Writable[p.TodoRoom]) {
+			continue
+		}
+		row := WorkPlanPreview{Plan: p}
+		switch {
+		case grants != 3:
+			row.Reason = "planner_access"
+		case held:
+			row.Reason = "checklist_held"
+		case changed || !parseTime(stamp).Equal(parseTime(p.ExpectedUpdatedAt)):
+			row.Reason = "source_changed"
+		case pending:
+			row.Reason = "todo_pending"
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
 // Exclude already delegated rounds even when the caller cannot see their destination.
 func (s *Store) PlanCandidates(ctx context.Context, slug string) ([]domain.PlanCandidate, error) {
 	a := domain.Scope(ctx)

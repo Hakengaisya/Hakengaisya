@@ -1485,6 +1485,21 @@ test('a quiet all-channel wait refills Todo once and preserves the assignment ac
   assert.equal(candidate.continuation.action, 'plan');
   assert.equal(candidate.continuation.candidates[0].item, item.id);
   assert.equal((await lead.tool('continue_work', prepare)).action, 'prepared');
+  const queue = (token = 'local-company-owner') =>
+    hub.request<{ items: { title: string; reason: string }[] }>(
+      'rooms/general/upcoming-work',
+      'GET',
+      undefined,
+      token,
+    );
+  const snapshot = await queue();
+  assert.equal(snapshot.items[0].title, prepare.title);
+  assert.equal(snapshot.items[0].reason, 'ready');
+  assert.deepEqual(await queue(lead.token), snapshot);
+  await assert.rejects(queue(worker.token), /FORBIDDEN/);
+  for (const secret of [prepare.acceptance, prepare.details, item.id, source, todo]) {
+    assert.ok(!JSON.stringify(snapshot).includes(secret));
+  }
   assert.equal((await wait(lead, false)).continuation, undefined);
   assert.equal((await hub.owner()).board.jobs.length, 0);
   await hub.stop();
@@ -1495,6 +1510,7 @@ test('a quiet all-channel wait refills Todo once and preserves the assignment ac
   const advanced = await wait(planner, true);
   assert.equal(advanced.timed_out, true);
   assert.equal(advanced.continuation.action, 'assigned');
+  assert.deepEqual((await queue()).items, []);
   const work = (await producer.inbox()).items[0];
   assert.equal(work.action, 'start');
   assert.equal(work.id, advanced.continuation.task);

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -230,6 +231,68 @@ func TestContinuationSkipsWorkerWithoutExecutionAuthority(t *testing.T) {
 	if step := h.svc.ContinueOnDuty(ctx, b.Room, b.MemberID, "lead"); step == nil || step.Action != "assigned" {
 		t.Fatalf("no fallback: %+v", step)
 	}
+}
+
+func TestUpcomingWorkIsScopedAndNeverAdvances(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	owner := context.Background()
+	before := h.member(b.Room, b.MemberID)
+	lead := domain.Scope(ctx)
+	plan, err := h.svc.PrepareWork(ctx, b, "lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(viewer context.Context, reason string) {
+		t.Helper()
+		rows, err := h.svc.UpcomingWork(viewer, b.Room)
+		if err != nil || len(rows) != 1 || rows[0].Reason != reason || rows[0].Title != b.Title {
+			t.Fatalf("preview: %+v %v", rows, err)
+		}
+		raw, _ := json.Marshal(rows)
+		for _, value := range []string{b.SourceRoom, b.TodoRoom, b.Item, plan.PlanID, b.Details, b.Acceptance, b.Writes[0], "mcp_session", "conversation_ref"} {
+			if strings.Contains(string(raw), value) {
+				t.Fatalf("leaked %s", value)
+			}
+		}
+	}
+	check(owner, "ready")
+	check(ctx, "ready")
+	other, _ := h.grant("", "Unrelated lead", "lead", b.Room, b.SourceRoom, b.TodoRoom)
+	if entries, err := h.svc.UpcomingWork(other, b.Room); err != nil || len(entries) > 0 {
+		t.Fatalf("unrelated manager: %+v %v", entries, err)
+	}
+	worker, _ := h.grant("", "Observer", "worker", b.Room)
+	if _, err = h.svc.UpcomingWork(worker, b.Room); err == nil {
+		t.Fatal("worker got a preview")
+	}
+	if views, err := h.svc.Tasks(owner, "home"); err != nil || len(views) != 0 {
+		t.Fatal("reading dispatched work")
+	}
+	after := h.member(b.Room, b.MemberID)
+	if before.LastReadSeq != after.LastReadSeq || before.LastDeliveredSeq != after.LastDeliveredSeq {
+		t.Fatal("preview advanced chat")
+	}
+	list, err := h.svc.UpdateRoadmap(ctx, b.TodoRoom, []domain.RoadmapChange{{Op: "add", Title: new("Earlier delivery")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(ctx, "todo_pending")
+	if _, err = h.svc.UpdateRoadmap(ctx, b.TodoRoom, []domain.RoadmapChange{{Op: "update", ID: list[0].ID, Status: new("done")}}); err != nil {
+		t.Fatal(err)
+	}
+	check(ctx, "ready")
+	h.grant(lead.ID, "Planner", "lead", b.Room, b.TodoRoom)
+	if _, err = h.svc.UpcomingWork(ctx, b.Room); err == nil {
+		t.Fatal("old invitation still works")
+	}
+	fresh, err := h.svc.ResolveAccess(owner, lead.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := h.svc.UpcomingWork(domain.WithAccess(owner, fresh), b.Room); err != nil || len(entries) > 0 {
+		t.Fatal("hidden source disclosed")
+	}
+	check(owner, "planner_access")
 }
 
 func TestContinuationChecksExistingTodoSourceAndAuthority(t *testing.T) {

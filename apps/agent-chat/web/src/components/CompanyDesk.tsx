@@ -20,6 +20,7 @@ import { canExecute, canLead, teamAccess, workAccess, type WorkSeats } from "../
 import { isChatWorker, type Access, type Member, type Room } from "../types/domain";
 import { TaskWait, useTaskList } from "./TaskWait";
 import { WorkComparison } from "./WorkComparison";
+import { UpcomingWork } from "./UpcomingWork";
 import { currentWait, type ListedJob } from "../taskWait";
 import "../styles/company.css";
 import { TaskFollowUps, followUpBlocker, sessionLabel, type FollowUp } from "./TaskFollowUp";
@@ -1115,6 +1116,11 @@ export function CompanyDesk({
               department={id => teams.find(team => team.id === id)?.name ?? id}
               edit={owner && !readonly ? () => begin({ op: "revise_goal" }) : undefined}
             />
+          )}
+          {!room.archived && (owner || (access.plan && access.dispatch && myTeams.length > 0)) && (
+            <UpcomingWork key={JSON.stringify([room.slug,self?.id,self?.seats,self?.work])}
+              room={room.slug} refresh={refresh + retry + (view?.revision ?? 0)} name={name}
+              team={id => teams.find(t => t.id === id)?.name ?? "Former team"} />
           )}
           {teams.length === 0 && (
             <p className="company-note">

@@ -30,6 +30,16 @@ type PlanCandidate struct {
 	UpdatedAt string `json:"updated_at"`
 }
 
+// UpcomingWork omits brief details, file scope, checklist references and session bindings.
+type UpcomingWork struct {
+	Title      string `json:"title"`
+	Department string `json:"department"`
+	Worker     string `json:"worker"`
+	Reason     string `json:"reason"`
+	Task       string `json:"task,omitempty"`
+	Listening  bool   `json:"listening"`
+}
+
 type Continuation struct {
 	Room       string          `json:"room"`
 	Action     string          `json:"action"`

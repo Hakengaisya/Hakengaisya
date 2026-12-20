@@ -118,7 +118,14 @@ func (s *Service) PrepareWork(ctx context.Context, b domain.WorkBrief, session s
 		return result, err
 	}
 	result.PlanID = p.PlanID
+	s.emitPlanChange(ctx, b.Room)
 	return result, nil
+}
+
+func (s *Service) emitPlanChange(ctx context.Context, slug string) {
+	if view, err := s.store.Company(ctx, slug); err == nil {
+		s.emit("company.updated", slug, map[string]any{"revision": view.Revision})
+	}
 }
 
 func (s *Service) WithdrawWork(ctx context.Context, room, id, session, planID string) (domain.Continuation, error) {
@@ -126,7 +133,11 @@ func (s *Service) WithdrawWork(ctx context.Context, room, id, session, planID st
 	if _, _, err := s.planningSeat(ctx, room, id, session); err != nil {
 		return out, err
 	}
-	return out, s.store.WithdrawWorkPlan(ctx, room, planID)
+	err := s.store.WithdrawWorkPlan(ctx, room, planID)
+	if err == nil {
+		s.emitPlanChange(ctx, room)
+	}
+	return out, err
 }
 
 // ContinueOnDuty never masks a committed receipt or a completed wait.
@@ -162,21 +173,9 @@ func (s *Service) ContinueWork(ctx context.Context, room, id, session string, ad
 	if len(plans) > 0 {
 		out.PlanID = plans[0].PlanID
 	}
-	holds := board.queueStatus()
-	for _, j := range board.Jobs {
-		if j.Worker == id && (j.State == "working" || j.State == "assigned" || j.State == "stopping") {
-			out.Action, out.Reason, out.Task, out.Version = "current", j.State, j.ID, j.Version
-			return out, nil
-		}
-	}
-	for _, j := range board.Jobs {
-		lead, _, _ := board.department(j.Department)
-		if j.State == "queued" && lead == id {
-			if _, held := holds[j.ID]; !held {
-				out.Action, out.Reason, out.Task, out.Version = "dispatch_existing", "queued", j.ID, j.Version
-				return out, nil
-			}
-		}
+	if current, ok := boardPriority(board, id); ok {
+		current.Room, current.PlanID = room, out.PlanID
+		return current, nil
 	}
 	if len(plans) == 0 {
 		out.Action, out.Reason = "idle", "no_eligible_source"
@@ -222,6 +221,121 @@ func (s *Service) ContinueWork(ctx context.Context, room, id, session string, ad
 	return first, nil
 }
 
+func workerHold(tb *taskBoard, p domain.PreparedWork, worker domain.Member, roles map[string][]string) (string, string) {
+	if tb.occupiedSeats()[p.Worker] {
+		return "worker_busy", ""
+	}
+	if worker.MemberID != p.Worker || worker.IsHuman || worker.Removed || worker.Muted || worker.Status == domain.StatusOffline || managedClient(worker.ClientType) {
+		return "worker_unavailable", ""
+	}
+	if assigned, ok := roles[p.Worker]; ok && !slices.Contains(assigned, domain.WorkExecute) {
+		return "worker_missing_execute", ""
+	}
+	if conflict := reservedBy(tb, p.Writes); conflict != "" {
+		return "write_conflict", conflict
+	}
+	return "", ""
+}
+
+func boardPriority(board *taskBoard, id string) (domain.Continuation, bool) {
+	for _, j := range board.Jobs {
+		if j.Worker == id && (j.State == "working" || j.State == "assigned" || j.State == "stopping") {
+			return domain.Continuation{Action: "current", Reason: j.State, Task: j.ID, Version: j.Version}, true
+		}
+	}
+	holds := board.queueStatus()
+	for _, j := range board.Jobs {
+		lead, _, _ := board.department(j.Department)
+		if j.State == "queued" && lead == id {
+			if _, held := holds[j.ID]; !held {
+				return domain.Continuation{Action: "dispatch_existing", Reason: "queued", Task: j.ID, Version: j.Version}, true
+			}
+		}
+	}
+	return domain.Continuation{}, false
+}
+
+func (s *Service) UpcomingWork(ctx context.Context, slug string) ([]domain.UpcomingWork, error) {
+	room, err := s.store.GetRoom(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err = checkWorkChannel(room); err != nil {
+		return nil, err
+	}
+	a := domain.Scope(ctx)
+	if room.Archived || a != nil && (!a.CanWrite(room) || !a.May(domain.WorkPlan) || !a.May(domain.WorkDispatch)) {
+		return nil, domain.NewError(domain.ErrPermissionDenied, "Use a project you manage.", "")
+	}
+	view, err := s.store.Company(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	var board taskBoard
+	if len(view.Board) > 0 {
+		if err = json.Unmarshal(view.Board, &board); err != nil {
+			return nil, err
+		}
+	}
+	plans, err := s.store.VisibleWorkPlans(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	members, err := s.store.ListMembers(ctx, slug, false)
+	if err != nil {
+		return nil, err
+	}
+	roster := map[string]domain.Member{}
+	for _, m := range members {
+		roster[m.MemberID] = s.withListener(m)
+	}
+	out := []domain.UpcomingWork{}
+	for _, row := range plans {
+		p := row.Plan
+		lead, _, found := board.department(p.Department)
+		if a != nil && (!found || lead != p.MemberID || lead != a.Seats[slug]) {
+			continue
+		}
+		planning := roster[p.MemberID]
+		roles := view.WorkRoles[p.MemberID]
+		worker := roster[p.Worker]
+		item := domain.UpcomingWork{Title: p.Title, Department: p.Department, Worker: p.Worker, Listening: worker.ListenerActive}
+		switch {
+		case roomHeld(room):
+			item.Reason = "channel_held"
+		case row.Reason == "planner_access" || !slices.Contains(roles, domain.WorkPlan) || !slices.Contains(roles, domain.WorkDispatch):
+			item.Reason = "planner_access"
+		case !leadCanAssign(&board, p.WorkBrief) || p.GoalVersion != max(1, len(board.Goals)):
+			item.Reason = "scope_changed"
+		case planning.MemberID == "" || planning.Muted || planning.Status == domain.StatusOffline || planning.MCPSessionID == "":
+			item.Reason = "planner_offline"
+		default:
+			if prior, ok := boardPriority(&board, p.MemberID); ok {
+				item.Reason, item.Task = "planner_busy", prior.Task
+				if prior.Action == "dispatch_existing" {
+					item.Reason = "queued"
+				}
+			} else if row.Reason != "" {
+				item.Reason = row.Reason
+			} else {
+				item.Reason, item.Task = workerHold(&board, p, worker, view.WorkRoles)
+				if item.Reason == "" {
+					item.Reason = "ready"
+				}
+			}
+		}
+		out = append(out, item)
+	}
+	if a != nil {
+		fresh, err := s.ResolveAccess(ctx, a.Digest)
+		if err != nil || fresh.ID != a.ID || fresh.ServerID != a.ServerID || fresh.Role != a.Role || !maps.Equal(fresh.Seats, a.Seats) ||
+			!maps.Equal(fresh.Writable, a.Writable) || !slices.Equal(fresh.Work, a.Work) {
+			return nil, domain.NewError(domain.ErrPermissionDenied, "Your project access changed.", "")
+		}
+	}
+	return out, nil
+}
+
 func (s *Service) tryPrepared(ctx context.Context, tb *taskBoard, p domain.PreparedWork, session string, advance bool) (domain.Continuation, error) {
 	result := domain.Continuation{Room: p.Room, PlanID: p.PlanID, Action: "held", Reason: "scope_changed"}
 	if !leadCanAssign(tb, p.WorkBrief) || p.GoalVersion != max(1, len(tb.Goals)) {
@@ -248,12 +362,8 @@ func (s *Service) tryPrepared(ctx context.Context, tb *taskBoard, p domain.Prepa
 			return result, nil
 		}
 	}
-	if tb.occupiedSeats()[p.Worker] {
-		result.Reason = "worker_busy"
-		return result, nil
-	}
 	worker, err := s.store.GetMember(ctx, p.Room, p.Worker)
-	if err != nil || worker.Removed || worker.Muted || worker.Status == domain.StatusOffline || managedClient(worker.ClientType) {
+	if err != nil {
 		result.Reason = "worker_unavailable"
 		return result, nil
 	}
@@ -261,12 +371,8 @@ func (s *Service) tryPrepared(ctx context.Context, tb *taskBoard, p domain.Prepa
 	if err != nil {
 		return result, err
 	}
-	if roles, ok := view.WorkRoles[p.Worker]; ok && !slices.Contains(roles, domain.WorkExecute) {
-		result.Reason = "worker_missing_execute"
-		return result, nil
-	}
-	if conflict := reservedBy(tb, p.Writes); conflict != "" {
-		result.Reason, result.Task = "write_conflict", conflict
+	if hold, task := workerHold(tb, p, worker, view.WorkRoles); hold != "" {
+		result.Reason, result.Task = hold, task
 		return result, nil
 	}
 	if !advance {
