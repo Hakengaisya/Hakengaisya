@@ -26,6 +26,7 @@ import { currentWait, type ListedJob } from "../taskWait";
 import "../styles/company.css";
 import { TaskFollowUps, followUpBlocker, sessionLabel, type FollowUp } from "./TaskFollowUp";
 import { AssignmentEvidence } from "./AssignmentEvidence";
+import { reviewReservation } from "../assignmentEvidence";
 import { changeImpact, latestReplacement } from "../changeImpact";
 import { RequirementsForm, requirementsLabel, readRequirements, type TaskRequirements } from "./TaskRequirements";
 import {
@@ -79,6 +80,7 @@ interface Task extends ReviewData {
   depends_on?: string[];
   waiting_for?: string[];
   blocked_by?: string;
+  review_holds?: Record<string,string>;
   duplicate_of?: string;
   constraints?: string[];
   reviewer?: string;
@@ -309,8 +311,6 @@ export function CompanyDesk({
     jobs.some(
       (j) => executing(j) && (j.worker === id || j.replacement?.worker === id) && j.id !== draft?.job?.id,
     );
-  const reviewHold = (id: string) => draft?.op === "assign" && draft.job?.blocked_by &&
-    jobs.some(j => j.id === draft.job!.blocked_by && j.state === "review" && j.worker === id);
   const unavailableReason = (id: string) => {
     const member = employees.find((m) => m.member_id === id);
     if (!member) return "Removed";
@@ -522,6 +522,7 @@ export function CompanyDesk({
   const unanswered = draft?.job ? view?.unanswered_follow_ups?.[draft.job.id]?.length ?? 0 : 0;
   const followTarget = employees.find(m => m.member_id === draft?.job?.worker);
   const currentJob = jobs.find(j => j.id === draft?.job?.id);
+  const reviewHold = (id: string) => op === "assign" ? reviewReservation(currentJob,jobs,id) : undefined;
   const staleSeats = !!draft?.seatIntent && !currentSeatAction(draft.seatIntent,selectedTeam);
   const staleAssignment = op === "assign" && !!draft?.fromTopology && (!selectedTeam || !mayAssign(selectedTeam) ||
     !matchesAssignment(draft.fromTopology,room.server_id,room.slug,currentJob,board?.goal_version ?? 1));
@@ -1580,7 +1581,7 @@ export function CompanyDesk({
                 <AssignmentEvidence
                   room={room.slug}
                   task={draft.job.id}
-                  held={id => !!reviewHold(id)}
+                  held={reviewHold}
                   version={draft.job.version}
                   revision={view.revision}
                   requirements={draft.job.requirements}
@@ -1622,7 +1623,7 @@ export function CompanyDesk({
                           : !executable(id)
                             ? " · No execution access"
                             : reviewHold(id)
-                              ? " · Waiting on " + draft.job?.blocked_by
+                              ? " · Waiting on " + reviewHold(id)
                               : isBusy(id)
                                 ? " · Busy"
                                 : id === draft.job?.worker

@@ -8,6 +8,18 @@ export type SeatEvidence = {
   accepted: AcceptedUsage;
 };
 
+type ReviewTask = {
+  id: string; state: string; worker: string; department: string;
+  blocked_by?: string; review_holds?: Record<string,string>;
+};
+
+export function reviewReservation(job: ReviewTask | undefined, jobs: ReviewTask[], employee: string) {
+  if (!job || job.state !== "queued" || !job.blocked_by) return;
+  const id = job.review_holds?.[employee] ?? job.blocked_by;
+  return jobs.find(t => t.id === id && t.state === "review" && t.worker === employee &&
+    t.department === job.department)?.id;
+}
+
 export const orders = {
   availability:"Available first",
   accepted:"Most accepted work",

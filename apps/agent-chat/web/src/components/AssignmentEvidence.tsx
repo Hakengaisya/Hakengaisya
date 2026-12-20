@@ -14,7 +14,7 @@ interface Report {
 }
 
 export function AssignmentEvidence({ room, task, version, revision, requirements, name, roster, held }: {
-  held: (id: string) => boolean;
+  held: (id: string) => string | undefined;
   room: string;
   task: string;
   version: number;
@@ -76,9 +76,10 @@ export function AssignmentEvidence({ room, task, version, revision, requirements
         {!rows.length && <small>No employee is currently available.</small>}
         {rows.map(row => {
           const a = row.accepted;
+          const review = row.availability === "review_hold" && held(row.member);
           return (
             <article key={row.member} data-available={row.availability === "available"}>
-              <header><b>{name(row.member)}</b><small>{row.availability === "no_execute" ? "No execution access" : row.availability.replaceAll("_", " ")}</small></header>
+              <header><b>{name(row.member)}</b><small>{review ? "Waiting on " + review : row.availability === "no_execute" ? "No execution access" : row.availability.replaceAll("_", " ")}</small></header>
               {row.submissions ? (
                 <>
                   <small>{count(a.tasks)} accepted · {count(row.submissions)} submitted · {count(row.rework)} resubmitted ({(row.rework / row.submissions).toLocaleString(undefined,{style:"percent",maximumFractionDigits:1})})</small>

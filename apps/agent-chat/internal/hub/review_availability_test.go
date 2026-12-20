@@ -1,7 +1,9 @@
 package hub
 
 import (
+	"context"
 	"encoding/json"
+	"maps"
 	"testing"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
@@ -24,6 +26,61 @@ func TestComparisonRequiresAnExecutionGrantForInvitedSeats(t *testing.T) {
 			t.Fatalf("%s: got %s, want %s", ids[i], rows[i].Availability, expect)
 		}
 	}
+}
+
+func TestReviewReservationsIdentifyEachProducerWithinOneWorkspace(t *testing.T) {
+	const data = `{"departments":[{"id":"D1","lead":"boss","staff":["a","b"]}],"jobs":[
+		{"id":"T1","state":"working","department":"D1","worker":"busy","writes":["docs/preface"]},
+		{"id":"T2","state":"review","department":"D1","worker":"a","writes":["DOCS/first"]},
+		{"id":"T3","state":"review","department":"D1","worker":"b","writes":["docs/next/page"]},
+		{"id":"T4","state":"review","department":"D1","worker":"a","writes":["docs/end"]},
+		{"id":"T5","state":"review","department":"D1","worker":"c","workspace":{"path_key":"isolated"},"writes":["docs"]},
+		{"id":"T6","state":"review","department":"D1","worker":"d","writes":["docs-archive"]},
+		{"id":"T7","state":"review","department":"D2","worker":"e","writes":["docs/legacy"]},
+		{"id":"T8","state":"queued","department":"D1","title":"Assemble manual","writes":["docs"],"review_holds":{"stale":"T1"}}
+	]}`
+	var board taskBoard
+	if err := json.Unmarshal([]byte(data), &board); err != nil {
+		t.Fatal(err)
+	}
+	if block := board.queueStatus()["T8"].BlockedBy; block != "T1" {
+		t.Fatalf("changed the first blocker: %s", block)
+	}
+	want := map[string]string{"a": "T2", "b": "T3"}
+	if got := board.reviewReservations(7); !maps.Equal(got, want) {
+		t.Fatalf("wrong reservations: %v", got)
+	}
+	view := domain.CompanyView{Board: json.RawMessage(data)}
+	check := func(a *domain.Access, expected map[string]string) {
+		t.Helper()
+		ctx := context.Background()
+		if a != nil {
+			ctx = domain.WithAccess(ctx, a)
+		}
+		visible, err := publicCompany(ctx, "dev", view)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result struct {
+			Jobs []struct {
+				Reviews map[string]string `json:"review_holds"`
+			} `json:"jobs"`
+		}
+		if err := json.Unmarshal(visible.Board, &result); err != nil {
+			t.Fatal(err)
+		}
+		if got := result.Jobs[7].Reviews; !maps.Equal(got, expected) {
+			t.Fatalf("unexpected reservations: %v", got)
+		}
+	}
+	check(nil, want)
+	lead := &domain.Access{Role: "lead", Seats: map[string]string{"dev": "boss"}, Writable: map[string]bool{"dev": true}, Work: []string{domain.WorkDispatch}}
+	check(lead, want)
+	lead.Seats["dev"] = "other"
+	check(lead, nil)
+	lead.Seats["dev"] = "boss"
+	lead.Work = []string{domain.WorkPlan}
+	check(lead, nil)
 }
 
 func TestReviewReservesScopeWithoutOccupyingProducer(t *testing.T) {

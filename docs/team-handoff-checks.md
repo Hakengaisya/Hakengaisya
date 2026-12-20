@@ -153,6 +153,7 @@ Hold a disposable staging directory open without delete sharing. Release it duri
 1. Create comparable deliveries in a disposable channel. Give one employee a reported zero cost, another a shorter duration and another no measurements. Keep one employee busy and one on the review panel.
 2. In **Assign**, order by cost, time, input, accepted work, resubmission share and cache rate. Verify that missing values sort last, ties keep the original team order and coverage reflects accepted work with complete data.
 3. Filter to available employees and check the separate assignment selector. No comparison action should preselect an employee, reserve work or submit a change. Check a stale response after a role change and verify another department cannot see private evidence.
+4. Submit separate pages from two employees for review. Queue a task covering both pages and a task outside those paths. Inspect the first task in Work, HTTP and MCP across a restart. Check both reviews are identified separately and the unrelated task remains available. Accept one page and return the other while keeping the assignment dialog open. Verify the selector refreshes after each decision without submitting or preselecting anyone.
 
 ## D14 · Reported usage for a handoff or replacement
 

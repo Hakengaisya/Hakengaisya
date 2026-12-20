@@ -467,6 +467,24 @@ func (tb *taskBoard) queueStatus() map[string]taskHold {
 	return held
 }
 
+// The queue reports the first conflict. Assignment also needs each producer's own review.
+func (tb *taskBoard) reviewReservations(index int) map[string]string {
+	job := tb.Jobs[index]
+	var held map[string]string
+	for _, other := range tb.Jobs {
+		if other.State != "review" || other.Worker == "" || other.Department != job.Department ||
+			other.Workspace.PathKey != job.Workspace.PathKey || held[other.Worker] != "" ||
+			!writePathsOverlap(job.Writes, other.Writes) {
+			continue
+		}
+		if held == nil {
+			held = make(map[string]string)
+		}
+		held[other.Worker] = other.ID
+	}
+	return held
+}
+
 func normalizeScopePath(path string) string {
 	return strings.ToLower(strings.TrimRight(strings.ReplaceAll(path, "\\", "/"), "/"))
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { evidenceValue, orderEvidence, type SeatEvidence, type Order } from "../src/assignmentEvidence.ts";
+import { evidenceValue, orderEvidence, reviewReservation, type SeatEvidence, type Order } from "../src/assignmentEvidence.ts";
 
 const unknown: SeatEvidence = {
   member:"first",availability:"available",submissions:0,rework:0,
@@ -27,6 +27,19 @@ test("metric choice changes order, keeps unknown last and distinguishes observed
   assert.equal(evidenceValue(unknown,"rework"),null);
   assert.equal(evidenceValue(first,"rework"),.25);
   assert.deepEqual(rows,[unknown,first,second]);
+});
+
+test("employee review holds follow the current board and identify each overlapping review", () => {
+  const a = {id:"T1",state:"review",worker:"sam",department:"D2"};
+  const b = {...a,id:"T2",worker:"ash"};
+  const q = {...a,id:"T3",worker:"",state:"queued",blocked_by:a.id,review_holds:{sam:a.id,ash:b.id}};
+  assert.equal(reviewReservation(q,[a,b],"sam"),a.id);
+  assert.equal(reviewReservation(q,[a,b],"ash"),b.id);
+  assert.equal(reviewReservation(q,[a,b],"lee"),undefined);
+  assert.equal(reviewReservation(q,[a,{...b,state:"accepted"}],"ash"),undefined);
+  assert.equal(reviewReservation(q,[a,{...b,department:"D4"}],"ash"),undefined);
+  assert.equal(reviewReservation({...q,blocked_by:undefined},[a,b],"ash"),undefined);
+  assert.equal(reviewReservation({...q,review_holds:undefined},[a,b],"sam"),a.id);
 });
 
 test("eligibility remains authoritative and equal metrics retain team order", () => {

@@ -102,6 +102,7 @@ type Board = {
       state: string;
       waiting_for?: string[];
       blocked_by?: string;
+      review_holds?: Record<string, string>;
       duplicate_of?: string;
       reuse?: boolean;
       change_request?: { actor: string; version: number; revision: number };
@@ -3171,6 +3172,125 @@ test('compact Work updates return the selected task without repeating the channe
   }
   assert.equal((await staff.tool('company_board', {})).board.jobs.length, 6);
   assert.ok(Buffer.byteLength(JSON.stringify(item)) < Buffer.byteLength(JSON.stringify(normal)));
+});
+
+test('assignment evidence follows each overlapping review across restart and decisions', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'review-reservations-')), 'room.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Editor');
+  const other = await hub.invite('Editorial director');
+  const workers = [await hub.invite('Rory', 'worker'), await hub.invite('Jo', 'worker')];
+  await other.act({ op: 'open', title: 'Print issue' });
+  const department = (
+    await other.act({ op: 'department', member: lead.member, title: 'Editorial', capacity: 2 })
+  ).receipt?.id;
+  assert.ok(department);
+  for (const who of workers) await lead.act({ op: 'staff', department, member: who.member });
+  const create = async (title: string, scope: string, worker?: string) => {
+    const id = (
+      await lead.act({
+        op: 'create',
+        title,
+        department,
+        acceptance: 'Verified',
+        worker,
+        writes: [scope],
+      })
+    ).receipt?.id;
+    assert.ok(id);
+    return id;
+  };
+  const ids: string[] = [];
+  for (const [i, who] of workers.entries()) {
+    const id = await create(`Proof ${i}`, `private-print/page${i}`, who.member);
+    ids.push(id);
+    await who.act({ op: 'start', id, version: 1 });
+    await who.act({
+      op: 'submit',
+      id,
+      version: 2,
+      result: 'Draft',
+      evidence: 'Checked',
+      usage: { cost_usd: 0.3, input_tokens: 200, output_tokens: 20 },
+    });
+  }
+  const target = await create('Publish', 'PRIVATE-PRINT');
+  const unrelated = await create('Publish index', 'private-print-index');
+  type Member = { member: string; availability: string; submissions: number };
+  type Report = { members: Member[] };
+  const queued = async (token?: string) =>
+    (await hub.request<Board>('rooms/general/company', 'GET', undefined, token)).board.jobs.find(
+      (job) => job.id === target,
+    );
+  const report = async (id: string, token?: string) =>
+    hub.request<Report>(`rooms/general/company?compare_task=${id}`, 'GET', undefined, token);
+  const expected = { [workers[0].member]: ids[0], [workers[1].member]: ids[1] };
+  const inspect = async (manager: Pick<typeof lead, 'tool'>) => {
+    const saved = await hub.owner();
+    const current = await manager.tool('company_board', { compare_task: target });
+    assert.deepEqual(await report(target), current);
+    assert.deepEqual(await report(target, lead.token), current);
+    assert.doesNotMatch(
+      JSON.stringify(current),
+      /private-print|conversation_ref|workspace|binding|Draft|Checked/i,
+    );
+    assert.deepEqual((await queued())?.review_holds, expected);
+    assert.deepEqual((await queued(lead.token))?.review_holds, expected);
+    assert.equal((await queued(other.token))?.review_holds, undefined);
+    assert.equal((await queued(workers[0].token))?.review_holds, undefined);
+    assert.equal((await queued())?.blocked_by, ids[0]);
+    for (const who of workers) {
+      const row = current.members.find((r: Member) => r.member === who.member);
+      assert.equal(row.availability, 'review_hold');
+      assert.equal(row.submissions, 1);
+      assert.equal(
+        (await report(unrelated)).members.find((r) => r.member === who.member)?.availability,
+        'available',
+      );
+    }
+    assert.equal((await hub.owner()).revision, saved.revision);
+  };
+  await inspect(lead);
+  await assert.rejects(report(target, other.token), /department lead/);
+  for (const who of workers)
+    await assert.rejects(
+      lead.act({ op: 'assign', id: target, version: 1, worker: who.member }),
+      /under review/,
+    );
+  await hub.stop();
+  hub = await launch(db);
+  const editor = await hub.join('Editor', lead.token);
+  await hub.join('Rory', workers[0].token);
+  await hub.join('Jo', workers[1].token);
+  await inspect(editor);
+  await editor.act({
+    op: 'accept',
+    id: ids[0],
+    version: 3,
+    note: 'Reviewed',
+    evidence: 'Confirmed',
+  });
+  assert.deepEqual((await queued())?.review_holds, { [workers[1].member]: ids[1] });
+  assert.deepEqual(
+    (await report(target)).members.slice(1).map((r) => r.availability),
+    ['available', 'review_hold'],
+  );
+  await editor.act({
+    op: 'return',
+    id: ids[1],
+    version: 3,
+    note: 'Fix the page',
+    evidence: 'Margins',
+  });
+  assert.equal((await queued())?.review_holds, undefined);
+  assert.deepEqual(
+    (await report(target)).members.slice(1).map((r) => r.availability),
+    ['available', 'available'],
+  );
+  assert.equal((await queued())?.state, 'queued');
 });
 
 test('assignment evidence compares only the direct team and the same declared work', {

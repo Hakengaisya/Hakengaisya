@@ -81,6 +81,14 @@ func (s *Service) CompareAssignments(ctx context.Context, slug, task string) (do
 		return empty, err
 	}
 	result := compareSeats(&board, job.Department, ids, requirements, members, events, job.ReviewPolicy, view.WorkRoles)
+	if hold.BlockedBy != "" {
+		reviews := board.reviewReservations(idx)
+		for i, row := range result {
+			if row.Availability == "available" && reviews[row.Member] != "" {
+				result[i].Availability = "review_hold"
+			}
+		}
+	}
 	snapshot, err := s.store.Company(ctx, room.Slug)
 	if err != nil {
 		return empty, err

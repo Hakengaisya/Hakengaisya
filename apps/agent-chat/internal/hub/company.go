@@ -107,10 +107,22 @@ func publicCompany(ctx context.Context, slug string, view domain.CompanyView) (d
 	if err := json.Unmarshal(board["jobs"], &tasks.Jobs); err != nil {
 		return domain.CompanyView{}, err
 	}
+	managed := make(map[string]bool)
+	if a != nil && a.Writable[slug] && a.May(domain.WorkDispatch) && len(board["departments"]) > 0 {
+		if err := json.Unmarshal(board["departments"], &tasks.Departments); err != nil {
+			return domain.CompanyView{}, err
+		}
+		for _, team := range tasks.Departments {
+			if team.Lead != "" && team.Lead == a.Seats[slug] {
+				managed[team.ID] = true
+			}
+		}
+	}
 	holds := tasks.queueStatus()
 	for i, job := range jobs {
 		delete(job, "waiting_for")
 		delete(job, "blocked_by")
+		delete(job, "review_holds")
 		delete(job, "duplicate_of")
 		current := tasks.Jobs[i]
 		if receipt := view.Receipt; receipt != nil && receipt.ID != "" && receipt.ID == current.ID {
@@ -124,6 +136,11 @@ func publicCompany(ctx context.Context, slug string, view domain.CompanyView) (d
 		}
 		if hold.BlockedBy != "" {
 			job["blocked_by"], _ = json.Marshal(hold.BlockedBy)
+			if a == nil || managed[current.Department] {
+				if reviews := tasks.reviewReservations(i); len(reviews) != 0 {
+					job["review_holds"], _ = json.Marshal(reviews)
+				}
+			}
 		}
 		if hold.DuplicateOf != "" {
 			job["duplicate_of"], _ = json.Marshal(hold.DuplicateOf)
