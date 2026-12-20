@@ -11,5 +11,8 @@ test("incoming briefs separate readiness from listening and start authority", ()
     assert.equal(description.ready,false);
     assert.ok(description.hint);
   }
+  const pending = describePlan({...plan,reason:"todo_pending"});
+  assert.equal(pending.ready,false);
+  assert.match(pending.hint,/Other ready lists/);
   assert.equal(describePlan({...plan,reason:"worker_missing_execute"}).label,"Execution role required");
 });

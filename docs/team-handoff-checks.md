@@ -81,6 +81,11 @@ Use a disposable project for the first run. Give each participant a separate, sc
 1. Add a pending entry with prose, nested checks, a checked parent, a repeated leaf label and a fenced example. Verify source line numbers, parent labels and incomplete leaves in both the planning inbox and Route to roadmap. Test a long title and a list with more than three leaves.
 2. Select a leaf, edit the title, then update the source from another client. Confirm the dialog retains the local edit and disables submission. Reopen, write destination-safe details and an acceptance check, then route. Verify that no private notes moved, no task started and no duplicate is suggested for the same round.
 
+## D55 · Independent Todo lists
+
+1. Prepare two deliveries for a list that still has a Todo and one for a different empty list. Inspect as lead. Verify the empty list is ready and both deliveries for the other list remain on hold. Repeat with a queued Work item or an assignment to the lead. Existing actionable Work takes precedence.
+2. Advance concurrently and verify that only the eligible list receives a single assignment. Repeat from a quiet wait across a restart. Verify the original Todo, other active dispatch and read position are unchanged. Inspect again and confirm the original pending Todo is still the next action.
+
 ## D56 · Quiet continuation
 
 1. Use a disposable Hub with a joined lead, two workers and separate source and Todo channels. Prepare a pending item with an exact revision and scope. Verify an inbox read and a plain timeout create nothing. Rejoin after restart, enable continuation on an all-channel wait and send no chat. Verify one Todo, one source route, one assigned Work ticket and a separate worker start.

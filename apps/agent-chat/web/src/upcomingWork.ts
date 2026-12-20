@@ -11,7 +11,7 @@ const reasons = new Map<string, [string,string]>([
   ["checklist_held", ["Checklist on hold", "Check both lists for a pause or a turn limit."]],
   ["scope_changed", ["Scope changed", "Check the goal and reporting line before preparing another brief."]],
   ["source_changed", ["Roadmap changed", "Review the latest source and withdraw the outdated plan."]],
-  ["todo_pending", ["Existing Todo", "Check the current Todo list before refilling it."]],
+  ["todo_pending", ["Existing Todo", "Finish this list first. Other ready lists can continue."]],
   ["queued", ["Queued task first", "Assign or claim the existing task."]],
   ["worker_busy", ["Employee busy", "Wait for the current execution to finish or choose a different employee."]],
   ["worker_missing_execute", ["Execution role required", "Check the employee's current work roles."]],

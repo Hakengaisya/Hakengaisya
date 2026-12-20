@@ -205,20 +205,32 @@ func (s *Service) ContinueWork(ctx context.Context, room, id, session string, ad
 		}
 		return out, nil
 	}
-	var first domain.Continuation
+	var fallback domain.Continuation
+	pending := make(map[string]bool)
 	for _, p := range plans {
+		if pending[p.TodoRoom] {
+			continue
+		}
 		next, err := s.tryPrepared(ctx, board, p, session, advance)
 		if err != nil {
 			return domain.Continuation{}, err
 		}
-		if next.Action != "held" {
+		switch next.Action {
+		case "dispatch_existing":
+			// A pending Todo takes priority only in its own destination.
+			pending[p.TodoRoom] = true
+			if fallback.Action != "dispatch_existing" {
+				fallback = next
+			}
+		case "held":
+			if fallback.Action == "" {
+				fallback = next
+			}
+		default:
 			return next, nil
 		}
-		if first.Room == "" {
-			first = next
-		}
 	}
-	return first, nil
+	return fallback, nil
 }
 
 func workerHold(tb *taskBoard, p domain.PreparedWork, worker domain.Member, roles map[string][]string) (string, string) {

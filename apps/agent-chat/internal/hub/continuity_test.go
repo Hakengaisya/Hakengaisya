@@ -333,6 +333,138 @@ func TestUpcomingWorkIsScopedAndNeverAdvances(t *testing.T) {
 	check(owner, "planner_access")
 }
 
+func TestContinuationRespectsExistingBoardWorkBeforeRefill(t *testing.T) {
+	for _, state := range []string{"queued", "assigned"} {
+		t.Run(state, func(t *testing.T) {
+			h, ctx, b := workPlanFixture(t)
+			if _, err := h.svc.PrepareWork(ctx, b, "lead"); err != nil {
+				t.Fatal(err)
+			}
+			job := map[string]any{"op": "create", "department": b.Department, "title": "Existing task", "acceptance": "Proof", "writes": []string{}}
+			action := "dispatch_existing"
+			if state == "assigned" {
+				job["worker"] = b.MemberID
+				action = "current"
+			}
+			body, _ := json.Marshal(job)
+			current, err := h.svc.CompanyAction(ctx, b.Room, b.MemberID, "lead", false, body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, write := range []bool{false, true} {
+				step, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", write)
+				if err != nil || step.Action != action || step.Task != current.Receipt.ID {
+					t.Fatalf("existing work bypassed: %+v %v", step, err)
+				}
+			}
+			if items, err := h.svc.Roadmap(ctx, b.TodoRoom); err != nil || len(items) != 0 {
+				t.Fatalf("unexpected refill: %+v %v", items, err)
+			}
+		})
+	}
+}
+
+func TestContinuationChecksIndependentTodoLists(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	owner := context.Background()
+	lead := domain.Scope(ctx)
+	other, err := h.svc.EnsureChannel(owner, domain.EnsureChannelInput{
+		Channel: domain.Channel{ChannelType: "roadmap"}, Key: "second", Title: "Second", Members: []string{lead.Seats["general"]},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := h.svc.ResolveAccess(owner, lead.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx = domain.WithAccess(owner, fresh)
+	add := func(slug, title string) domain.RoadmapItem {
+		t.Helper()
+		items, err := h.svc.UpdateRoadmap(ctx, slug, []domain.RoadmapChange{{Op: "add", Title: &title}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range items {
+			if item.Title == title {
+				return item
+			}
+		}
+		t.Fatalf("missing %s", title)
+		return domain.RoadmapItem{}
+	}
+	pending := add(b.TodoRoom, "Already scheduled")
+	prepare := func(title, destination string) string {
+		t.Helper()
+		item := add(b.SourceRoom, title)
+		brief := b
+		brief.Title, brief.Item, brief.TodoRoom = title, item.ID, destination
+		brief.ExpectedUpdatedAt = item.UpdatedAt.Format(time.RFC3339Nano)
+		plan, err := h.svc.PrepareWork(ctx, brief, "lead")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plan.PlanID
+	}
+	first := prepare("Next print proof", b.TodoRoom)
+	prepare("Another print proof", b.TodoRoom)
+	ready := prepare("Tablet proof", other.Room.Slug)
+	advance := func(write bool) domain.Continuation {
+		t.Helper()
+		step, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", write)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return step
+	}
+	queue, err := h.svc.UpcomingWork(ctx, b.Room)
+	if err != nil || len(queue) != 3 || queue[0].Reason != "todo_pending" || queue[1].Reason != "todo_pending" || queue[2].Reason != "ready" {
+		t.Fatalf("queue: %+v %v", queue, err)
+	}
+	if step := advance(false); step.Action != "advance" || step.PlanID != ready {
+		t.Fatalf("wrong preview: %+v", step)
+	}
+	if items, err := h.svc.Roadmap(ctx, other.Room.Slug); err != nil || len(items) != 0 {
+		t.Fatalf("preview changed Todo: %+v %v", items, err)
+	}
+	type result struct {
+		step domain.Continuation
+		err  error
+	}
+	results := make(chan result, 2)
+	for range 2 {
+		go func() {
+			step, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", true)
+			results <- result{step, err}
+		}()
+	}
+	assigned := 0
+	for range 2 {
+		out := <-results
+		if out.err != nil {
+			t.Fatal(out.err)
+		}
+		if out.step.Action == "assigned" {
+			assigned++
+			if out.step.PlanID != ready {
+				t.Fatalf("wrong plan: %+v", out.step)
+			}
+		}
+	}
+	if assigned != 1 {
+		t.Fatalf("independent assignments: %d", assigned)
+	}
+	if step := advance(true); step.Action != "dispatch_existing" || step.Todo != pending.ID || step.PlanID != first {
+		t.Fatalf("existing Todo lost priority: %+v", step)
+	}
+	if items, err := h.svc.Roadmap(ctx, b.TodoRoom); err != nil || len(items) != 1 || items[0].ID != pending.ID || len(items[0].Tasks) != 0 {
+		t.Fatalf("original list changed: %+v %v", items, err)
+	}
+	if items, err := h.svc.Roadmap(ctx, other.Room.Slug); err != nil || len(items) != 1 || len(items[0].Tasks) != 1 || items[0].Title != "Tablet proof" {
+		t.Fatalf("wrong new tasks: %+v %v", items, err)
+	}
+}
+
 func TestContinuationChecksExistingTodoSourceAndAuthority(t *testing.T) {
 	h, ctx, b := workPlanFixture(t)
 	if _, err := h.svc.PrepareWork(ctx, b, "wrong"); err == nil {

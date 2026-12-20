@@ -1706,6 +1706,7 @@ test('a quiet all-channel wait refills Todo once and preserves the assignment ac
     ).room.slug;
   const source = await checklist('Design');
   const todo = await checklist('Todo');
+  const blockedList = await checklist('Print');
   await lead.act({ op: 'open', title: 'Review the new catalog' });
   const department = (
     await lead.act({ op: 'department', title: 'Production', member: lead.member, capacity: 1 })
@@ -1758,7 +1759,31 @@ test('a quiet all-channel wait refills Todo once and preserves the assignment ac
     { title: 'Read the proof', line: 3, parents: ['Print'] },
   ]);
   assert.doesNotMatch(JSON.stringify(candidate.continuation), /Source-only research|Example/);
-  assert.equal((await lead.tool('continue_work', prepare)).action, 'prepared');
+  const blocked = (
+    await lead.tool('update_roadmap', {
+      room: blockedList,
+      changes: [{ op: 'add', title: 'Existing delivery' }],
+    })
+  ).items[0];
+  const heldSource = (
+    await lead.tool('update_roadmap', {
+      room: source,
+      changes: [{ op: 'add', title: 'Check a printed copy' }],
+    })
+  ).items[1];
+  const deferred = await lead.tool('continue_work', {
+    ...prepare,
+    item: heldSource.id,
+    expected_updated_at: heldSource.updated_at,
+    todo_room: blockedList,
+    title: 'Print proof',
+  });
+  assert.equal(deferred.action, 'prepared');
+  const ready = await lead.tool('continue_work', prepare);
+  assert.equal(ready.action, 'prepared');
+  const preview = await lead.tool('continue_work', { op: 'inspect', member_id: lead.member });
+  assert.equal(preview.plan_id, ready.plan_id);
+  assert.equal(preview.action, 'advance');
   const queue = (token = 'local-company-owner') =>
     hub.request<{ items: { title: string; reason: string }[] }>(
       'rooms/general/upcoming-work',
@@ -1767,8 +1792,13 @@ test('a quiet all-channel wait refills Todo once and preserves the assignment ac
       token,
     );
   const snapshot = await queue();
-  assert.equal(snapshot.items[0].title, prepare.title);
-  assert.equal(snapshot.items[0].reason, 'ready');
+  assert.deepEqual(
+    snapshot.items.map((entry) => [entry.title, entry.reason]),
+    [
+      ['Print proof', 'todo_pending'],
+      [prepare.title, 'ready'],
+    ],
+  );
   assert.deepEqual(await queue(lead.token), snapshot);
   await assert.rejects(queue(worker.token), /FORBIDDEN/);
   for (const secret of [prepare.acceptance, prepare.details, item.id, source, todo]) {
@@ -1784,7 +1814,12 @@ test('a quiet all-channel wait refills Todo once and preserves the assignment ac
   const advanced = await wait(planner, true);
   assert.equal(advanced.timed_out, true);
   assert.equal(advanced.continuation.action, 'assigned');
-  assert.deepEqual((await queue()).items, []);
+  assert.equal(advanced.continuation.plan_id, ready.plan_id);
+  const remaining = (await queue()).items;
+  assert.deepEqual(
+    remaining.map((entry) => entry.reason),
+    ['todo_pending'],
+  );
   const work = (await producer.inbox()).items[0];
   assert.equal(work.action, 'start');
   assert.equal(work.id, advanced.continuation.task);
@@ -1799,7 +1834,17 @@ test('a quiet all-channel wait refills Todo once and preserves the assignment ac
   const again = await hub.join('Planner', lead.token);
   const returning = await hub.join('Reviewer', worker.token);
   const quiet = await wait(again, true);
-  assert.notEqual(quiet.continuation?.action, 'assigned');
+  assert.equal(quiet.continuation?.action, 'dispatch_existing');
+  assert.equal(quiet.continuation?.plan_id, deferred.plan_id);
+  assert.equal(quiet.continuation?.todo, blocked.id);
+  const originalList = await again.tool('read_roadmap', { room: blockedList });
+  assert.deepEqual(originalList.items, [blocked]);
+  await again.tool('continue_work', {
+    op: 'withdraw',
+    member_id: again.member,
+    plan_id: deferred.plan_id,
+  });
+  assert.deepEqual((await queue()).items, []);
   assert.equal((await hub.owner()).board.jobs.length, 1);
   assert.equal((await again.tool('read_roadmap', { room: todo })).items.length, 1);
   const follow = (
@@ -1807,7 +1852,7 @@ test('a quiet all-channel wait refills Todo once and preserves the assignment ac
       room: source,
       changes: [{ op: 'add', title: 'Check the final index' }],
     })
-  ).items[1];
+  ).items[2];
   await again.tool('continue_work', {
     ...prepare,
     item: follow.id,
