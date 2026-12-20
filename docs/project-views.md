@@ -14,6 +14,12 @@ The selector offers **All projects** and the project views that include at least
 
 Select an employee, team or task to follow its current **Reporting line**. Each seat belongs to its own channel. For a departmental transfer, **Handoff responsibility** lists the two current leads. The receiving lead controls local assignment. A change of lead does not rewrite historical authorship. Review and approval still follow the task policy.
 
+## Check a wake notice
+
+In **People**, use **Unread wake notices** to see the latest outstanding notice for each auto-wake seat. Choose **Check resume outcome** to narrow the list to failed attempts, client exits without a read receipt and unconfirmed runs. A stored running attempt is unconfirmed when the current Hub cannot match it to a local run. Check the original client before considering a retry. No attempt recorded can also mean a listener is handling the message.
+
+Open the notice in its original channel. For an answer kept off the timeline, open its question card instead. A later eligible notice replaces the earlier pointer. Reading through the notice clears it. An exit, a read and a reply are separate events. Loading the graph does not acknowledge messages or start a client.
+
 ## Inspect Work roles
 
 Choose **People**, select a person and inspect **Work roles** under each visible channel. Owners and leads can check other seats in their channels. Other employees see only their own role sets. An empty grant is shown explicitly. A hidden grant says nothing about the person's permissions. Chat-only clients cannot take Work.

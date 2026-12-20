@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ahead, deliveryMatches, listenerState, dependencies, handoffTeams, jobKey, matchesRevision, reportingLine, revisionIntent, staffCapacity, summarize, waitLinks, type Project, type Seat, type Task } from "../src/workTopology.ts";
+import { ahead, deliveryMatches, listenerState, dependencies, handoffTeams, jobKey, matchesRevision, reportingLine, revisionIntent, staffCapacity, summarize, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
 
 function seat(room: string, extra: Partial<Seat> = {}): Seat {
   return { room, member_id: room + "-member", status: "online", listener_active: true,
@@ -17,6 +17,29 @@ function inspect(rooms: Project[], seats = rooms.map(r => seat(r.room))) {
   return summarize({ server_id:"home", rooms, people:[{id:"one",name:"Person",seats}] },
     w => w.reason === "worker_idle");
 }
+
+test("wake evidence is local to the seat and disappears on read", () => {
+  const make = (state: string,seq=7,read=5) => seat("dev",{delivery:{read,delivered:6,listener_started:true,auto_wake:true,wake:{seq,state}}});
+  const other = seat("other");
+  for (const state of ["unattempted","running","interrupted","failed","finished"]) {
+    const current = make(state);
+    assert.equal(wakeReceipt(current)?.seq,7);
+    const linked = (visible_seq:number) => wakeReceipt(seat("dev",{delivery:{...current.delivery!,wake:{state,seq:7,visible_seq}}}))?.link;
+    assert.equal(linked(3),3);
+    assert.equal(linked(7),7);
+    assert.equal(linked(0),undefined);
+    assert.equal(linked(9),undefined);
+    assert.equal(deliveryMatches([current,other],"","wake"),true);
+    assert.equal(deliveryMatches([current,other],"other","wake"),false);
+    assert.equal(deliveryMatches([current],"dev","check"),!["unattempted","running"].includes(state));
+    assert.equal(wakeReceipt(make(state,7,7)),undefined);
+    assert.equal(wakeReceipt({...current,muted:true}),undefined);
+    assert.equal(wakeReceipt({...current,status:"offline"}),undefined);
+  }
+  for (const invalid of [make("other"),make("failed",1.5,0),make("failed",9,-1),make("failed",Number.MAX_SAFE_INTEGER+1)])
+    assert.equal(wakeReceipt(invalid),undefined);
+  assert.equal(wakeReceipt(other),undefined);
+});
 
 test("delivery positions are independent of a listener, an active turn and another channel", () => {
   const delivery = {read:3,delivered:9,auto_wake:false,listener_started:true};

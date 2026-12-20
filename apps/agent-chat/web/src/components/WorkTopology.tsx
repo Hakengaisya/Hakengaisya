@@ -9,7 +9,7 @@ import { messageAge } from "../messageTime";
 import { workRoles } from "../workRoles";
 import type { Server } from "../types/domain";
 import {
-  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, handoffTeams, jobKey, listenerState, reportingLine, revisionIntent, seatKey, staffCapacity, statusText, summarize, taskState, waitLinks,
+  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, handoffTeams, jobKey, listenerState, reportingLine, revisionIntent, seatKey, staffCapacity, statusText, summarize, taskState, waitLinks, wakeReceipt,
   type Department, type Employee, type Job, type Model, type Project, type RevisionIntent, type Snapshot, type State, type TopologyTarget,
 } from "../workTopology";
 import "../styles/work-topology.css";
@@ -296,12 +296,21 @@ function Inspector({ model, data, selected, pick, openWork, openMessage, owner }
       {person.seats.map(s => {
         const p = data.rooms.find(r => r.room === s.room);
         if (!p) return null;
+        const wake = wakeReceipt(s);
         const roles = p.departments.filter(d => d.lead === s.member_id || d.staff.includes(s.member_id));
         return <div key={s.room} className="wt-detail-item">
           <button onClick={() => pick(roomKey(p))}>{p.title}<ChevronRight size={14} /></button>
           <small>{listenerState(s)}
             {p.held && " · On hold"}{s.muted && s.status === "offline" && " · Muted"}{s.muted && s.listener_active && " · Listening"}
             {s.chat_only ? " · Chat only" : !s.can_execute && " · No execution role"}</small>
+          {wake && <div className="wt-wake" data-check={wake.needsCheck}>
+            <strong>{wake.label}</strong>
+            {wake.recorded && <small title={wake.recorded}>{messageAge(wake.recorded,Date.now())}</small>}
+            {wake.link ? <button onClick={() => openMessage(s.room,wake.link!)}>
+              {wake.link === wake.seq ? "Open wake notice" : "Open question"} #{wake.link}<ArrowUpRight size={13}/>
+            </button> : <small>Source unavailable</small>}
+            {wake.needsCheck && <small>Check the original client before retrying.</small>}
+          </div>}
           {s.work_roles && !s.chat_only && <div className="wt-roles">
             <small>Work roles</small>
             {s.work_roles.length ? <ul aria-label={"Work roles in " + p.title}>
@@ -535,6 +544,10 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openHisto
         onChange={e => {setDelivery(e.target.value);pick("");}}>
         <option value="">All statuses</option>
         {people.some(p => p.seats.some(s => s.delivery)) && <option value="gap">Delivery ahead of read</option>}
+        {people.some(p => p.seats.some(s => s.delivery)) && <>
+          <option value="wake">Unread wake notices</option>
+          <option value="check">Check resume outcome</option>
+        </>}
         <option value="listening">Listening</option>
         <option value="no_wait">No active wait</option>
         <option value="offline">Offline</option>
@@ -563,7 +576,9 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openHisto
             <span className="wt-symbol">{Array.from(p.name)[0]}</span>
             <span className="wt-name"><strong>{p.name}</strong><small>{p.seats.length} {p.seats.length === 1 ? "channel" : "channels"}
               {deliveryMatches(p.seats,channel,"listening") && " · Listening"}</small>
-              {deliveryMatches(p.seats,channel,"gap") && <small className="wt-gap-label">Delivery ahead of read</small>}</span>
+              {deliveryMatches(p.seats,channel,"check") ? <small className="wt-gap-label">Check resume outcome</small>
+                : deliveryMatches(p.seats,channel,"gap") ? <small className="wt-gap-label">Delivery ahead of read</small>
+                : deliveryMatches(p.seats,channel,"wake") && <small>Unread wake notice</small>}</span>
             <span className="wt-work">
               {p.execution.map(j => <span key={jobKey(j)}>{j.project.title} · {j.task.id} {j.task.title}
                 {j.blocked && <small>{reason(j)}</small>}</span>)}

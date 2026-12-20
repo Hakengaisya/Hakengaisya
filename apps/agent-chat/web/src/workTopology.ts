@@ -2,16 +2,37 @@ import type { WaitReason } from "./taskWait";
 import type { WorkRole } from "./types/domain";
 import type { ProjectView } from "./projectViews";
 
+const wakeLabels = new Map([
+  ["unattempted", "No attempt recorded"],
+  ["running", "Resume in progress"],
+  ["interrupted", "Resume unconfirmed"],
+  ["failed", "Resume failed"],
+  ["finished", "Exited without a read receipt"],
+]);
+
 export type Seat = {
   work_roles?: WorkRole[];
   room: string; member_id: string; status: string; listener_active: boolean;
   can_execute: boolean; muted: boolean; chat_only: boolean;
-  delivery?: {read: number; delivered: number; listener_started: boolean; auto_wake: boolean};
+  delivery?: {read: number; delivered: number; listener_started: boolean; auto_wake: boolean;
+    wake?: {seq:number; state:string; recorded_at?:string; visible_seq?:number}};
 };
 export function ahead(s: Seat) {
   const d = s.delivery;
   return !!d && Number.isSafeInteger(d.read) && d.read >= 0 &&
     Number.isSafeInteger(d.delivered) && d.delivered > d.read;
+}
+
+export function wakeReceipt(s: Seat) {
+  const d = s.delivery;
+  const w = d?.wake;
+  if (!d?.auto_wake || !w || s.muted || s.status === "offline" || !Number.isSafeInteger(d.read) ||
+      d.read < 0 || !Number.isSafeInteger(w.seq) || w.seq <= d.read) return;
+  const label = wakeLabels.get(w.state);
+  if (!label) return;
+  const needsCheck = w.state === "failed" || w.state === "interrupted" || w.state === "finished";
+  const link = w.visible_seq && Number.isSafeInteger(w.visible_seq) && w.visible_seq > 0 && w.visible_seq <= w.seq ? w.visible_seq : undefined;
+  return {seq:w.seq, label, needsCheck, recorded:w.recorded_at, link};
 }
 
 export function listenerState(s: Seat) {
@@ -27,6 +48,7 @@ export function listenerState(s: Seat) {
 export function deliveryMatches(seats: Seat[], channel: string, filter: string) {
   if (!filter) return true;
   return seats.some(s => (!channel || channel === s.room) && (
+    filter === "wake" ? !!wakeReceipt(s) : filter === "check" ? !!wakeReceipt(s)?.needsCheck :
     filter === "gap" ? ahead(s) : filter === "listening" ? s.listener_active :
     filter === "offline" ? s.status === "offline" :
     filter === "muted" ? s.muted :

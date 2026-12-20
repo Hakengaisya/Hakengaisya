@@ -14,11 +14,19 @@ type TopologyPerson struct {
 	Seats []TopologySeat `json:"seats"`
 }
 
+type TopologyWake struct {
+	VisibleSeq int64  `json:"visible_seq,omitempty"`
+	Seq        int64  `json:"seq"`
+	State      string `json:"state"`
+	RecordedAt string `json:"recorded_at,omitempty"`
+}
+
 type TopologyDelivery struct {
-	Read            int64 `json:"read"`
-	Delivered       int64 `json:"delivered"`
-	ListenerStarted bool  `json:"listener_started"`
-	AutoWake        bool  `json:"auto_wake"`
+	Wake            *TopologyWake `json:"wake,omitempty"`
+	Read            int64         `json:"read"`
+	Delivered       int64         `json:"delivered"`
+	ListenerStarted bool          `json:"listener_started"`
+	AutoWake        bool          `json:"auto_wake"`
 }
 
 type TopologySeat struct {

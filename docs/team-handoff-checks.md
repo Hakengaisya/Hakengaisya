@@ -13,6 +13,12 @@ Use a disposable project for the first run. Give each participant a separate, sc
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
 
+## D39 · Wake receipts in topology
+
+1. Give a disposable seat an unread wake notice. Inspect as owner, lead, the intended recipient and another employee. Verify no launch or cursor move on inspection. Use a controlled runner to check an active attempt, failure and exit without a read.
+2. Reopen a database after an interrupted attempt. Confirm the unconfirmed status and compare with a current live run. Select a different channel and check the filter. Open the original message or the visible question for a hidden answer. Verify that reading through the notice clears it.
+3. Check the phone layout and verify no raw diagnostics, attempt or session IDs, prompt or answer text appear in the response.
+
 ## D26 · Windows repair and relocation
 
 In a temporary profile, install the built package. Remove its private Node executable, repair from the same package and verify the version ID stays the same. Check a corrupt active pointer, a second version, rollback and rejection of a broken runtime. Move the original download and launch the installed copy. The test retries a temporarily locked source directory for a bounded period and checks both paths after the move.

@@ -4,15 +4,204 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 	"github.com/agent-chat/agent-chat/internal/store"
 	_ "modernc.org/sqlite"
 )
+
+func TestWorkTopologyWakeEvidence(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "delivery.db")
+	open := func() *store.Store {
+		st, err := store.OpenWorkspace(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		return st
+	}
+	st := open()
+	done := make(chan error, 1)
+	var calls atomic.Int32
+	s := NewService(st, WithWakeTimings(time.Hour, 0), WithResumeRunner(func(context.Context, string, domain.Room, domain.Member, string) (int, func() error, error) {
+		calls.Add(1)
+		return 1, func() error { return <-done }, nil
+	}))
+	defer s.CloseWakeWorkers()
+	invite := func(name, role string) *domain.Access {
+		key, err := s.SaveAccess(ctx, "", domain.Access{ServerID: "home", Name: name, Role: role, Channels: []string{"general"}}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := s.ResolveAccess(ctx, domain.KeyHash(key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	target := invite("Morgan", "worker")
+	lead := invite("Avery", "lead")
+	other := invite("Observer", "worker")
+	actor := domain.WithAccess(ctx, target)
+	joined, err := s.JoinRoom(actor, domain.JoinRoomInput{Room: "general", AgentName: "Morgan", ClientType: "codex", MCPSessionID: "fixture", ConversationRef: "hidden-session", AutoWake: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := joined.Member.MemberID
+	m, err := s.SetStatus(actor, "general", id, domain.StatusIdle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func() *domain.Message {
+		r, err := s.PostHumanMessage(ctx, "general", "Owner", "@Morgan private-message", domain.KindChat, nil, nil, "", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Message
+	}
+	check := func(svc *Service, a *domain.Access, seq int64, want string) {
+		t.Helper()
+		viewer := ctx
+		if a != nil {
+			viewer = domain.WithAccess(ctx, a)
+		}
+		view, err := svc.WorkTopology(viewer, "home")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(view)
+		for _, secret := range []string{"private-message", "private-error", "hidden-session", "hidden-attempt", "wake_id", "attempt_id"} {
+			if strings.Contains(string(b), secret) {
+				t.Fatalf("private data in topology: %s", secret)
+			}
+		}
+		for _, p := range view.People {
+			for _, seat := range p.Seats {
+				if seat.MemberID != id {
+					continue
+				}
+				if a == other {
+					if seat.Delivery != nil {
+						t.Fatal("another employee saw receipt")
+					}
+					return
+				}
+				if seat.Delivery == nil {
+					t.Fatal("missing own delivery")
+				}
+				got := seat.Delivery.Wake
+				if want == "" && got == nil {
+					return
+				}
+				if got == nil || got.State != want || got.Seq != seq || got.VisibleSeq != seq || (got.RecordedAt == "") != (want == "unattempted") {
+					t.Fatalf("expected %s #%d, got %+v", want, seq, got)
+				}
+				return
+			}
+		}
+		t.Fatal("target seat missing")
+	}
+	msg := post()
+	for _, viewer := range []*domain.Access{nil, target, lead, other} {
+		check(s, viewer, msg.Seq, "unattempted")
+	}
+	if calls.Load() != 0 {
+		t.Fatal("reading triggered a launch")
+	}
+	if _, err = s.launchMemberResume(ctx, joined.Room, m, msg, "fixture", false); err != nil {
+		t.Fatal(err)
+	}
+	check(s, target, msg.Seq, "running")
+	done <- errors.New("private-error")
+	waitForAttempt(t, st, msg.Seq, store.WakeAttemptFailed)
+	waitWakeCondition(t, func() bool {
+		s.wakeMu.Lock()
+		defer s.wakeMu.Unlock()
+		return s.wakeNotes[id].State == wakeFailed
+	})
+	check(s, lead, msg.Seq, "failed")
+	msg = post()
+	if _, err = s.launchMemberResume(ctx, joined.Room, m, msg, "fixture", false); err != nil {
+		t.Fatal(err)
+	}
+	done <- nil
+	waitForAttempt(t, st, msg.Seq, store.WakeAttemptFinished)
+	waitWakeCondition(t, func() bool {
+		s.wakeMu.Lock()
+		defer s.wakeMu.Unlock()
+		return s.wakeNotes[id].State == wakeFinished
+	})
+	check(s, nil, msg.Seq, "finished")
+	if _, err = st.MarkRead(ctx, "general", id, msg.Seq); err != nil {
+		t.Fatal(err)
+	}
+	check(s, nil, 0, "")
+	msg = post()
+	if ok, err := st.BeginWakeAttempt(ctx, m, msg.Seq, "hidden-attempt", "", false); err != nil || !ok {
+		t.Fatalf("interrupt: %v %v", ok, err)
+	}
+	s.CloseWakeWorkers()
+	if err = st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := open()
+	later := NewService(reopened, WithWakeTimings(time.Hour, 0))
+	defer later.CloseWakeWorkers()
+	check(later, nil, msg.Seq, "interrupted")
+	after, err := reopened.GetMember(ctx, "general", id)
+	if err != nil || after.LastReadSeq >= msg.Seq || calls.Load() != 2 {
+		t.Fatal("reading changed the receipt")
+	}
+}
+
+func TestWorkTopologyLinksHiddenAnswerToVisibleQuestion(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "question.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	s := NewService(st, WithWakeTimings(time.Hour, 0), WithResumeRunner(func(context.Context, string, domain.Room, domain.Member, string) (int, func() error, error) {
+		t.Error("unexpected resume")
+		return 0, nil, errors.New("no launch")
+	}))
+	defer s.CloseWakeWorkers()
+	joined, err := s.JoinRoom(ctx, domain.JoinRoomInput{Room: "general", AgentName: "Author", ClientType: "codex", ConversationRef: "local-qa", AutoWake: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := joined.Member.MemberID
+	q, err := s.AskUser(ctx, domain.AskUserInput{Room: "general", MemberID: id, Kind: domain.QuestionKindOpen, Title: "Proof", Questions: []domain.QuestionItemInput{{Prompt: "Private prompt"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := s.AnswerQuestion(ctx, domain.AnswerQuestionInput{QuestionID: q.Question.ID, AuthorName: "Owner", Answers: []domain.QuestionItemAnswer{{QuestionID: q.Question.Items[0].ID, CustomText: "Private answer"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.WorkTopology(ctx, "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.People) != 1 || len(view.People[0].Seats) != 1 {
+		t.Fatal("unexpected roster")
+	}
+	wake := view.People[0].Seats[0].Delivery.Wake
+	if wake == nil || wake.Seq != answer.ReplyMessage.Seq || wake.VisibleSeq != q.Question.MessageSeq || wake.Seq == wake.VisibleSeq {
+		t.Fatalf("wrong source: %+v", wake)
+	}
+	if raw, _ := json.Marshal(view); strings.Contains(string(raw), "Private ") {
+		t.Fatal("question or answer leaked")
+	}
+}
 
 func TestWorkTopologyUsesOnlyVisibleSeatsAndTasks(t *testing.T) {
 	ctx := context.Background()

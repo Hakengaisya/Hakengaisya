@@ -5,9 +5,37 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
+	"github.com/agent-chat/agent-chat/internal/store"
 )
+
+func (s *Service) topologyWake(m domain.Member, pending store.PendingWake) *domain.TopologyWake {
+	if !m.AutoWake || m.Muted || m.Removed || m.Status == domain.StatusOffline || pending.MemberID != m.MemberID ||
+		pending.Room != m.RoomSlug || pending.Seq <= m.LastReadSeq || pending.Seq <= 0 {
+		return nil
+	}
+	receipt := &domain.TopologyWake{Seq: pending.Seq, State: pending.State, VisibleSeq: pending.VisibleSeq}
+	switch pending.State {
+	case "":
+		receipt.State = "unattempted"
+	case wakeRunning:
+		s.wakeMu.Lock()
+		note := s.wakeNotes[m.MemberID]
+		s.wakeMu.Unlock()
+		if note.State != wakeRunning || pending.Attempt == "" || note.Attempt != pending.Attempt || note.Seq != pending.Seq {
+			receipt.State = wakeUnknown
+		}
+	case wakeFailed, wakeFinished:
+	default:
+		return nil
+	}
+	if !pending.RecordedAt.IsZero() {
+		receipt.RecordedAt = pending.RecordedAt.UTC().Format(time.RFC3339)
+	}
+	return receipt
+}
 
 func (s *Service) WorkTopology(ctx context.Context, serverID string) (domain.WorkTopology, error) {
 	a := domain.Scope(ctx)
@@ -41,6 +69,14 @@ func (s *Service) WorkTopology(ctx context.Context, serverID string) (domain.Wor
 		}
 	}
 	out := domain.WorkTopology{ServerID: serverID, People: []domain.TopologyPerson{}, Rooms: []domain.TopologyRoom{}}
+	rows, err := s.store.PendingWakes(ctx)
+	if err != nil {
+		return domain.WorkTopology{}, err
+	}
+	pending := make(map[string]store.PendingWake, len(rows))
+	for _, row := range rows {
+		pending[row.MemberID] = row
+	}
 	index := map[string]int{}
 	for _, room := range rooms {
 		if room.ServerID != serverID || room.Archived || room.Feed != nil || room.ChannelType == "roadmap" ||
@@ -82,7 +118,8 @@ func (s *Service) WorkTopology(ctx context.Context, serverID string) (domain.Wor
 			if a == nil || a.Role == "lead" || a.Seats[room.Slug] == m.MemberID {
 				visible := append([]string{}, roles...)
 				workRoles = &visible
-				delivery = &domain.TopologyDelivery{Read: m.LastReadSeq, Delivered: m.LastDeliveredSeq, ListenerStarted: m.ListenerStarted, AutoWake: m.AutoWake}
+				delivery = &domain.TopologyDelivery{Read: m.LastReadSeq, Delivered: m.LastDeliveredSeq, ListenerStarted: m.ListenerStarted, AutoWake: m.AutoWake,
+					Wake: s.topologyWake(m, pending[m.MemberID])}
 			}
 			out.People[i].Seats = append(out.People[i].Seats, domain.TopologySeat{
 				Room: room.Slug, MemberID: m.MemberID, Status: m.Status, Muted: m.Muted, ChatOnly: chatOnly,

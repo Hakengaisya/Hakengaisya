@@ -50,6 +50,7 @@ func queueWake(ctx context.Context, tx *sql.Tx, m domain.Member, msg domain.Mess
 type PendingWake struct {
 	Room, MemberID string
 	Seq            int64
+	VisibleSeq     int64
 	State          string
 	Attempt        string
 	RecordedAt     time.Time
@@ -76,7 +77,12 @@ func (s *Store) AcknowledgeWorker(ctx context.Context, m domain.Member, seq int6
 
 func (s *Store) PendingWakes(ctx context.Context) ([]PendingWake, error) {
 	rows, err := s.reader.QueryContext(ctx, `
-        SELECT m.room_slug,m.member_id,w.pending_seq,COALESCE(a.state,''),COALESCE(a.attempt,''),COALESCE(a.recorded_at,'')
+        SELECT m.room_slug,m.member_id,w.pending_seq,COALESCE(a.state,''),COALESCE(a.attempt,''),COALESCE(a.recorded_at,''),
+        CASE WHEN msg.timeline_hidden=0 THEN msg.seq ELSE COALESCE((
+            SELECT q.message_seq FROM questions q JOIN messages card ON card.room_slug=q.room_slug AND card.seq=q.message_seq
+            WHERE q.room_slug=msg.room_slug AND q.id=msg.question_id AND q.answer_seq=msg.seq AND q.message_seq=msg.reply_to_seq
+              AND card.timeline_hidden=0 AND card.history_cleared=0 AND card.recalled_at='' AND card.question_id=q.id
+        ),0) END
         FROM members m JOIN member_wakes w USING(member_id)
         LEFT JOIN wake_attempts a ON a.member_id=m.member_id AND a.seq=w.pending_seq
         JOIN messages msg ON msg.room_slug=m.room_slug AND msg.seq=w.pending_seq
@@ -91,7 +97,7 @@ func (s *Store) PendingWakes(ctx context.Context) ([]PendingWake, error) {
 	for rows.Next() {
 		var w PendingWake
 		var at string
-		if err := rows.Scan(&w.Room, &w.MemberID, &w.Seq, &w.State, &w.Attempt, &at); err != nil {
+		if err := rows.Scan(&w.Room, &w.MemberID, &w.Seq, &w.State, &w.Attempt, &at, &w.VisibleSeq); err != nil {
 			return nil, err
 		}
 		w.RecordedAt = parseTime(at)

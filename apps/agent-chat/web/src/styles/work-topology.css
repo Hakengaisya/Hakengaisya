@@ -208,6 +208,9 @@
 .wt-revision strong { font-size: 13px; }
 .wt-detail-item { display: grid; gap: 2px; padding: 9px 0; border-top: 1px solid var(--hairline); }
 .wt-detail-item button { justify-content: space-between; }
+.wt-wake { display: grid; gap: 2px; padding: 8px 10px; margin: 7px 0; border-left: 2px solid var(--signal-accent); background: var(--soft); font-size: 12px; }
+.wt-wake[data-check="true"] { border-color: var(--gold); }
+.wt-wake[data-check="true"] strong { color: var(--gold); }
 .wt-roles { display: grid; gap: 5px; margin: 7px 0; }
 .wt-roles ul { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5px; }
 .wt-roles li { padding: 6px 9px; display: grid; gap: 2px; background: var(--soft); border-radius: 6px; font-size: 12px; }
