@@ -80,7 +80,9 @@ A lead with dispatch access can use **Request seats** to propose a new total. Fo
 
 The immediate supervisor with dispatch access or the owner can choose **Review request**. Read the request in Work, choose a decision and confirm it. A decline needs a reason. The requesting lead can withdraw a pending request. If someone replaced the request, reopen it even if the new total looks identical.
 
-A hold that begins before the Hub saves a topology decision prevents the update. Reopen the department when the channel resumes. With no request pending, the supervisor or owner can choose **Change capacity** directly. The new limit does not invite people, assign work or start clients. Use **Staff** in Work to fill a vacancy.
+A hold that begins before the Hub saves a topology decision prevents the update. Reopen the department when the channel resumes. With no request pending, the supervisor or owner can choose **Change capacity** directly. The new limit does not invite people, assign work or start clients. To fill a vacancy, select **Add employee** in the inspector as the owner or the department lead with dispatch access. Choose an online channel employee with execution access and no current reporting line. A parent supervisor can approve the seat limit but cannot fill a child team's roster on that authority alone.
+
+**Back** leaves the roster unchanged. Confirming returns to the same department. If the employee disconnects, choose again. If someone takes the last vacancy, check the updated team first. Adding an employee leaves channel grants, active assignments and sessions unchanged. Use **Assign employee** separately on a ready task.
 
 ## Inspect project history
 

@@ -9,7 +9,7 @@ import { messageAge } from "../messageTime";
 import { workRoles } from "../workRoles";
 import type { Server } from "../types/domain";
 import {
-  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, listenerState, pendingFollowUp, queuedIntent, reportingLine, revisionIntent, seatIntent, seatKey, sourceLinks, staffCapacity, statusText, summarize, taskState, waitLinks, wakeReceipt,
+  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, listenerState, pendingFollowUp, queuedIntent, reportingLine, revisionIntent, seatIntent, seatKey, sourceLinks, staffCapacity, staffIntent, statusText, summarize, taskState, waitLinks, wakeReceipt,
   type Department, type Employee, type Job, type Model, type Project, type TopologyIntent, type Snapshot, type State, type TopologyTarget,
 } from "../workTopology";
 import "../styles/work-topology.css";
@@ -286,6 +286,7 @@ function Inspector({ model, data, selected, pick, openWork, openMessage, openChe
   const active = local.filter(j => !closed(j.task) && (!dept || j.task.department === dept.id));
   const staffing = room && dept && staffCapacity(room,dept,model);
   const seats = room && dept && seatIntent(data.server_id,room,dept);
+  const staff = room && dept && staffIntent(data.server_id,room,dept);
   const inputs = (id: string) => local.filter(j => j.task.id === id);
   return <aside className="wt-inspector" aria-label="Selection details">
     <div className="wt-detail-header">
@@ -454,11 +455,14 @@ function Inspector({ model, data, selected, pick, openWork, openMessage, openChe
           </dl>
           <p>{staffing.queued} queued · {staffing.review} in review</p>
           {!!dept.requested_capacity && <p className="wt-capacity-request">Requested total · {dept.requested_capacity} seats</p>}
-          {seats && <div className="wt-actions">
-            <button className="wt-seats" onClick={() => openWork(room.room,dept.id,seats)}>
+          {(seats || staff) && <div className="wt-actions">
+            {staff && <button className="wt-add" onClick={() => openWork(room.room,dept.id,staff)}>
+              Add employee<UserRound size={14}/>
+            </button>}
+            {seats && <button className="wt-seats" onClick={() => openWork(room.room,dept.id,seats)}>
               {{capacity:"Change capacity",request_capacity:"Request seats",review_capacity:"Review request",
                 withdraw_capacity:"Withdraw request"}[seats.operation]}<ArrowUpRight size={14}/>
-            </button>
+            </button>}
           </div>}
           <small>A vacant seat needs an employee. Reviews can still reserve write paths.</small>
         </section>}

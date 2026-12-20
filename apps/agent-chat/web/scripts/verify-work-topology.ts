@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ahead, deliveryMatches, listenerState, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, matchesAssignment, matchesSeats, pendingFollowUp, queuedIntent, reportingLine, revisionIntent, seatIntent, sourceLinks, staffCapacity, summarize, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
+import { ahead, deliveryMatches, listenerState, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, matchesAssignment, matchesSeats, pendingFollowUp, queuedIntent, reportingLine, revisionIntent, seatIntent, sourceLinks, staffCapacity, staffIntent, summarize, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
 
 function seat(room: string, extra: Partial<Seat> = {}): Seat {
   return { room, member_id: room + "-member", status: "online", listener_active: true,
@@ -186,6 +186,23 @@ test("a revision draft targets the original live assignment in its own channel",
   assert.equal(revisionIntent(true,"home",p,{...active,can_revise:undefined}),undefined);
   for (const state of ["queued","stopping","review","cancelled","accepted"] as const)
     assert.equal(revisionIntent(true,"home",p,{...active,state}),undefined);
+});
+
+test("staff placement binds a team vacancy and keeps pending increases out of the limit", () => {
+  const team = {id:"D2",name:"Proof",lead:"editor",parent:"",staff:["sam"],capacity:2,
+    staff_revision:0,requested_capacity:4};
+  const p = {...room("a"),director:"boss",departments:[team]};
+  const intent = staffIntent("home",p,team);
+  assert.ok(intent);
+  assert.equal(intent.operation,"staff");
+  assert.equal(matchesSeats(intent,"home","a","boss",team),true);
+  assert.equal(matchesSeats(intent,"home","a","boss",{...team,capacity_revision:2}),false);
+  assert.equal(matchesSeats(intent,"home","a","boss",{...team,staff:["sam","ash"]}),false);
+  assert.equal(matchesSeats(intent,"home","a","director",team),false);
+  assert.equal(staffIntent("home",{...p,held:true},team),undefined);
+  assert.equal(staffIntent("home",p,{...team,capacity:1}),undefined);
+  for (const staff_revision of [undefined, -1, Number.MAX_SAFE_INTEGER+1, 0.25])
+    assert.equal(staffIntent("home",p,{...team,staff_revision}),undefined);
 });
 
 test("a department draft checks the original reporting line, capacity and request revision", () => {

@@ -176,6 +176,7 @@ func (s *Service) topologyActions(ctx context.Context, project domain.TopologyRo
 	if !canAct {
 		for i := range project.Departments {
 			project.Departments[i].SeatAction = nil
+			project.Departments[i].StaffRevision = nil
 		}
 	}
 	tracked := map[string]*domain.TopologyTask{}
@@ -238,6 +239,9 @@ func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.Task
 		supervisor := leads[d.Parent]
 		if !out.Held && d.Capacity != nil && *d.Capacity > 0 && d.Lead != "" && supervisor != "" &&
 			(viewer == nil || viewer.Writable[r.Slug] && viewer.May(domain.WorkDispatch)) {
+			if (viewer == nil || viewer.Seats[r.Slug] == d.Lead) && len(d.Staff) < *d.Capacity && *d.Capacity <= 1000 {
+				team.StaffRevision = &d.CapacityRevision
+			}
 			manages := viewer == nil || viewer.Seats[r.Slug] == supervisor
 			requester := viewer != nil && viewer.Seats[r.Slug] == d.Lead && d.Lead != supervisor
 			step := domain.TopologySeatAction{Supervisor: supervisor, Revision: d.CapacityRevision}

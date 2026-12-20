@@ -40,7 +40,22 @@ func TestTopologyActionRechecksEachBoardSnapshot(t *testing.T) {
 	check(strings.Replace(board, "editor", "other", 1), seats, nil, false)
 	check(strings.Replace(board, "boss", "other", 1), seats, nil, false)
 	check(strings.Replace(board, `"capacity":2`, `"capacity":2,"capacity_revision":9`, 1), seats, nil, false)
+	staff := `{"op":"staff","department":"D1","member":"new","version":0,"topology":{"server":"home","room":"dev","capacity":2,"lead":"editor","supervisor":"boss"}}`
+	check(board, staff, nil, true)
+	check(board, staff, a, false)
+	a.Work = []string{domain.WorkDispatch}
+	check(board, staff, a, true)
+	a.Seats["dev"] = "boss"
+	check(board, staff, a, false)
+	check(strings.Replace(board, `"capacity":2`, `"capacity":2,"staff":["writer","artist"]`, 1), staff, nil, false)
+	check(strings.Replace(board, `"capacity":2`, `"capacity":2,"capacity_revision":3`, 1), staff, nil, false)
+	check(strings.Replace(board, "editor", "other", 1), staff, nil, false)
+	noWork := domain.CompanyView{Board: json.RawMessage(board), WorkRoles: map[string][]string{"new": {domain.WorkReview}}}
+	if err := checkTopologyAction(room, noWork, nil, json.RawMessage(staff)); err == nil {
+		t.Fatal("review-only employee offered execution placement")
+	}
 	room.Paused = true
+	check(board, staff, nil, false)
 	check(board, assign, nil, false)
 	check(board, seats, nil, false)
 }

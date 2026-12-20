@@ -2,6 +2,7 @@ package hub
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
@@ -11,6 +12,7 @@ func checkTopologyAction(room domain.Room, view domain.CompanyView, viewer *doma
 	var action struct {
 		Op         string `json:"op"`
 		ID         string `json:"id"`
+		Member     string `json:"member"`
 		Department string `json:"department"`
 		Version    *int   `json:"version"`
 		Topology   struct {
@@ -20,6 +22,7 @@ func checkTopologyAction(room domain.Room, view domain.CompanyView, viewer *doma
 			ChannelGoal int    `json:"channel_goal"`
 			Lead        string `json:"lead"`
 			Supervisor  string `json:"supervisor"`
+			Capacity    int    `json:"capacity"`
 		} `json:"topology"`
 	}
 	stale := func(message string) error {
@@ -52,6 +55,22 @@ func checkTopologyAction(room domain.Room, view domain.CompanyView, viewer *doma
 			}
 		}
 		return stale("The task changed or is no longer ready for assignment.")
+	case "staff":
+		if roles, invited := view.WorkRoles[action.Member]; action.Member == "" || invited && !slices.Contains(roles, domain.WorkExecute) {
+			return stale("Choose an employee with execution access.")
+		}
+		supervisor := map[string]string{"": graph.Director}
+		for _, team := range graph.Departments {
+			supervisor[team.ID] = team.Lead
+		}
+		for _, team := range graph.Departments {
+			if team.ID == action.Department && team.Lead == ref.Lead && team.StaffRevision != nil &&
+				*team.StaffRevision == *action.Version && supervisor[team.Parent] == ref.Supervisor &&
+				team.Capacity != nil && *team.Capacity == ref.Capacity {
+				return nil
+			}
+		}
+		return stale("The team changed or has no vacant staff seat.")
 	case "capacity", "request_capacity", "withdraw_capacity", "approve_capacity", "decline_capacity":
 		op := action.Op
 		if op == "approve_capacity" || op == "decline_capacity" {

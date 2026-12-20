@@ -58,7 +58,8 @@ type TopologySeatAction struct {
 }
 
 type TopologyDepartment struct {
-	SeatAction *TopologySeatAction `json:"seat_action,omitempty"`
+	SeatAction    *TopologySeatAction `json:"seat_action,omitempty"`
+	StaffRevision *int                `json:"staff_revision,omitempty"`
 
 	Capacity  *int     `json:"capacity,omitempty"`
 	Requested int      `json:"requested_capacity,omitempty"`

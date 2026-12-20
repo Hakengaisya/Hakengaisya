@@ -232,6 +232,7 @@ export function CompanyDesk({
   const [notice, setNotice] = useState("");
   const [parent, setParent] = useState("");
   const [worker, setWorker] = useState("");
+  const [placementLost, setPlacementLost] = useState(false);
   const [inputs, setInputs] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -325,6 +326,7 @@ export function CompanyDesk({
     setParent(director ? "" : (myTeams[0]?.id ?? ""));
     const previous = f.op === "revise" && access.dispatch && f.job?.worker;
     setWorker(previous && up(previous) && executable(previous) ? previous : "");
+    setPlacementLost(false);
     setInputs(f.op === "revise" ? f.job?.depends_on ?? [] : []);
     setNotice("");
     setDraft({ ...f, goal: goals.at(-1), goalVersion: board?.goal_version ?? 1,
@@ -345,6 +347,7 @@ export function CompanyDesk({
     if (!team || readonly || followHeld || !access.dispatch || (!owner && (!actor || !up(actor)))) return false;
     const supervisor = team.parent ? teams.find(t => t.id === team.parent)?.lead : board?.director;
     if (!matchesSeats(intent,room.server_id,room.slug,supervisor,team)) return false;
+    if (intent.operation === "staff") return owner || actor === team.lead;
     if (intent.operation === "request_capacity" || intent.operation === "withdraw_capacity")
       return !owner && actor === team.lead && actor !== supervisor;
     return owner || (actor === supervisor && (intent.operation === "capacity" || actor !== team.lead));
@@ -389,7 +392,7 @@ export function CompanyDesk({
   };
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!draft || busy || followError || staleRevision || staleAssignment || staleSeats || invalidWorker ||
+    if (!draft || busy || followError || staleRevision || staleAssignment || staleSeats || invalidPlacement || invalidWorker ||
         op === "review_capacity" ||
         (op === "assign" && !worker)) return;
     const form = new FormData(e.currentTarget);
@@ -403,6 +406,11 @@ export function CompanyDesk({
     } else if (draft.seatIntent) {
       const {server,room,lead,supervisor} = draft.seatIntent;
       action.topology = {server,room,lead,supervisor};
+      if (draft.seatIntent.operation === "staff") {
+        if (data.member !== worker) return;
+        action.version = draft.seatIntent.revision;
+        action.topology = {server,room,lead,supervisor,capacity:draft.seatIntent.capacity};
+      }
     }
     if (requirements) action.requirements = requirements;
     if (op === "create" || op === "revise") action.depends_on = inputs;
@@ -476,7 +484,8 @@ export function CompanyDesk({
       if (op === "assign" && v.receipt?.id)
         confirmation = `Assigned ${v.receipt.id} to ${name(worker)} · Waiting for start`;
       if (draft.seatIntent && v.receipt)
-        confirmation = `${draft.team?.name} · ${labels[draft.op]} · Saved #${v.receipt.seq}`;
+        confirmation = op === "staff" ? `Added ${name(worker)} to ${draft.team?.name}` :
+          `${draft.team?.name} · ${labels[draft.op]} · Saved #${v.receipt.seq}`;
       exit(v,confirmation);
       setShow(true);
     } catch (e) {
@@ -585,10 +594,16 @@ export function CompanyDesk({
     view && up(board.director) && canLead(view, board.director) &&
     ((op === "department" && !parent) ||
       (op === "lead" && !selectedTeam?.parent && board.director !== selectedTeam?.lead));
-  const managerChoices = free.filter(
-    (m) =>
-      op === "staff" || (!!view && canLead(view, m.member_id)),
-  );
+  const placing = draft?.seatIntent?.operation === "staff";
+  const managerChoices = free.filter(m => placing ? executable(m.member_id)
+    : op === "staff" || (!!view && canLead(view, m.member_id)));
+  const invalidPlacement = placing && !managerChoices.some(m => m.member_id === worker);
+  useEffect(() => {
+    if (invalidPlacement && worker) {
+      setWorker("");
+      setPlacementLost(true);
+    }
+  },[invalidPlacement,worker]);
   function teamSection(d: Team, depth = 0): React.ReactNode {
     const rights = teamAccess(access,
       !readonly && (owner || d.lead === actor),
@@ -1376,6 +1391,9 @@ export function CompanyDesk({
                 </select>
               </label>
             )}
+            {placing && !staleSeats && <p className="company-note">{managerChoices.length
+              ? "Choose an employee already in this channel. Adding them to the team leaves tasks and access unchanged."
+              : "No unassigned employee with execution access is online in this channel."}</p>}
             {(op === "department" ||
               (op === "open" && owner) ||
               op === "staff" ||
@@ -1387,7 +1405,10 @@ export function CompanyDesk({
                   : op === "department" || op === "lead"
                     ? "Department lead"
                     : "Available employee"}
-                <select name="member" required className="input" key={parent}>
+                <select name="member" required className="input" key={parent}
+                  disabled={staleSeats || (placing && !managerChoices.length)}
+                  value={placing ? (invalidPlacement ? "" : worker) : undefined}
+                  onChange={placing ? e => { setWorker(e.target.value); setPlacementLost(false); } : undefined}>
                   <option value="">Select a connected session</option>
                   {canChooseDirector && board && (
                     <option value={board.director}>{name(board.director)} · Project director</option>
@@ -1398,7 +1419,10 @@ export function CompanyDesk({
                     </option>
                   ))}
                 </select>
-                {owner && !managerChoices.length && !canChooseDirector && (
+                {placing && placementLost && !staleSeats && <span role="alert" className="company-error">
+                  This employee became unavailable. Choose again.
+                </span>}
+                {owner && !placing && !managerChoices.length && !canChooseDirector && (
                   <button
                     type="button"
                     className="btn"
@@ -1742,7 +1766,7 @@ export function CompanyDesk({
                 className={
                   op === "cancel" || op === "remove_department" ? "btn btn-danger" : "btn btn-primary"
                 }
-                disabled={busy || readonly || !!followError || staleRevision || staleAssignment || staleSeats || invalidWorker ||
+                disabled={busy || readonly || !!followError || staleRevision || staleAssignment || staleSeats || invalidPlacement || invalidWorker ||
                   (op === "assign" && !worker) || (locked && op !== "stopped")}
               >
                 {busy ? "Saving…" : labels[draft.op]}

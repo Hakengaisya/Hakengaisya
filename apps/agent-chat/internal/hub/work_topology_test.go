@@ -474,6 +474,38 @@ func TestWorkTopologyFollowUpsRequireTheCurrentDirectSupervisor(t *testing.T) {
 	check(a, "T1")
 }
 
+func TestWorkTopologyStaffPlacementChecksTheReceivingTeam(t *testing.T) {
+	var tb taskBoard
+	if err := json.Unmarshal([]byte(`{"director":"boss","departments":[
+		{"id":"A","lead":"editor","parent":"B","capacity":2,"staff":["writer"],"capacity_revision":5},
+		{"id":"B","lead":"publisher","capacity":1}]}`), &tb); err != nil {
+		t.Fatal(err)
+	}
+	room := domain.Room{Slug: "dev"}
+	check := func(a *domain.Access, allowed bool) {
+		t.Helper()
+		action := projectTopology(room, &tb, nil, a).Departments[0].StaffRevision
+		if (action != nil) != allowed || action != nil && *action != 5 {
+			t.Fatalf("unexpected staff revision %v", action)
+		}
+	}
+	check(nil, true)
+	a := &domain.Access{Role: "lead", Seats: map[string]string{"dev": "editor"}, Writable: map[string]bool{"dev": true}}
+	check(a, true)
+	for _, id := range []string{"boss", "publisher", "writer"} {
+		a.Seats["dev"] = id
+		check(a, false)
+	}
+	a.Seats["dev"] = "editor"
+	a.Work = []string{domain.WorkPlan}
+	check(a, false)
+	room.Paused = true
+	check(nil, false)
+	room.Paused = false
+	tb.Departments[0].Staff = append(tb.Departments[0].Staff, "artist")
+	check(nil, false)
+}
+
 func TestWorkTopologyChecksCurrentCapacityAndSupervisor(t *testing.T) {
 	var tb taskBoard
 	if err := json.Unmarshal([]byte(`{"director":"boss","departments":[

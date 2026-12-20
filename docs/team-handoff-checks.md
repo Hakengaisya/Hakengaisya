@@ -85,6 +85,8 @@ Hold a disposable staging directory open without delete sharing. Release it duri
 3. Restart the Hub, approve once and verify the total refreshes while an existing task stays active. On a narrow screen open the correct team in Work.
 4. In a nested department, verify that **Review request** opens the current request for the parent supervisor or owner. More senior leads outside this direct relationship must have no decision button. Check that opening, choosing a decision and going back leave the board unchanged.
 5. Withdraw and request the same total with a different reason during review. The earlier approval must become unavailable. Decline the new request with a reason. Check direct capacity editing, held channels and return to the same department. Confirm no staff or session was added.
+6. Select **Add employee** from a team with one vacancy. Check the owner, receiving lead, parent lead and worker. Verify there is no default employee, invite action or automatic launch. Disconnect a selected employee and reconnect. Require a fresh choice.
+7. Submit two different employees for the same vacancy. Release the second request after the first commits. Check one new staff member and one board event after restart. Verify the original tasks and their dispatches are unchanged.
 
 ## D07 · Reporting lines and handoff responsibility
 

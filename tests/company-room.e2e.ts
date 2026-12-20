@@ -1641,6 +1641,79 @@ test('seat approvals survive a restart and concurrent decisions keep the worker 
   assert.deepEqual((await resumed.inbox()).items, before);
 });
 
+test('a vacant staff seat takes one unassigned channel employee and never starts work', async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'topology-staff-')), 'room.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const director = await hub.invite('Director');
+  const lead = await hub.invite('Department lead');
+  const one = await hub.invite('Writer', 'worker');
+  const two = await hub.invite('Artist', 'worker');
+  await director.act({ op: 'open', title: 'Autumn issue' });
+  const department = (
+    await director.act({ op: 'department', member: lead.member, title: 'Production', capacity: 1 })
+  ).receipt?.id;
+  assert.ok(department);
+  const revision = async (token?: string) => {
+    type Team = { id: string; staff_revision?: number };
+    const result = await hub.request<{ rooms: { room: string; departments: Team[] }[] }>(
+      'work-topology?server_id=home',
+      'GET',
+      undefined,
+      token,
+    );
+    const team = result.rooms
+      .find((r) => r.room === 'general')
+      ?.departments.find((d) => d.id === department);
+    assert.ok(team);
+    return team.staff_revision;
+  };
+  assert.equal(await revision(), 0);
+  assert.equal(await revision(lead.token), 0);
+  assert.equal(await revision(director.token), undefined);
+  assert.equal(await revision(one.token), undefined);
+  const change = (member: string) => ({
+    op: 'staff',
+    member,
+    department,
+    version: 0,
+    topology: {
+      server: 'home',
+      room: 'general',
+      lead: lead.member,
+      supervisor: director.member,
+      capacity: 1,
+    },
+  });
+  await assert.rejects(director.web(change(one.member)), /team changed/);
+  await hub.request('rooms/general', 'PATCH', { paused: true });
+  assert.equal(await revision(), undefined);
+  await assert.rejects(hub.owner(change(one.member)), /on hold/);
+  await hub.request('rooms/general', 'PATCH', { paused: false });
+  await one.tool('set_status', { member_id: one.member, status: 'offline' });
+  await assert.rejects(hub.owner(change(one.member)), /offline or muted/);
+  await one.tool('set_status', { member_id: one.member, status: 'online' });
+  const before = await hub.owner();
+  const race = await Promise.allSettled([
+    lead.web(change(one.member)),
+    hub.owner(change(two.member)),
+  ]);
+  assert.equal(race.filter((r) => r.status === 'fulfilled').length, 1);
+  const saved = await hub.owner();
+  assert.equal(saved.revision, before.revision + 1);
+  const target = race[0].status === 'fulfilled' ? one : two;
+  assert.deepEqual(saved.board.departments[0].staff, [target.member]);
+  assert.equal(await revision(), undefined);
+  assert.deepEqual(saved.board.jobs, []);
+  assert.deepEqual((await target.inbox()).items, []);
+  await hub.stop();
+  hub = await launch(db);
+  const reopened = await hub.owner();
+  assert.deepEqual(reopened.board.departments[0].staff, [target.member]);
+  assert.deepEqual(reopened.board.jobs, []);
+  assert.equal(await revision(), undefined);
+});
+
 test('two departments use the real embedded policy, room messages and separate MCP sessions', {
   timeout: 40000,
 }, async (t) => {
