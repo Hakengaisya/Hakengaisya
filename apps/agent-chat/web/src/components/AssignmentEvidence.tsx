@@ -65,7 +65,7 @@ export function AssignmentEvidence({ room, task, version, revision, requirements
           const a = row.accepted;
           return (
             <article key={row.member}>
-              <header><b>{name(row.member)}</b><small>{row.availability.replace("_", " ")}</small></header>
+              <header><b>{name(row.member)}</b><small>{row.availability === "no_execute" ? "No execution access" : row.availability.replaceAll("_", " ")}</small></header>
               {row.submissions ? (
                 <>
                   <small>{count(a.tasks)} accepted · {count(row.submissions)} submitted · {count(row.rework)} resubmitted</small>

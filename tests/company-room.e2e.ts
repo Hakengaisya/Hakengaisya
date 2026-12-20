@@ -1719,6 +1719,29 @@ test('assignment evidence compares only the direct team and the same declared wo
     lead.act({ op: 'assign', id, version: 1, worker: other.member }),
     /review its own/,
   );
+  const producerAccess = (
+    await hub.request<{ self: { id: string } }>('directory', 'GET', undefined, producer.token)
+  ).self;
+  const restricted = await hub.request<{ id: string; revision: number }>('groups', 'POST', {
+    server_id: 'home',
+    name: 'Review observers',
+    color: 'blue',
+    access_ids: [producerAccess.id],
+    work: ['review'],
+  });
+  const currentRow = async () =>
+    (await lead.tool('company_board', compare)).members.find(
+      (r: { member: string }) => r.member === producer.member,
+    );
+  const unavailable = await currentRow();
+  assert.deepEqual(unavailable, { ...row, availability: 'no_execute' });
+  await assert.rejects(
+    lead.act({ op: 'assign', id, version: 1, worker: producer.member }),
+    /allow taking work/,
+  );
+  await assert.rejects(producer.tool('company_board', compare), /department lead/);
+  await hub.request(`groups/${restricted.id}`, 'PATCH', { ...restricted, work: ['execute'] });
+  assert.deepEqual(await currentRow(), row);
   assert.equal((await hub.owner()).revision, queued.revision);
   assert.equal((await producer.inbox()).items[0].action, 'claim');
   const won = await producer.act({ op: 'claim', id, version: 1 });

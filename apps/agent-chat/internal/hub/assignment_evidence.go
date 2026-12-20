@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
@@ -79,13 +80,13 @@ func (s *Service) CompareAssignments(ctx context.Context, slug, task string) (do
 	if err != nil {
 		return empty, err
 	}
-	result := compareSeats(&board, job.Department, ids, requirements, members, events, job.ReviewPolicy)
+	result := compareSeats(&board, job.Department, ids, requirements, members, events, job.ReviewPolicy, view.WorkRoles)
 	snapshot, err := s.store.Company(ctx, room.Slug)
 	if err != nil {
 		return empty, err
 	}
-	if snapshot.Revision != view.Revision {
-		return empty, domain.NewError(domain.ErrRoomMismatch, "The board changed. Check the current task.", "")
+	if snapshot.Revision != view.Revision || !maps.EqualFunc(snapshot.WorkRoles, view.WorkRoles, slices.Equal) {
+		return empty, domain.NewError(domain.ErrRoomMismatch, "The board or work roles changed. Check the current task.", "")
 	}
 	if a != nil {
 		fresh, err := s.ResolveAccess(ctx, a.Digest)
@@ -96,7 +97,7 @@ func (s *Service) CompareAssignments(ctx context.Context, slug, task string) (do
 	return domain.AssignmentEvidence{Room: room.Slug, Task: job.ID, Version: job.Version, Revision: view.Revision, Requirements: job.Requirements, Members: result}, nil
 }
 
-func compareSeats(board *taskBoard, team string, ids []string, requirements taskRequirements, members []domain.Member, events []domain.UsageEvent, policy *domain.ReviewPolicy) []domain.SeatEvidence {
+func compareSeats(board *taskBoard, team string, ids []string, requirements taskRequirements, members []domain.Member, events []domain.UsageEvent, policy *domain.ReviewPolicy, work map[string][]string) []domain.SeatEvidence {
 	roster := map[string]domain.Member{}
 	for _, m := range members {
 		if !m.IsHuman && !m.Removed {
@@ -131,6 +132,7 @@ func compareSeats(board *taskBoard, team string, ids []string, requirements task
 	out := make([]domain.SeatEvidence, 0, len(ids))
 	for _, id := range ids {
 		m, found := roster[id]
+		roles, invited := work[id]
 		row := domain.SeatEvidence{Member: id, Availability: "available"}
 		switch {
 		case !found:
@@ -145,6 +147,8 @@ func compareSeats(board *taskBoard, team string, ids []string, requirements task
 			row.Availability = "busy"
 		case policy != nil && slices.Contains(policy.Reviewers, id):
 			row.Availability = "reviewer"
+		case invited && !slices.Contains(roles, domain.WorkExecute):
+			row.Availability = "no_execute"
 		}
 		if h := results[id]; h != nil {
 			row.Submissions = h.total.Submissions

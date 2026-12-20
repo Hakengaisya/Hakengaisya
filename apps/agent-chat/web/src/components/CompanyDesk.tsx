@@ -1431,7 +1431,10 @@ export function CompanyDesk({
                 revision={view.revision}
                 requirements={draft.job.requirements}
                 name={name}
-                roster={members.map(m => [m.member_id, m.status === "offline", m.removed, m.muted, m.client_type].join("/")).sort().join(",")}
+                roster={members.map(m => [
+                  m.member_id, m.status === "offline", m.removed, m.muted, m.client_type,
+                  executable(m.member_id),
+                ].join("/")).sort().join(",")}
               />
             )}
             {needsWorker && canManageSelected && selectedTeam && !pendingInputs && (

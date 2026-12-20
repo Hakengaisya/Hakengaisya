@@ -214,6 +214,8 @@ For MCP, pass `requirements` with `task_type` and `difficulty`. Supported types 
 
 Open **Assign** on a queued department task. Its direct lead and the owner can compare the team's availability, submissions, rework and observations per accepted task. The comparison uses this channel, department, work type and difficulty. Each row uses only the same employee seat and client type. Older tasks without a declared profile and competing proposals are excluded. No comparison becomes a personnel rating. A missing measurement stays unknown, even if a different employee has measurable work on that task.
 
+An idle invitee without the execute role is marked **No execution access**. The member’s historical measurements remain available to authorized managers. Restoring the role does not assign a task.
+
 Use `company_board` with `compare_task` set to the queued task ID for the same read-only report. Check `revision` and `version` before acting. Assignment and start enforce the current rules. The report does not inspect provider accounts, validate a model identity, reserve a worker or send a message. A client can change models between tasks. Do not treat a seat's past costs as a quote.
 
 ### Planning a task with prerequisites
