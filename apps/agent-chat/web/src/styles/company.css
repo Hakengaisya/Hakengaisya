@@ -42,6 +42,10 @@
   color: var(--ink-secondary);
   overflow-wrap: anywhere;
 }
+.task-follow-open { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; justify-content: space-between;
+  color: var(--gold); font-size: 12px; font-weight: 560; }
+.task-follow-open button { color: var(--signal-accent); font-size: 12px; min-height: 28px; }
+.task-follow-line[data-awaiting="true"] .task-follow-state { color: var(--gold); }
 .task-follow-line { min-height: 30px; }
 .task-follow-state { margin-inline-start: auto; gap: 5px; }
 .task-follow-state[data-replied=true], .task-follow-state .task-source-link {

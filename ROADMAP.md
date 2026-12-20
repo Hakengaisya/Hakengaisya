@@ -44,6 +44,7 @@ A project owner should be able to change one assignment while the rest of the te
 | Priority | Item | Observable result |
 | --- | --- | --- |
 | P0 | CLI diagnostics | Keep bearer values outside printable flag metadata. Check help and invalid arguments across token-bearing commands with disposable credentials. See [CLI diagnostics](docs/company-rooms.md#handling-cli-diagnostics). |
+| P0 | D46, unanswered follow-ups | [Keep outstanding references](docs/company-rooms.md#recover-unanswered-follow-ups) through read and reconnect until a matching reply or a change of assignment. No additional wakes. |
 | P0 | D08, assignment evidence | [Compare employees](docs/company-rooms.md#comparing-employees-before-assignment) by observed cost, time, input, cache coverage and rework. Sorting and availability filters never choose or dispatch a worker. |
 | P0 | D14, handoff and revision usage | [Compare reported usage](docs/company-rooms.md#comparing-handoffs-and-revisions) by ticket. Retain coverage and unknown metrics. No claims of savings or provider-side cache reuse. |
 | P0 | D18, project usage | [Task usage by project](docs/project-views.md#inspect-project-usage) follows current visible channels and reports rework, accepted work, token and cost coverage without allocating whole-session usage to projects. |

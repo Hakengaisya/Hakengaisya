@@ -43,6 +43,7 @@ func TestGroupchatDocsCodexDesktopForegroundWatch(t *testing.T) {
 		"blocking=true",
 		"review_policy",
 		"roadmap_to_task",
+		"unanswered_follow_ups",
 		"continue_work op=prepare",
 		"continue_work=true",
 		"--work-check 60s",

@@ -223,6 +223,16 @@ func (s *Service) companyWithFollowUps(ctx context.Context, slug string, view do
 			}
 		} else {
 			view.FollowUps = refs
+			open, e := s.store.OpenFollowUps(ctx, slug, view.Revision, "", "")
+			if e != nil && view.Receipt == nil {
+				return domain.CompanyView{}, e
+			}
+			if len(open) > 0 {
+				view.Unanswered = map[string][]domain.OpenFollowUp{}
+				for _, ref := range open {
+					view.Unanswered[ref.Task] = append(view.Unanswered[ref.Task], ref)
+				}
+			}
 		}
 	}
 	return publicCompany(ctx, slug, view)
@@ -336,6 +346,29 @@ func (s *Service) readCompanyInbox(ctx context.Context, slug, id, session string
 			}
 			inbox, err = json.Marshal(body)
 			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if !held && view.Revision > 0 {
+		unanswered, e := s.store.OpenFollowUps(ctx, room.Slug, view.Revision, id, session)
+		if e != nil || len(unanswered) > 0 {
+			var body map[string]json.RawMessage
+			if err = json.Unmarshal(inbox, &body); err != nil {
+				return nil, err
+			}
+			if e != nil {
+				body["follow_ups_unavailable"] = json.RawMessage("true")
+			} else {
+				if len(unanswered) > 12 {
+					unanswered = unanswered[:12]
+					body["more_unanswered_follow_ups"] = json.RawMessage("true")
+				}
+				if body["unanswered_follow_ups"], err = json.Marshal(unanswered); err != nil {
+					return nil, err
+				}
+			}
+			if inbox, err = json.Marshal(body); err != nil {
 				return nil, err
 			}
 		}

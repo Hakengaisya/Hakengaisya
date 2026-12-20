@@ -29,6 +29,10 @@ type WorkDispatch = {
   supervision: { acceptance_authority: string };
 };
 type Board = {
+  unanswered_follow_ups?: Record<
+    string,
+    { seq: number; read: boolean; worker: string; version: number }[]
+  >;
   follow_ups?: Record<
     string,
     {
@@ -868,6 +872,77 @@ test('a waiting employee links to the room question and keeps the original assig
   assert.equal(accepted.receipt?.state, 'accepted');
 });
 
+test('read follow-ups survive assignment start and reconnect until answered by the intended worker', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-followup-read-')), 'room.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Supervisor');
+  const employee = await hub.invite('Author', 'worker');
+  await lead.act({ op: 'open', title: 'Verify an assignment' });
+  const department = (
+    await lead.act({ op: 'department', title: 'Proofs', capacity: 1, member: lead.member })
+  ).board.departments[0].id;
+  await lead.act({ op: 'staff', department, member: employee.member });
+  const task = (
+    await lead.act({
+      op: 'create',
+      department,
+      worker: employee.member,
+      title: 'Read the draft',
+      acceptance: 'Check all pages',
+      writes: [],
+    })
+  ).board.jobs[0];
+  const follow = async (version: number, n: number) => {
+    const q = await lead.act({
+      op: 'follow_up',
+      id: task.id,
+      worker: employee.member,
+      goal_version: 1,
+      version,
+      request_id: `proof-${n}`,
+      note: `Source-only message ${n}`,
+    });
+    assert.ok(q.receipt);
+    return q.receipt.seq;
+  };
+  const first = await follow(1, 0);
+  await employee.act({ op: 'start', id: task.id, version: 1 });
+  let last = first;
+  for (let i = 1; i < 14; i++) last = await follow(2, i);
+  await employee.tool('mark_read', { member_id: employee.member, last_read_seq: last });
+  await hub.stop();
+  hub = await launch(db);
+  const returned = await hub.join('Author', employee.token);
+  const snapshot = await returned.inbox();
+  assert.equal(snapshot.unanswered_follow_ups.length, 12);
+  assert.equal(snapshot.more_unanswered_follow_ups, true);
+  assert.equal(snapshot.unanswered_follow_ups[0].seq, first);
+  assert.equal(snapshot.unanswered_follow_ups[0].version, 1);
+  assert.equal(snapshot.unanswered_follow_ups[0].read, true);
+  assert.equal(snapshot.pending_mentions, undefined);
+  assert.doesNotMatch(JSON.stringify(snapshot.unanswered_follow_ups), /Source-only/);
+  await returned.tool('post_message', {
+    member_id: returned.member,
+    reply_to_seq: first,
+    content: 'Checked',
+  });
+  const refreshed = await returned.inbox();
+  assert.equal(refreshed.unanswered_follow_ups.length, 12);
+  assert.notEqual(refreshed.unanswered_follow_ups[0].seq, first);
+  assert.equal((await hub.owner()).unanswered_follow_ups?.[task.id]?.length, 13);
+  await returned.act({
+    op: 'submit',
+    id: task.id,
+    version: 2,
+    result: 'Proof',
+    evidence: 'Counted',
+  });
+  assert.equal((await returned.inbox()).unanswered_follow_ups, undefined);
+});
+
 test('supervisors follow up in one live conversation across retries, restart and redirection', {
   timeout: 45000,
 }, async (t) => {
@@ -958,10 +1033,15 @@ test('supervisors follow up in one live conversation across retries, restart and
     assert.deepEqual(box.items[0].dispatch, team.dispatch);
     assert.equal(box.items[0].version, 2);
     if (team === a) {
+      assert.equal(box.unanswered_follow_ups.length, 1);
+      assert.equal(box.unanswered_follow_ups[0].seq, seq);
+      assert.equal(box.unanswered_follow_ups[0].after_seq, seq - 1);
+      assert.equal(JSON.stringify(box.unanswered_follow_ups).includes(question.note), false);
       const ref = box.pending_mentions.find((x: { seq: number }) => x.seq === seq);
       assert.deepEqual(ref.follow_up, { task: a.id, version: 2, goal_version: 1 });
       assert.equal(JSON.stringify(ref).includes(question.note), false);
     }
+    if (team !== a) assert.equal(box.unanswered_follow_ups, undefined);
     assert.equal(
       box.pending_mentions?.some((x: { seq: number }) => x.seq === seq) ?? false,
       team === a,
@@ -985,6 +1065,13 @@ test('supervisors follow up in one live conversation across retries, restart and
   assert.equal(recovered.pending_mentions.filter((x: { seq: number }) => x.seq === seq).length, 1);
   await worker.tool('mark_read', { member_id: worker.member, last_read_seq: seq });
   assert.equal(follow(await hub.owner())?.read, true);
+  const marked = await worker.inbox();
+  assert.equal(marked.unanswered_follow_ups[0].seq, seq);
+  assert.equal(marked.unanswered_follow_ups[0].read, true);
+  assert.equal(
+    marked.pending_mentions?.some((x: { seq: number }) => x.seq === seq) ?? false,
+    false,
+  );
   await worker.tool('post_message', { member_id: worker.member, content: 'Unrelated note' });
   assert.equal(follow(await hub.owner())?.reply_seq, undefined);
   const reply = await worker.tool('post_message', {
@@ -993,11 +1080,20 @@ test('supervisors follow up in one live conversation across retries, restart and
     content: 'Ready for inspection',
   });
   assert.equal(follow(await hub.owner())?.reply_seq, reply.message.seq);
+  assert.equal((await worker.inbox()).unanswered_follow_ups, undefined);
+  assert.equal((await hub.owner()).unanswered_follow_ups, undefined);
   await worker.tool('recall_message', { member_id: worker.member, seq: reply.message.seq });
   assert.equal(follow(await hub.owner())?.reply_seq, undefined);
   for (let n = 2; n <= 4; n++)
     await hub.owner({ ...question, request_id: `next-${n}`, note: `Question ${n}` });
   assert.equal((await hub.owner()).follow_ups?.[a.id]?.length, 3);
+  const outstanding = (await hub.owner()).unanswered_follow_ups?.[a.id];
+  assert.equal(outstanding?.length, 4);
+  assert.equal(outstanding?.[0].seq, seq);
+  const waiting = await worker.inbox();
+  assert.equal(waiting.unanswered_follow_ups.length, 4);
+  assert.equal(waiting.unanswered_follow_ups[0].seq, seq);
+  assert.equal((await lead.inbox()).unanswered_follow_ups, undefined);
   assert.equal((await lead.act(question)).receipt?.seq, seq);
   const change = await hub.owner({
     op: 'revise',
@@ -1007,6 +1103,8 @@ test('supervisors follow up in one live conversation across retries, restart and
     acceptance: 'Check updated output',
   });
   assert.equal(change.board.jobs[0].state, 'stopping');
+  assert.equal((await worker.inbox()).unanswered_follow_ups, undefined);
+  assert.equal((await hub.owner()).unanswered_follow_ups, undefined);
   await assert.rejects(lead.act({ ...question, request_id: 'stale' }), /task changed/);
   await assert.rejects(
     lead.act({ ...question, request_id: 'stopping', version: 3 }),

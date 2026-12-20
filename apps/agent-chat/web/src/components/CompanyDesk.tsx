@@ -132,6 +132,7 @@ interface Board {
 }
 interface View extends WorkSeats {
   follow_ups?: Record<string, FollowUp[]>;
+  unanswered_follow_ups?: Record<string, FollowUp[]>;
   approvals?: Record<string, Delivery>;
   revision: number;
   receipt?: { id?: string; seq: number; reused: boolean; next_claim?: { id: string; version: number } };
@@ -731,8 +732,8 @@ export function CompanyDesk({
                   })}
                 </div>
               )}
-              <TaskFollowUps items={view?.follow_ups?.[j.id]} members={employees} name={name}
-                open={seq => openChat(room.slug, seq)} />
+              <TaskFollowUps items={view?.follow_ups?.[j.id]} unanswered={view?.unanswered_follow_ups?.[j.id]}
+                members={employees} name={name} open={seq => openChat(room.slug, seq)} />
               {j.message_source && (
                 <button type="button" className="task-source-link" onClick={() => openChat(room.slug, j.message_source!.seq)}>
                   Source message #{j.message_source.seq}

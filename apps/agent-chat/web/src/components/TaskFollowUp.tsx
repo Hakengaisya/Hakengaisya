@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Check, CheckCheck, Clock3, CornerDownRight, MessageCircleReply } from "lucide-react";
 import { isChatWorker, supportsAutoResume, type Member } from "../types/domain";
 import { listenerLabel } from "../listener";
@@ -38,23 +39,35 @@ export function sessionLabel(member?: Member) {
   return "Online";
 }
 
-export function TaskFollowUps({ items, members, name, open }: {
+export function TaskFollowUps({ items = [], unanswered = [], members, name, open }: {
   items?: FollowUp[];
+  unanswered?: FollowUp[];
   members: Member[];
   name: (id: string) => string;
   open: (seq: number) => void;
 }) {
-  if (!items?.length) return null;
+  const [expanded, show] = useState(false);
+  if (!items.length && !unanswered.length) return null;
+  const recent = new Set(items.map(item => item.seq));
+  const older = unanswered.filter(item => !recent.has(item.seq));
+  const awaiting = new Set(unanswered.map(item => item.seq));
+  const lines = expanded ? [...items,...older] : items;
   return (
     <div className="task-follow-ups" aria-label="Recent follow-ups" role="group">
-      {items.map(item => {
+      {!!unanswered.length && <div className="task-follow-open">
+        <span>{unanswered.length} awaiting reply</span>
+        {!!older.length && <button type="button" aria-expanded={expanded} onClick={() => show(!expanded)}>
+          {expanded ? "Hide older unanswered" : "Show " + older.length + " older unanswered"}
+        </button>}
+      </div>}
+      {lines.map(item => {
         const target = members.find(m => m.member_id === item.worker);
         const read = item.read || (target?.last_read_seq ?? 0) >= item.seq;
         const delivered = item.delivered || (target?.last_delivered_seq ?? 0) >= item.seq;
         const reply = item.reply_seq;
         const Icon = reply ? MessageCircleReply : read ? CheckCheck : delivered ? Check : Clock3;
         return (
-          <div key={item.seq} className="task-follow-line">
+          <div key={item.seq} className="task-follow-line" data-awaiting={awaiting.has(item.seq)}>
             <button type="button" className="task-source-link" onClick={() => open(item.seq)}>
               Follow-up #{item.seq}
             </button>
@@ -67,7 +80,7 @@ export function TaskFollowUps({ items, members, name, open }: {
                 <button type="button" className="task-source-link" onClick={() => open(reply)}>
                   Reply #{reply}
                 </button>
-              ) : read ? "Marked read" : delivered ? "Delivered, unread" : "Pending delivery"}
+              ) : read ? (awaiting.has(item.seq) ? "Read · Awaiting reply" : "Marked read") : delivered ? "Delivered, unread" : "Pending delivery"}
             </span>
           </div>
         );

@@ -202,13 +202,21 @@ type FollowUp struct {
 	ReplySeq    int64  `json:"reply_seq,omitempty"`
 }
 
+type OpenFollowUp struct {
+	FollowUp
+	Task  string `json:"task"`
+	Room  string `json:"room"`
+	After int64  `json:"after_seq"`
+}
+
 type CompanyView struct {
-	FollowUps       map[string][]FollowUp   `json:"follow_ups,omitempty"`
-	RoadmapSyncHint []RoadmapSyncHint       `json:"roadmap_sync_hint,omitempty"`
-	Approvals       map[string]DeliveryCard `json:"approvals,omitempty"`
-	Dispatch        json.RawMessage         `json:"dispatch,omitempty"`
-	LeadSeats       []string                `json:"lead_seats"`
-	InvitedSeats    []string                `json:"invited_seats"`
+	Unanswered      map[string][]OpenFollowUp `json:"unanswered_follow_ups,omitempty"`
+	FollowUps       map[string][]FollowUp     `json:"follow_ups,omitempty"`
+	RoadmapSyncHint []RoadmapSyncHint         `json:"roadmap_sync_hint,omitempty"`
+	Approvals       map[string]DeliveryCard   `json:"approvals,omitempty"`
+	Dispatch        json.RawMessage           `json:"dispatch,omitempty"`
+	LeadSeats       []string                  `json:"lead_seats"`
+	InvitedSeats    []string                  `json:"invited_seats"`
 	// WorkRoles maps every invitation seat to its resolved work roles (D50).
 	WorkRoles map[string][]string `json:"work_roles"`
 	// ReviewSeats lists the room's members who may review: the owner, seats outside an
