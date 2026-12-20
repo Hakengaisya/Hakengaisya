@@ -688,6 +688,15 @@ func (s *Store) RemoveMember(ctx context.Context, slug, memberID string) (domain
 }
 
 func (s *Store) SetMemberStatus(ctx context.Context, slug, memberID string, status domain.MemberStatus, onlyIfCurrent ...domain.MemberStatus) (domain.Member, bool, error) {
+	return s.setMemberStatus(ctx, slug, memberID, status, nil, onlyIfCurrent...)
+}
+
+// SetResumeStatus only changes the same client binding that started this turn.
+func (s *Store) SetResumeStatus(ctx context.Context, m domain.Member, status domain.MemberStatus, onlyIfCurrent ...domain.MemberStatus) (domain.Member, bool, error) {
+	return s.setMemberStatus(ctx, m.RoomSlug, m.MemberID, status, &m, onlyIfCurrent...)
+}
+
+func (s *Store) setMemberStatus(ctx context.Context, slug, memberID string, status domain.MemberStatus, expected *domain.Member, onlyIfCurrent ...domain.MemberStatus) (domain.Member, bool, error) {
 	norm, err := domain.ValidateSlug(slug)
 	if err != nil {
 		return domain.Member{}, false, s.translateErr(err)
@@ -722,6 +731,17 @@ func (s *Store) SetMemberStatus(ctx context.Context, slug, memberID string, stat
 			return domain.NewError(domain.ErrMemberRemoved, "member has been removed from room", "Re-join the room if permitted.")
 		}
 
+		if expected != nil {
+			var bound bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM members WHERE member_id=? AND room_slug=?
+				AND conversation_ref=? AND client_type=? AND workspace=? AND removed=0 AND muted=0
+				AND (status<>'offline' OR ?))`, memberID, norm, expected.ConversationRef, expected.ClientType, expected.Workspace, expected.Status == domain.StatusOffline).Scan(&bound); err != nil {
+				return err
+			}
+			if !bound {
+				return tx.Commit()
+			}
+		}
 		if len(onlyIfCurrent) > 0 {
 			match := false
 			for _, allowed := range onlyIfCurrent {

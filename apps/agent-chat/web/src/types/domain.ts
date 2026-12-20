@@ -170,6 +170,7 @@ export interface Room {
 }
 
 export interface WakeMemberResult {
+  unconfirmed_attempt?: string;
   wake_id?: string;
   woken: boolean;
   pending?: boolean;

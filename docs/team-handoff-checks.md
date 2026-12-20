@@ -97,6 +97,8 @@ This exercises actual Hub requests, policy decisions, SQLite persistence and fil
 
 Use disposable Hub stores with a fake runner. Restart after a failed start, a nonzero exit, an interrupted attempt and an exit without a read receipt. Check the notice ID, wait reason and unread cursor. A restart or pause toggle must not start the same notice again. A fresh eligible notice must still reach one client. Race two attempts on the same trigger and try a late result after a rebind. An unattempted trigger should still recover. Confirm that raw diagnostics and client prompts never enter the attempt record.
 
+For an interrupted worker, request a manual wake. Verify the first request and force alone never launch it. Confirm the exact prior attempt as owner, and check a second confirmation, a changed notice and a paused channel. Run the original and replacement conversations with separately controlled exits. An old exit must leave the replacement working. For an unchanged binding with a newer notice, fail the first exit and observe one wake for the newer notice.
+
 ## D44 · Inspect a stalled task
 
 Open **Tasks** as a project owner or Lead and select **Blocked**. Expand a task to inspect the current step, the person responsible, a suggested next action and the most recent available notice. **Open in Work** shows the same explanation on a matching assignment. Ordinary waits, including a busy turn or a pending resume, remain in **Open**. A notice marked read is a channel cursor, separate from any response or acceptance.

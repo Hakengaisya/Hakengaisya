@@ -461,8 +461,9 @@ func (h *Handlers) WakeMember(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	memberID := r.PathValue("member_id")
 	var in struct {
-		Reason string `json:"reason"`
-		Force  bool   `json:"force"`
+		Reason       string `json:"reason"`
+		Force        bool   `json:"force"`
+		RetryAttempt string `json:"retry_attempt,omitempty"`
 	}
 	if r.Body != nil && r.ContentLength != 0 {
 		if err := decodeJSON(r, &in); err != nil {
@@ -471,10 +472,11 @@ func (h *Handlers) WakeMember(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	res, err := h.svc.WakeMember(r.Context(), domain.WakeMemberInput{
-		Room:     slug,
-		MemberID: memberID,
-		Reason:   in.Reason,
-		Force:    in.Force,
+		Room:         slug,
+		MemberID:     memberID,
+		Reason:       in.Reason,
+		Force:        in.Force,
+		RetryAttempt: in.RetryAttempt,
 	})
 	if err != nil {
 		writeDomainError(w, err)

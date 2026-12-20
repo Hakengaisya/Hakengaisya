@@ -297,7 +297,7 @@ export const api = {
   async wakeMember(
     slug: string,
     memberId: string,
-    opts?: { reason?: string; force?: boolean },
+    opts?: { reason?: string; force?: boolean; retry_attempt?: string },
   ): Promise<WakeMemberResult> {
     return request<WakeMemberResult>(
       `/api/v1/rooms/${encodeURIComponent(slug)}/members/${encodeURIComponent(memberId)}/wake`,

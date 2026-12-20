@@ -1400,10 +1400,17 @@ export const App: React.FC = () => {
   const handleWakeMember = useCallback(
     async (memberId: string, force = false) => {
       try {
-        const res = await api.wakeMember(activeRoom.slug, memberId, {
+        let res = await api.wakeMember(activeRoom.slug, memberId, {
           reason: "Manual wake requested from Web UI",
           force,
         });
+        if (res.unconfirmed_attempt) {
+          if (!window.confirm(`The previous run for ${res.display_name} has no result. Check that it has stopped before continuing. Retry this notice now? This may incur provider charges.`)) return;
+          res = await api.wakeMember(activeRoom.slug, memberId, {
+            retry_attempt: res.unconfirmed_attempt,
+            reason: "Owner confirmed the previous run stopped",
+          });
+        }
         if (res.pending || res.woken) {
           notify(`已发起唤醒 ${res.display_name}，等待会话确认`);
         } else {

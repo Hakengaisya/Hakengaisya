@@ -322,7 +322,7 @@ The owner and Leads get a `wait` on every open task whose next step has not happ
 | `wake_unsupported` | Auto-wake is on, but this client cannot be resumed from outside. |
 | `session_busy`, `wake_pending`, `waking` | The Hub will resume the client: after its conversation ends its turn in another channel, when the queued wake fires, or now. |
 | `wake_failed`, `wake_unanswered` | The last resume failed, or it ended and the notice is still unread. Restarting the Hub does not repeat that attempt. |
-| `wake_interrupted` | The previous Hub recorded an attempt but no result. Inspect the original client before retrying. An uncertain exit does not prove success or failure. |
+| `wake_interrupted` | The previous Hub recorded an attempt but no result. Check the original client. An uncertain exit does not prove success or failure. |
 | `delivered`, `read` | A client took the notice, or the seat read it, and the step has not followed. |
 | `worker_idle` | The task is `working` and the worker's turn ended without a submission. |
 
@@ -330,7 +330,9 @@ A worker at work has no `wait`. A resume tied to an unread notice records one at
 
 Older tasks without a notice omit `notice` and `since` until their next action. A director's peer ballot waits on the panel. The task list does not invent a seat for it.
 
-A client that takes messages already waiting for it is marked `working`, as one woken by a wait is, so a wake queued for the same message does not resume its conversation a second time. If it then stays silent, it becomes idle after the presence timeout and the queued wake runs.
+To recover an interrupted attempt, first verify that the previous client process has stopped. In **People**, choose the employee and select **Wake now**. The first request reports the unconfirmed attempt and does not start a process. Confirm only if the earlier run has stopped. The Hub rechecks the same notice, attempt ID, seat binding, idle state and channel limits. Active or changed attempts cannot use that confirmation. A new turn may incur provider charges. The ordinary force flag cannot confirm an uncertain attempt.
+
+A later eligible notice received during a failed run can still start its own attempt. A late process exit cannot set a replacement conversation to idle. A client that takes messages already waiting for it is marked `working`, as one woken by a wait is, so a wake queued for the same message does not resume its conversation a second time. If it then stays silent, it becomes idle after the presence timeout and the queued wake runs.
 
 ## Change one task in flight
 

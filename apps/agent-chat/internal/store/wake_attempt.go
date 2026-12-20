@@ -32,7 +32,7 @@ const (
 
 // BeginWakeAttempt claims a current trigger before the client can be launched.
 // Only an explicit manual retry or the scheduled retry of a known failed attempt
-// may replace a receipt. A previous Hub's running process has unknown status.
+// may replace a receipt. An interrupted attempt needs exact owner confirmation.
 func (s *Store) BeginWakeAttempt(ctx context.Context, m domain.Member, seq int64, attempt, retry string, manual bool) (bool, error) {
 	if seq < 1 || attempt == "" {
 		return false, badInput("Missing wake notice or attempt.")
@@ -49,9 +49,12 @@ func (s *Store) BeginWakeAttempt(ctx context.Context, m domain.Member, seq int64
           AND m.muted=0 AND m.removed=0 AND m.status<>'offline' AND (? OR m.status='idle')
           AND r.archived=0 AND r.paused=0 AND (r.max_auto_turns=0 OR r.auto_turns_used<r.max_auto_turns)
           AND msg.history_cleared=0 AND msg.recalled_at=''
+          AND (?='' OR EXISTS (SELECT 1 FROM wake_attempts a WHERE a.member_id=m.member_id AND a.seq=w.pending_seq AND a.attempt=?))
         ON CONFLICT(member_id) DO UPDATE SET attempt=excluded.attempt,state=excluded.state,recorded_at=excluded.recorded_at
-        WHERE wake_attempts.seq=excluded.seq AND wake_attempts.state<>'running' AND (? OR (wake_attempts.state='failed' AND wake_attempts.attempt=?))`,
-		attempt, formatTime(time.Now()), m.RoomSlug, m.MemberID, m.ClientType, m.ConversationRef, m.Workspace, seq, manual, manual, retry)
+        WHERE wake_attempts.seq=excluded.seq AND (
+          (? AND wake_attempts.state<>'running' AND ?='') OR
+          (wake_attempts.attempt=? AND wake_attempts.state=CASE WHEN ? THEN 'running' ELSE 'failed' END))`,
+		attempt, formatTime(time.Now()), m.RoomSlug, m.MemberID, m.ClientType, m.ConversationRef, m.Workspace, seq, manual && retry == "", retry, retry, manual, retry, retry, manual)
 	if err != nil {
 		return false, err
 	}

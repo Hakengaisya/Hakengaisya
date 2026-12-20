@@ -616,16 +616,44 @@ func (s *Service) WakeMember(ctx context.Context, in domain.WakeMemberInput) (do
 		}
 	}
 
-	if managedClient(member.ClientType) && member.AutoWake && member.Status != domain.StatusOffline {
+	if in.RetryAttempt != "" && (domain.Scope(ctx) != nil || in.Force) {
+		return domain.WakeMemberResult{}, domain.NewError(domain.ErrInvalidArgument, "Only the owner can confirm a stopped attempt without force.", "")
+	}
+	if member.AutoWake && member.Status != domain.StatusOffline {
 		pending, err := s.store.PendingWakes(ctx)
 		if err != nil {
 			return domain.WakeMemberResult{}, err
 		}
 		for _, item := range pending {
-			if item.MemberID == member.MemberID {
-				return s.launchMemberResume(ctx, room, member, &domain.Message{Seq: item.Seq}, in.Reason, in.Force)
+			if item.MemberID != member.MemberID {
+				continue
+			}
+			if item.State == wakeRunning {
+				s.wakeMu.Lock()
+				owned := s.wakeNotes[member.MemberID].Attempt == item.Attempt
+				running := s.wakeInFlight[sessionWakeKey(normHarness, member.ConversationRef)]
+				s.wakeMu.Unlock()
+				if owned || running {
+					return domain.WakeMemberResult{MemberID: member.MemberID, DisplayName: member.DisplayName, Status: "already_waking", Reason: "This session is already running."}, nil
+				}
+				if in.RetryAttempt == "" {
+					return domain.WakeMemberResult{MemberID: member.MemberID, DisplayName: member.DisplayName, Status: "unconfirmed", Reason: "Check that the previous process has stopped. Use Wake now in People to confirm a retry of this notice.", UnconfirmedAttempt: item.Attempt}, nil
+				}
+				if in.RetryAttempt != item.Attempt {
+					break
+				}
+				return s.launchResume(ctx, room, member, &domain.Message{Seq: item.Seq}, in.Reason, resumeOptions{manual: true, confirm: item.Attempt})
+			}
+			if in.RetryAttempt != "" {
+				break
+			}
+			if managedClient(member.ClientType) {
+				return s.launchResume(ctx, room, member, &domain.Message{Seq: item.Seq}, in.Reason, resumeOptions{manual: true, force: in.Force})
 			}
 		}
+	}
+	if in.RetryAttempt != "" {
+		return domain.WakeMemberResult{}, domain.NewError(domain.ErrRoomMismatch, "The previous attempt changed. Check the current notice.", "")
 	}
 	return s.launchMemberResume(ctx, room, member, nil, in.Reason, in.Force)
 }
@@ -721,6 +749,11 @@ func (s *Service) emitWakeFailed(roomSlug string, member domain.Member, normHarn
 	})
 }
 
+type resumeOptions struct {
+	manual, force, initial bool
+	confirm                string
+}
+
 func (s *Service) launchMemberResume(
 	ctx context.Context,
 	room domain.Room,
@@ -730,6 +763,10 @@ func (s *Service) launchMemberResume(
 	bypassCooldown bool,
 	initial ...bool,
 ) (domain.WakeMemberResult, error) {
+	return s.launchResume(ctx, room, member, trigger, reason, resumeOptions{force: bypassCooldown, initial: len(initial) > 0 && initial[0]})
+}
+
+func (s *Service) launchResume(ctx context.Context, room domain.Room, member domain.Member, trigger *domain.Message, reason string, opts resumeOptions) (domain.WakeMemberResult, error) {
 	normHarness, _, ok := SupportsAutoResume(member.ClientType)
 	if !ok {
 		return domain.WakeMemberResult{Woken: false, MemberID: member.MemberID, DisplayName: member.DisplayName, Status: "unsupported"}, nil
@@ -757,7 +794,7 @@ func (s *Service) launchMemberResume(
 			Reason:          "a session resume process is already in flight for conversation_ref " + member.ConversationRef,
 		}, nil
 	}
-	if !bypassCooldown && s.wakeCooldown > 0 {
+	if !opts.force && s.wakeCooldown > 0 {
 		if last := s.wakeLastRun[lockKey]; !last.IsZero() && now.Sub(last) < s.wakeCooldown {
 			remaining := s.wakeCooldown - now.Sub(last)
 			if trigger != nil && trigger.Seq > s.wakePendingSeq[member.MemberID] {
@@ -792,19 +829,20 @@ func (s *Service) launchMemberResume(
 	}
 	note := wakeNote{State: wakeRunning, At: now, Seq: triggerSeq}
 	if triggerSeq > 0 {
-		retry := ""
-		if previous.Seq == triggerSeq && previous.Retryable {
+		retry := opts.confirm
+		if !opts.manual && previous.Seq == triggerSeq && previous.Retryable {
 			retry = previous.Attempt
 		}
-		manual := reason != "auto_wake"
-		if !manual && s.isWaiting(member.MemberID) {
+		if (!opts.manual || opts.confirm != "") && s.isWaiting(member.MemberID) {
 			s.wakeMu.Lock()
 			delete(s.wakeInFlight, lockKey)
-			s.wakePendingSeq[member.MemberID] = max(s.wakePendingSeq[member.MemberID], triggerSeq)
+			if !opts.manual {
+				s.wakePendingSeq[member.MemberID] = max(s.wakePendingSeq[member.MemberID], triggerSeq)
+			}
 			s.wakeMu.Unlock()
 			return domain.WakeMemberResult{MemberID: member.MemberID, Status: "already_active"}, nil
 		}
-		claimed, err := s.store.BeginWakeAttempt(ctx, member, triggerSeq, wakeID, retry, manual)
+		claimed, err := s.store.BeginWakeAttempt(ctx, member, triggerSeq, wakeID, retry, opts.manual)
 		if err != nil || !claimed {
 			s.wakeMu.Lock()
 			delete(s.wakeInFlight, lockKey)
@@ -820,7 +858,12 @@ func (s *Service) launchMemberResume(
 	s.wakeLastRun[lockKey] = now
 	s.wakeNotes[member.MemberID] = note
 	s.wakeMu.Unlock()
-	finishAttempt := func(err error) {
+	currentAttempt := func() bool {
+		s.wakeMu.Lock()
+		defer s.wakeMu.Unlock()
+		return s.wakeNotes[member.MemberID].Attempt == wakeID
+	}
+	finishAttempt := func(err error) bool {
 		if note.Seq > 0 {
 			saveCtx, done := context.WithTimeout(context.Background(), 3*time.Second)
 			saveErr := s.store.FinishWakeAttempt(saveCtx, member.MemberID, note.Attempt, err != nil)
@@ -836,10 +879,20 @@ func (s *Service) launchMemberResume(
 		}
 		s.wakeMu.Lock()
 		delete(s.wakeInFlight, lockKey)
-		if s.wakeNotes[member.MemberID].Attempt == wakeID {
+		current := s.wakeNotes[member.MemberID].Attempt == wakeID
+		if current {
 			s.wakeNotes[member.MemberID] = note
 		}
+		if current && err != nil && !note.Retryable && s.wakePendingSeq[member.MemberID] <= triggerSeq {
+			delete(s.wakePendingSeq, member.MemberID)
+		}
 		s.wakeMu.Unlock()
+		return current
+	}
+	drain := func() {
+		drainCtx, done := context.WithTimeout(context.Background(), 3*time.Second)
+		defer done()
+		s.scheduleNextPendingRoomWake(drainCtx, lockKey, member.ConversationRef)
 	}
 	prompt := s.buildAutoWakePrompt(room, member, trigger, reason)
 	runner := s.resumeRunner
@@ -862,18 +915,22 @@ func (s *Service) launchMemberResume(
 	}
 	if err != nil {
 		cancel()
-		finishAttempt(err)
-		s.emitWakeFailed(room.Slug, member, normHarness, wakeID, err)
+		if finishAttempt(err) {
+			s.emitWakeFailed(room.Slug, member, normHarness, wakeID, err)
+		}
+		drain()
 		return domain.WakeMemberResult{}, err
 	}
 
 	// The process outlives the launching HTTP request.
 	statusCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer done()
-	if updated, changed, sErr := s.store.SetMemberStatus(statusCtx, room.Slug, member.MemberID, domain.StatusWorking); sErr == nil && changed {
-		s.emit("member.updated", room.Slug, updated)
-		if r, rErr := s.store.GetRoom(statusCtx, room.Slug); rErr == nil {
-			s.emit("room.updated", room.Slug, r)
+	if currentAttempt() {
+		if updated, changed, sErr := s.store.SetResumeStatus(statusCtx, member, domain.StatusWorking); sErr == nil && changed {
+			s.emit("member.updated", room.Slug, updated)
+			if r, rErr := s.store.GetRoom(statusCtx, room.Slug); rErr == nil {
+				s.emit("room.updated", room.Slug, r)
+			}
 		}
 	}
 
@@ -893,8 +950,8 @@ func (s *Service) launchMemberResume(
 			}
 		}
 
-		if len(initial) > 0 && initial[0] && waitErr != nil && managedClient(member.ClientType) {
-			if updated, changed, e := s.store.SetMemberStatus(finishCtx, room.Slug, member.MemberID, domain.StatusOffline, domain.StatusWorking); e == nil && changed {
+		if opts.initial && waitErr != nil && managedClient(member.ClientType) && currentAttempt() {
+			if updated, changed, e := s.store.SetResumeStatus(finishCtx, member, domain.StatusOffline, domain.StatusWorking); e == nil && changed {
 				s.onMemberWentOffline(updated)
 				s.emit("member.updated", room.Slug, updated)
 				if fresh, e := s.store.GetRoom(finishCtx, room.Slug); e == nil {
@@ -904,8 +961,8 @@ func (s *Service) launchMemberResume(
 		}
 		// Transition back to idle once the resumed CLI turn exits cleanly (unless it already
 		// entered wait_for_messages), so subsequent messages can safely wake it again.
-		if !s.isWaiting(member.MemberID) {
-			if updated, changed, sErr := s.store.SetMemberStatus(finishCtx, room.Slug, member.MemberID, domain.StatusIdle, domain.StatusWorking); sErr == nil && changed {
+		if currentAttempt() && !s.isWaiting(member.MemberID) {
+			if updated, changed, sErr := s.store.SetResumeStatus(finishCtx, member, domain.StatusIdle, domain.StatusWorking); sErr == nil && changed {
 				s.emit("member.updated", room.Slug, updated)
 				if r, rErr := s.store.GetRoom(finishCtx, room.Slug); rErr == nil {
 					s.emit("room.updated", room.Slug, r)
@@ -915,7 +972,10 @@ func (s *Service) launchMemberResume(
 
 		// Clear in-flight gate BEFORE scheduling follow-up wakes or conflict retries,
 		// since scheduleSessionDrainTimer returns early while wakeInFlight[lockKey] is true.
-		finishAttempt(waitErr)
+		if !finishAttempt(waitErr) && !opts.initial {
+			drain()
+			return
+		}
 
 		// Preserve all remaining per-room unread wake triggers (e.g. rooms B & C while A ran)
 		// and schedule the next eligible room cleanly without dropping any other room's pending seq.
@@ -990,6 +1050,7 @@ func (s *Service) launchMemberResume(
 		delete(s.wakeConflictRetries, lockKey)
 		s.wakeMu.Unlock()
 		s.emitWakeFailed(room.Slug, member, normHarness, wakeID, waitErr)
+		drain()
 	}()
 
 	return domain.WakeMemberResult{

@@ -668,23 +668,25 @@ type UpdateMemberInput struct {
 }
 
 type WakeMemberInput struct {
-	Room     string `json:"room"`
-	MemberID string `json:"member_id"`
-	Reason   string `json:"reason,omitempty"`
-	Force    bool   `json:"force,omitempty"`
+	RetryAttempt string `json:"retry_attempt,omitempty"`
+	Room         string `json:"room"`
+	MemberID     string `json:"member_id"`
+	Reason       string `json:"reason,omitempty"`
+	Force        bool   `json:"force,omitempty"`
 }
 
 type WakeMemberResult struct {
-	WakeID          string `json:"wake_id,omitempty"`
-	Woken           bool   `json:"woken"` // Legacy CLI launch acknowledgement.
-	Pending         bool   `json:"pending,omitempty"`
-	MemberID        string `json:"member_id"`
-	DisplayName     string `json:"display_name"`
-	Harness         string `json:"harness,omitempty"`
-	ConversationRef string `json:"conversation_ref,omitempty"`
-	PID             int    `json:"pid,omitempty"`
-	Status          string `json:"status"`
-	Reason          string `json:"reason,omitempty"`
+	UnconfirmedAttempt string `json:"unconfirmed_attempt,omitempty"`
+	WakeID             string `json:"wake_id,omitempty"`
+	Woken              bool   `json:"woken"` // Legacy CLI launch acknowledgement.
+	Pending            bool   `json:"pending,omitempty"`
+	MemberID           string `json:"member_id"`
+	DisplayName        string `json:"display_name"`
+	Harness            string `json:"harness,omitempty"`
+	ConversationRef    string `json:"conversation_ref,omitempty"`
+	PID                int    `json:"pid,omitempty"`
+	Status             string `json:"status"`
+	Reason             string `json:"reason,omitempty"`
 }
 
 type InviteAgentInput struct {

@@ -192,7 +192,7 @@ func (s *Service) connectCLI(ctx context.Context, a *domain.Access, slug string,
 		}
 	}
 	// An explicit owner wake may start a sleeping seat without bypassing the cooldown.
-	wake, err := s.launchMemberResume(ctx, room, m, nil, "Owner requested a CLI resume from App settings.", false)
+	wake, err := s.WakeMember(ctx, domain.WakeMemberInput{Room: room.Slug, MemberID: m.MemberID, Reason: "Owner requested a CLI resume from App settings.", Force: m.Status == domain.StatusOffline})
 	if err != nil {
 		return result, err
 	}
