@@ -13,6 +13,10 @@ Use a disposable project for the first run. Give each participant a separate, sc
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
 
+## D26 · Windows repair and relocation
+
+In a temporary profile, install the built package. Remove its private Node executable, repair from the same package and verify the version ID stays the same. Check a corrupt active pointer, a second version, rollback and rejection of a broken runtime. Move the original download and launch the installed copy. The test retries a temporarily locked source directory for a bounded period and checks both paths after the move.
+
 ## D50 · Channel roles in topology
 
 1. Check an employee, a lead, a seat with no explicit grant and a chat-only client. Compare owner, lead and employee views. Verify an explicitly empty group differs from a role set hidden from the viewer. Switch between projects and check that no grant from another channel appears.

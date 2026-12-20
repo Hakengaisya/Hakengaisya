@@ -13,6 +13,12 @@ Open `Hakengaisya-Setup.exe` on Windows x64. The offline package includes the we
 | `%LOCALAPPDATA%\Hakengaisya\` | Database, owner key and per-client pairing files |
 | Client-specific settings and skills | Connection reference and operating instructions |
 
+### Private runtime checks
+
+The installer verifies the bundle files and starts its own Node executable to check the version. A compatible runtime reports a stable release in the 24.x series at or above 24.13.0. A startup failure, invalid response, incompatible version and timeout have separate diagnostics. A failed process can be retried once within the eight-second probe budget. An incompatible or malformed version fails immediately. The application version check has its own eight-second limit.
+
+If repair fails, keep the previous build and check whether the failure occurred while verifying the staged bundle or the repaired installation. Use the complete official package for a missing or damaged runtime.
+
 ### Local preview of online setup
 
 On Windows x64, run `npm ci` followed by `npm run company:online`. The standalone launcher is written to `dist/online/Hakengaisya-Online-Setup.exe`. This is a local preview, separate from the published offline setup.

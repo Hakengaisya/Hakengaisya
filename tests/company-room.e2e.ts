@@ -9,6 +9,7 @@ import {
   readFile,
   rename,
   rm,
+  stat,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -2760,7 +2761,19 @@ test('Windows install survives moving the source and rejects broken updates with
   assert.equal(await readFile(active, 'utf8'), first);
   assert.equal(await readFile(codex, 'utf8'), before);
   await assert.rejects(readFile(path.join(fixture, '.cursor', 'mcp.json')), /ENOENT/);
-  await rename(source, path.join(fixture, 'Moved download'));
+  const moved = path.join(fixture, 'Moved download');
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(source, moved);
+      break;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= 5 || !code || !['EPERM', 'EBUSY', 'EACCES'].includes(code)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 50 * 2 ** attempt));
+    }
+  }
+  await assert.rejects(readFile(app), /ENOENT/);
+  assert.ok((await stat(path.join(moved, 'hakengaisya.exe'))).isFile());
   assert.match(run(entry, ['version']), /hakengaisya-room/);
   const binary = path.join(path.dirname(active), 'versions', first.trim(), 'hakengaisya-room.exe');
   verifyWindowsIcon(binary);

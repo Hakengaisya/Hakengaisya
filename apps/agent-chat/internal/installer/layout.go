@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -271,20 +272,70 @@ func buildID(files []asset) (string, error) {
 }
 
 func verifyRuntime(dir string) error {
+	node := filepath.Join(dir, "runtime", privateNode)
+	if err := verifyPrivateNode(func(ctx context.Context) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, node, "-p", "process.versions.node")
+		cmd.Env = []string{"SystemRoot=" + os.Getenv("SystemRoot"), "TEMP=" + os.TempDir()}
+		return cmd.Output()
+	}, 8*time.Second); err != nil {
+		return err
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	node := filepath.Join(dir, "runtime", privateNode)
-	cmd := exec.CommandContext(ctx, node, "-e", "const [major,minor]=process.versions.node.split('.').map(Number);process.exit(major===24 && minor>=13 ? 0:1)")
-	cmd.Env = []string{"SystemRoot=" + os.Getenv("SystemRoot"), "TEMP=" + os.TempDir()}
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("private runtime needs Node 24.13 or newer in the 24.x series: %w", err)
+	out, err := exec.CommandContext(ctx, filepath.Join(dir, programName()), "version").Output()
+	if ctx.Err() != nil {
+		return errors.New("installed program version check timed out")
 	}
-	cmd = exec.CommandContext(ctx, filepath.Join(dir, programName()), "version")
-	out, err := cmd.Output()
-	if err != nil || !strings.HasPrefix(string(out), profile.Current.CLIName+" ") {
-		return errors.New("installed program failed its version check")
+	if err != nil {
+		return fmt.Errorf("installed program version check failed: %w", err)
+	}
+	if !strings.HasPrefix(string(out), profile.Current.CLIName+" ") {
+		return errors.New("installed program returned an unexpected version response")
 	}
 	return nil
+}
+
+// A freshly repaired executable can be briefly unavailable on Windows.
+// Only retry a process failure, never an invalid response or a timeout.
+func verifyPrivateNode(probe func(context.Context) ([]byte, error), timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	for attempt := 0; ; attempt++ {
+		if ctx.Err() != nil {
+			return errors.New("private runtime version check timed out")
+		}
+		out, err := probe(ctx)
+		if ctx.Err() != nil {
+			return errors.New("private runtime version check timed out")
+		}
+		if err == nil {
+			parts := strings.Split(strings.TrimSpace(string(out)), ".")
+			if len(parts) != 3 {
+				return errors.New("private runtime returned an invalid Node version")
+			}
+			var version [3]uint64
+			for i, part := range parts {
+				n, parseErr := strconv.ParseUint(part, 10, 32)
+				if parseErr != nil || strconv.FormatUint(n, 10) != part {
+					return errors.New("private runtime returned an invalid Node version")
+				}
+				version[i] = n
+			}
+			if version[0] != 24 || version[1] < 13 {
+				return fmt.Errorf("private runtime needs Node 24.13 or newer in the 24.x series (found %d.%d.%d)", version[0], version[1], version[2])
+			}
+			return nil
+		}
+		if attempt > 0 || errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("private runtime version check failed: %w", err)
+		}
+		select {
+		case <-time.After(150 * time.Millisecond):
+		case <-ctx.Done():
+			return errors.New("private runtime version check timed out")
+		}
+	}
 }
 
 func bundleAssets(current string) []asset {
@@ -344,7 +395,7 @@ func stageVersion(root, current string) (string, error) {
 		}
 	}
 	if err = checkVersion(dir, id); err != nil {
-		return "", err
+		return "", fmt.Errorf("verify staged bundle: %w", err)
 	}
 	if info == nil {
 		if err = os.Rename(dir, dest); err != nil {
@@ -366,7 +417,7 @@ func stageVersion(root, current string) (string, error) {
 			return "", err
 		}
 		if err = checkVersion(dest, id); err != nil {
-			return "", err
+			return "", fmt.Errorf("verify repaired installation: %w", err)
 		}
 	}
 	return id, nil
