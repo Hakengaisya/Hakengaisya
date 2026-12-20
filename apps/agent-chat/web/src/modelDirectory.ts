@@ -4,6 +4,7 @@ export type ModelWork = {
 export type ModelSeat = {
   access_kind?: "direct" | "shared_feed" | "project_feed";
   source_room?: string;
+  comments_enabled?: boolean;
   positions?: ("director" | "lead" | "staff")[];
   tasks?: ModelWork;
   turns_used?: number;
@@ -86,15 +87,6 @@ export function matchModel(e: ModelEntry, search: string) {
     ...models, state, ...e.seats.flatMap(s => [s.channel,s.room,s.client,s.effort,s.status,workSummary(s)])]
     .join(" ").toLowerCase();
   return search.trim().toLowerCase().split(/\s+/).every(word => words.includes(word));
-}
-export function posting(e: ModelEntry, s: ModelSeat) {
-  if (!s.writable) return "Read only";
-  if (s.muted) return "Muted";
-  if (s.channel_type === "roadmap") return "Planning access";
-  if (e.speech === "silent") return "Chat disabled";
-  if (e.speech === "addressed") return "Replies only";
-  if (e.speech === "queue") return "Speaking queue";
-  return "Posting allowed";
 }
 export function restrictions(e: ModelEntry, s: ModelSeat) {
   const reasons: string[] = [];

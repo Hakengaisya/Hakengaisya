@@ -1,6 +1,7 @@
 import test from "node:test";
+import { posting } from "../src/workRoles.ts";
 import assert from "node:assert/strict";
-import { connection, matchModel, posting, removalPreview, restrictions, turnUsage, workload, workSummary, type ModelEntry, type ModelSeat } from "../src/modelDirectory.ts";
+import { connection, matchModel, removalPreview, restrictions, turnUsage, workload, workSummary, type ModelEntry, type ModelSeat } from "../src/modelDirectory.ts";
 
 const seat: ModelSeat = { room:"art", channel:"Editorial", channel_type:"work", client:"codex",
   status:"listening", listener:false, muted:false, held:false, bound:true, writable:true,
@@ -63,6 +64,22 @@ test("workload and channel limits do not depend on the presence label", () => {
   assert.equal(turnUsage({...busy,turn_limit:0}),"Channel turns · 4 used · No limit");
   assert.equal(turnUsage(seat),"Turn limit unknown");
   assert.ok(matchModel({...entry,seats:[busy]},"journal submitted"));
+});
+
+test("published access distinguishes feeds, comments, roadmap edits and posting restrictions", () => {
+  const announcement = {...seat,channel_type:"announcement",comments_enabled:true};
+  for (const access_kind of ["project_feed","shared_feed"] as const) {
+    assert.equal(posting(entry,{...announcement,access_kind}),"Read only");
+    assert.equal(posting(entry,{...seat,channel_type:"review",access_kind}),"Read only");
+  }
+  assert.equal(posting(entry,announcement),"Publish");
+  assert.equal(posting(entry,{...announcement,writable:false}),"Read & comment");
+  assert.equal(posting(entry,{...announcement,writable:false,muted:true}),"Muted");
+  assert.equal(posting(entry,{...announcement,writable:false,comments_enabled:false}),"Read only");
+  assert.equal(posting(entry,{...seat,channel_type:"roadmap"}),"Read & edit");
+  assert.equal(posting({...entry,speech:"queue"},seat),"Speaking queue");
+  assert.equal(posting({...entry,speech:"free"},seat),"Read & post");
+  assert.equal(posting({...entry,speech:"unknown"},seat),"Chat access unknown");
 });
 
 test("work eligibility is not inferred from an invitation level or requested model", () => {

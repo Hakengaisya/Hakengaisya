@@ -12,6 +12,10 @@ The connection row summarizes reserved execution slots, submitted tasks and dire
 
 Presence and listening describe the client separately. A missing board snapshot shows an unknown status. A channel turn count is shared by the channel and does not measure an employee's token usage or provider allowance. The directory omits assignment titles, results, paths and conversation identifiers.
 
+## Read channel permissions
+
+The directory and invitation preview use the same channel labels. Both shared and project-specific Work feeds are read only. On a regular Review channel the invitation's speech rule applies. Roadmap editing requires Plan. Announcement publishing follows the invitation level, and a worker can comment when the channel permits it. These labels describe channel access. Check presence, channel holds and task authority separately.
+
 ## Preview access removal
 
 Expand an invitation and choose **Preview access removal**. Select a direct channel to see the access it carries, including its dedicated progress and review feeds. Server-wide feeds remain while the invitation has another direct channel. With one direct channel left, the preview offers only **Entire invitation**. Other invitations stay outside the preview, including same-name entries on other servers.

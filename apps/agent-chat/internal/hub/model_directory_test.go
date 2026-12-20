@@ -57,6 +57,24 @@ func TestModelDirectorySeparatesOpenWorkAndListening(t *testing.T) {
 	if staff := lookup("Coder", "delivery"); !slices.Equal(staff.Positions, []string{"staff"}) || len(lookup("Second", "general").Positions) != 0 {
 		t.Fatal("wrong employee position or cross-channel position")
 	}
+	dir, err := h.svc.ModelDirectory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feeds := 0
+	for _, entry := range dir.Entries {
+		for _, seat := range entry.Seats {
+			if seat.AccessKind == "shared_feed" {
+				feeds++
+				if seat.Writable || seat.CommentsEnabled {
+					t.Fatal("shared feed showed write access")
+				}
+			}
+		}
+	}
+	if feeds == 0 {
+		t.Fatal("missing shared feed fixture")
+	}
 	id, _ := h.assign("private-first", h.coderSeat)
 	check("Coder", domain.ModelWork{Assigned: 1})
 	h.act(h.coderCtx, h.coderSeat, "s-coder", map[string]any{"op": "start", "id": id, "version": 1})

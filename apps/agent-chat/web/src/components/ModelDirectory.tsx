@@ -1,8 +1,9 @@
 import { useEffect, useState, type RefObject } from "react";
 import { Bot, ChevronDown, Hash, Layers3, Menu, Radio, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
 import { request } from "../api/client";
-import { clientTitle, connection, matchModel, posting, removalPreview, restrictions, turnUsage, workload, workSummary, type Inventory, type ModelEntry, type ModelSeat } from "../modelDirectory";
+import { clientTitle, connection, matchModel, removalPreview, restrictions, turnUsage, workload, workSummary, type Inventory, type ModelEntry, type ModelSeat } from "../modelDirectory";
 import type { Directory } from "../types/domain";
+import { posting } from "../workRoles";
 import "../styles/model-directory.css";
 
 const views = { all: "All connections", invitation: "Invitations", local: "Local agents" } as const;

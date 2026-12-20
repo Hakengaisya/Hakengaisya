@@ -57,16 +57,29 @@ export function invitationPreview(role: Level, groups: readonly AccessGroup[], m
 
 export function channelContribution(channel: Pick<Room,"channel_type"|"comments_enabled"|"feed">,
   grant: Pick<ReturnType<typeof invitationPreview>,"role"|"work"|"speech">) {
-  if (channel.feed) return "Read only";
-  if (channel.channel_type === "roadmap") return grant.work.includes("plan") ? "Read & edit" : "Read only";
-  if (channel.channel_type === "announcement") {
-    if (grant.role !== "worker") return "Publish";
-    return channel.comments_enabled ? "Read & comment" : "Read only";
-  }
-  if (grant.speech === "silent") return "Chat disabled";
-  if (grant.speech === "addressed") return "Replies only";
-  if (grant.speech === "queue") return "Speaking queue";
-  return "Read & post";
+  const writable = channel.channel_type === "roadmap" ? grant.work.includes("plan") :
+    channel.channel_type !== "announcement" || grant.role !== "worker";
+  return channelLabel(channel,grant.speech,writable,!!channel.feed);
+}
+
+function channelLabel(channel: { channel_type:string; comments_enabled?:boolean }, speech:string, writable:boolean, feed:boolean) {
+  if (feed) return "Read only";
+  if (channel.channel_type === "announcement")
+    return writable ? "Publish" : channel.comments_enabled ? "Read & comment" : "Read only";
+  if (!writable) return "Read only";
+  if (channel.channel_type === "roadmap") return "Read & edit";
+  if (speech === "silent") return "Chat disabled";
+  if (speech === "addressed") return "Replies only";
+  if (speech === "queue") return "Speaking queue";
+  return speech === "free" ? "Read & post" : "Chat access unknown";
+}
+
+export function posting(entry: {speech:string}, seat: {
+  channel_type:string; access_kind?:string; comments_enabled?:boolean; writable:boolean; muted:boolean;
+}) {
+  const feed = seat.access_kind === "shared_feed" || seat.access_kind === "project_feed";
+  const label = channelLabel(seat,entry.speech,seat.writable,feed);
+  return seat.muted && label !== "Read only" && seat.channel_type !== "roadmap" ? "Muted" : label;
 }
 
 export interface WorkSeats {

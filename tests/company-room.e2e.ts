@@ -2017,6 +2017,46 @@ test('invitation changes resolve pending groups independently of channel rank', 
   assert.equal(reset.writable[plan], true);
 });
 
+test('model directory distinguishes publishing an announcement from commenting on it', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Editor');
+  const member = await hub.invite('Reader', 'worker');
+  const room = (
+    await hub.request<{ room: { slug: string } }>('channels', 'POST', {
+      key: 'model-notices',
+      title: 'Notices',
+      channel_type: 'announcement',
+      members: [member.member, lead.member],
+    })
+  ).room.slug;
+  const read = async (enabled: boolean) => {
+    type Seat = { room: string; writable: boolean; comments_enabled?: boolean };
+    const view = await hub.request<{ entries: { name: string; seats: Seat[] }[] }>(
+      'model-directory',
+    );
+    for (const e of view.entries) {
+      const seat = e.seats.find((s) => s.room === room);
+      assert.ok(seat);
+      assert.equal(seat.writable, e.name === 'Editor');
+      assert.equal(!!seat.comments_enabled, enabled);
+    }
+  };
+  const messages = `rooms/${room}/messages`;
+  const comments = `rooms/${room}/comments`;
+  await read(false);
+  const post = { kind: 'announcement', content: 'Check the proof' };
+  await assert.rejects(hub.request(messages, 'POST', post, member.token), /FORBIDDEN/);
+  await hub.request(messages, 'POST', post, lead.token);
+  const comment = { content: 'Ready', reply_to_seq: 1 };
+  await assert.rejects(hub.request(comments, 'POST', comment, member.token), /closed|FORBIDDEN/i);
+  await hub.request(`rooms/${room}`, 'PATCH', { comments_enabled: true });
+  await read(true);
+  await hub.request(comments, 'POST', comment, member.token);
+  await hub.request(`rooms/${room}`, 'PATCH', { comments_enabled: false });
+  await read(false);
+});
+
 test('only the owner can read model connections and revocation keeps the other server intact', async (t) => {
   const h = await launch(':memory:');
   t.after(() => h.stop());
@@ -5944,11 +5984,24 @@ test('Work shares one progress and review pair per server, a project may take it
   const task = first.board.jobs[0];
   assert.equal((await lead.act(intake)).receipt?.reused, true);
   const preview = async () => {
-    type Seat = { room: string; access_kind: string; source_room?: string; positions?: string[] };
+    type Seat = {
+      room: string;
+      access_kind: string;
+      source_room?: string;
+      positions?: string[];
+      writable: boolean;
+      comments_enabled?: boolean;
+    };
     const view = await hub.request<{ entries: { name: string; seats: Seat[] }[] }>(
       'model-directory',
     );
     const project = view.entries.find((e) => e.name === 'Project lead');
+    for (const entry of view.entries) {
+      for (const seat of entry.seats.filter((s) => s.access_kind !== 'direct')) {
+        assert.equal(seat.writable, false);
+        assert.equal(seat.comments_enabled, undefined);
+      }
+    }
     assert.ok(project);
     assert.doesNotMatch(
       JSON.stringify(project),
@@ -5959,11 +6012,69 @@ test('Work shares one progress and review pair per server, a project may take it
     assert.deepEqual(direct.positions, ['director', 'lead']);
     return project.seats;
   };
+  const checkReadOnly = async (slug: string) => {
+    const log = await messages(slug);
+    for (const token of [lead.token, colleague.token]) {
+      const view = await hub.request<{
+        self: { writable: Record<string, boolean>; seats: Record<string, string> };
+      }>('directory', 'GET', undefined, token);
+      assert.ok(view.self.seats[slug]);
+      assert.equal(view.self.writable[slug], false);
+      await assert.rejects(
+        hub.request(`rooms/${slug}/messages`, 'POST', { content: 'Manual post' }, token),
+        /FORBIDDEN/,
+      );
+      await assert.rejects(
+        hub.request(
+          `rooms/${slug}/questions`,
+          'POST',
+          { kind: 'open', title: 'Check', questions: [{ prompt: 'Ready?' }] },
+          token,
+        ),
+        /FORBIDDEN/,
+      );
+      const call = await hub.session(token);
+      await assert.rejects(
+        call('post_message', {
+          room: slug,
+          member_id: view.self.seats[slug],
+          content: 'Manual post',
+        }),
+        /action outside this invitation/i,
+      );
+    }
+    await assert.rejects(
+      hub.request(`rooms/${slug}/messages`, 'POST', {
+        as_human: true,
+        author_name: 'Owner',
+        content: 'Manual post',
+      }),
+      /read only/i,
+    );
+    assert.deepEqual(await messages(slug), log);
+  };
+  const ordinary = await hub.request<{ room: { slug: string } }>('channels', 'POST', {
+    key: 'regular-review',
+    title: 'Review',
+    channel_type: 'review',
+    members: [lead.member, colleague.member],
+  });
+  for (const token of [lead.token, colleague.token]) {
+    await hub.request(
+      `rooms/${ordinary.room.slug}/messages`,
+      'POST',
+      { content: 'Discuss the evidence' },
+      token,
+    );
+  }
+  assert.equal((await messages(ordinary.room.slug)).length, 2);
   const feeds = await channels(colleague.token);
   assert.equal(feeds.length, 2);
   const progress = feeds.find((r) => r.feed?.purpose === 'progress');
   const review = feeds.find((r) => r.feed?.purpose === 'review');
   assert.ok(progress && review);
+  await checkReadOnly(progress.slug);
+  await checkReadOnly(review.slug);
   assert.equal(progress.channel_type, 'announcement');
   assert.equal(review.channel_type, 'review');
   assert.ok(feeds.every((r) => r.feed?.shared && !r.feed.source && !r.join_code));
@@ -6063,6 +6174,7 @@ test('Work shares one progress and review pair per server, a project may take it
     ['progress', 'review'],
   );
   const ownProgress = own.changed[0].room;
+  for (const feed of own.changed) await checkReadOnly(feed.room);
   const scoped = await preview();
   assert.equal(scoped.filter((s) => s.access_kind === 'shared_feed').length, 2);
   const linked = scoped.filter((s) => s.access_kind === 'project_feed');

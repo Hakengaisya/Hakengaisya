@@ -932,9 +932,16 @@ func (s *Service) PostMessageWithHook(ctx context.Context, in domain.PostMessage
 	return res, nil
 }
 
+func (s *Service) humanMessageAuthor(ctx context.Context, slug, name string) (domain.Member, error) {
+	if err := s.store.CheckManualChannel(ctx, slug); err != nil {
+		return domain.Member{}, err
+	}
+	return s.store.EnsureHumanMember(ctx, slug, name)
+}
+
 // PostHumanMessage ensures the room's human member exists and posts on their behalf.
 func (s *Service) PostHumanMessage(ctx context.Context, slug, authorName, content string, kind domain.MessageKind, replyToSeq *int64, mentions []string, commitSHA string, reviewStatus domain.ReviewStatus, attachmentIDs []string) (domain.PostMessageResult, error) {
-	human, err := s.store.EnsureHumanMember(ctx, slug, authorName)
+	human, err := s.humanMessageAuthor(ctx, slug, authorName)
 	if err != nil {
 		return domain.PostMessageResult{}, err
 	}
@@ -957,6 +964,9 @@ func (s *Service) PostHumanMessage(ctx context.Context, slug, authorName, conten
 }
 
 func (s *Service) UploadAttachment(ctx context.Context, slug, filename, contentType string, r io.Reader) (domain.Attachment, error) {
+	if err := s.store.CheckManualChannel(ctx, slug); err != nil {
+		return domain.Attachment{}, err
+	}
 	return s.store.SaveAttachment(ctx, slug, filename, contentType, r)
 }
 
@@ -980,7 +990,7 @@ func (s *Service) AskUser(ctx context.Context, in domain.AskUserInput) (domain.A
 			return domain.AskUserResult{}, domain.NewError(domain.ErrPermissionDenied, "Use the owner's board to request a review.", "")
 		}
 		if _, err := s.store.GetMember(ctx, in.Room, in.MemberID); err != nil {
-			if _, err = s.store.EnsureHumanMember(ctx, in.Room, "Owner"); err != nil {
+			if _, err = s.humanMessageAuthor(ctx, in.Room, "Owner"); err != nil {
 				return domain.AskUserResult{}, err
 			}
 		}
@@ -1168,7 +1178,7 @@ func (s *Service) EditMessage(ctx context.Context, in domain.EditMessageInput) (
 }
 
 func (s *Service) EditHumanMessage(ctx context.Context, slug string, seq int64, authorName, content string) (domain.Message, error) {
-	human, err := s.store.EnsureHumanMember(ctx, slug, authorName)
+	human, err := s.humanMessageAuthor(ctx, slug, authorName)
 	if err != nil {
 		return domain.Message{}, err
 	}
@@ -1191,7 +1201,7 @@ func (s *Service) RecallMessage(ctx context.Context, in domain.RecallMessageInpu
 }
 
 func (s *Service) RecallHumanMessage(ctx context.Context, slug string, seq int64, authorName string) (domain.Message, error) {
-	human, err := s.store.EnsureHumanMember(ctx, slug, authorName)
+	human, err := s.humanMessageAuthor(ctx, slug, authorName)
 	if err != nil {
 		return domain.Message{}, err
 	}
@@ -1491,7 +1501,7 @@ func (s *Service) SetTyping(ctx context.Context, slug, memberID, displayName str
 	if err != nil {
 		return domain.TypingEvent{}, err
 	}
-	if room.ChannelType == "announcement" || room.ChannelType == "roadmap" {
+	if room.Feed != nil || room.ChannelType == "announcement" || room.ChannelType == "roadmap" {
 		return domain.TypingEvent{}, domain.NewError(domain.ErrInvalidArgument, "Typing is only available in chat channels.", "")
 	}
 	normSlug := room.Slug

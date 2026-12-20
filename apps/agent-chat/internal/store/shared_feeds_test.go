@@ -63,6 +63,52 @@ func (f feedFixture) work(slug string) []domain.FeedUpdate {
 	return updates
 }
 
+func TestWorkFeedsRemainReadableWithoutAcceptingManualContent(t *testing.T) {
+	f := newFeedFixture(t)
+	ctx := context.Background()
+	key, _ := f.invite("home", "lead", "general", "review")
+	shared := f.work("general")
+	project, err := f.st.SetOwnFeeds(ctx, "general", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.work("general")
+	grant := f.scope(key)
+	deny := func(err error) {
+		t.Helper()
+		if de, ok := domain.AsError(err); !ok || de.Code != domain.ErrPermissionDenied {
+			t.Fatalf("expected read-only feed: %v", err)
+		}
+	}
+	for _, update := range append(shared, project...) {
+		room, err := f.st.GetRoom(ctx, update.Room.Slug)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := grant.Seats[room.Slug]
+		if id == "" || !grant.Allows(room) || grant.CanWrite(room) || grant.Writable[room.Slug] {
+			t.Fatalf("unexpected feed access: %s", room.Slug)
+		}
+		_, _, _, err = f.st.PostMessage(ctx, domain.PostMessageInput{Room: room.Slug, MemberID: id, Content: "manual"})
+		deny(err)
+		_, _, _, _, err = f.st.CreateQuestion(ctx, domain.AskUserInput{Room: room.Slug, MemberID: id, Title: "Question", Questions: []domain.QuestionItemInput{{Kind: "open", Prompt: "Ready?"}}})
+		deny(err)
+		_, err = f.st.SetMessageDecision(ctx, room.Slug, 1, true, nil, nil)
+		deny(err)
+		_, err = f.st.EditMessage(ctx, domain.EditMessageInput{Room: room.Slug, MemberID: id, Seq: 1, Content: "edit"})
+		deny(err)
+		_, err = f.st.RecallMessage(ctx, domain.RecallMessageInput{Room: room.Slug, MemberID: id, Seq: 1})
+		deny(err)
+		after, err := f.st.GetRoom(ctx, room.Slug)
+		if err != nil || after.LatestSeq != room.LatestSeq || after.AutoTurnsUsed != room.AutoTurnsUsed {
+			t.Fatalf("unexpected feed change: %v", err)
+		}
+	}
+	if !grant.Writable["review"] {
+		t.Fatal("ordinary review channel became read only")
+	}
+}
+
 func TestWorkUpdatesShareOnePairPerServer(t *testing.T) {
 	f := newFeedFixture(t)
 	ctx := context.Background()

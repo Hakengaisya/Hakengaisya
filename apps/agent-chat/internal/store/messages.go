@@ -513,12 +513,15 @@ func (s *Store) PostMessageWithHook(ctx context.Context, in domain.PostMessageIn
 		if err != nil {
 			return fmt.Errorf("load room in post tx: %w", err)
 		}
+		if feed {
+			return readOnlyWorkFeed()
+		}
 		if channelType == "roadmap" {
 			return domain.NewError(domain.ErrInvalidArgument, "A roadmap channel takes no messages.", "Use update_roadmap to change its items.")
 		}
 		paused := pausedInt == 1
 		if channelType == "announcement" {
-			if feed || archived || announcement == "" || in.Company != nil || in.WorkerBinding != nil || in.Control != nil || in.ReviewStatus != "" || commitSHA != "" {
+			if archived || announcement == "" || in.Company != nil || in.WorkerBinding != nil || in.Control != nil || in.ReviewStatus != "" || commitSHA != "" {
 				return badInput("Use Publish announcement or open a specific announcement to comment.")
 			}
 			if announcement == "comment" {
@@ -963,6 +966,9 @@ func (s *Store) SetMessageDecision(ctx context.Context, slug string, seq int64, 
 	s.writeMu.Lock()
 	defer func() { s.writeMu.Unlock() }()
 
+	if err := checkManualChannel(ctx, s.writer, norm); err != nil {
+		return domain.Message{}, err
+	}
 	var existingRecalledAt string
 	err = s.writer.QueryRowContext(ctx, `SELECT recalled_at FROM messages WHERE room_slug = ? AND seq = ? AND history_cleared=0`, norm, seq).Scan(&existingRecalledAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1156,13 +1162,37 @@ func loadActiveRosterTx(ctx context.Context, tx *sql.Tx, slug string) ([]domain.
 	return roster, rows.Err()
 }
 
+func readOnlyWorkFeed() error {
+	return domain.NewError(domain.ErrPermissionDenied, "Work feeds are read only.", "Open the source channel instead.")
+}
+
+// CheckManualChannel rejects feed writes before the Hub creates a human seat.
+func (s *Store) CheckManualChannel(ctx context.Context, slug string) error {
+	norm, err := domain.ValidateSlug(slug)
+	if err != nil {
+		return err
+	}
+	return checkManualChannel(ctx, s.reader, norm)
+}
+
+func checkManualChannel(ctx context.Context, db historyReader, slug string) error {
+	var feed bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM company_feeds WHERE destination=rooms.slug) FROM rooms WHERE slug=?`, slug).Scan(&feed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.NewError(domain.ErrRoomNotFound, "room not found: "+slug, "")
+	}
+	if err != nil {
+		return fmt.Errorf("check room: %w", err)
+	}
+	if feed {
+		return readOnlyWorkFeed()
+	}
+	return nil
+}
+
 func loadMessageMutationContextTx(ctx context.Context, tx *sql.Tx, slug, memberID string, seq int64) (domain.Member, domain.Message, error) {
-	var roomExists int
-	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM rooms WHERE slug = ?`, slug).Scan(&roomExists); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return domain.Member{}, domain.Message{}, domain.NewError(domain.ErrRoomNotFound, "room not found: "+slug, "")
-		}
-		return domain.Member{}, domain.Message{}, fmt.Errorf("check room: %w", err)
+	if err := checkManualChannel(ctx, tx, slug); err != nil {
+		return domain.Member{}, domain.Message{}, err
 	}
 
 	actor, err := scanMember(tx.QueryRowContext(ctx, `SELECT `+memberSelectCols+` FROM members WHERE room_slug = ? AND member_id = ?`, slug, memberID))

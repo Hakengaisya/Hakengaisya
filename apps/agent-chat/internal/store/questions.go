@@ -254,16 +254,21 @@ func (s *Store) CreateQuestion(ctx context.Context, in domain.AskUserInput) (dom
 			autoTurnsUsed int
 			latestSeq     int64
 			channelType   string
+			feed          bool
 		)
 		err = tx.QueryRowContext(ctx, `
-    SELECT paused,max_auto_turns,auto_turns_used,latest_seq,channel_type
+    SELECT paused,max_auto_turns,auto_turns_used,latest_seq,channel_type,
+    EXISTS(SELECT 1 FROM company_feeds WHERE destination=rooms.slug)
     FROM rooms WHERE slug=?
-  `, slug).Scan(&pausedInt, &maxAutoTurns, &autoTurnsUsed, &latestSeq, &channelType)
+  `, slug).Scan(&pausedInt, &maxAutoTurns, &autoTurnsUsed, &latestSeq, &channelType, &feed)
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.NewError(domain.ErrRoomNotFound, "room not found: "+slug, "Call list_rooms or create_room first.")
 		}
 		if err != nil {
 			return fmt.Errorf("load room for create_question: %w", err)
+		}
+		if feed {
+			return readOnlyWorkFeed()
 		}
 		if channelType == "roadmap" || channelType == "announcement" {
 			return badInput("Ask questions in a discussion or work channel.")
@@ -516,6 +521,9 @@ func (s *Store) AnswerQuestion(ctx context.Context, in domain.AnswerQuestionInpu
 			return domain.NewError(domain.ErrQuestionClosed, fmt.Sprintf("question %s is already %s", q.ID, q.Status), "")
 		}
 		roomSlug = q.RoomSlug
+		if err := checkManualChannel(ctx, tx, roomSlug); err != nil {
+			return err
+		}
 
 		if q.Delivery {
 			return badInput("Use the linked delivery card for this decision.")

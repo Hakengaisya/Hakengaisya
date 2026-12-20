@@ -93,7 +93,9 @@ func (s *Service) ModelDirectory(ctx context.Context) (domain.ModelDirectory, er
 		} else if index, ok := entries[m.MemberID]; ok && out.Entries[index].ServerID == r.ServerID {
 			entry := &out.Entries[index]
 			seat.AccessKind = "direct"
+			seat.CommentsEnabled = r.ChannelType == "announcement" && r.Feed == nil && r.CommentsEnabled
 			if r.Feed != nil {
+				seat.Writable = false
 				if r.Feed.Shared {
 					seat.AccessKind = "shared_feed"
 				} else {
@@ -130,13 +132,16 @@ func (s *Service) ModelDirectory(ctx context.Context) (domain.ModelDirectory, er
 
 func directoryPositions(board *taskBoard) map[string][]string {
 	result := map[string][]string{}
-	if board.Director != "" {
-		result[board.Director] = []string{"director"}
+	add := func(id, role string) {
+		if id != "" && !slices.Contains(result[id], role) {
+			result[id] = append(result[id], role)
+		}
 	}
+	add(board.Director, "director")
 	for _, team := range board.Departments {
-		result[team.Lead] = append(result[team.Lead], "lead")
+		add(team.Lead, "lead")
 		for _, id := range team.Staff {
-			result[id] = append(result[id], "staff")
+			add(id, "staff")
 		}
 	}
 	return result

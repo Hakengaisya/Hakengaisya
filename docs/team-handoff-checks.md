@@ -38,6 +38,12 @@ Use a disposable project for the first run. Give each participant a separate, sc
 2. Reopen the temporary Hub before confirming the stop. Verify both versions persist. Confirm the stop and select **tasks on earlier goals**. Check that only migration matches, its dispatch is unchanged and it is still working. A closed input must stay out of the count.
 3. Change only the channel goal between selecting **Change task** and loading Work. The old selection must leave the draft closed. Check another channel with the same ticket number and a different goal history.
 
+## D10 · Automatic Work feeds
+
+1. Open shared and project-specific Progress and Review feeds with owner, lead and worker fixtures. Verify the directory and invitation access agree. All four feeds should remain readable with manual posting disabled.
+2. Try posting an ordinary message and a question through the Hub fixtures. Verify the message list and room counters are unchanged. Submit a Work task and confirm its automated review notice still arrives.
+3. Create an ordinary Review channel with the same title. Verify both invited roles can discuss a task there. Toggle comments in an announcement channel and check publication and comment permissions independently of chat restrictions.
+
 ## D54 · Preview access removal
 
 1. In an isolated Hub, give one invitation two direct channels. Give one project dedicated feeds and keep the server's shared pair. Open its owner-only preview. Removing that project should show its own feeds under **Would lose access** and the other channel and shared pair under **Would keep access**.

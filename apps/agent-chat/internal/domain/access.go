@@ -124,7 +124,7 @@ func (a *Access) Allows(r Room) bool {
 // CanWrite reports whether the invitation may publish in the channel: post in a chat channel,
 // publish an announcement (Leads) or edit a roadmap (the plan work role).
 func (a *Access) CanWrite(r Room) bool {
-	if !a.Allows(r) {
+	if r.Feed != nil || !a.Allows(r) {
 		return false
 	}
 	switch r.ChannelType {

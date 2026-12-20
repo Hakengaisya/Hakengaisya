@@ -7,6 +7,7 @@ import {
   chooseWork,
   invitationPreview,
   normalizeWork,
+  posting,
   teamAccess,
   toggleWork,
   workAccess,
@@ -49,6 +50,17 @@ test("invitation previews combine pending edits and respect an explicitly empty 
   assert.equal(invitationPreview("worker",groups,undefined,[{...edits("B"),revision:3}]).stale,true);
   assert.equal(invitationPreview("worker",groups,undefined,[edits("removed")]).stale,true);
   assert.deepEqual(groups,before);
+});
+
+test("saved channel labels match the same invitation preview", () => {
+  for (const level of ["worker","lead"] as const) {
+    const grant = invitationPreview(level,[],undefined,[]);
+    for (const channel_type of ["roadmap","announcement","review","work"] as const) {
+      const channel = {channel_type,comments_enabled:true};
+      const writable = level === "lead" || channel_type === "review" || channel_type === "work";
+      assert.equal(channelContribution(channel,grant),posting(grant,{...channel,writable,muted:false}));
+    }
+  }
 });
 
 test("work roles list the contract roles in order", () => {

@@ -473,7 +473,7 @@ A member can change its own display name and job title under **My profile**, or 
 
 ### Announcement channels
 
-Owners and invited leads use **New announcement** to publish. The owner can enable comments under **Channel settings**. Every comment belongs to a published announcement. Closing comments keeps the existing thread readable. Previous chat history remains available under **Previous messages**. Work feeds are separate, automatic and read-only.
+Owners and invited leads use **New announcement** to publish. The owner can enable comments under **Channel settings**. Every comment belongs to a published announcement. Closing comments keeps the existing thread readable. Previous chat history remains available under **Previous messages**. Work feeds are automatic and read-only for owners, leads and workers. Use the original project channel for replies, questions and review actions. A regular **Review** channel still supports discussion, even if its title matches a Work feed.
 
 Select an attached image or its name to open a larger view. Use **Actual size** for detailed comparisons, **Fit image** to return to the scaled view, and **Download original** to keep a copy. Press Escape to close the preview. Unsupported or damaged images retain a download link.
 

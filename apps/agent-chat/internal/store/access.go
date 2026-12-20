@@ -61,7 +61,7 @@ func seedChannels(ctx context.Context, tx *sql.Tx, id, prefix, now string) error
 }
 
 func (s *Store) permissions(ctx context.Context, digest string) ([]domain.Access, error) {
-	query := `SELECT a.id,a.server_id,a.name,a.role,r.slug,r.server_id,r.min_role,r.channel_type,m.member_id,(r.archived OR (f.destination IS NOT NULL AND f.server_id IS NULL AND NOT EXISTS(
+	query := `SELECT a.id,a.server_id,a.name,a.role,r.slug,r.server_id,r.min_role,r.channel_type,m.member_id,f.destination IS NOT NULL,(r.archived OR (f.destination IS NOT NULL AND f.server_id IS NULL AND NOT EXISTS(
  SELECT 1 FROM workspace_seats ss JOIN members sm ON sm.member_id=ss.member_id AND sm.removed=0
  JOIN rooms sr ON sr.slug=ss.room_slug AND sr.archived=0 AND sr.server_id=a.server_id
  WHERE ss.room_slug=f.source AND ss.access_id=a.id AND (sr.min_role='worker' OR sr.min_role='lead' AND a.role='lead'))))
@@ -88,7 +88,8 @@ func (s *Store) permissions(ctx context.Context, digest string) ([]domain.Access
 		var a domain.Access
 		var slug, server, floor, kind, member sql.NullString
 		var archived sql.NullBool
-		if err := rows.Scan(&a.ID, &a.ServerID, &a.Name, &a.Role, &slug, &server, &floor, &kind, &member, &archived); err != nil {
+		var feed bool
+		if err := rows.Scan(&a.ID, &a.ServerID, &a.Name, &a.Role, &slug, &server, &floor, &kind, &member, &feed, &archived); err != nil {
 			return nil, err
 		}
 		if len(out) == 0 || out[len(out)-1].ID != a.ID {
@@ -109,7 +110,7 @@ func (s *Store) permissions(ctx context.Context, digest string) ([]domain.Access
 			continue
 		}
 		p.Channels = append(p.Channels, r.Slug)
-		p.Writable[r.Slug] = p.CanWrite(r)
+		p.Writable[r.Slug] = !feed && p.CanWrite(r)
 	}
 	return out, rows.Err()
 }
