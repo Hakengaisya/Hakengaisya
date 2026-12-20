@@ -310,6 +310,12 @@ func TestWebSocketRosterChangesReachOnlyVisibleChannels(t *testing.T) {
 	check(1)
 	save(invitation.ID, "Renamed", "general")
 	check(1)
+	save(invitation.ID, "Renamed", "general")
+	check(0)
+	if _, err := svc.SaveAccess(ctx, invitation.ID, domain.Access{ServerID: "home", Role: "worker", Name: "Rejected", Channels: []string{"general", "leads"}}, false); err == nil {
+		t.Fatal("invalid channel unexpectedly saved")
+	}
+	check(0)
 	save(invitation.ID, "Private employee", "delivery")
 	check(1)
 	save(invitation.ID, "Another employee", "general")

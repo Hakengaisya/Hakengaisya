@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -202,39 +203,46 @@ func dropIneligible(ctx context.Context, tx *sql.Tx, slug, floor string) error {
 }
 
 func (s *Store) SaveAccess(ctx context.Context, id string, in domain.Access, revoke bool) (string, error) {
+	token, _, err := s.SaveAccessWithRosters(ctx, id, in, revoke)
+	return token, err
+}
+
+// SaveAccessWithRosters returns only rosters changed by this committed invitation edit.
+func (s *Store) SaveAccessWithRosters(ctx context.Context, id string, in domain.Access, revoke bool) (string, []string, error) {
 	if domain.Scope(ctx) != nil {
-		return "", badInput("Only the owner can edit invitations.")
+		return "", nil, badInput("Only the owner can edit invitations.")
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer tx.Rollback()
+	var changed []string
 	prev := map[string]string{}
 	if id != "" {
 		var server string
 		if err = tx.QueryRowContext(ctx, "SELECT server_id FROM workspace_access WHERE id=?", id).Scan(&server); err != nil {
-			return "", badInput("Unknown invitation.")
+			return "", nil, badInput("Unknown invitation.")
 		}
 		if !revoke && server != in.ServerID {
-			return "", badInput("This invitation belongs to another server.")
+			return "", nil, badInput("This invitation belongs to another server.")
 		}
 		rows, err := tx.QueryContext(ctx, "SELECT room_slug,member_id FROM workspace_seats WHERE access_id=?", id)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		for rows.Next() {
 			var slug, mid string
 			if err = rows.Scan(&slug, &mid); err != nil {
 				rows.Close()
-				return "", err
+				return "", nil, err
 			}
 			prev[slug] = mid
 		}
 		if err = rows.Err(); err != nil {
-			return "", err
+			return "", nil, err
 		}
 		rows.Close()
 	}
@@ -244,11 +252,11 @@ func (s *Store) SaveAccess(ctx context.Context, id string, in domain.Access, rev
 		name := ""
 		if strings.TrimSpace(in.Name) != "" {
 			if name, err = domain.ValidateDisplayName(in.Name); err != nil {
-				return "", err
+				return "", nil, err
 			}
 		}
 		if (in.Role != "worker" && in.Role != "lead") || len(in.Channels) == 0 {
-			return "", badInput("Choose a worker or lead and at least one channel.")
+			return "", nil, badInput("Choose a worker or lead and at least one channel.")
 		}
 		if id == "" {
 			id = domain.NewID("access")
@@ -258,16 +266,16 @@ func (s *Store) SaveAccess(ctx context.Context, id string, in domain.Access, rev
 			_, err = tx.ExecContext(ctx, "UPDATE workspace_access SET name=CASE WHEN ?='' THEN name ELSE ? END,role=? WHERE id=?", name, name, in.Role, id)
 		}
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if err = expandFeedChannels(ctx, tx, &in); err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if err = changeGroups(ctx, tx, id, in); err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if err = tx.QueryRowContext(ctx, "SELECT name FROM workspace_access WHERE id=?", id).Scan(&name); err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if name == "" {
 			name = pendingName(id, in.Role)
@@ -282,38 +290,54 @@ func (s *Store) SaveAccess(ctx context.Context, id string, in domain.Access, rev
 			var floor string
 			err = tx.QueryRowContext(ctx, "SELECT min_role FROM rooms WHERE slug=? AND server_id=? AND archived=0", slug, in.ServerID).Scan(&floor)
 			if errors.Is(err, sql.ErrNoRows) || domain.Rank(in.Role) < domain.Rank(floor) {
-				return "", badInput("One or more channels are unavailable to this role.")
+				return "", nil, badInput("One or more channels are unavailable to this role.")
 			}
 			if err != nil {
-				return "", err
+				return "", nil, err
 			}
 			mid := prev[slug]
 			if mid != "" {
 				delete(prev, slug)
 				// A position the member chose for itself survives permission changes.
-				_, err = tx.ExecContext(ctx, "UPDATE members SET display_name=?,role=CASE WHEN role IN ('','worker','lead') THEN ? ELSE role END,removed=0 WHERE member_id=?", name, in.Role, mid)
-			} else {
-				_, err = grantSeat(ctx, tx, id, name, in.Role, slug, now)
+				result, err := tx.ExecContext(ctx, `UPDATE members
+ SET display_name=?,role=CASE WHEN role IN ('','worker','lead') THEN ? ELSE role END,removed=0
+ WHERE member_id=? AND (display_name<>? OR removed<>0 OR (role IN ('','worker','lead') AND role<>?))`,
+					name, in.Role, mid, name, in.Role)
+				if err != nil {
+					return "", nil, err
+				}
+				n, err := result.RowsAffected()
+				if err != nil {
+					return "", nil, err
+				}
+				if n == 0 {
+					continue
+				}
+			} else if _, err = grantSeat(ctx, tx, id, name, in.Role, slug, now); err != nil {
+				return "", nil, err
 			}
-			if err != nil {
-				return "", err
-			}
+			changed = append(changed, slug)
 		}
 	}
-	for _, mid := range prev {
+	for slug, mid := range prev {
 		if err := detachSeat(ctx, tx, mid); err != nil {
-			return "", err
+			return "", nil, err
 		}
+		changed = append(changed, slug)
 	}
 	if revoke {
 		if _, err = tx.ExecContext(ctx, "UPDATE workspace_groups SET revision=revision+1 WHERE id IN (SELECT group_id FROM workspace_group_access WHERE access_id=?)", id); err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if _, err = tx.ExecContext(ctx, "DELETE FROM workspace_access WHERE id=?", id); err != nil {
-			return "", err
+			return "", nil, err
 		}
 	}
-	return token, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return "", nil, err
+	}
+	slices.Sort(changed)
+	return token, changed, nil
 }
 
 // bindOnce runs inside the join transaction. It keeps a reported client binding only while the

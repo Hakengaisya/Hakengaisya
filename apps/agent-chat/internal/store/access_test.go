@@ -4,11 +4,150 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
+
+func TestInvitationRosterChangesFollowCommittedSeats(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenWorkspace(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	tx, err := st.writer.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	shared, err := createSharedFeed(ctx, tx, "home", "progress")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	feeds, err := st.SetOwnFeeds(ctx, "delivery", true)
+	if err != nil || len(feeds) != 2 {
+		t.Fatalf("linked feeds: %v (%d)", err, len(feeds))
+	}
+	progress, review := feeds[0].Room.Slug, feeds[1].Room.Slug
+	in := domain.Access{ServerID: "home", Name: "Morgan", Role: "worker", Channels: []string{"general", "general"}}
+	check := func(got []string, err error, want ...string) {
+		t.Helper()
+		slices.Sort(want)
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("rosters = %v, want %v, err %v", got, want, err)
+		}
+	}
+	key, rooms, err := st.SaveAccessWithRosters(ctx, "", in, false)
+	check(rooms, err, "general", shared)
+	who, err := st.ResolveAccess(ctx, domain.KeyHash(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(want ...string) {
+		t.Helper()
+		_, rooms, err := st.SaveAccessWithRosters(ctx, who.ID, in, false)
+		check(rooms, err, want...)
+	}
+	save()
+	in.Channels = []string{"delivery", "delivery"}
+	save("general", "delivery", progress, review)
+	in.Name = "Avery"
+	save("delivery", progress, review, shared)
+	in.Role = "lead"
+	save("delivery", progress, review, shared)
+	position := "Editor"
+	if _, _, err := st.RenameAccess(ctx, who.ID, in.Name, &position); err != nil {
+		t.Fatal(err)
+	}
+	in.Role = "worker"
+	save()
+	in.Channels = []string{"general", "missing"}
+	if key, rooms, err := st.SaveAccessWithRosters(ctx, who.ID, in, false); err == nil || rooms != nil || key != "" {
+		t.Fatal("failed edit returned changes")
+	}
+	if _, rooms, err := st.SaveAccessWithRosters(domain.WithAccess(ctx, who), who.ID, in, true); err == nil || rooms != nil {
+		t.Fatal("scoped edit returned changes")
+	}
+	_, rooms, err = st.SaveAccessWithRosters(ctx, who.ID, domain.Access{}, true)
+	check(rooms, err, "delivery", progress, review, shared)
+}
+
+func TestInvitationCommitFailureReturnsNoRosterOrKey(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenWorkspace(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	_, err = st.writer.ExecContext(ctx, `
+		CREATE TABLE delayed_check(room TEXT REFERENCES rooms(slug) DEFERRABLE INITIALLY DEFERRED);
+		CREATE TRIGGER reject_commit AFTER INSERT ON workspace_seats
+		BEGIN INSERT INTO delayed_check VALUES('nonexistent-room'); END;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := domain.Access{ServerID: "home", Name: "Morgan", Role: "worker", Channels: []string{"general"}}
+	key, rooms, err := st.SaveAccessWithRosters(ctx, "", in, false)
+	if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") || key != "" || rooms != nil {
+		t.Fatalf("expected failed commit with no key or rosters, err = %v", err)
+	}
+	var n int
+	if err = st.writer.QueryRowContext(ctx, "SELECT count(*) FROM workspace_access").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("failed commit left %d invitations: %v", n, err)
+	}
+}
+
+func TestConcurrentInvitationMovesReportThePriorCommittedRoom(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenWorkspace(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	invite := func(room string) domain.Access {
+		return domain.Access{ServerID: "home", Name: "Morgan", Role: "worker", Channels: []string{room}}
+	}
+	key, err := st.SaveAccess(ctx, "", invite("general"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	who, err := st.ResolveAccess(ctx, domain.KeyHash(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type move struct {
+		to    string
+		rooms []string
+		err   error
+	}
+	start, done := make(chan struct{}), make(chan move, 2)
+	for _, slug := range []string{"delivery", "review"} {
+		go func() {
+			<-start
+			_, rooms, err := st.SaveAccessWithRosters(ctx, who.ID, invite(slug), false)
+			done <- move{slug, rooms, err}
+		}()
+	}
+	close(start)
+	a, b := <-done, <-done
+	if !slices.Contains(a.rooms, "general") {
+		a, b = b, a
+	}
+	if a.err != nil || b.err != nil || len(a.rooms) != 2 || !slices.Contains(a.rooms, "general") ||
+		!slices.Contains(a.rooms, a.to) || !slices.Equal(b.rooms, []string{"delivery", "review"}) {
+		t.Fatalf("inconsistent invitation moves: %+v, %+v", a, b)
+	}
+	_, rooms, err := st.SaveAccessWithRosters(ctx, who.ID, domain.Access{}, true)
+	if err != nil || !slices.Equal(rooms, []string{b.to}) {
+		t.Fatalf("last move to %s, removed %v: %v", b.to, rooms, err)
+	}
+}
 
 func TestNewRoomBudgetPreservesExistingLimits(t *testing.T) {
 	ctx := context.Background()
