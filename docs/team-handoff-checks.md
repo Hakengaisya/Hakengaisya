@@ -188,6 +188,7 @@ Hold a disposable staging directory open without delete sharing. Release it duri
 4. In Work, inspect the same prepared brief as owner, planner, another lead and an employee. Only the owner and responsible planner should see it. Confirm listener status is separate from readiness. Move the worker to review, narrow its roles, edit the source and remove checklist access. Check that reading never creates work or advances the chat cursor.
 5. With one-shot CLI duty, deliver a real mention when the work check is due. The mention must win. A quiet check must carry no message text, cursor or seat ID. Test host notification and active-turn resumption separately.
 6. Take the only prepared worker offline and leave a separate source item open. Inspect, read the lead inbox and repeat an opted-in quiet wait across a restart. Check that all show the same held brief, reason and independent draft without copying source prose, creating tasks or filling Todo. Pause the source or remove access and check that its suggestions disappear. Bring the worker back and confirm that the original brief takes priority exactly once.
+7. Populate three checklists in reverse channel order. Compare item IDs in the inbox, inspection and the first two all-channel waits across a restart. Check that each list supplies its first item before any second item. Move the fifth item to the top and confirm only the affected list changes. Remove a grant or pause a list and check that the remaining eligible lists fill the available slots.
 
 ## D04 · Project views
 

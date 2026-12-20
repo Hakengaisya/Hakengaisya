@@ -2266,6 +2266,80 @@ async function continuationProject(hub: Awaited<ReturnType<typeof launch>>) {
   return { lead, worker, source, todo, blockedList, item, prepare, wait };
 }
 
+test('planning suggestions keep checklist order across a first wait and reconnect', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-order-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const { lead, worker, source, todo, blockedList, prepare, wait } = await continuationProject(hub);
+  const brief = await lead.tool('continue_work', prepare);
+  await worker.tool('set_status', { member_id: worker.member, status: 'offline' });
+  type Draft = { item: string };
+  const lists: { room: string; items: { id: string; updated_at: string }[] }[] = [];
+  for (const title of ['Zinc', 'Alpha', 'Beta']) {
+    const room = (
+      await hub.request<{ room: { slug: string } }>('channels', 'POST', {
+        key: title.toLowerCase(),
+        title,
+        channel_type: 'roadmap',
+        members: [lead.member],
+      })
+    ).room.slug;
+    const changes = [1, 2, 3, 4, 5].map((i) => ({ op: 'add', title: title + i }));
+    const { items } = await lead.tool('update_roadmap', { room, changes });
+    lists.push({ room, items });
+  }
+  lists.sort((a, b) => (a.room === b.room ? 0 : a.room < b.room ? -1 : 1));
+  const inspect = (seat: Pick<typeof lead, 'tool' | 'member'>) =>
+    seat.tool('continue_work', { op: 'inspect', member_id: seat.member });
+  const before = await inspect(lead);
+  assert.equal(before.plan_id, brief.plan_id);
+  assert.equal(before.reason, 'worker_unavailable');
+  const ids = (items: Draft[]) => items.map((c) => c.item);
+  assert.deepEqual(
+    ids(before.candidates),
+    [0, 1, 2].flatMap((index) => lists.map((list) => list.items[index].id)).slice(0, 8),
+  );
+  assert.deepEqual((await lead.inbox()).continuation, before);
+  for (let i = 0; i < 2; i++) assert.deepEqual((await wait(lead, true)).continuation, before);
+  await hub.stop();
+  hub = await launch(db);
+  const planner = await hub.join('Planner', lead.token);
+  assert.deepEqual((await wait(planner, true)).continuation, before);
+  const { room, items } = lists[0];
+  const last = items[4];
+  await planner.tool('update_roadmap', {
+    room,
+    changes: [
+      {
+        op: 'move',
+        id: last.id,
+        phase: '',
+        before_id: items[0].id,
+        expected_order: items.map((i) => i.id),
+        expected_updated_at: last.updated_at,
+      },
+    ],
+  });
+  const moved = await inspect(planner);
+  assert.deepEqual(ids(moved.candidates), [
+    last.id,
+    lists[1].items[0].id,
+    lists[2].items[0].id,
+    items[0].id,
+    lists[1].items[1].id,
+    lists[2].items[1].id,
+    items[1].id,
+    lists[1].items[2].id,
+  ]);
+  assert.deepEqual((await wait(planner, true)).continuation, moved);
+  assert.equal((await hub.owner()).board.jobs.length, 0);
+  for (const room of [todo, blockedList])
+    assert.equal((await planner.tool('read_roadmap', { room })).items.length, 0);
+  assert.equal((await planner.tool('read_roadmap', { room: source })).items[0].id, prepare.item);
+});
+
 test('a quiet wait surfaces independent planning options without replacing a held brief', {
   timeout: 30000,
 }, async (t) => {

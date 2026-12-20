@@ -211,24 +211,56 @@ func (s *Service) ContinueWork(ctx context.Context, room, id, session string, ad
 	return s.withPlanningOptions(ctx, fallback, id, session)
 }
 
-// A held brief keeps its reason and identity. Other candidates still require a separately scoped plan.
-func (s *Service) withPlanningOptions(ctx context.Context, out domain.Continuation, id, session string) (domain.Continuation, error) {
+func (s *Service) planningOptions(ctx context.Context) ([]domain.PlanCandidate, error) {
 	rooms, err := s.store.ListRooms(ctx, false)
 	if err != nil {
-		return domain.Continuation{}, err
+		return nil, err
 	}
-	for _, candidate := range rooms {
-		if candidate.ChannelType != "roadmap" || roomHeld(candidate) || !domain.Scope(ctx).CanWrite(candidate) {
+	// Attaching a listener changes room recency. Use the same stable order as invitationSeats.
+	var sources []string
+	for _, r := range rooms {
+		if r.ChannelType == "roadmap" && !roomHeld(r) && domain.Scope(ctx).CanWrite(r) {
+			sources = append(sources, r.Slug)
+		}
+	}
+	slices.Sort(sources)
+	const limit = 8
+	var lists [][]domain.PlanCandidate
+	depth := 0
+	for _, slug := range sources {
+		list, err := s.store.PlanCandidates(ctx, slug)
+		if err != nil {
+			return nil, err
+		}
+		if len(list) == 0 {
 			continue
 		}
-		list, err := s.store.PlanCandidates(ctx, candidate.Slug)
-		if err != nil {
-			return domain.Continuation{}, err
-		}
-		out.Candidates = append(out.Candidates, list[:min(8-len(out.Candidates), len(list))]...)
-		if len(out.Candidates) == 8 {
+		lists = append(lists, list)
+		depth = max(depth, len(list))
+		if len(lists) == limit {
 			break
 		}
+	}
+	var options []domain.PlanCandidate
+	for i := range depth {
+		for _, list := range lists {
+			if i >= len(list) {
+				continue
+			}
+			options = append(options, list[i])
+			if len(options) == limit {
+				return options, nil
+			}
+		}
+	}
+	return options, nil
+}
+
+// A held brief keeps its reason and identity. Other candidates still require a separately scoped plan.
+func (s *Service) withPlanningOptions(ctx context.Context, out domain.Continuation, id, session string) (domain.Continuation, error) {
+	options, err := s.planningOptions(ctx)
+	if err != nil {
+		return domain.Continuation{}, err
 	}
 	current, board, err := s.planningSeat(ctx, out.Room, id, session)
 	if err != nil {
@@ -241,6 +273,7 @@ func (s *Service) withPlanningOptions(ctx context.Context, out domain.Continuati
 		existing.Room, existing.PlanID = out.Room, out.PlanID
 		return existing, nil
 	}
+	out.Candidates = options
 	if out.Action == "idle" && len(out.Candidates) > 0 {
 		out.Action, out.Reason = "plan", "inspect_pending_items"
 	}

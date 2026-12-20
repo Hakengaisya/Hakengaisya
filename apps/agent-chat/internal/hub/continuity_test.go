@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -308,12 +309,14 @@ func TestHeldPlanCandidatesBoundedAcrossChecklists(t *testing.T) {
 	if _, err := h.svc.UpdateRoom(owner, b.SourceRoom, domain.UpdateRoomInput{Paused: new(true)}); err != nil {
 		t.Fatal(err)
 	}
+	var sources []string
 	for _, name := range []string{"layout", "printing", "deliverycheck"} {
 		ch, err := h.svc.EnsureChannel(owner, domain.EnsureChannelInput{Channel: domain.Channel{ChannelType: "roadmap"},
 			Key: name, Title: name, Members: []string{b.MemberID}})
 		if err != nil {
 			t.Fatal(err)
 		}
+		sources = append(sources, ch.Room.Slug)
 		var changes []domain.RoadmapChange
 		for _, title := range []string{"A", "B", "C", "D", "E"} {
 			changes = append(changes, domain.RoadmapChange{Op: "add", Title: &title})
@@ -331,13 +334,84 @@ func TestHeldPlanCandidatesBoundedAcrossChecklists(t *testing.T) {
 	if err != nil || step.Action != "held" || step.Reason != "checklist_held" || len(step.Candidates) != 8 {
 		t.Fatalf("wrong limit across checklists: %+v %v", step, err)
 	}
-	count := map[string]int{}
-	for _, option := range step.Candidates {
-		count[option.Room]++
-		if count[option.Room] > 4 || option.Room == b.SourceRoom || !option.NeedsScope {
-			t.Fatalf("invalid option: %+v", option)
+	slices.Sort(sources)
+	check := func(options []domain.PlanCandidate, allowed []string) {
+		t.Helper()
+		if len(options) != 8 {
+			t.Fatalf("wrong number of options: %+v", options)
+		}
+		for i, c := range options {
+			if c.Room != allowed[i%len(allowed)] || c.Title != []string{"A", "B", "C", "D"}[i/len(allowed)] || !c.NeedsScope {
+				t.Fatalf("unexpected option %d: %+v", i, c)
+			}
 		}
 	}
+	check(step.Candidates, sources)
+	h.grant(lead.ID, "Planner", "lead", b.Room, b.SourceRoom, b.TodoRoom, sources[1], sources[2])
+	if stale, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", false); err == nil || len(stale.Candidates) > 0 {
+		t.Fatal("former checklist access returned options")
+	}
+	fresh, err = h.svc.ResolveAccess(owner, lead.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step, err = h.svc.ContinueWork(domain.WithAccess(owner, fresh), b.Room, b.MemberID, "lead", false)
+	if err != nil || step.Action != "held" || step.Reason != "checklist_held" {
+		t.Fatalf("lost hold after checklist removal: %+v %v", step, err)
+	}
+	check(step.Candidates, sources[1:])
+}
+
+func TestPlanningOptionsShareSlotsAcrossAvailableLists(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	owner := context.Background()
+	lead := domain.Scope(ctx)
+	sources := []string{b.SourceRoom}
+	for _, name := range []string{"aa", "bb", "cc", "dd", "ee", "ff", "gg", "hh", "ii"} {
+		ch, err := h.svc.EnsureChannel(owner, domain.EnsureChannelInput{Channel: domain.Channel{ChannelType: "roadmap"},
+			Key: name, Title: name, Members: []string{b.MemberID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sources = append(sources, ch.Room.Slug)
+		if _, err := h.svc.UpdateRoadmap(owner, ch.Room.Slug, []domain.RoadmapChange{
+			{Op: "add", Title: new("First")}, {Op: "add", Title: new("Second")},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slices.Sort(sources)
+	read := func(want []string) {
+		t.Helper()
+		fresh, err := h.svc.ResolveAccess(owner, lead.Digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		step, err := h.svc.ContinueWork(domain.WithAccess(owner, fresh), b.Room, b.MemberID, "lead", false)
+		if err != nil || step.Action != "plan" {
+			t.Fatalf("missing options: %+v %v", step, err)
+		}
+		var got []string
+		for _, item := range step.Candidates {
+			got = append(got, item.Room)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+	read(sources[:8])
+	var remaining, second []string
+	for _, slug := range sources {
+		if slug == b.SourceRoom {
+			remaining = append(remaining, slug)
+		} else if len(second) < 2 {
+			remaining = append(remaining, slug)
+			second = append(second, slug)
+		} else if _, err := h.svc.UpdateRoom(owner, slug, domain.UpdateRoomInput{Paused: new(true)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read(append(remaining, second...))
 }
 
 func TestContinuationDraftsOnlyOpenStepsOfEligibleItems(t *testing.T) {
