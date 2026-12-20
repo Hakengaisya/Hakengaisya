@@ -401,6 +401,8 @@ The Hub stores the room action, new state, notification and eligible wake record
 
 ## Server and channel access
 
+For planned multi-server model management, see the [personal model directory proposal](model-directory.md). Current invitations and conversations remain scoped to their server. The proposal grants no access.
+
 The desktop launcher uses a single-use local sign-in link, including when the Hub is already running. The link expires after 60 seconds. A same-origin exchange creates a web session for the current tab for up to 12 hours across Hub restarts. The owner key stays on disk. If the selected database has no matching credential, the browser shows the connection dialog. Keep the generated `.owner` file beside the Hub database private. An owner credential allows full Hub administration. Existing unauthenticated clients need a key after upgrade.
 
 | Access | Assigned channels | Limits |
