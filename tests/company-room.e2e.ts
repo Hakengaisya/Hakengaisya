@@ -2845,6 +2845,92 @@ test('a quiet all-channel wait refills Todo once and preserves the assignment ac
   assert.equal((await hub.owner()).board.jobs.length, 2);
 });
 
+test('prepared rules survive restart and identify the failed check on rework', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-rules-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const { lead, worker, prepare, wait } = await continuationProject(hub);
+  const privateRule = 'Approval stays with the project owner';
+  await hub.owner({
+    op: 'revise_goal',
+    goal: {
+      version: 1,
+      objective: 'Proof release',
+      reason: 'New project criteria',
+      constraints: [privateRule],
+      criteria: [],
+      decisions: [],
+    },
+  });
+  const requirements = { task_type: 'testing', difficulty: 'routine' };
+  const constraints = ['Keep the page order', 'Preserve the approved footer'];
+  const plan = (rules: unknown) =>
+    lead.tool('continue_work', { ...prepare, requirements, constraints: rules });
+  for (const bad of [
+    null,
+    'one',
+    [' '],
+    ['same', ' same '],
+    [false],
+    [null],
+    ['x'.repeat(501)],
+    Array.from({ length: 13 }, (_, i) => String(i)),
+  ]) {
+    await assert.rejects(plan(bad));
+  }
+  await assert.rejects(
+    worker.tool('continue_work', { ...prepare, member_id: worker.member, constraints }),
+  );
+  const ready = await plan(constraints);
+  assert.equal((await plan(constraints.map((r) => `  ${r}\n`))).plan_id, ready.plan_id);
+  await assert.rejects(plan([...constraints].reverse()), /brief already exists/);
+  await assert.rejects(
+    lead.tool('continue_work', { op: 'advance', member_id: lead.member, constraints }),
+  );
+  const snapshot = await hub.request('rooms/general/upcoming-work');
+  assert.ok(!JSON.stringify(snapshot).includes(constraints[0]));
+  assert.equal((await hub.owner()).board.jobs.length, 0);
+  await hub.stop();
+  hub = await launch(db);
+  const planner = await hub.join('Planner', lead.token);
+  const producer = await hub.join('Reviewer', worker.token);
+  const next = (await wait(planner, true)).continuation;
+  assert.equal(next.plan_id, ready.plan_id);
+  const id = next.task;
+  const ticket = (await producer.inbox()).items[0];
+  assert.equal(ticket.id, id);
+  assert.deepEqual(ticket.constraints, constraints);
+  assert.ok(!JSON.stringify(ticket).includes(privateRule));
+  const started = await producer.act({ op: 'start', id, version: 1 });
+  assert.deepEqual(started.dispatch?.constraints, constraints);
+  assert.ok(!JSON.stringify(started.dispatch).includes(privateRule));
+  await producer.act({ op: 'submit', id, version: 2, result: 'PDF', evidence: 'Print proof' });
+  const review = (await planner.inbox()).items.find((r: { id: string }) => r.id === id);
+  assert.deepEqual(review.constraints, constraints);
+  const change = {
+    op: 'return',
+    id,
+    version: 3,
+    note: 'Restore approval',
+    evidence: 'Missing signature',
+  };
+  await assert.rejects(planner.act({ ...change, failed_constraint: 2 }));
+  await planner.act({ ...change, failed_constraint: 1 });
+  await planner.act({ op: 'assign', id, version: 4, worker: producer.member });
+  const corrected = (await producer.inbox()).items[0];
+  assert.equal(corrected.correction.criterion, constraints[1]);
+  assert.deepEqual(corrected.constraints, constraints);
+  const redo = await producer.act({ op: 'start', id, version: 5 });
+  assert.deepEqual(redo.dispatch?.constraints, constraints);
+  const original = redo.dispatch?.inputs.find((i) => i.id === 'correction')?.external as {
+    criterion: string;
+  };
+  assert.equal(original.criterion, constraints[1]);
+  assert.equal((await hub.owner()).board.jobs.length, 1);
+});
+
 test('a prerequisite keeps the queue on hold across restart until an independent acceptance', {
   timeout: 30000,
 }, async (t) => {

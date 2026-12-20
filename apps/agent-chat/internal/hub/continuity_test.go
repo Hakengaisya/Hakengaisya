@@ -64,6 +64,47 @@ func workPlanFixture(t *testing.T) (*channelHub, context.Context, domain.WorkBri
 		Title: "Verify the proof", Details: "Compare the public proof with the manuscript.", Acceptance: "No missing pages.", Writes: []string{"proof.txt"}}
 }
 
+func TestPreparedConstraintsKeepTheAuthorizedOrder(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	prepare := func(rules ...string) (domain.Continuation, error) {
+		b.Constraints = rules
+		return h.svc.PrepareWork(ctx, b, "lead")
+	}
+	limit := strings.Repeat("\U0001F4C4", 250)
+	for _, invalid := range [][]string{
+		{"  \t"}, {"\ufeff"}, {"check", " check\n"}, {limit + "x"}, make([]string, 13),
+	} {
+		if _, err := prepare(invalid...); err == nil {
+			t.Fatal("invalid rules accepted")
+		}
+	}
+	legacy, err := prepare()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty, err := prepare([]string{}...); err != nil || empty.PlanID != legacy.PlanID {
+		t.Fatal("empty list changed a legacy plan")
+	}
+	if _, err := h.svc.WithdrawWork(ctx, b.Room, b.MemberID, "lead", legacy.PlanID); err != nil {
+		t.Fatal(err)
+	}
+	rules := []string{"Keep captions", limit}
+	p, err := prepare("\ufeffKeep captions\u00a0", limit)
+	if err != nil || p.PlanID == legacy.PlanID {
+		t.Fatalf("unable to bind rules: %v", err)
+	}
+	if retry, err := prepare(rules...); err != nil || retry.PlanID != p.PlanID {
+		t.Fatal("normalizing rules changed the plan")
+	}
+	if _, err = prepare(rules[1], rules[0]); err == nil {
+		t.Fatal("rule order changed without withdrawal")
+	}
+	plans, err := h.st.WorkPlans(ctx, b.Room)
+	if err != nil || len(plans) != 1 || !slices.Equal(plans[0].Constraints, rules) {
+		t.Fatal("ordered constraints were not retained")
+	}
+}
+
 func TestPreparedWorkRequirementsBindOnlyTheAuthorizedBrief(t *testing.T) {
 	h, ctx, b := workPlanFixture(t)
 	prepare := func(r *domain.WorkRequirements) (domain.Continuation, error) {

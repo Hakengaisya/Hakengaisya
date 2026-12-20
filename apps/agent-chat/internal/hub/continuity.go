@@ -6,6 +6,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf16"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
@@ -55,6 +57,28 @@ func leadCanAssign(board *taskBoard, b domain.WorkBrief) bool {
 	return found && lead == b.MemberID && (lead == b.Worker || slices.Contains(staff, b.Worker))
 }
 
+// Match taskConstraints in the Work policy, including JavaScript trim and UTF-16 length.
+func normalizeBriefConstraints(values []string) ([]string, error) {
+	if len(values) > 12 {
+		return nil, planProblem("Supply up to 12 task constraints.")
+	}
+	trim := func(r rune) bool {
+		return (r >= '\t' && r <= '\r') || r == '\ufeff' || r == '\u2028' || r == '\u2029' || unicode.Is(unicode.Zs, r)
+	}
+	var out []string
+	for _, value := range values {
+		rule := strings.TrimFunc(value, trim)
+		if rule == "" || len(utf16.Encode([]rune(rule))) > 500 {
+			return nil, planProblem("Supply a task constraint of up to 500 characters.")
+		}
+		if slices.Contains(out, rule) {
+			return nil, planProblem("Remove duplicate task constraints.")
+		}
+		out = append(out, rule)
+	}
+	return out, nil
+}
+
 func normalizeBriefPaths(values []string) ([]string, error) {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(values))
@@ -101,6 +125,10 @@ func (s *Service) PrepareWork(ctx context.Context, b domain.WorkBrief, session s
 	}
 	if b.Requirements != nil && !b.Requirements.Valid() {
 		return result, planProblem("Choose a supported task type and difficulty.")
+	}
+	b.Constraints, err = normalizeBriefConstraints(b.Constraints)
+	if err != nil {
+		return result, err
 	}
 	b.Writes, err = normalizeBriefPaths(b.Writes)
 	if err != nil {
@@ -489,6 +517,9 @@ func (s *Service) tryPrepared(ctx context.Context, tb *taskBoard, p domain.Prepa
 		"goal_version": p.GoalVersion, "worker": p.Worker, "title": p.Title, "acceptance": p.Acceptance, "writes": p.Writes}
 	if p.Requirements != nil {
 		create["requirements"] = p.Requirements
+	}
+	if len(p.Constraints) > 0 {
+		create["constraints"] = p.Constraints
 	}
 	change, err := json.Marshal(create)
 	if err != nil {

@@ -34,6 +34,7 @@ type WorkBrief struct {
 	Acceptance        string            `json:"acceptance"`
 	Writes            []string          `json:"writes"`
 	Requirements      *WorkRequirements `json:"requirements,omitempty"`
+	Constraints       []string          `json:"constraints,omitempty"`
 }
 
 type PreparedWork struct {
