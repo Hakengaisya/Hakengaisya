@@ -15,6 +15,21 @@ func TestDeliveryStepsRespectStructureAndPreserveRepeatedChecks(t *testing.T) {
 	}
 }
 
+func TestDeliveryStepsSkipIndentedExamplesButKeepRealChildren(t *testing.T) {
+	for _, note := range []string{
+		"- [ ] Story\r\n    ```text\r\n    [ ] Example\r\n    ```\r\n  - [ ] Real leaf",
+		"- [ ] Story\n\t~~~text\n\t[ ] Example\n\t~~~~\n\t[ ] Real leaf",
+		"- [ ] Story\n    ````\n    ```\n    ~~~~\n    ```` text\n    [ ] Example\n    ````\n    [ ] Real leaf",
+		"- [ ] Story\n```\n    ```\n    [ ] Example\n```\n  [ ] Real leaf",
+	} {
+		steps, _ := DeliverySteps(note)
+		if len(steps) != 1 || steps[0].Title != "Real leaf" || steps[0].Line != strings.Count(note, "\n")+1 ||
+			len(steps[0].Parents) != 1 || steps[0].Parents[0] != "Story" {
+			t.Fatalf("unexpected steps for %q: %+v", note, steps)
+		}
+	}
+}
+
 func TestDeliveryStepsDistinguishPlainNotesAndCompletedLists(t *testing.T) {
 	for _, s := range []string{"Discussion only", "\x60\x60\x60txt\n[ ] Ignore this\n\x60\x60\x60", "~~~\n[ ] Still fenced"} {
 		if steps, checked := DeliverySteps(s); checked || len(steps) != 0 {

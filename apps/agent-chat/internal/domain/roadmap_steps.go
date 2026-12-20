@@ -14,7 +14,7 @@ type DeliveryStep struct {
 }
 
 var stepPattern = regexp.MustCompile(`^([ \t]*)(?:[-+*][ \t]+|[0-9]+[.)][ \t]+)?\[([ xX])\][ \t]+(.+)$`)
-var codeFence = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
+var codeFence = regexp.MustCompile("^([ \t]*)(`{3,}|~{3,})(.*)$")
 
 // DeliverySteps returns only unchecked leaves. The full entry stays in its original channel.
 func DeliverySteps(details string) ([]DeliveryStep, bool) {
@@ -26,12 +26,16 @@ func DeliverySteps(details string) ([]DeliveryStep, bool) {
 	}
 	var rows []check
 	fence := ""
+	var closingIndent int
 	for i, line := range strings.Split(details, "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		if marker := codeFence.FindStringSubmatch(line); marker != nil {
+			// List examples can be deeply indented. A deeper sample must not close an outer fence.
+			indent := len(marker[1]) + 3*strings.Count(marker[1], "\t")
 			if fence == "" {
-				fence = marker[1]
-			} else if strings.HasPrefix(marker[1], fence) && strings.TrimSpace(marker[2]) == "" {
+				fence = marker[2]
+				closingIndent = max(3, indent)
+			} else if indent <= closingIndent && strings.HasPrefix(marker[2], fence) && strings.TrimSpace(marker[3]) == "" {
 				fence = ""
 			}
 			continue

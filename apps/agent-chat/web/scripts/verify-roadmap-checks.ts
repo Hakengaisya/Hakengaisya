@@ -17,6 +17,24 @@ test("delivery drafts keep hierarchy, duplicates and source lines separate from 
   }
 });
 
+test("indented examples are not counted, drafted or changed when toggling the real child", () => {
+  for (const details of [
+    "- [ ] Story\r\n    ```text\r\n    [ ] Example\r\n    ```\r\n  - [ ] Real leaf",
+    "- [ ] Story\n\t~~~text\n\t[ ] Example\n\t~~~~\n\t[ ] Real leaf",
+    "- [ ] Story\n    ````\n    ```\n    ~~~~\n    ```` text\n    [ ] Example\n    ````\n    [ ] Real leaf",
+    "- [ ] Story\n```\n    ```\n    [ ] Example\n```\n  [ ] Real leaf",
+  ]) {
+    const { parts, total } = parseChecks(details);
+    assert.equal(total, 2);
+    const child = parts.at(-1)!;
+    assert.equal(child.type, "check");
+    assert.equal(toggleCheck(details, child), details.replace("[ ] Real leaf", "[x] Real leaf"));
+    assert.deepEqual(deliverySteps({ status: "pending", details } as RoadmapItem), [
+      { title: "Real leaf", line: details.split("\n").length, parents: ["Story"], repeated: false, shortened: false },
+    ]);
+  }
+});
+
 test("dependency impact covers queued work once at the nearest depth", () => {
   const task = (id: string, depends_on: string[], state = "queued") => ({ id, state, version: 1, title: id, depends_on });
   const tasks = [

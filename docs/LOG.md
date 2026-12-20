@@ -56,3 +56,8 @@ Copied from answered cards in the project server. Each approved one action; stan
 
 - Arena T63 (Dev #709, #711). The timeline received remote edits and recalls but the composer retained a separate message snapshot. `web/src/App.tsx` now refreshes the selected reply by room and message ID on live updates and local edit results. Recall clears the target without clearing the draft; a late result from another room cannot change the active reply.
 - Verified in Chrome against an isolated Hub: a remote edit refreshed the quote and preserved its outgoing reference; an unrelated edit, unrelated recall and a matching sequence in another channel left the draft alone. After remote recall the original draft was sent without `reply_to_seq` under the channel rule. Web build and typecheck, 14 targeted web tests, 5 socket cases, two Go message tests and release audit passed.
+
+## 2026-12-20 · D12 indented checklist examples
+
+- Arena T68 (Dev #756-758). On `d51789b` both the lead inbox and the route form offered a checkbox inside a four-space-indented fenced sample. The Hub and web checklist parsers now recognize indented backtick and tilde fences without counting the example or changing the following real child's line, parent or toggle offset.
+- Verified with focused Go domain and Hub tests, five web tests, web typecheck/build, release audit and two scoped integration cases. After a disposable Hub restart, the lead inbox and Chrome at 1340 and 375 px offered only the real children on lines 5 and 8. Toggling the latter preserved the fenced text exactly and created no delivery.

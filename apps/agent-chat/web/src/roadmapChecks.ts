@@ -8,6 +8,7 @@ export function parseChecks(details = "") {
   const parts: DetailPart[] = [];
   let block = "";
   let fence = "";
+  let closingIndent = 0;
   let offset = 0;
   let done = 0;
   let total = 0;
@@ -17,11 +18,16 @@ export function parseChecks(details = "") {
   };
   for (const line of details.split("\n")) {
     const content = line.endsWith("\r") ? line.slice(0, -1) : line;
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(content);
+    const marker = /^([ \t]*)(`{3,}|~{3,})(.*)$/.exec(content);
     if (marker) {
-      const run = marker[1]!;
-      if (!fence) fence = run;
-      else if (run.startsWith(fence) && !marker[2]?.trim()) fence = "";
+      const indent = marker[1]!.replaceAll("\t", "    ").length;
+      const run = marker[2]!;
+      if (!fence) {
+        fence = run;
+        closingIndent = Math.max(3, indent);
+      } else if (indent <= closingIndent && run.startsWith(fence) && !marker[3]?.trim()) {
+        fence = "";
+      }
     }
     const match =
       !marker && !fence && /^([ \t]*)(?:(?:[-+*]|\d+[.)])[ \t]+)?\[([ xX])\][ \t]+(.+)$/.exec(content);
