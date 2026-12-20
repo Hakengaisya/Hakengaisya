@@ -62,10 +62,11 @@ func (s *Service) TaskList(ctx context.Context, serverID string, includeDecision
 type taskBoard struct {
 	Director    string `json:"director"`
 	Departments []struct {
-		ID    string   `json:"id"`
-		Name  string   `json:"name"`
-		Lead  string   `json:"lead"`
-		Staff []string `json:"staff"`
+		ID     string   `json:"id"`
+		Name   string   `json:"name"`
+		Lead   string   `json:"lead"`
+		Parent string   `json:"parent"`
+		Staff  []string `json:"staff"`
 	} `json:"departments"`
 	Jobs []struct {
 		Dispute   string `json:"dispute"`

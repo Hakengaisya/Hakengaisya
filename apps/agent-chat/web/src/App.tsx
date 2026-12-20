@@ -51,6 +51,7 @@ import { ConnectModal } from "./components/ConnectModal";
 import { DivergenceModal } from "./components/DivergenceModal";
 import { TokenGateModal } from "./components/TokenGateModal";
 
+const WorkTopology = React.lazy(() => import("./components/WorkTopology"));
 const WorkHistory = React.lazy(() => import("./components/WorkHistory"));
 const UsageDesk = React.lazy(() => import("./components/UsageDesk"));
 
@@ -208,7 +209,8 @@ export const App: React.FC = () => {
   const [navOpen, setNavOpen] = useState(false);
   const [hidePeople, setHidePeople] = useState(false);
   const [work, setWork] = useState(false);
-  const [workspacePage, setWorkspacePage] = useState<"tasks" | "usage" | "history" | null>(null);
+  const [workspacePage, setWorkspacePage] = useState<"tasks" | "usage" | "history" | "topology" | null>(null);
+  const refreshTopology = useRef<(() => void) | undefined>(undefined);
   const showServerPage = workspacePage !== null;
   const [taskFocus, setTaskFocus] = useState<string>();
   const [roadmapFocus, setRoadmapFocus] = useState<string>();
@@ -585,6 +587,7 @@ export const App: React.FC = () => {
     const fallback = window.setTimeout(() => void bootstrap(), 450);
 
     const handleEvent = (ev: WSEvent) => {
+      if (ev.type.startsWith("member.") && ev.type !== "member.typing") refreshTopology.current?.();
       if (ev.type === "member.wake_failed" || ev.type === "member.wake_confirmed") {
         const id = ev.payload.wake_id;
         if (typeof id === "string" && id.startsWith("wake_")) {
@@ -1585,6 +1588,8 @@ export const App: React.FC = () => {
         key={"nav-" + server.id}
         tasks={workspacePage === "tasks"}
         usage={workspacePage === "usage"}
+        topology={workspacePage === "topology"}
+        onTopology={() => setWorkspacePage("topology")}
         history={workspacePage === "history"}
         onHistory={() => setWorkspacePage("history")}
         onTasks={() => setWorkspacePage("tasks")}
@@ -1661,7 +1666,13 @@ export const App: React.FC = () => {
             </div>
           </div>
         )}
-        {workspacePage === "history" ? (
+        {workspacePage === "topology" ? (
+          <React.Suspense fallback={<p role="status">Loading work topology…</p>}>
+            <WorkTopology key={JSON.stringify([server.id, self?.id, self?.role, self?.seats, self?.work])}
+              server={server} revision={boardRefresh + roadmapReconnect} refresh={refreshTopology}
+              nav={() => setNavOpen(true)} close={() => setWorkspacePage(null)} openWork={openProjectTask} />
+          </React.Suspense>
+        ) : workspacePage === "history" ? (
           <React.Suspense fallback={<p role="status">Loading work history…</p>}>
             <WorkHistory key={JSON.stringify([server.id, self?.id, self?.role, self?.seats, self?.work])}
               server={server} rooms={rooms} self={self} revision={boardRefresh + roadmapReconnect}

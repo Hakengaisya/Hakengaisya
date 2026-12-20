@@ -604,6 +604,14 @@ The delivery item links back to the source. Only viewers with access to both cha
 
 MCP clients use `update_roadmap` with `op: "route"`, the source `id` and `expected_updated_at`, the destination `target_room`, a new `title`, `details`, `acceptance` and optional `phase`. A batch commits together. An identical retry returns the same linked item. A conflicting brief for that source, round and destination must be resolved on the existing item. Reopening the source starts another round without rewriting the previous delivery. Routing creates no assignments and grants no channel access.
 
+### Work topology
+
+Open **Work topology** under Tasks in the server sidebar. The reporting tree follows each channel's director, nested departments, leads and staff. Expand **Outside departments** to see seats awaiting a team. Select a person, team or ticket to inspect its responsibilities. **Open in Work** goes to the selected channel and ticket, even when another channel uses the same ticket number.
+
+**People** combines seats from the same invitation within visible channels. Equal display names stay separate. Availability describes visible execution reservations and client status. A listening client may be available. A busy client without an executing task is labeled separately. Submitted work and reviews due stay visible without consuming execution capacity. A channel filter limits the displayed projects and people while keeping each person's overall visible workload.
+
+**Task dependencies** connects inputs, handoffs and write conflicts. Only completed tickets directly referenced by open work remain in this view. The counters above the diagram filter open tasks, except **Available**, which counts people. Blocked tasks can also be unassigned, waiting to start or under review. Owners and leads see the reason and a suggested next step when Work reports a wait. The view refreshes on changes and periodically while visible. It never starts clients or changes assignments.
+
 ### Work history
 
 Open **Work history** to trace work across the server's project channels. Expand a milestone to browse that employee, department or task, read the source, open Work or add an entry. **Missing logs** lists outstanding employee and department entries. Corrections preserve the original evidence.

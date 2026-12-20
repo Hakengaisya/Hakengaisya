@@ -1,0 +1,430 @@
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  ArrowUpRight, ChevronRight, CircleDashed, GitBranch, Menu, Network, Radio,
+  RefreshCw, Search, UserRound, UsersRound, X,
+} from "lucide-react";
+import { request } from "../api/client";
+import { waitDescription } from "../taskWait";
+import { messageAge } from "../messageTime";
+import type { Server } from "../types/domain";
+import {
+  box, closed, dependencies, jobKey, seatKey, statusText, summarize, taskState,
+  type Department, type Employee, type Job, type Model, type Project, type Snapshot, type State,
+} from "../workTopology";
+import "../styles/work-topology.css";
+
+type Props = {
+  server: Server; revision: number; refresh: RefObject<(() => void) | undefined>;
+  nav: () => void; close: () => void; openWork: (room: string, id?: string) => void;
+};
+
+function useTopology({ server, revision, refresh }: Props) {
+  const [data, setData] = useState<Snapshot>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [updated, setUpdated] = useState<Date>();
+  const reload = useRef<() => void>(() => {});
+  useEffect(() => {
+    let timer: number | undefined;
+    let pending = false;
+    const controller = new AbortController();
+    let loading = false;
+    const schedule = () => {
+      if (timer === undefined) timer = window.setTimeout(() => { timer = undefined; void load(); }, 450);
+    };
+    async function load() {
+      if (controller.signal.aborted || document.hidden) return;
+      if (loading) { pending = true; return; }
+      loading = true;
+      setBusy(true);
+      try {
+        const next = await request<Snapshot>("/api/v1/work-topology?server_id=" + encodeURIComponent(server.id),
+          { cache: "no-store", signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (next.server_id !== server.id) throw new Error("Server changed. Refresh work topology.");
+        setData(next);
+        setUpdated(new Date());
+        setError("");
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setData(undefined);
+        setUpdated(undefined);
+        setError(err instanceof Error ? err.message : "Unable to load work topology.");
+      } finally {
+        loading = false;
+        if (!controller.signal.aborted) {
+          setBusy(false);
+          if (pending) { pending = false; schedule(); }
+        }
+      }
+    }
+    reload.current = load;
+    refresh.current = schedule;
+    const poll = window.setInterval(load, 15000);
+    document.addEventListener("visibilitychange", schedule);
+    window.addEventListener("focus", schedule);
+    return () => {
+      refresh.current = undefined;
+      controller.abort();
+      window.clearInterval(poll);
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", schedule);
+      window.removeEventListener("focus", schedule);
+    };
+  }, [server.id, refresh]);
+  useEffect(() => { refresh.current?.(); }, [refresh, revision, server.id]);
+  return { data, busy, updated, error, reload };
+}
+
+type PickNode = (key: string) => void;
+const personKey = (p: Employee) => "employee:" + p.id;
+const taskKey = (j: Job) => "task:" + jobKey(j);
+const teamKey = (p: Project, d: Department) => "department:" + seatKey(p.room, d.id);
+const roomKey = (p: Project) => "room:" + p.room;
+const reason = (j: Job) => {
+  const t = j.task;
+  if (j.missingExecution) return "Execution role required to start";
+  if (t.wait) return waitDescription(t.wait).reason;
+  if (j.project.held) return "Channel on hold";
+  if (t.blocked_by) return "Write scope held by " + t.blocked_by;
+  if (t.duplicate_of) return "Duplicate of " + t.duplicate_of;
+  if (t.waiting_for?.length) return "Needs " + t.waiting_for.join(", ");
+  return j.blocked ? "Employee unavailable" : "";
+};
+const views = { teams: "Reporting tree", people: "People", tasks: "Task dependencies" };
+type View = keyof typeof views;
+const flags = ["working", "assigned", "blocked", "queued", "review", "idle"] as const;
+type Filter = typeof flags[number] | "";
+
+function Badge({ state }: { state: State }) {
+  return <span className="wt-state" data-state={state}>{statusText[state]}</span>;
+}
+
+function JobLine({ job, pick, selected }: { job: Job; pick: PickNode; selected?: string }) {
+  const { task, project } = job;
+  return <button className="wt-job" aria-pressed={selected === taskKey(job)} onClick={() => pick(taskKey(job))}>
+    <span className="wt-code">{task.id}</span><span className="wt-truncate" title={task.title}>{task.title}</span>
+    <Badge state={taskState(job)} />
+    {job.blocked && <small>{reason(job)}</small>}
+    <span className="wt-sr">{project.title}</span>
+  </button>;
+}
+
+type Plot = {
+  project: Project; model: Model; jobs: Job[]; pick: PickNode; selected: string;
+};
+
+function ReportingTree({ project: p, model, jobs, pick, selected }: Plot) {
+  const jobsByTeam = (id: string) => jobs.filter(j => j.task.department === id);
+  const member = (id: string, title: string, department?: string) => {
+    const person = model.lookup(p, id);
+    const seat = person?.seats.find(s => s.room === p.room);
+    const assigned = jobs.filter(j => j.task.department === department && j.task.worker === id);
+    return <div className="wt-member" key={id}>
+      <button className="wt-line" disabled={!person} aria-pressed={!!person && selected === personKey(person)}
+        onClick={() => person && pick(personKey(person))}>
+        <UserRound size={14} /><span className="wt-truncate" title={model.name(p,id)}>{model.name(p,id)}</span>
+        <small>{title}</small>
+        {seat?.listener_active && <Radio size={14} className="wt-radio" aria-label="Listening" />}
+        {person && <Badge state={person.state} />}
+      </button>
+      {assigned.map(j => <JobLine key={j.task.id} job={j} pick={pick} selected={selected} />)}
+    </div>;
+  };
+  const seen = new Set<string>();
+  const team = (d: Department) => {
+    if (seen.has(d.id)) return null;
+    seen.add(d.id);
+    const local = jobsByTeam(d.id);
+    const ids = new Set([d.lead,...d.staff]);
+    const blockers = local.filter(j => j.blocked).length;
+    return <li key={d.id}>
+      <button className="wt-line wt-dept" aria-pressed={selected === teamKey(p,d)} onClick={() => pick(teamKey(p,d))}>
+        <UsersRound size={16} /><strong className="wt-truncate">{d.name}</strong>
+        <small>{ids.size} {ids.size === 1 ? "person" : "people"} · {local.length} open</small>
+        {blockers > 0 && <small data-state="blocked">{blockers} blocked</small>}
+      </button>
+      <ul>
+        {[...ids].map(id => <li key={id}>{member(id, id === d.lead ? "Lead" : "Staff", d.id)}</li>)}
+        {local.filter(j => !ids.has(j.task.worker)).map(j => <li key={j.task.id}>
+          <JobLine job={j} pick={pick} selected={selected} />
+        </li>)}
+        {p.departments.filter(child => child.parent === d.id).map(team)}
+      </ul>
+    </li>;
+  };
+  const roots = p.departments.filter(d => !d.parent).map(team);
+  const others = p.departments.filter(d => !seen.has(d.id)).map(team);
+  const ungrouped = model.people.flatMap(person => person.seats
+    .filter(s => s.room === p.room && p.director !== s.member_id &&
+      !p.departments.some(d => d.lead === s.member_id || d.staff.includes(s.member_id)))
+    .map(s => s.member_id));
+  return <div className="wt-tree">
+    {p.director && <div className="wt-director">{member(p.director, "Director")}</div>}
+    <ul>{roots}{others}
+      {jobs.filter(j => !p.departments.some(d => d.id === j.task.department)).map(j => <li key={j.task.id}>
+        <JobLine job={j} pick={pick} selected={selected} />
+      </li>)}
+      {ungrouped.length > 0 && <li><details open={!p.departments.length}>
+        <summary>Outside departments · {ungrouped.length}</summary>
+        {ungrouped.map(id => member(id, "Member"))}
+      </details></li>}
+    </ul>
+  </div>;
+}
+
+function TaskMap({ project, model, jobs, pick, selected }: Plot) {
+  const { nodes, links, width, height } = dependencies(jobs);
+  const [zoom, setZoom] = useState(1);
+  return <>
+    <div className="wt-map-tools">
+      <span>Input</span><span>Handoff</span><span>Conflict</span>
+      <button aria-label="Zoom out" disabled={zoom < .65} onClick={() => setZoom(zoom - .2)}>−</button>
+      <button aria-label="Reset zoom" onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
+      <button aria-label="Zoom in" disabled={zoom > 1.35} onClick={() => setZoom(zoom + .2)}>+</button>
+    </div>
+    <div className="wt-scroll" tabIndex={0} aria-label={project.title + " task graph"}>
+      <div style={{ width: width * zoom, height: height * zoom, position: "relative", overflow: "hidden" }}>
+        <div className="wt-plot" style={{ width, height, transform: "scale(" + zoom + ")" }}>
+          <svg width={width} height={height} aria-hidden="true">
+            {links.map(({ from, to, type }, i) => {
+              const a = nodes.get(from)!, b = nodes.get(to)!;
+              const x = a.x + box.width, y = a.y + box.height / 2, end = b.y + box.height / 2;
+              const path = b.x - x > box.dx ? "M" + x + " " + y + " h15 V" + (a.y + box.height + 10) +
+                " H" + (b.x - 15) + " V" + end + " H" + b.x :
+                "M" + x + " " + y + " C" + (x + 28) + " " + y + " " + (b.x - 28) + " " + end + " " + b.x + " " + end;
+              return <g key={i} data-edge={type}>
+                <path d={path} /><path d={`M${b.x - 6} ${end - 4} l5 4 -5 4`} />
+              </g>;
+            })}
+          </svg>
+          {[...nodes.values()].map(({ x, y, job: j }) => <button key={j.task.id} className="wt-node"
+            style={{ left: x, top: y, width: box.width, height: box.height }}
+            aria-pressed={selected === taskKey(j)} onClick={() => pick(taskKey(j))}>
+            <span><span className="wt-code">{j.task.id}</span><Badge state={taskState(j)} /></span>
+            <strong title={j.task.title}>{j.task.title}</strong>
+            <small className="wt-truncate">{model.name(project,j.task.worker)}{j.blocked && " · " + reason(j)}</small>
+          </button>)}
+        </div>
+      </div>
+    </div>
+  </>;
+}
+
+function Inspector({ model, data, selected, pick, openWork }: {
+  model: Model; data: Snapshot; selected: string; pick: PickNode; openWork: Props["openWork"];
+}) {
+  const person = model.people.find(row => personKey(row) === selected);
+  const job = model.jobs.find(j => taskKey(j) === selected);
+  const room = job?.project ?? data.rooms.find(p => roomKey(p) === selected ||
+    p.departments.some(d => teamKey(p,d) === selected));
+  const dept = room?.departments.find(d => teamKey(room,d) === selected);
+  const task = job?.task;
+  const section = (label: string, jobs: Job[]) => jobs.length > 0 && <>
+    <h4>{label} · {jobs.length}</h4>
+    {jobs.map(j => <div className="wt-detail-item" key={jobKey(j)}>
+      <small>{j.project.title} · {j.task.id}</small>
+      <button onClick={() => pick(taskKey(j))}>{j.task.title}<ChevronRight size={14} /></button>
+      <Badge state={taskState(j)} />
+      {j.blocked && <p>{reason(j)}</p>}
+    </div>)}
+  </>;
+  const seatLink = (project: Project, id: string) => {
+    const employee = model.lookup(project,id);
+    return <button disabled={!employee} onClick={() => employee && pick(personKey(employee))}>{model.name(project,id)}</button>;
+  };
+  if (!person && !room) return null;
+  const local = model.jobs.filter(j => j.project === room);
+  const active = local.filter(j => !closed(j.task) && (!dept || j.task.department === dept.id));
+  const inputs = (id: string) => local.filter(j => j.task.id === id);
+  return <aside className="wt-inspector" aria-label="Selection details">
+    <div className="wt-detail-header">
+      <small>{person ? "Employee" : task ? room?.title + " · " + task.id + " v" + task.version : dept ? "Department" : "Project"}</small>
+      <button aria-label="Close details" className="plain" onClick={() => pick("")}><X size={16} /></button>
+    </div>
+    <h3>{person?.name ?? task?.title ?? dept?.name ?? room?.title}</h3>
+    {person && <>
+      <Badge state={person.state} />
+      {person.state === "idle" && <p>No execution reserved in visible channels.</p>}
+      {person.state === "active" && <p>Client activity without an executing task.</p>}
+      {section("Execution", person.execution)}
+      {section("Awaiting review", person.submitted)}
+      {section("Reviews due", person.reviews)}
+      <h4>Channel seats · {person.seats.length}</h4>
+      {person.seats.map(s => {
+        const p = data.rooms.find(r => r.room === s.room);
+        if (!p) return null;
+        const roles = p.departments.filter(d => d.lead === s.member_id || d.staff.includes(s.member_id));
+        return <div key={s.room} className="wt-detail-item">
+          <button onClick={() => pick(roomKey(p))}>{p.title}<ChevronRight size={14} /></button>
+          <small>{s.status} · {s.listener_active ? "Listening" : "No active listener"}
+            {p.held && " · On hold"}{s.muted && " · Muted"}
+            {s.chat_only ? " · Chat only" : !s.can_execute && " · No execution role"}</small>
+          {p.director === s.member_id && <p>Director</p>}
+          {roles.map(d => <button key={d.id} onClick={() => pick(teamKey(p,d))}>
+            {d.name} · {d.lead === s.member_id ? "Lead" : "Staff"}
+          </button>)}
+        </div>;
+      })}
+    </>}
+    {room && <>
+      {task && job ? <>
+        <Badge state={taskState(job)} />
+        {job.blocked && <p>Work state · {statusText[task.state]}</p>}
+        <p>Worker · {seatLink(room, task.worker)}</p>
+        {task.replacement && <p>Replacement · {seatLink(room, task.replacement)}</p>}
+        {task.state === "review" && <p>Review · {task.peer_review ? "Independent peers" : seatLink(room,task.reviewer)}</p>}
+        {room.departments.filter(d => d.id === task.department).map(d =>
+          <button key={d.id} onClick={() => pick(teamKey(room,d))}>{d.name}<ChevronRight size={14} /></button>)}
+        {reason(job) && <div className="wt-hint">
+          <strong>{reason(job)}</strong>
+          {task.wait?.since && <p title={task.wait.since}>{messageAge(task.wait.since, Date.now())}</p>}
+          {job.missingExecution ? <p>Restore the execution role or reassign this task to an eligible employee.</p>
+            : task.wait?.next && <p>{task.wait.next}</p>}
+          {task.wait?.notice && <small>{waitDescription(task.wait).notice}</small>}
+        </div>}
+        {section("Inputs", local.filter(j => task.depends_on.includes(j.task.id)))}
+        {section("Handed off from", inputs(task.from))}
+        {section("Write conflict", inputs(task.blocked_by ?? ""))}
+        {section("Duplicate of", inputs(task.duplicate_of ?? ""))}
+        {section("Downstream", local.filter(j => j.task.depends_on.includes(task.id) || j.task.from === task.id))}
+      </> : <>
+        <p>{dept ? "Lead" : "Director"} · {seatLink(room, dept?.lead ?? room.director)}</p>
+        {dept && dept.staff.length > 0 && <><h4>Staff</h4>
+          {dept.staff.map(id => <p key={id}>{seatLink(room,id)}</p>)}</>}
+        {room.departments.filter(d => d.parent === (dept?.id ?? "")).map(d =>
+          <button key={d.id} onClick={() => pick(teamKey(room,d))}>{d.name}<ChevronRight size={14} /></button>)}
+        {section("Open work", active)}
+        {!active.length && <p>No open tasks here.</p>}
+      </>}
+      <button className="wt-open" onClick={() => openWork(room.room,task?.id)}>
+        {task ? "Open " + task.id + " in Work" : "Open Work"}<ArrowUpRight size={15} />
+      </button>
+    </>}
+  </aside>;
+}
+
+function TopologyBody({ data, openWork }: { data: Snapshot; openWork: Props["openWork"] }) {
+  const model = useMemo(() => summarize(data, w => waitDescription(w).blocked), [data]);
+  const [view, setView] = useState<View>("teams");
+  const [channel, setChannel] = useState("");
+  const [filter, setFilter] = useState<Filter>("");
+  const [search, setSearch] = useState("");
+  const [selected, pick] = useState("");
+  const layout = useRef<HTMLDivElement>(null);
+  const choose = (key: string) => {
+    pick(key);
+    if (key) requestAnimationFrame(() => layout.current?.querySelector(".wt-inspector")?.scrollTo(0,0));
+  };
+  const match = (...parts: string[]) => parts.join(" ").toLowerCase().includes(search.trim().toLowerCase());
+  const projects = data.rooms.filter(p => !channel || p.room === channel);
+  const local = model.jobs.filter(j => !channel || j.project.room === channel);
+  const open = local.filter(j => !closed(j.task));
+  const people = model.people.filter(p => p.seats.some(s => !channel || channel === s.room));
+  const counts = (state: Filter) => state === "idle" ? people.filter(p => p.state === "idle").length :
+    open.filter(j => state === "blocked" ? j.blocked : j.task.state === state && (state !== "working" || !j.blocked)).length;
+  const matchesJob = (j: Job) => match(j.task.title,j.task.id,j.project.title,j.project.room,
+    j.project.departments.find(d => d.id === j.task.department)?.name ?? "",model.name(j.project,j.task.worker),
+    model.name(j.project,j.task.reviewer),reason(j));
+  const visible = people.filter(p => (!filter || p.state === filter) &&
+    (match(p.name, statusText[p.state]) || [...p.execution,...p.submitted,...p.reviews].some(j => (!channel || j.project.room === channel) && matchesJob(j)) ||
+      projects.some(r => p.seats.some(s => s.room === r.room && (match(r.title, r.room) ||
+        r.departments.some(d => (d.lead === s.member_id || d.staff.includes(s.member_id)) && match(d.name)))))));
+  const plots = projects.flatMap(p => {
+    if (view === "people") return [];
+    const tasks = local.filter(j => j.project === p);
+    const live = tasks.filter(j => !closed(j.task));
+    const seats = people.filter(row => row.seats.some(s => s.room === p.room));
+    if (view === "teams") {
+      if (!(p.director || p.departments.length || live.length || seats.length) ||
+        !(match(p.title, p.room) || p.departments.some(d => match(d.name)) ||
+          live.some(matchesJob) || seats.some(row => match(row.name)))) return [];
+      return [{ project:p, jobs:live }];
+    }
+    const focus = tasks.filter(j => matchesJob(j) && (!filter || (filter === "blocked" ? j.blocked :
+      filter === j.task.state && (filter !== "working" || !j.blocked))));
+    if (!focus.length) return [];
+    const adjacent = new Set(focus.flatMap(({ task:t }) => [t.id,...t.depends_on,t.from,t.blocked_by,t.duplicate_of]));
+    return [{project:p, jobs:tasks.filter(j => adjacent.has(j.task.id))}];
+  });
+  const changeView = (v: View) => {
+    setView(v);
+    setFilter("");
+    pick("");
+  };
+  return <div className="wt-body" ref={layout}>
+    <div className="task-views" role="group" aria-label="Topology views">
+      {(Object.keys(views) as View[]).map(k => <button key={k} aria-pressed={k === view}
+        onClick={() => changeView(k)}>{views[k]}</button>)}
+    </div>
+    <div className="wt-summary" role="group" aria-label="Filter by work state">
+      {flags.map(k => <button key={k} data-state={k} aria-pressed={filter === k}
+        title={k === "idle" ? "Employees without an execution reservation" : "Open tasks · " + statusText[k]}
+        onClick={() => { changeView(k === "idle" ? "people" : "tasks"); setFilter(k === filter ? "" : k); }}>
+        <strong>{counts(k)}</strong>{statusText[k]}
+      </button>)}
+    </div>
+    <div className="task-tools">
+      <label><Search size={15}/><input aria-label="Search work topology" type="search" value={search}
+        placeholder="Find a person, team or task" onChange={e => { setSearch(e.target.value); pick(""); }} /></label>
+      <label><select aria-label="Filter by channel" value={channel} onChange={e => { setChannel(e.target.value); pick(""); }}>
+        <option value="">All channels</option>
+        {data.rooms.map(p => <option value={p.room} key={p.room}>{p.title}</option>)}
+      </select></label>
+    </div>
+    <div className="wt-layout">
+      <div className="wt-content">
+        <div className="wt-meta"><span>{people.length} people · {open.length} open tasks</span>
+          <small>{view === "tasks" ? "Includes linked inputs" : "Availability across visible channels"}</small></div>
+        {view === "people" ? visible.map(p =>
+          <button key={p.id} className="wt-person" onClick={() => choose(personKey(p))} aria-pressed={selected === personKey(p)}>
+            <span className="wt-symbol">{Array.from(p.name)[0]}</span>
+            <span className="wt-name"><strong>{p.name}</strong><small>{p.seats.length} {p.seats.length === 1 ? "channel" : "channels"}
+              {p.seats.some(s => s.listener_active) && " · Listening"}</small></span>
+            <span className="wt-work">
+              {p.execution.map(j => <span key={jobKey(j)}>{j.project.title} · {j.task.id} {j.task.title}
+                {j.blocked && <small>{reason(j)}</small>}</span>)}
+              {p.submitted.length > 0 && <small>{p.submitted.length} submitted for review</small>}
+              {p.reviews.length > 0 && <small>{p.reviews.length} reviews due</small>}
+              {!p.execution.length && !p.submitted.length && !p.reviews.length && <small>No open assignments</small>}
+            </span>
+            <Badge state={p.state} /><ChevronRight size={15} />
+          </button>) : plots.map(({project:p, jobs}) => {
+            const props = { project:p, model, jobs, pick:choose, selected };
+            const n = jobs.filter(j => !closed(j.task)).length;
+            return <section className="wt-room" key={p.room} aria-label={p.title}>
+              <button className="wt-heading" aria-pressed={selected === roomKey(p)} onClick={() => choose(roomKey(p))}>
+                {view === "teams" ? <Network size={17}/> : <GitBranch size={17}/>}
+                <strong className="wt-truncate">{p.title}</strong>
+                {p.held && <small data-state="blocked">On hold</small>}
+                <small>{n} open</small><ChevronRight size={15} />
+              </button>
+              {view === "teams" ? <ReportingTree {...props} /> : <TaskMap {...props} />}
+            </section>;
+          })}
+        {!(view === "people" ? visible.length : plots.length) && <div className="task-empty">
+          <CircleDashed /><h2>{filter || search ? "No matches" : view === "people" ? "No employees" : "No visible work"}</h2>
+          {(filter || search || channel) && <button onClick={() => {setSearch(""); setChannel(""); setFilter("");}}>Clear filters</button>}
+        </div>}
+      </div>
+      <Inspector key={selected} model={model} data={data} selected={selected} pick={choose} openWork={openWork} />
+    </div>
+  </div>;
+}
+
+export default function WorkTopology(props: Props) {
+  const { data, busy, updated, error, reload } = useTopology(props);
+  return <section className="tasks-desk work-topology" aria-label="Work topology">
+    <header>
+      <button className="plain small-only" aria-label="Show servers and channels" onClick={props.nav}><Menu /></button>
+      <div className="task-emblem"><Network size={20}/></div>
+      <div className="task-heading"><small>{props.server.name}</small><h1>Work topology</h1></div>
+      {updated && <small className="wt-updated">Updated {updated.toLocaleTimeString()}</small>}
+      <button className="plain" aria-label="Refresh work topology" disabled={busy} onClick={() => reload.current()}><RefreshCw /></button>
+      <button className="plain" aria-label="Back to channel" onClick={props.close}><X /></button>
+    </header>
+    {error && <p className="wt-error" role="alert">{error}</p>}
+    {!error && !data && <p className="wt-error" role="status">Loading work topology…</p>}
+    {data && <TopologyBody data={data} openWork={props.openWork} />}
+  </section>;
+}

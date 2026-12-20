@@ -125,6 +125,8 @@ export function Navigation({
   tasks,
   usage,
   history,
+  topology,
+  onTopology,
   onHistory,
   onTasks,
   onUsage,
@@ -140,6 +142,8 @@ export function Navigation({
   reveal: (slug: string) => void;
   tasks: boolean;
   usage: boolean;
+  topology: boolean;
+  onTopology: () => void;
   history: boolean;
   onHistory: () => void;
   onTasks: () => void;
@@ -303,6 +307,11 @@ export function Navigation({
             <ListChecks size={17} />
             Tasks
           </button>
+          <button className={"task-link topology-nav" + (topology ? " tasks-active" : "")} aria-current={topology ? "page" : undefined}
+            onClick={() => { setFilter(""); close(); onTopology(); }}>
+            <Network size={17} />
+            Work topology
+          </button>
           <button className={"task-link usage-nav" + (usage ? " tasks-active" : "")} aria-current={usage ? "page" : undefined}
             onClick={() => { setFilter(""); close(); onUsage(); }}>
             <ChartNoAxesColumn size={17} />
@@ -352,7 +361,7 @@ export function Navigation({
                       key={r.slug}
                       className="channel-link"
                       data-unread={!!activity(r).conversations || undefined}
-                      aria-current={!tasks && !usage && !history && r.slug === room.slug}
+                      aria-current={!tasks && !usage && !history && !topology && r.slug === room.slug}
                       title={r.title + " · " + kinds[r.channel_type].title}
                       onClick={() => choose(r.slug)}
                     >

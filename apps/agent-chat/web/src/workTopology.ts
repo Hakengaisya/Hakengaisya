@@ -1,0 +1,128 @@
+import type { WaitReason } from "./taskWait";
+
+export type Seat = {
+  room: string; member_id: string; status: string; listener_active: boolean;
+  can_execute: boolean; muted: boolean; chat_only: boolean;
+};
+export type Person = { id: string; name: string; seats: Seat[] };
+export type Department = { id: string; name: string; lead: string; staff: string[]; parent: string };
+export type Task = {
+  id: string; title: string; department: string; version: number;
+  state: "queued" | "assigned" | "working" | "stopping" | "review" | "accepted" | "cancelled";
+  worker: string; replacement?: string; reviewer: string; peer_review?: boolean;
+  from: string; depends_on: string[]; waiting_for?: string[]; blocked_by?: string;
+  duplicate_of?: string; wait?: WaitReason;
+};
+export type Project = {
+  room: string; title: string; held: boolean; director: string;
+  departments: Department[]; tasks: Task[];
+};
+export type Snapshot = { server_id: string; rooms: Project[]; people: Person[] };
+export type Job = { project: Project; task: Task; blocked: boolean; missingExecution: boolean };
+export const statusText = {
+  working: "Working", assigned: "Not started", queued: "Unassigned", review: "In review",
+  stopping: "Stopping", accepted: "Accepted", cancelled: "Cancelled",
+  blocked: "Blocked", idle: "Available", active: "Client busy", unavailable: "Unavailable",
+};
+export type State = keyof typeof statusText;
+export const closed = (t: Task) => t.state === "accepted" || t.state === "cancelled";
+export const seatKey = (slug: string, id: string) => slug + "/" + id;
+export const jobKey = (job: Job) => seatKey(job.project.room, job.task.id);
+export const taskState = (job: Job) => job.blocked ? "blocked" : job.task.state;
+
+export type Employee = Person & {
+  state: State; execution: Job[]; submitted: Job[]; reviews: Job[];
+};
+
+export function summarize(data: Snapshot, blockedWait: (wait: WaitReason) => boolean) {
+  const seats = new Map<string, Employee>();
+  const people: Employee[] = data.people.map(person => {
+    const row: Employee = { ...person, state: "unavailable", execution: [], submitted: [], reviews: [] };
+    for (const seat of person.seats) seats.set(seatKey(seat.room, seat.member_id), row);
+    return row;
+  });
+  const lookup = (project: Project, member: string) => seats.get(seatKey(project.room, member));
+  const name = (p: Project, member: string) => !member ? "Unassigned" :
+    member === "human_" + p.room ? "Owner" : lookup(p, member)?.name ?? "Former member";
+  const jobs: Job[] = [];
+  const held = new Set(data.rooms.filter(p => p.held).map(p => p.room));
+  for (const project of data.rooms) {
+    for (const task of project.tasks) {
+      const worker = lookup(project, task.worker);
+      const seat = worker?.seats.find(s => s.room === project.room);
+      const executing = ["working", "assigned", "stopping"].includes(task.state);
+      const missingExecution = task.state === "assigned" && !!seat && !seat.can_execute;
+      const blocked = !closed(task) && Boolean(missingExecution || project.held || task.waiting_for?.length || task.blocked_by ||
+        task.duplicate_of || (task.wait && (blockedWait(task.wait) || task.wait.reason === "question_wait")) ||
+        (executing && (seat?.muted || seat?.status === "offline")));
+      const job = { project, task, blocked, missingExecution };
+      jobs.push(job);
+      if (executing) {
+        worker?.execution.push(job);
+        if (task.replacement && task.replacement !== task.worker) lookup(project, task.replacement)?.execution.push(job);
+      } else if (task.state === "review") {
+        worker?.submitted.push(job);
+        if (!task.peer_review) lookup(project, task.reviewer)?.reviews.push(job);
+      }
+    }
+  }
+  for (const row of people) {
+    const tasks = row.execution;
+    if (tasks.some(j => j.blocked)) row.state = "blocked";
+    else if (tasks.some(j => j.task.state === "working")) row.state = "working";
+    else if (tasks.some(j => j.task.state === "stopping" && lookup(j.project, j.task.worker) === row)) row.state = "stopping";
+    else if (tasks.length) row.state = "assigned";
+    else if (row.seats.some(s => s.status === "working" || s.status === "thinking")) row.state = "active";
+    else if (row.seats.some(s => s.can_execute && !s.muted && s.status !== "offline" && !held.has(s.room))) row.state = "idle";
+  }
+  const priority: State[] = ["blocked", "assigned", "working", "stopping", "active", "idle", "unavailable"];
+  people.sort((a,b) => priority.indexOf(a.state) - priority.indexOf(b.state) || a.name.localeCompare(b.name));
+  return { people, jobs, lookup, name };
+}
+
+export type Model = ReturnType<typeof summarize>;
+export type Link = { from: string; to: string; type: "input" | "handoff" | "conflict" | "duplicate" };
+export const box = { width: 216, height: 100, dx: 264, dy: 122 };
+
+export function dependencies(jobs: Job[]) {
+  const ids = new Map(jobs.map(job => [job.task.id, job]));
+  const links: Link[] = [];
+  for (const { task: t } of jobs) {
+    const add = (from: string | undefined, type: Link["type"]) => {
+      if (from && from !== t.id && ids.has(from)) links.push({ from, to: t.id, type });
+    };
+    for (const id of new Set(t.depends_on)) add(id, "input");
+    add(t.from, "handoff");
+    add(t.blocked_by, "conflict");
+    add(t.duplicate_of, "duplicate");
+  }
+  const fanout = new Map<string, string[]>();
+  const remaining = new Map<string, number>();
+  const level = new Map<string, number>();
+  for (const { from, to } of links) {
+    if (!fanout.has(from)) fanout.set(from, []);
+    fanout.get(from)!.push(to);
+    remaining.set(to, (remaining.get(to) ?? 0) + 1);
+  }
+  const queue = [...ids.keys()].filter(id => !remaining.has(id));
+  for (const id of queue) {
+    for (const to of fanout.get(id) ?? []) {
+      level.set(to, Math.max(level.get(to) ?? 0, (level.get(id) ?? 0) + 1));
+      remaining.set(to, remaining.get(to)! - 1);
+      if (!remaining.get(to)) queue.push(to);
+    }
+  }
+  const columns = new Map<number, number>();
+  const nodes = new Map<string, { x: number; y: number; job: Job }>();
+  let width = 0, height = 0;
+  for (const [id, job] of ids) {
+    const col = level.get(id) ?? 0;
+    const row = columns.get(col) ?? 0;
+    columns.set(col, row + 1);
+    const x = col * box.dx, y = row * box.dy;
+    nodes.set(id, { x, y, job });
+    width = Math.max(width, x + box.width);
+    height = Math.max(height, y + box.height);
+  }
+  return { nodes, links, width, height };
+}

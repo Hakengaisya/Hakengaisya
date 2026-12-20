@@ -1,0 +1,149 @@
+package hub
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"slices"
+
+	"github.com/agent-chat/agent-chat/internal/domain"
+)
+
+func (s *Service) WorkTopology(ctx context.Context, serverID string) (domain.WorkTopology, error) {
+	a := domain.Scope(ctx)
+	if a != nil {
+		if serverID != "" && serverID != a.ServerID {
+			return domain.WorkTopology{}, domain.NewError(domain.ErrRoomMismatch, "Select an accessible server.", "")
+		}
+		serverID = a.ServerID
+	} else if serverID == "" {
+		serverID = "home"
+	}
+	rooms, err := s.store.ListRooms(ctx, false)
+	if err != nil {
+		return domain.WorkTopology{}, err
+	}
+	// Only use the directory to correlate visible seats. Never project an invitation or its channel list.
+	directory, err := s.store.Directory(domain.WithAccess(ctx, nil))
+	if err != nil {
+		return domain.WorkTopology{}, err
+	}
+	identities := map[string]string{}
+	for _, person := range directory.People {
+		if person.ServerID != serverID {
+			continue
+		}
+		id := domain.KeyHash(serverID + "/person/" + person.ID)[:24]
+		for slug, seat := range person.Seats {
+			if a == nil || a.Seats[slug] != "" {
+				identities[seat] = id
+			}
+		}
+	}
+	out := domain.WorkTopology{ServerID: serverID, People: []domain.TopologyPerson{}, Rooms: []domain.TopologyRoom{}}
+	index := map[string]int{}
+	for _, room := range rooms {
+		if room.ServerID != serverID || room.Archived || room.Feed != nil || room.ChannelType == "roadmap" ||
+			room.ChannelType == "announcement" || (a != nil && !a.Allows(room)) {
+			continue
+		}
+		view, err := s.store.Company(ctx, room.Slug)
+		if err != nil {
+			return domain.WorkTopology{}, err
+		}
+		members, err := s.store.ListMembers(ctx, room.Slug, false)
+		if err != nil {
+			return domain.WorkTopology{}, err
+		}
+		for _, m := range members {
+			if m.IsHuman || m.Removed {
+				continue
+			}
+			id := identities[m.MemberID]
+			if id == "" {
+				id = domain.KeyHash(serverID + "/seat/" + m.MemberID)[:24]
+			}
+			i, found := index[id]
+			if !found {
+				i = len(out.People)
+				index[id] = i
+				out.People = append(out.People, domain.TopologyPerson{ID: id, Name: m.DisplayName})
+			}
+			roles, invited := view.WorkRoles[m.MemberID]
+			chatOnly := managedClient(m.ClientType)
+			out.People[i].Seats = append(out.People[i].Seats, domain.TopologySeat{
+				Room: room.Slug, MemberID: m.MemberID, Status: m.Status, Muted: m.Muted, ChatOnly: chatOnly,
+				ListenerActive: s.withListener(m).ListenerActive,
+				CanExecute:     !chatOnly && (!invited || slices.Contains(roles, domain.WorkExecute)),
+			})
+		}
+		var board taskBoard
+		if len(view.Board) > 0 {
+			if err := json.Unmarshal(view.Board, &board); err != nil {
+				return domain.WorkTopology{}, err
+			}
+		}
+		var waits map[string]*domain.TaskWait
+		if waitViewer(ctx) {
+			waits, err = s.taskWaits(ctx, room, &board, members)
+			if err != nil {
+				return domain.WorkTopology{}, err
+			}
+		}
+		out.Rooms = append(out.Rooms, projectTopology(room, &board, waits))
+	}
+	if a != nil {
+		fresh, err := s.ResolveAccess(ctx, a.Digest)
+		if err != nil || fresh.ID != a.ID || fresh.ServerID != a.ServerID || fresh.Role != a.Role ||
+			!maps.Equal(fresh.Seats, a.Seats) || !maps.Equal(fresh.Writable, a.Writable) || !slices.Equal(fresh.Work, a.Work) {
+			return domain.WorkTopology{}, domain.NewError(domain.ErrRoomMismatch, "Access changed. Refresh Work topology.", "")
+		}
+	}
+	return out, nil
+}
+
+func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.TaskWait) domain.TopologyRoom {
+	out := domain.TopologyRoom{Room: r.Slug, Title: r.Title, Director: tb.Director,
+		Held:        r.Paused || r.MaxAutoTurns > 0 && r.AutoTurnsUsed >= r.MaxAutoTurns,
+		Departments: []domain.TopologyDepartment{}, Tasks: []domain.TopologyTask{}}
+	for _, d := range tb.Departments {
+		out.Departments = append(out.Departments, domain.TopologyDepartment{
+			ID: d.ID, Name: d.Name, Lead: d.Lead, Parent: d.Parent, Staff: append([]string{}, d.Staff...),
+		})
+	}
+	// Keep a completed input or handoff only while a live task references it.
+	needed := map[string]bool{}
+	for _, j := range tb.Jobs {
+		if closedTask(j.State) {
+			continue
+		}
+		for _, id := range j.DependsOn {
+			needed[id] = true
+		}
+		if j.From != "" {
+			needed[j.From] = true
+		}
+	}
+	holds := tb.queueStatus()
+	for _, j := range tb.Jobs {
+		if closedTask(j.State) && !needed[j.ID] {
+			continue
+		}
+		hold := holds[j.ID]
+		t := domain.TopologyTask{ID: j.ID, Version: j.Version, Title: j.Title, State: j.State,
+			Department: j.Department, Worker: j.Worker, Reviewer: j.Reviewer,
+			PeerReview: j.State == "review" && j.ReviewPolicy.PeerSignoff(j.Reviewer, r.Slug),
+			DependsOn:  append([]string{}, j.DependsOn...), From: j.From,
+			BlockedBy: hold.BlockedBy, WaitingFor: hold.WaitingFor, DuplicateOf: hold.DuplicateOf}
+		if j.Replacement != nil {
+			t.Replacement = j.Replacement.Worker
+		}
+		if w := waits[j.ID]; w != nil {
+			// Free-form wake diagnostics can contain private client details.
+			t.Wait = &domain.TaskWait{For: w.For, Reason: w.Reason, On: w.On, OnName: w.OnName,
+				Next: w.Next, Notice: w.Notice, Since: w.Since, QuestionSeq: w.QuestionSeq}
+		}
+		out.Tasks = append(out.Tasks, t)
+	}
+	return out
+}

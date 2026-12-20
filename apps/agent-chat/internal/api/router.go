@@ -61,6 +61,7 @@ func NewRouter(svc *hub.Service, mcp *mcpserver.Server, meta ServerMeta, sec Sec
 	mux.HandleFunc("POST /api/v1/rooms/{slug}/roadmap/{item}/tasks", h.RoadmapToTask)
 	mux.HandleFunc("GET /api/v1/tasks", h.Tasks)
 	mux.HandleFunc("GET /api/v1/work-history", h.WorkHistory)
+	mux.HandleFunc("GET /api/v1/work-topology", h.WorkTopology)
 	mux.HandleFunc("POST /api/v1/rooms/{slug}/work-notes", h.WriteWorkNote)
 	mux.HandleFunc("GET /api/v1/usage", h.Usage)
 	mux.HandleFunc("GET /api/v1/rooms/{slug}/session-usage-sources", ownerOnly(h.SessionUsageSources))

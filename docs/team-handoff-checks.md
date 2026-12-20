@@ -12,6 +12,13 @@ Use a disposable project for the first run. Give each participant a separate, sc
 2. Require ten named reviewers at 80%. Stop at nine votes, then observe eight approvals in ten. Repeat with seven approvals. Check the responsible reviewer, dissent, version, correction and evidence. A stale retry must leave the recorded outcome intact.
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
+## D02 · Work topology
+
+1. In a disposable Hub, give one employee seats in two channels and another employee the same display name. Add a nested department and an employee outside the team. Check the reporting tree, then count invitations in People.
+2. Give two channels an identically numbered ticket. Submit one, start the other, and open each from its diagram. Check the channel, version and responsible employee. The first submission must remain visible during execution of the second.
+3. Queue a task with an input, another with a write conflict, and a handoff from an accepted ticket. Check edges, status filters, wait reasons and the links to Work. Pause a channel and verify that idle employees there are unavailable unless another visible seat is usable.
+4. With the page open, start a pending assignment and change a listener. Confirm the inspector updates without losing selection. Test a narrow viewport, keyboard controls, reconnect, access removal, a restricted invitation and a second server. Verify hidden seats and client diagnostics never appear in the response.
+
 ## D53 · Work history across iterations
 
 1. Create two departments and two employees in one team. Submit a proof with one missing row. Confirm the submitter sees a reminder and writes an employee log. Check the lead can read it while the other employee and the unrelated department cannot.
