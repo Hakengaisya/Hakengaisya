@@ -146,6 +146,11 @@ function writeAckMentionSeq(slug: string, seq: number): void {
   }
 }
 
+function refreshReply(target: Message | null, update: Message) {
+  if (!target || target.room_slug !== update.room_slug || target.id !== update.id) return target;
+  return update.recalled_at ? null : update;
+}
+
 export const App: React.FC = () => {
   const [theme, setTheme] = useState<ThemeMode>(() => {
     try {
@@ -732,6 +737,7 @@ export const App: React.FC = () => {
           }
           if (ev.room_slug === activeSlugRef.current) {
             setMessages((prev) => !prev.length || ev.payload.seq < prev[0]!.seq ? prev : upsertMessage(prev, ev.payload));
+            setReplyTo((prev) => refreshReply(prev, ev.payload));
           }
           break;
         case "question.created":
@@ -1343,7 +1349,9 @@ export const App: React.FC = () => {
           author_name: humanNickname,
           content,
         });
+        if (activeSlugRef.current !== updated.room_slug) return;
         setMessages((prev) => upsertMessage(prev, updated));
+        setReplyTo((prev) => refreshReply(prev, updated));
         notify(`Updated #${msg.seq}`);
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : "Failed to edit message";
@@ -1361,8 +1369,9 @@ export const App: React.FC = () => {
           as_human: true,
           author_name: humanNickname,
         });
+        if (activeSlugRef.current !== updated.room_slug) return;
         setMessages((prev) => upsertMessage(prev, updated));
-        setReplyTo((prev) => (prev && prev.seq === msg.seq ? null : prev));
+        setReplyTo((prev) => refreshReply(prev, updated));
         notify(`Recalled #${msg.seq}`);
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : "Failed to recall message";

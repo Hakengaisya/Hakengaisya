@@ -51,3 +51,8 @@ Copied from answered cards in the project server. Each approved one action; stan
 
 - Arena T48, from the Frontend roadmap through Todo (Dev #643, #689). Typing hid the placeholder and duty and everyone looked alike. `Composer.tsx` and `replyMode.ts` keep the applicable rule visible, including replies, pauses and explicit mention precedence. No draft text is sent to compute a preview; delivery stays with the Hub.
 - Verified: 14 focused web cases, web typecheck and build, `TestHumanReplyPath` and release audit passed. Chrome against a disposable Hub at 1440 and 375 px checked draft restoration, channel changes, pause, duty fallback, replies, mentions overriding replies and broadcast recipients. See [group roles](group-roles.md#wake-and-duty) for the notification rules. No installed client changed.
+
+## 2026-12-20 · D45 active reply updates
+
+- Arena T63 (Dev #709, #711). The timeline received remote edits and recalls but the composer retained a separate message snapshot. `web/src/App.tsx` now refreshes the selected reply by room and message ID on live updates and local edit results. Recall clears the target without clearing the draft; a late result from another room cannot change the active reply.
+- Verified in Chrome against an isolated Hub: a remote edit refreshed the quote and preserved its outgoing reference; an unrelated edit, unrelated recall and a matching sequence in another channel left the draft alone. After remote recall the original draft was sent without `reply_to_seq` under the channel rule. Web build and typecheck, 14 targeted web tests, 5 socket cases, two Go message tests and release audit passed.
