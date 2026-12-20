@@ -65,6 +65,7 @@ func (s *Service) ModelDirectory(ctx context.Context) (domain.ModelDirectory, er
 		}
 		out.Entries = append(out.Entries, e)
 	}
+	loads := make(map[string]map[string]*domain.ModelWork)
 	for _, row := range seats {
 		m := s.withListener(row.Member)
 		r, ok := rooms[m.RoomSlug]
@@ -77,6 +78,7 @@ func (s *Service) ModelDirectory(ctx context.Context) (domain.ModelDirectory, er
 		}
 		seat := domain.ModelSeat{Room: r.Slug, Channel: r.Title, ChannelType: r.ChannelType, Client: client,
 			Status: m.Status, Listener: m.ListenerActive, Muted: m.Muted, AutoWake: m.AutoWake, Held: roomHeld(r),
+			TurnsUsed: r.AutoTurnsUsed, TurnLimit: r.MaxAutoTurns,
 			Bound: row.Bound && m.ClientType != invitedClient, ResumeSupported: supports,
 			Writable: writable[m.MemberID], WorkChannel: checkWorkChannel(r) == nil && !managedClient(m.ClientType), ReplyMode: r.ReplyMode}
 		if row.Local {
@@ -89,6 +91,19 @@ func (s *Service) ModelDirectory(ctx context.Context) (domain.ModelDirectory, er
 				Groups: []string{}, Seats: []domain.ModelSeat{seat}})
 		} else if index, ok := entries[m.MemberID]; ok && out.Entries[index].ServerID == r.ServerID {
 			entry := &out.Entries[index]
+			if seat.WorkChannel {
+				if _, loaded := loads[r.Slug]; !loaded {
+					board, err := (&boards{s: s}).get(ctx, r.Slug)
+					if err != nil {
+						return empty, err
+					}
+					loads[r.Slug] = directoryWork(board, r.Slug)
+				}
+				seat.Tasks = loads[r.Slug][m.MemberID]
+				if seat.Tasks == nil {
+					seat.Tasks = &domain.ModelWork{}
+				}
+			}
 			entry.Seats = append(entry.Seats, seat)
 		}
 	}
@@ -99,6 +114,38 @@ func (s *Service) ModelDirectory(ctx context.Context) (domain.ModelDirectory, er
 		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 	})
 	return out, nil
+}
+
+func directoryWork(board *taskBoard, room string) map[string]*domain.ModelWork {
+	out := map[string]*domain.ModelWork{}
+	load := func(id string) *domain.ModelWork {
+		if out[id] == nil {
+			out[id] = &domain.ModelWork{}
+		}
+		return out[id]
+	}
+	for _, job := range board.Jobs {
+		if job.Worker == "" {
+			continue
+		}
+		switch job.State {
+		case "assigned":
+			load(job.Worker).Assigned++
+		case "working":
+			load(job.Worker).Working++
+		case "stopping":
+			load(job.Worker).Stopping++
+			if next := job.Replacement; next != nil && next.Worker != "" && next.Worker != job.Worker {
+				load(next.Worker).Reserved++
+			}
+		case "review":
+			load(job.Worker).Submitted++
+			if job.Reviewer != "" && job.Reviewer != job.Worker && !job.ReviewPolicy.PeerSignoff(job.Reviewer, room) {
+				load(job.Reviewer).Reviews++
+			}
+		}
+	}
+	return out
 }
 
 func directoryOptions(row store.InventorySeat) (string, string) {

@@ -13,6 +13,10 @@ Use a disposable project for the first run. Give each participant a separate, sc
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
 
+## D54 · Model directory and current work
+
+Use two servers with identically named connections. Submit a task in one, take a second task and verify the original direct review remains visible after restart. Request a change to a different employee. Check the outgoing stop and incoming reservation separately and confirm the other server is unchanged. Verify the channel turn count, missing data and views on a phone. Invitations cannot read the owner directory.
+
 ## Roadmap and Todo ordering
 
 1. Open the same list in two windows. Reorder within a group and move across groups. Include interleaved groups, an archived row, an unnamed group and a linked item. Verify the observer sees the new order and cannot move a row with read-only access.

@@ -22,7 +22,19 @@ type ModelEntry struct {
 	Seats    []ModelSeat `json:"seats"`
 }
 
+type ModelWork struct {
+	Assigned  int `json:"assigned"`
+	Working   int `json:"working"`
+	Stopping  int `json:"stopping"`
+	Reserved  int `json:"reserved"`
+	Submitted int `json:"submitted"`
+	Reviews   int `json:"reviews"`
+}
+
 type ModelSeat struct {
+	Tasks           *ModelWork   `json:"tasks,omitempty"`
+	TurnsUsed       int          `json:"turns_used"`
+	TurnLimit       int          `json:"turn_limit"`
 	Channel         string       `json:"channel"`
 	Room            string       `json:"room"`
 	ChannelType     string       `json:"channel_type"`

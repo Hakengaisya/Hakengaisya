@@ -1,7 +1,7 @@
 import { useEffect, useState, type RefObject } from "react";
 import { Bot, ChevronDown, Hash, Layers3, Menu, Radio, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
 import { request } from "../api/client";
-import { clientTitle, connection, matchModel, posting, restrictions, type Inventory, type ModelEntry } from "../modelDirectory";
+import { clientTitle, connection, matchModel, posting, restrictions, turnUsage, workload, workSummary, type Inventory, type ModelEntry } from "../modelDirectory";
 import type { Directory } from "../types/domain";
 import "../styles/model-directory.css";
 
@@ -10,6 +10,7 @@ type View = keyof typeof views;
 
 function Entry({ entry: e, selected, toggle }: { entry: ModelEntry; selected: boolean; toggle: () => void }) {
   const { clients, models, state } = connection(e);
+  const load = workload(e.seats);
   const name = e.name || "Unclaimed invitation";
   const title = models.join(", ") || "Unknown model";
   return <article className="md-entry">
@@ -20,7 +21,8 @@ function Entry({ entry: e, selected, toggle }: { entry: ModelEntry; selected: bo
       </span>
       <span className="md-model"><strong>{title}</strong><small>{clients.join(" · ") || "No client"}</small></span>
       <span className="md-server"><strong>{e.server}</strong><small>{e.seats.length} {e.seats.length === 1 ? "channel" : "channels"}</small></span>
-      <span className="md-status" data-status={state}>{state}</span>
+      <span><span className="md-status" data-status={state}>{state}</span>
+        {load && <small className="md-load">{load}</small>}</span>
       <ChevronDown className="md-chevron" size={16}/>
     </button>
     {selected && <div className="md-details">
@@ -43,7 +45,11 @@ function Entry({ entry: e, selected, toggle }: { entry: ModelEntry; selected: bo
         <div><strong>{clientTitle(s.client)}</strong><small>{s.effort ? "Effort · " + s.effort : "Effort unknown"}</small></div>
         <div><strong>{s.listener ? <><Radio size={15}/> Listening</> : "No active listener"}</strong>
           <small>{s.resume_supported ? "Resume supported" : "Resume unavailable"}{s.auto_wake && " · Auto-wake on"}</small></div>
-        <p>{restrictions(e,s).join(" · ") || "Check current assignments and task scope in Work."}</p>
+        <div className="md-work">
+          {s.work_channel && <strong>{workSummary(s)}</strong>}
+          <small>{turnUsage(s)}</small>
+        </div>
+        {restrictions(e,s).length > 0 && <p>{restrictions(e,s).join(" · ")}</p>}
       </section>)}
     </div>}
   </article>;

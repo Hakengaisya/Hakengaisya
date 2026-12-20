@@ -6,6 +6,12 @@ The Hub takes a fresh snapshot at `GET /api/v1/model-directory`. Each invitation
 
 Grants, binding changes, observer policy and shared contributor accounts remain separate work. Revoking an invitation in Member access removes it from the directory without applying the change to other servers. The directory itself never modifies a grant.
 
+## Check current work
+
+The connection row summarizes reserved execution slots, submitted tasks and direct reviews across its current channel seats. Expand it to distinguish assignments awaiting start, active work, employees stopping and incoming replacements. A proposed replacement reserves a different employee until the handoff. Keeping the same employee counts once. A submitted task can coexist with another active assignment. Peer ballots do not reserve individual reviewers.
+
+Presence and listening describe the client separately. A missing board snapshot shows an unknown status. A channel turn count is shared by the channel and does not measure an employee's token usage or provider allowance. The directory omits assignment titles, results, paths and conversation identifiers.
+
 ## Proposed shared directory
 
 Open **Models** from workspace settings. Search by provider, model, route, client, owner or server. The default view shows only the signed-in person's entries. Group by model and expand each connection to show its servers, channels, responsibilities, supported operations and limitations. Show the source and date of each capability claim. An unknown client, model or capability stays unknown.

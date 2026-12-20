@@ -2081,8 +2081,23 @@ test('a producer claims independent work while the original review survives rest
   assert.equal(wins[0].receipt?.seq, wins[1].receipt?.seq);
   const active = await producer.act({ op: 'start', id: next, version: 2 });
   assert.equal(active.receipt?.state, 'working');
+  const loads = async () => {
+    type Seat = { room: string; tasks?: { working: number; submitted: number; reviews: number } };
+    const snapshot = await hub.request<{ entries: { name: string; seats: Seat[] }[] }>(
+      'model-directory',
+    );
+    assert.doesNotMatch(
+      JSON.stringify(snapshot),
+      /Draft|Checked all rows|Proof signed|PROOF\/rows/,
+    );
+    const tasks = (name: string) =>
+      snapshot.entries.find((e) => e.name === name)?.seats.find((s) => s.room === 'general')?.tasks;
+    return [tasks('Printer')?.working, tasks('Printer')?.submitted, tasks('Print lead')?.reviews];
+  };
+  assert.deepEqual(await loads(), [1, 1, 1]);
   await hub.stop();
   hub = await launch(db);
+  assert.deepEqual(await loads(), [1, 1, 1]);
   const who = await hub.join('Printer', producer.token);
   const reviewer = await hub.join('Print lead', lead.token);
   const resumed = await who.inbox();
@@ -2100,6 +2115,7 @@ test('a producer claims independent work while the original review survives rest
     note: 'Check the footer',
     evidence: 'Mismatch on page 5',
   });
+  assert.deepEqual(await loads(), [1, 0, 0]);
   const returned = await who.inbox();
   assert.equal(returned.pending_reviews, undefined);
   assert.deepEqual(returned.items, resumed.items);
@@ -3030,6 +3046,10 @@ test('the Hub removes peer eligibility when an access group takes review away', 
     lead.token,
   );
   assert.equal((await lead.inbox()).items[0].action, 'vote');
+  const panel = await hub.request<{ entries: { seats: { tasks?: { reviews: number } }[] }[] }>(
+    'model-directory',
+  );
+  assert.ok(panel.entries.flatMap((e) => e.seats).every((seat) => !seat.tasks?.reviews));
   await hub.request('groups', 'POST', {
     server_id: 'home',
     name: 'No review',

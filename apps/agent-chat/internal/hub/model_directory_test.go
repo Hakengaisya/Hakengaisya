@@ -7,11 +7,73 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 	"github.com/agent-chat/agent-chat/internal/hub"
 	"github.com/agent-chat/agent-chat/internal/store"
 )
+
+func TestModelDirectorySeparatesOpenWorkAndListening(t *testing.T) {
+	h := newStallHub(t, time.Hour)
+	defer h.svc.CloseWakeWorkers()
+	ctx := context.Background()
+	if _, err := h.svc.UpdateRoom(ctx, "delivery", domain.UpdateRoomInput{MaxAutoTurns: new(24)}); err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(name, room string) domain.ModelSeat {
+		t.Helper()
+		dir, err := h.svc.ModelDirectory(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := json.Marshal(dir)
+		if strings.Contains(string(body), "private-") || strings.Contains(string(body), h.secondSeat) {
+			t.Fatal("exposed board details")
+		}
+		for _, entry := range dir.Entries {
+			if entry.Name != name {
+				continue
+			}
+			for _, seat := range entry.Seats {
+				if seat.Room == room {
+					return seat
+				}
+			}
+		}
+		t.Fatalf("missing %s in %s", name, room)
+		return domain.ModelSeat{}
+	}
+	check := func(name string, want domain.ModelWork) {
+		t.Helper()
+		seat := lookup(name, "delivery")
+		if seat.Tasks == nil || *seat.Tasks != want || seat.TurnLimit != 24 || seat.Listener {
+			t.Fatalf("unexpected seat: %+v / %+v", seat, seat.Tasks)
+		}
+	}
+	id, _ := h.assign("private-first", h.coderSeat)
+	check("Coder", domain.ModelWork{Assigned: 1})
+	h.act(h.coderCtx, h.coderSeat, "s-coder", map[string]any{"op": "start", "id": id, "version": 1})
+	check("Coder", domain.ModelWork{Working: 1})
+	h.act(h.coderCtx, h.coderSeat, "s-coder", map[string]any{"op": "submit", "id": id, "version": 2, "result": "private-result", "evidence": "private-checked"})
+	check("Coder", domain.ModelWork{Submitted: 1})
+	check("Lead", domain.ModelWork{Reviews: 1})
+	other, _ := h.assign("private-second", h.coderSeat)
+	check("Coder", domain.ModelWork{Assigned: 1, Submitted: 1})
+	h.act(h.coderCtx, h.coderSeat, "s-coder", map[string]any{"op": "start", "id": other, "version": 1})
+	h.act(ctx, "", "", map[string]any{"op": "revise", "id": other, "version": 2, "worker": h.secondSeat, "title": "private-revised", "acceptance": "private-check", "writes": []string{"web/change"}})
+	check("Coder", domain.ModelWork{Stopping: 1, Submitted: 1})
+	check("Second", domain.ModelWork{Reserved: 1})
+	if otherSeat := lookup("Second", "general"); otherSeat.Tasks == nil || *otherSeat.Tasks != (domain.ModelWork{}) {
+		t.Fatal("assignment leaked across channels")
+	}
+	h.act(h.coderCtx, h.coderSeat, "s-coder", map[string]any{"op": "stopped", "id": other, "version": 3, "evidence": "private-stop"})
+	check("Second", domain.ModelWork{Assigned: 1})
+	check("Coder", domain.ModelWork{Submitted: 1})
+	h.act(h.leadCtx, h.leadSeat, "s-lead", map[string]any{"op": "accept", "id": id, "version": 3, "note": "OK", "evidence": "private-evidence"})
+	check("Coder", domain.ModelWork{})
+	check("Lead", domain.ModelWork{})
+}
 
 func TestModelDirectoryKeepsConnectionsAndServerRolesSeparate(t *testing.T) {
 	ctx := context.Background()
@@ -94,7 +156,7 @@ func TestModelDirectoryKeepsConnectionsAndServerRolesSeparate(t *testing.T) {
 		}
 		seen[e.ID] = true
 		if e.Kind == "local" {
-			if len(e.Seats) != 1 || e.Seats[0].WorkChannel || len(e.Work) > 0 || e.Seats[0].Effort != "high" {
+			if len(e.Seats) != 1 || e.Seats[0].WorkChannel || e.Seats[0].Tasks != nil || len(e.Work) > 0 || e.Seats[0].Effort != "high" {
 				t.Fatalf("wrong local entry: %+v", e)
 			}
 			if e.Seats[0].Model == "demo-model" {

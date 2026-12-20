@@ -1,4 +1,10 @@
+export type ModelWork = {
+  assigned: number; working: number; stopping: number; reserved: number; submitted: number; reviews: number;
+};
 export type ModelSeat = {
+  tasks?: ModelWork;
+  turns_used?: number;
+  turn_limit?: number;
   room: string; channel: string; channel_type: string; client: string;
   model?: string; effort?: string; status: string; listener: boolean; muted: boolean;
   held: boolean; bound: boolean; auto_wake: boolean; resume_supported: boolean;
@@ -26,10 +32,38 @@ export function connection(entry: ModelEntry) {
     entry.seats.some(s => s.status === "online" || s.status === "listening") ? "Online" : "Idle";
   return { clients, models, state, live };
 }
+export function workload(seats: ModelSeat[]) {
+  let reserved = 0, submitted = 0, reviews = 0;
+  for (const { tasks } of seats) {
+    if (!tasks) continue;
+    reserved += tasks.assigned + tasks.working + tasks.stopping + tasks.reserved;
+    submitted += tasks.submitted;
+    reviews += tasks.reviews;
+  }
+  return [reserved && `${reserved} reserved`, submitted && `${submitted} submitted`, reviews && `${reviews} to review`]
+    .filter(Boolean).join(" · ");
+}
+
+export function workSummary(seat: ModelSeat) {
+  if (!seat.work_channel) return "";
+  const tasks = seat.tasks;
+  if (!tasks) return "Work status unknown";
+  const counts: [keyof ModelWork,string][] = [
+    ["working","working"], ["assigned","awaiting start"], ["stopping","stopping"],
+    ["reserved","reserved for replacement"], ["submitted","submitted"], ["reviews","to review"],
+  ];
+  return counts.filter(([k]) => tasks[k] > 0).map(([k,text]) => tasks[k] + " " + text).join(" · ") || "No open assignments";
+}
+
+export function turnUsage({turns_used: used,turn_limit: limit}: ModelSeat) {
+  if (used === undefined || limit === undefined || !Number.isSafeInteger(used) || !Number.isSafeInteger(limit) || used < 0 || limit < 0) return "Turn limit unknown";
+  return limit ? `Channel turns · ${used} of ${limit}` : `Channel turns · ${used} used · No limit`;
+}
+
 export function matchModel(e: ModelEntry, search: string) {
   const { clients, models, state } = connection(e);
   const words = [e.name, e.server, e.kind, e.role, e.speech, e.wake, ...e.groups, ...e.work, ...clients,
-    ...models, state, ...e.seats.flatMap(s => [s.channel,s.room,s.client,s.effort,s.status])]
+    ...models, state, ...e.seats.flatMap(s => [s.channel,s.room,s.client,s.effort,s.status,workSummary(s)])]
     .join(" ").toLowerCase();
   return search.trim().toLowerCase().split(/\s+/).every(word => words.includes(word));
 }
