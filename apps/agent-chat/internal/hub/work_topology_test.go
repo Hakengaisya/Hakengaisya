@@ -71,6 +71,11 @@ func TestWorkTopologyUsesOnlyVisibleSeatsAndTasks(t *testing.T) {
 		t.Fatalf("unexpected lead counts: %d %d", len(full.People), len(full.Rooms))
 	}
 	for _, p := range full.People {
+		for _, seat := range p.Seats {
+			if seat.Delivery == nil {
+				t.Fatal("lead missing authorized delivery positions")
+			}
+		}
 		if p.Name == "Riley" && (len(p.Seats) != 2 || !p.Seats[0].CanExecute) {
 			t.Fatalf("wrong invitation grouping: %+v", p)
 		}
@@ -89,11 +94,27 @@ func TestWorkTopologyUsesOnlyVisibleSeatsAndTasks(t *testing.T) {
 	if len(narrow.Rooms) != 1 || len(narrow.People) != 3 {
 		t.Fatal("unexpected scoped topology")
 	}
+	own := 0
+	for _, p := range narrow.People {
+		for _, seat := range p.Seats {
+			if seat.MemberID == limited.Seats[seat.Room] {
+				if seat.Delivery == nil {
+					t.Fatal("own delivery position missing")
+				}
+				own++
+			} else if seat.Delivery != nil {
+				t.Fatal("another employee's receipts were exposed")
+			}
+		}
+	}
+	if own != 1 {
+		t.Fatal("missing own seat")
+	}
 	raw, err := json.Marshal(narrow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"private-", "Archived item", "delivery", "leads proof", other.Seats["review"], lead.ID, "conversation_ref", "workspace", `"wait":`} {
+	for _, key := range []string{"private-", "Archived item", `"room":"delivery"`, "leads proof", other.Seats["review"], lead.ID, "conversation_ref", "workspace", `"wait":`} {
 		if strings.Contains(string(raw), key) {
 			t.Fatalf("out-of-scope data: %q", key)
 		}

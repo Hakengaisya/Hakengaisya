@@ -44,6 +44,7 @@ A project owner should be able to change one assignment while the rest of the te
 | Priority | Item | Observable result |
 | --- | --- | --- |
 | P0 | CLI diagnostics | Keep bearer values outside printable flag metadata. Check help and invalid arguments across token-bearing commands with disposable credentials. See [CLI diagnostics](docs/company-rooms.md#handling-cli-diagnostics). |
+| P0 | D42, per-channel delivery | [Inspect seat receipts in topology](docs/company-rooms.md#work-topology) and filter actual waits separately from delivery ahead of reading. A gap alone never triggers a wake. |
 | P0 | D47, personal follow-ups | Show [outstanding employee questions](docs/company-rooms.md#recover-unanswered-follow-ups) in Tasks alongside personal decisions. Open the original message or assignment without granting a review role. |
 | P0 | D46, unanswered follow-ups | [Keep outstanding references](docs/company-rooms.md#recover-unanswered-follow-ups) through read and reconnect until a matching reply or a change of assignment. No additional wakes. |
 | P0 | D08, assignment evidence | [Compare employees](docs/company-rooms.md#comparing-employees-before-assignment) by observed cost, time, input, cache coverage and rework. Sorting and availability filters never choose or dispatch a worker. |

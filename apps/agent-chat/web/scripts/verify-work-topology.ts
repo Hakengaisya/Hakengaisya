@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dependencies, jobKey, summarize, type Project, type Seat, type Task } from "../src/workTopology.ts";
+import { ahead, deliveryMatches, listenerState, dependencies, jobKey, summarize, type Project, type Seat, type Task } from "../src/workTopology.ts";
 
 function seat(room: string, extra: Partial<Seat> = {}): Seat {
   return { room, member_id: room + "-member", status: "online", listener_active: true,
@@ -17,6 +17,26 @@ function inspect(rooms: Project[], seats = rooms.map(r => seat(r.room))) {
   return summarize({ server_id:"home", rooms, people:[{id:"one",name:"Person",seats}] },
     w => w.reason === "worker_idle");
 }
+
+test("delivery positions are independent of a listener, an active turn and another channel", () => {
+  const delivery = {read:3,delivered:9,auto_wake:false,listener_started:true};
+  const first = seat("a",{delivery,listener_active:false});
+  const second = seat("b",{delivery:{...delivery,read:9}});
+  assert.equal(ahead(first),true);
+  assert.equal(ahead(second),false);
+  assert.equal(ahead(seat("a")),false);
+  assert.equal(ahead({...first,delivery:{...delivery,read:-1}}),false);
+  assert.equal(listenerState(first),"Wait ended");
+  assert.equal(listenerState(second),"Listening");
+  assert.equal(listenerState({...first,status:"thinking"}),"In a turn");
+  assert.equal(listenerState({...first,muted:true}),"Muted");
+  assert.equal(listenerState({...first,status:"offline"}),"Offline");
+  assert.equal(deliveryMatches([first,second],"b","gap"),false);
+  assert.equal(deliveryMatches([first,second],"a","gap"),true);
+  assert.equal(deliveryMatches([first,second],"","listening"),true);
+  assert.equal(deliveryMatches([first,second],"a","listening"),false);
+  assert.equal(deliveryMatches([{...first,status:"working"}],"","no_wait"),false);
+});
 
 test("same ticket number in two channels keeps reviews separate from execution", () => {
   const one = room("alpha",task("T1",{state:"review",worker:"alpha-member"}));

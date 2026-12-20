@@ -8,7 +8,7 @@ import { waitDescription } from "../taskWait";
 import { messageAge } from "../messageTime";
 import type { Server } from "../types/domain";
 import {
-  box, closed, dependencies, jobKey, seatKey, statusText, summarize, taskState,
+  ahead, box, closed, deliveryMatches, dependencies, jobKey, listenerState, seatKey, statusText, summarize, taskState,
   type Department, type Employee, type Job, type Model, type Project, type Snapshot, type State,
 } from "../workTopology";
 import "../styles/work-topology.css";
@@ -267,9 +267,13 @@ function Inspector({ model, data, selected, pick, openWork }: {
         const roles = p.departments.filter(d => d.lead === s.member_id || d.staff.includes(s.member_id));
         return <div key={s.room} className="wt-detail-item">
           <button onClick={() => pick(roomKey(p))}>{p.title}<ChevronRight size={14} /></button>
-          <small>{s.status} · {s.listener_active ? "Listening" : "No active listener"}
+          <small>{listenerState(s)}
             {p.held && " · On hold"}{s.muted && " · Muted"}
             {s.chat_only ? " · Chat only" : !s.can_execute && " · No execution role"}</small>
+          {s.delivery && <div className="wt-delivery" data-gap={ahead(s)}>
+            <span>Delivered #{s.delivery.delivered} · Read #{s.delivery.read}</span>
+            {ahead(s) && <small>Delivery is ahead of reading. Check for a reply or a Work receipt before retrying.</small>}
+          </div>}
           {p.director === s.member_id && <p>Director</p>}
           {roles.map(d => <button key={d.id} onClick={() => pick(teamKey(p,d))}>
             {d.name} · {d.lead === s.member_id ? "Lead" : "Staff"}
@@ -336,11 +340,12 @@ function TopologyBody({ data: snapshot, openWork, openHistory, openUsage, owner,
   const [view, setView] = useState<View>("teams");
   const [channel, setChannel] = useState("");
   const [filter, setFilter] = useState<Filter>("");
+  const [delivery, setDelivery] = useState("");
   const [search, setSearch] = useState("");
   const [selected, pick] = useState("");
   const layout = useRef<HTMLDivElement>(null);
   const selectProject = (id: string) => {
-    setProject(id); setChannel(""); pick(""); setSearch(""); setFilter("");
+    setProject(id); setChannel(""); pick(""); setSearch(""); setFilter(""); setDelivery("");
   };
   useEffect(() => {
     if (project && !selectedView) selectProject("");
@@ -360,7 +365,7 @@ function TopologyBody({ data: snapshot, openWork, openHistory, openUsage, owner,
   const matchesJob = (j: Job) => match(j.task.title,j.task.id,j.project.title,j.project.room,
     j.project.departments.find(d => d.id === j.task.department)?.name ?? "",model.name(j.project,j.task.worker),
     model.name(j.project,j.task.reviewer),reason(j));
-  const visible = people.filter(p => (!filter || p.state === filter) &&
+  const visible = people.filter(p => deliveryMatches(p.seats,channel,delivery) && (!filter || p.state === filter) &&
     (match(p.name, statusText[p.state]) || [...p.execution,...p.submitted,...p.reviews].some(j => (!channel || j.project.room === channel) && matchesJob(j)) ||
       projects.some(r => p.seats.some(s => s.room === r.room && (match(r.title, r.room) ||
         r.departments.some(d => (d.lead === s.member_id || d.staff.includes(s.member_id)) && match(d.name)))))));
@@ -384,6 +389,7 @@ function TopologyBody({ data: snapshot, openWork, openHistory, openUsage, owner,
   const changeView = (v: View) => {
     setView(v);
     setFilter("");
+    setDelivery("");
     pick("");
   };
   return <div className="wt-body" ref={layout}>
@@ -403,6 +409,15 @@ function TopologyBody({ data: snapshot, openWork, openHistory, openUsage, owner,
     <div className="task-tools">
       <label><Search size={15}/><input aria-label="Search work topology" type="search" value={search}
         placeholder="Find a person, team or task" onChange={e => { setSearch(e.target.value); pick(""); }} /></label>
+      {view === "people" && <label><select aria-label="Delivery status" value={delivery}
+        onChange={e => {setDelivery(e.target.value);pick("");}}>
+        <option value="">All statuses</option>
+        {people.some(p => p.seats.some(s => s.delivery)) && <option value="gap">Delivery ahead of read</option>}
+        <option value="listening">Listening</option>
+        <option value="no_wait">No active wait</option>
+        <option value="offline">Offline</option>
+        <option value="muted">Muted</option>
+      </select></label>}
       <label><select aria-label="Filter by channel" value={channel} onChange={e => { setChannel(e.target.value); pick(""); }}>
         <option value="">All channels</option>
         {data.rooms.map(p => <option value={p.room} key={p.room}>{p.title}</option>)}
@@ -416,7 +431,8 @@ function TopologyBody({ data: snapshot, openWork, openHistory, openUsage, owner,
           <button key={p.id} className="wt-person" onClick={() => choose(personKey(p))} aria-pressed={selected === personKey(p)}>
             <span className="wt-symbol">{Array.from(p.name)[0]}</span>
             <span className="wt-name"><strong>{p.name}</strong><small>{p.seats.length} {p.seats.length === 1 ? "channel" : "channels"}
-              {p.seats.some(s => s.listener_active) && " · Listening"}</small></span>
+              {deliveryMatches(p.seats,channel,"listening") && " · Listening"}</small>
+              {deliveryMatches(p.seats,channel,"gap") && <small className="wt-gap-label">Delivery ahead of read</small>}</span>
             <span className="wt-work">
               {p.execution.map(j => <span key={jobKey(j)}>{j.project.title} · {j.task.id} {j.task.title}
                 {j.blocked && <small>{reason(j)}</small>}</span>)}
@@ -440,8 +456,8 @@ function TopologyBody({ data: snapshot, openWork, openHistory, openUsage, owner,
             </section>;
           })}
         {!(view === "people" ? visible.length : plots.length) && <div className="task-empty">
-          <CircleDashed /><h2>{filter || search ? "No matches" : view === "people" ? "No employees" : "No visible work"}</h2>
-          {(filter || search || channel) && <button onClick={() => {setSearch(""); setChannel(""); setFilter("");}}>Clear filters</button>}
+          <CircleDashed /><h2>{filter || search || delivery ? "No matches" : view === "people" ? "No employees" : "No visible work"}</h2>
+          {(filter || search || channel || delivery) && <button onClick={() => {setSearch(""); setChannel(""); setFilter(""); setDelivery("");}}>Clear filters</button>}
         </div>}
       </div>
       <Inspector key={selected} model={model} data={data} selected={selected} pick={choose} openWork={openWork} />

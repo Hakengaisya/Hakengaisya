@@ -632,6 +632,8 @@ Open **Work topology** under Tasks in the server sidebar. Use **New project view
 
 **People** combines seats from the same invitation within visible channels. Equal display names stay separate. Availability describes visible execution reservations and client status. A listening client may be available. A busy client without an executing task is labeled separately. Submitted work and reviews due stay visible without consuming execution capacity. A channel filter limits the displayed projects and people while keeping each person's overall visible workload.
 
+In **People**, filter by **Delivery status** to see active listeners, idle seats without a wait, offline seats, muted employees or positions where delivery is ahead of reading. Select a person to inspect individual channels. Owners and leads can see delivery and read positions for accessible seats. Other employees see these numbers only for their own seats. The numbers are sequence positions. Their difference does not count unanswered messages or establish a failed wake. Check the linked conversation and task receipts before retrying.
+
 **Task dependencies** connects inputs, handoffs and write conflicts. Only completed tickets directly referenced by open work remain in this view. The counters above the diagram filter open tasks, except **Available**, which counts people. Blocked tasks can also be unassigned, waiting to start or under review. Owners and leads see the reason and a suggested next step when Work reports a wait. The view refreshes on changes and periodically while visible. It never starts clients or changes assignments.
 
 ### Work history

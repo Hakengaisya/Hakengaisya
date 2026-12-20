@@ -1050,6 +1050,21 @@ test('supervisors follow up in one live conversation across retries, restart and
   assert.ok(directed.messages[0].content.includes(question.note));
   assert.equal(follow(await hub.owner())?.delivered, true);
   assert.equal(follow(await hub.owner())?.read, false);
+  const deliveryPosition = async (member: string, token?: string) => {
+    type Seat = { member_id: string; delivery?: { read: number; delivered: number } };
+    const topology = await hub.request<{ people: { seats: Seat[] }[] }>(
+      'work-topology?server_id=home',
+      'GET',
+      undefined,
+      token,
+    );
+    return topology.people.flatMap((p) => p.seats).find((s) => s.member_id === member)?.delivery;
+  };
+  const position = await deliveryPosition(a.worker.member);
+  assert.ok(position && position.delivered >= seq && position.read < seq);
+  assert.deepEqual(await deliveryPosition(a.worker.member, a.lead.token), position);
+  assert.deepEqual(await deliveryPosition(a.worker.member, a.worker.token), position);
+  assert.equal(await deliveryPosition(a.worker.member, b.worker.token), undefined);
   for (const team of teams) {
     const box = await team.worker.inbox();
     assert.deepEqual(box.items[0].dispatch, team.dispatch);
@@ -1087,6 +1102,8 @@ test('supervisors follow up in one live conversation across retries, restart and
   assert.equal(recovered.pending_mentions.filter((x: { seq: number }) => x.seq === seq).length, 1);
   await worker.tool('mark_read', { member_id: worker.member, last_read_seq: seq });
   assert.equal(follow(await hub.owner())?.read, true);
+  const updatedPosition = await deliveryPosition(a.worker.member, a.worker.token);
+  assert.ok(updatedPosition && updatedPosition.read >= seq);
   const marked = await worker.inbox();
   assert.equal(marked.unanswered_follow_ups[0].seq, seq);
   assert.equal(marked.unanswered_follow_ups[0].read, true);

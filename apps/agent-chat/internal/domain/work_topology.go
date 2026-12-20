@@ -14,14 +14,22 @@ type TopologyPerson struct {
 	Seats []TopologySeat `json:"seats"`
 }
 
+type TopologyDelivery struct {
+	Read            int64 `json:"read"`
+	Delivered       int64 `json:"delivered"`
+	ListenerStarted bool  `json:"listener_started"`
+	AutoWake        bool  `json:"auto_wake"`
+}
+
 type TopologySeat struct {
-	Room           string       `json:"room"`
-	MemberID       string       `json:"member_id"`
-	Status         MemberStatus `json:"status"`
-	ListenerActive bool         `json:"listener_active"`
-	CanExecute     bool         `json:"can_execute"`
-	Muted          bool         `json:"muted"`
-	ChatOnly       bool         `json:"chat_only"`
+	Delivery       *TopologyDelivery `json:"delivery,omitempty"`
+	Room           string            `json:"room"`
+	MemberID       string            `json:"member_id"`
+	Status         MemberStatus      `json:"status"`
+	ListenerActive bool              `json:"listener_active"`
+	CanExecute     bool              `json:"can_execute"`
+	Muted          bool              `json:"muted"`
+	ChatOnly       bool              `json:"chat_only"`
 }
 
 type TopologyRoom struct {

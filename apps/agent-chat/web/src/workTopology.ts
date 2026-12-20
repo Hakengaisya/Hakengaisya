@@ -4,7 +4,35 @@ import type { ProjectView } from "./projectViews";
 export type Seat = {
   room: string; member_id: string; status: string; listener_active: boolean;
   can_execute: boolean; muted: boolean; chat_only: boolean;
+  delivery?: {read: number; delivered: number; listener_started: boolean; auto_wake: boolean};
 };
+export function ahead(s: Seat) {
+  const d = s.delivery;
+  return !!d && Number.isSafeInteger(d.read) && d.read >= 0 &&
+    Number.isSafeInteger(d.delivered) && d.delivered > d.read;
+}
+
+export function listenerState(s: Seat) {
+  if (s.status === "offline") return "Offline";
+  if (s.muted) return "Muted";
+  if (s.listener_active) return "Listening";
+  if (s.status === "working" || s.status === "thinking") return "In a turn";
+  if (s.delivery?.auto_wake) return "Auto-wake enabled";
+  if (s.delivery?.listener_started) return "Wait ended";
+  return "No active listener";
+}
+
+export function deliveryMatches(seats: Seat[], channel: string, filter: string) {
+  if (!filter) return true;
+  return seats.some(s => (!channel || channel === s.room) && (
+    filter === "gap" ? ahead(s) : filter === "listening" ? s.listener_active :
+    filter === "offline" ? s.status === "offline" :
+    filter === "muted" ? s.muted :
+    filter === "no_wait" && !s.listener_active && !s.muted && s.status !== "offline" &&
+      s.status !== "working" && s.status !== "thinking"
+  ));
+}
+
 export type Person = { id: string; name: string; seats: Seat[] };
 export type Department = { id: string; name: string; lead: string; staff: string[]; parent: string };
 export type Task = {
