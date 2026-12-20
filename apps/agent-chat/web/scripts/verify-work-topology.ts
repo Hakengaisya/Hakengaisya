@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accountForOtherChannels, ahead, deliveryMatches, listenerState, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, matchesAssignment, matchesSeats, pendingFollowUp, queuedIntent, releaseIntent, reportingLine, revisionIntent, seatIntent, sourceLinks, staffCapacity, staffIntent, staffLabel, summarize, upcomingRows, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
+import { accountForOtherChannels, ahead, deliveryMatches, listenerState, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, matchesAssignment, matchesSeats, pendingFollowUp, queuedIntent, releaseIntent, reportingLine, revisionIntent, seatIntent, sourceLinks, staffCapacity, staffIntent, staffLabels, summarize, upcomingRows, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
 
 function seat(room: string, extra: Partial<Seat> = {}): Seat {
   return { room, member_id: room + "-member", status: "online", listener_active: true,
@@ -226,12 +226,35 @@ test("a revision draft targets the original live assignment in its own channel",
     assert.equal(revisionIntent(true,"home",p,{...active,state}),undefined);
 });
 
+test("employee labels are stable across team changes and scoped to a visible channel", () => {
+  const entries = [["mem_a123456","Jo"],["mem_b123456","jo"],["mem_c987654","Lee"]] as const;
+  const names = staffLabels(entries);
+  assert.equal(names.get(entries[0][0]),"Jo · a123456");
+  assert.equal(names.get(entries[1][0]),"jo · b123456");
+  assert.equal(names.get(entries[2][0]),"Lee");
+  assert.deepEqual(names,staffLabels([...entries].reverse()));
+  assert.equal(new Set(staffLabels([["mem_abc123","Pat"],["mem_def123","Pat"],["mem_third","Pat · abc123"]]).values()).size,3);
+  const a = room("print"), b = room("digital");
+  const data = {server_id:"home",rooms:[a,b],people:[
+    {id:"one",name:"Taylor",seats:[seat(a.room,{member_id:"mem_x012345"}),seat(b.room,{member_id:"mem_y123456"})]},
+    {id:"two",name:"Taylor",seats:[seat(a.room,{member_id:"mem_z987654"})]},
+  ]};
+  const model = summarize(data,()=>false);
+  const first = model.lookup(a,"mem_x012345")!;
+  assert.equal(model.name(a,"mem_x012345"),"Taylor · 012345");
+  assert.equal(model.name(a,"mem_z987654"),"Taylor · 987654");
+  assert.equal(model.personName(first),model.name(a,"mem_x012345"));
+  assert.equal(model.personName(first,a.room),model.name(a,"mem_x012345"));
+  assert.equal(model.personName(first,b.room),"Taylor");
+  assert.equal(model.name(b,"mem_y123456"),"Taylor");
+  assert.equal(model.name(b,"mem_x012345"),"Former member");
+  assert.equal(summarize({...data, people:data.people.slice(0,1)},()=>false).name(a,"mem_x012345"),"Taylor");
+});
+
 test("releasing staff from a full team requires the same employee and board", () => {
   const team = {id:"D2",name:"Proof",lead:"editor",parent:"",staff:["sam"],capacity:1,
     release:{revision:7,members:["sam"]}};
   const p = {...room("a"),director:"boss",departments:[team]};
-  assert.equal(staffLabel("abc123456",["abc123456","abc987654"],() => "Jo"),"Jo · 123456");
-  assert.equal(staffLabel("abc123456",["abc123456"],() => "Jo"),"Jo");
   const plans = ["sam","jo"].map(worker => ({worker, department:team.id, reason:"ready", title:"Proof", listening:false}));
   assert.equal(releaseIntent("home",{...p,upcoming:plans},team,"sam")?.prepared,1);
   const intent = releaseIntent("home",p,team,"sam");

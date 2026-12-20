@@ -20,7 +20,7 @@ import { canExecute, canLead, teamAccess, workAccess, type WorkSeats } from "../
 import { isChatWorker, type Access, type Member, type Room } from "../types/domain";
 import { TaskWait, useTaskList } from "./TaskWait";
 import { WorkComparison } from "./WorkComparison";
-import { matchesAssignment, matchesSeats, staffLabel, type AssignmentIntent, type SeatIntent, type TopologyIntent } from "../workTopology";
+import { matchesAssignment, matchesSeats, staffLabels, type AssignmentIntent, type SeatIntent, type TopologyIntent } from "../workTopology";
 import { UpcomingWork } from "./UpcomingWork";
 import { currentWait, type ListedJob } from "../taskWait";
 import "../styles/company.css";
@@ -275,10 +275,11 @@ export function CompanyDesk({
     node?.scrollIntoView({ block: "nearest" });
   }, [focus, !!board, show]);
   const employees = members.filter((m) => !m.is_human && !m.removed);
+  const labelsBySeat = staffLabels(employees.map(m => [m.member_id,m.display_name] as const));
   const name = (id: string) =>
     id === "human_" + room.slug
       ? "Project owner"
-      : (employees.find((m) => m.member_id === id)?.display_name ?? "Unavailable");
+      : (labelsBySeat.get(id) ?? "Unavailable");
   const goals: Goal[] = board?.goals ?? (board ? [{
     version: board.goal_version ?? 1,
     revision: 1, objective: board.objective, constraints: [], criteria: [], decisions: [],
@@ -1425,7 +1426,7 @@ export function CompanyDesk({
                   )}
                   {managerChoices.map((m) => (
                     <option key={m.member_id} value={m.member_id}>
-                      {m.display_name} · {m.client_type}
+                      {name(m.member_id)} · {m.client_type}
                     </option>
                   ))}
                 </select>
@@ -1480,7 +1481,7 @@ export function CompanyDesk({
             )}
             {op === "release" && (
               <>
-                <p>Return <strong>{staffLabel(draft.member ?? "",draft.team?.staff ?? [],name)}</strong> to the channel pool.
+                <p>Return <strong>{name(draft.member ?? "")}</strong> to the channel pool.
                   This frees one staff seat. Channel access and the employee's session stay unchanged.</p>
                 {!!draft.seatIntent?.prepared && <p className="company-note">
                   A prepared brief still names this employee. Check Upcoming work before dispatching.

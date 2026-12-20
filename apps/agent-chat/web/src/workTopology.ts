@@ -102,9 +102,31 @@ export function staffIntent(server: string, p: Project, d: Department): SeatInte
     supervisor,capacity:d.capacity,revision};
 }
 
-export function staffLabel(member: string, staff: string[], name: (id: string) => string) {
-  const label = name(member);
-  return staff.some(id => id !== member && name(id) === label) ? label + " · " + member.slice(-6) : label;
+// Use only the current channel's public seat IDs. Team changes must not change the label.
+export function staffLabels(roster: Iterable<readonly [string,string]>) {
+  const names = new Map(roster);
+  const key = (label: string) => label.normalize("NFKC").trim().toLowerCase();
+  const groups = new Map<string,string[]>();
+  for (const [id, name] of names) {
+    const k = key(name);
+    const ids = groups.get(k);
+    if (ids) ids.push(id);
+    else groups.set(k,[id]);
+  }
+  const used = new Set(groups.keys());
+  for (const ids of groups.values()) {
+    if (ids.length < 2) continue;
+    let size = 6;
+    while (new Set(ids.map(id => id.slice(-size))).size < ids.length) size++;
+    for (const id of ids.sort()) {
+      const base = names.get(id) + " · " + id.slice(-size);
+      let label = base;
+      for (let i=2; used.has(key(label)); i++) label = base + " (" + i + ")";
+      names.set(id,label);
+      used.add(key(label));
+    }
+  }
+  return names;
 }
 
 export function releaseIntent(server: string, p: Project, d: Department, member: string): SeatIntent | undefined {
@@ -292,14 +314,33 @@ export type Employee = Person & {
 
 export function summarize(data: Snapshot, blockedWait: (wait: WaitReason) => boolean) {
   const seats = new Map<string, Employee>();
+  const rosters = new Map<string,Map<string,string>>();
   const people: Employee[] = data.people.map(person => {
     const row: Employee = { ...person, state: "unavailable", execution: [], submitted: [], reviews: [] };
-    for (const seat of person.seats) seats.set(seatKey(seat.room, seat.member_id), row);
+    for (const seat of person.seats) {
+      seats.set(seatKey(seat.room, seat.member_id), row);
+      const roster = rosters.get(seat.room) ?? new Map<string,string>();
+      roster.set(seat.member_id, person.name);
+      rosters.set(seat.room,roster);
+    }
     return row;
   });
+  for (const [room, roster] of rosters) rosters.set(room,staffLabels(roster));
+  const seatName = (seat: Seat) => rosters.get(seat.room)?.get(seat.member_id);
+  const personName = (row: Employee, channel = "") => {
+    if (channel) {
+      const seat = row.seats.find(s => s.room === channel);
+      return seat ? seatName(seat) ?? row.name : row.name;
+    }
+    let first: Seat | undefined;
+    for (const seat of row.seats) {
+      if (seatName(seat) !== row.name && (!first || seat.room < first.room)) first = seat;
+    }
+    return first ? seatName(first) ?? row.name : row.name;
+  };
   const lookup = (project: Project, member: string) => seats.get(seatKey(project.room, member));
   const name = (p: Project, member: string) => !member ? "Unassigned" :
-    member === "human_" + p.room ? "Owner" : lookup(p, member)?.name ?? "Former member";
+    member === "human_" + p.room ? "Owner" : rosters.get(p.room)?.get(member) ?? "Former member";
   const jobs: Job[] = [];
   const held = new Set(data.rooms.filter(p => p.held).map(p => p.room));
   for (const project of data.rooms) {
@@ -336,7 +377,7 @@ export function summarize(data: Snapshot, blockedWait: (wait: WaitReason) => boo
   }
   const priority: State[] = ["blocked", "assigned", "working", "stopping", "active", "idle", "unavailable"];
   people.sort((a,b) => priority.indexOf(a.state) - priority.indexOf(b.state) || a.name.localeCompare(b.name));
-  return { people, jobs, lookup, name };
+  return { people, jobs, lookup, name, personName };
 }
 
 export type Model = ReturnType<typeof summarize>;
