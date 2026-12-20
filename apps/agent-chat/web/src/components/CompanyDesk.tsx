@@ -526,7 +526,7 @@ export function CompanyDesk({
     const pending = d.capacity_request;
     const decision = d.capacity_decision;
     return (
-      <section className="dept" key={d.id}>
+      <section className="dept" key={d.id} data-focused={focus === d.id}>
         <header className="company-row">
           {depth > 0 && <CornerDownRight size={14} />}
           <div className="company-title">

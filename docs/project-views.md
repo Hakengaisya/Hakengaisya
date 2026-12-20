@@ -14,6 +14,12 @@ The selector offers **All projects** and the project views that include at least
 
 Select an employee, team or task to follow its current **Reporting line**. Each seat belongs to its own channel. For a departmental transfer, **Handoff responsibility** lists the two current leads. The receiving lead controls local assignment. A change of lead does not rewrite historical authorship. Review and approval still follow the task policy.
 
+## Check staffing
+
+Select a department to inspect **Staff capacity**. The limit applies to that team's staff. Its lead and child teams have their own responsibilities. **Available** counts idle employees who can execute in that channel. **Reserved** counts employees holding an execution slot anywhere you can see. **Unavailable** includes offline, muted, ineligible or busy seats without a reservation. **Vacant** counts positions the lead could fill. These positions need people before they can take work.
+
+A submitted task may still hold its write paths during review. Check the proposed scope before assigning another task. **Open department in Work** jumps to the source team, where current permissions determine who can request or approve more seats.
+
 ## Inspect project history
 
 Select a view, then choose **Project history**. Work history opens with the same authorized channel set. The project and channel selectors can narrow the timeline, decisions, returns, missing logs and employee or team archives. A task number remains local to its channel. The Hub applies the channel filter before the page limit and checks note visibility separately for each record.

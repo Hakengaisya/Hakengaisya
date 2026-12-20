@@ -8,7 +8,7 @@ import { waitDescription } from "../taskWait";
 import { messageAge } from "../messageTime";
 import type { Server } from "../types/domain";
 import {
-  ahead, box, closed, deliveryMatches, dependencies, handoffTeams, jobKey, listenerState, reportingLine, seatKey, statusText, summarize, taskState,
+  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, handoffTeams, jobKey, listenerState, reportingLine, seatKey, staffCapacity, statusText, summarize, taskState,
   type Department, type Employee, type Job, type Model, type Project, type Snapshot, type State,
 } from "../workTopology";
 import "../styles/work-topology.css";
@@ -151,10 +151,12 @@ function ReportingTree({ project: p, model, jobs, pick, selected }: Plot) {
     const local = jobsByTeam(d.id);
     const ids = new Set([d.lead,...d.staff]);
     const blockers = local.filter(j => j.blocked).length;
+    const staffing = staffCapacity(p,d,model);
     return <li key={d.id}>
       <button className="wt-line wt-dept" aria-pressed={selected === teamKey(p,d)} onClick={() => pick(teamKey(p,d))}>
         <UsersRound size={16} /><strong className="wt-truncate">{d.name}</strong>
-        <small>{ids.size} {ids.size === 1 ? "person" : "people"} · {local.length} open</small>
+        <small>{staffing.assigned}/{d.capacity ?? "?"} staff · {staffing.available} available · {local.length} open</small>
+        {!!d.requested_capacity && <small data-state="assigned">Seats requested</small>}
         {blockers > 0 && <small data-state="blocked">{blockers} blocked</small>}
       </button>
       <ul>
@@ -251,13 +253,13 @@ function Inspector({ model, data, selected, pick, openWork }: {
     const {steps,complete} = reportingLine(p,team,member);
     return <div className="wt-reporting">
       <h4>Reporting line</h4>
-      <ol className="wt-reporting-line">
+      {steps.length > 0 && <ol className="wt-reporting-line">
         {steps.map((step,index) => <li key={step.member}>
           <small>{step.role}{step.team ? " · " + step.team.name : ""}
             {index === 1 && member && " · Direct supervisor"}</small>
           {seatLink(p,step.member)}
         </li>)}
-      </ol>
+      </ol>}
       {!complete && <small>Current reporting line unavailable beyond this point.</small>}
     </div>;
   };
@@ -265,6 +267,7 @@ function Inspector({ model, data, selected, pick, openWork }: {
   if (!person && !room) return null;
   const local = model.jobs.filter(j => j.project === room);
   const active = local.filter(j => !closed(j.task) && (!dept || j.task.department === dept.id));
+  const staffing = room && dept && staffCapacity(room,dept,model);
   const inputs = (id: string) => local.filter(j => j.task.id === id);
   return <aside className="wt-inspector" aria-label="Selection details">
     <div className="wt-detail-header">
@@ -275,6 +278,7 @@ function Inspector({ model, data, selected, pick, openWork }: {
     {person && <>
       <Badge state={person.state} />
       {person.state === "idle" && <p>No execution reserved in visible channels.</p>}
+      {person.reservedElsewhere && <p>Reserved in another visible channel outside this view.</p>}
       {person.state === "active" && <p>Client activity without an executing task.</p>}
       {section("Execution", person.execution)}
       {section("Awaiting review", person.submitted)}
@@ -350,6 +354,20 @@ function Inspector({ model, data, selected, pick, openWork }: {
         {section("Downstream", local.filter(j => j.task.depends_on.includes(task.id) || j.task.from === task.id))}
       </> : <>
         <p>{dept ? "Lead" : "Director"} · {seatLink(room, dept?.lead ?? room.director)}</p>
+        {dept && staffing && <section className="wt-staff">
+          <h4>Staff capacity</h4>
+          <strong>{staffing.assigned} of {dept.capacity ?? "unknown"} staff seats</strong>
+          <small>Lead excluded from staff count</small>
+          <dl>
+            <div><dt>Available</dt><dd>{staffing.available}</dd></div>
+            <div><dt>Reserved</dt><dd>{staffing.reserved}</dd></div>
+            <div><dt>Unavailable</dt><dd>{staffing.assigned - staffing.available - staffing.reserved}</dd></div>
+            <div><dt>Vacant</dt><dd>{staffing.vacant ?? "—"}</dd></div>
+          </dl>
+          <p>{staffing.queued} queued · {staffing.review} in review</p>
+          {!!dept.requested_capacity && <p className="wt-capacity-request">Requested total · {dept.requested_capacity} seats</p>}
+          <small>A vacant seat needs an employee. Reviews can still reserve write paths.</small>
+        </section>}
         {dept && reporting(room,dept.id,dept.lead)}
         {dept && dept.staff.length > 0 && <><h4>Staff</h4>
           {dept.staff.map(id => <p key={id}>{seatLink(room,id)}</p>)}</>}
@@ -358,8 +376,8 @@ function Inspector({ model, data, selected, pick, openWork }: {
         {section("Open work", active)}
         {!active.length && <p>No open tasks here.</p>}
       </>}
-      <button className="wt-open" onClick={() => openWork(room.room,task?.id)}>
-        {task ? "Open " + task.id + " in Work" : "Open Work"}<ArrowUpRight size={15} />
+      <button className="wt-open" onClick={() => openWork(room.room,task?.id ?? dept?.id)}>
+        {task ? "Open " + task.id + " in Work" : dept ? "Open department in Work" : "Open Work"}<ArrowUpRight size={15} />
       </button>
     </>}
   </aside>;
@@ -375,13 +393,7 @@ function TopologyBody({ data: snapshot, openWork, openHistory, openUsage, owner,
   const data = useMemo(() => projectSnapshot(snapshot,project), [snapshot,project]);
   const model = useMemo(() => {
     const current = summarize(data, w => waitDescription(w).blocked);
-    if (project) {
-      const all = new Map(summarize(snapshot, w => waitDescription(w).blocked).people.map(p => [p.id,p]));
-      for (const row of current.people) {
-        const global = all.get(row.id);
-        if (row.state === "idle" && global && global.state !== "idle") row.state = "unavailable";
-      }
-    }
+    if (project) accountForOtherChannels(current, summarize(snapshot, w => waitDescription(w).blocked));
     return current;
   }, [data,snapshot,project]);
   const [view, setView] = useState<View>("teams");
@@ -485,7 +497,7 @@ function TopologyBody({ data: snapshot, openWork, openHistory, openUsage, owner,
                 {j.blocked && <small>{reason(j)}</small>}</span>)}
               {p.submitted.length > 0 && <small>{p.submitted.length} submitted for review</small>}
               {p.reviews.length > 0 && <small>{p.reviews.length} reviews due</small>}
-              {!p.execution.length && !p.submitted.length && !p.reviews.length && <small>No open assignments</small>}
+              {!p.execution.length && !p.submitted.length && !p.reviews.length && <small>{p.reservedElsewhere ? "Reserved outside this view" : "No open assignments"}</small>}
             </span>
             <Badge state={p.state} /><ChevronRight size={15} />
           </button>) : plots.map(({project:p, jobs}) => {

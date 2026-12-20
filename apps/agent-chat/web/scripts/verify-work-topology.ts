@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ahead, deliveryMatches, listenerState, dependencies, handoffTeams, jobKey, reportingLine, summarize, type Project, type Seat, type Task } from "../src/workTopology.ts";
+import { ahead, deliveryMatches, listenerState, dependencies, handoffTeams, jobKey, reportingLine, staffCapacity, summarize, type Project, type Seat, type Task } from "../src/workTopology.ts";
 
 function seat(room: string, extra: Partial<Seat> = {}): Seat {
   return { room, member_id: room + "-member", status: "online", listener_active: true,
@@ -47,6 +47,25 @@ test("same ticket number in two channels keeps reviews separate from execution",
   assert.equal(jobKey(people[0].execution[0]),"beta/T1");
   assert.equal(jobs.length,2);
   assert.equal(inspect([one]).people[0].state,"idle");
+});
+
+test("staff seats exclude the lead, count once and distinguish review from execution", () => {
+  const p = room("a",task("T1",{state:"review",worker:"a-member"}),task("T2"),task("T3",{department:"D2"}));
+  const team = { id:"D1", name:"Editorial", lead:"lead", parent:"", staff:["lead","a-member","a-member"], capacity:3 };
+  const other = room("b");
+  const seats = (extra: Partial<Seat> = {}) => staffCapacity(p,team,inspect([p,other],[seat("a",extra),seat("b")]));
+  assert.deepEqual(seats(),{assigned:1,available:1,reserved:0,vacant:2,review:1,queued:1});
+  for (const restriction of [{muted:true},{status:"offline"},{can_execute:false},{chat_only:true}]) {
+    assert.equal(seats(restriction).available,0);
+  }
+  p.held = true;
+  assert.equal(seats().available,0);
+  p.held = false;
+  other.tasks.push(task("T1",{state:"working",worker:"b-member"}));
+  assert.equal(seats().reserved,1);
+  assert.equal(seats().available,0);
+  assert.equal(staffCapacity(p,{...team,capacity:undefined},inspect([p])).vacant,undefined);
+  assert.equal(staffCapacity(p,{...team,staff:[]},inspect([p])).vacant,3);
 });
 
 test("a listener, a client turn, reserved execution and a stalled employee are distinct", () => {

@@ -34,7 +34,7 @@ export function deliveryMatches(seats: Seat[], channel: string, filter: string) 
 }
 
 export type Person = { id: string; name: string; seats: Seat[] };
-export type Department = { id: string; name: string; lead: string; staff: string[]; parent: string };
+export type Department = { capacity?: number; requested_capacity?: number; id: string; name: string; lead: string; staff: string[]; parent: string };
 export type Task = {
   id: string; title: string; department: string; version: number;
   state: "queued" | "assigned" | "working" | "stopping" | "review" | "accepted" | "cancelled";
@@ -101,7 +101,7 @@ export const jobKey = (job: Job) => seatKey(job.project.room, job.task.id);
 export const taskState = (job: Job) => job.blocked ? "blocked" : job.task.state;
 
 export type Employee = Person & {
-  state: State; execution: Job[]; submitted: Job[]; reviews: Job[];
+  state: State; execution: Job[]; submitted: Job[]; reviews: Job[]; reservedElsewhere?: boolean;
 };
 
 export function summarize(data: Snapshot, blockedWait: (wait: WaitReason) => boolean) {
@@ -151,6 +151,36 @@ export function summarize(data: Snapshot, blockedWait: (wait: WaitReason) => boo
 }
 
 export type Model = ReturnType<typeof summarize>;
+
+export function accountForOtherChannels(current: Model, visible: Model) {
+  const all = new Map(visible.people.map(person => [person.id,person]));
+  for (const row of current.people) {
+    const global = all.get(row.id);
+    if (!global) continue;
+    if (row.state === "idle" && global.state !== "idle") row.state = "unavailable";
+    if (!row.execution.length && global.execution.length) row.reservedElsewhere = true;
+  }
+}
+
+export function staffCapacity(p: Project, team: Department, model: Model) {
+  const staff = new Set(team.staff.filter(id => id !== team.lead));
+  let available = 0;
+  let reserved = 0;
+  for (const id of staff) {
+    const person = model.lookup(p,id);
+    const seat = person?.seats.find(s => s.room === p.room && s.member_id === id);
+    if (!seat || !person) continue;
+    if (person.execution.length || person.reservedElsewhere) reserved++;
+    else if (!p.held && person.state === "idle" && seat.can_execute && !seat.chat_only &&
+        !seat.muted && seat.status !== "offline") available++;
+  }
+  const limit = team.capacity;
+  const vacant = limit !== undefined && Number.isSafeInteger(limit) && limit >= staff.size ? limit - staff.size : undefined;
+  const jobs = p.tasks.filter(t => t.department === team.id && !closed(t));
+  return { assigned:staff.size, available, reserved, vacant,
+    review:jobs.filter(t => t.state === "review").length,
+    queued:jobs.filter(t => t.state === "queued").length };
+}
 export type Link = { from: string; to: string; type: "input" | "handoff" | "conflict" | "duplicate" | "replacement" };
 export const box = { width: 216, height: 100, dx: 264, dy: 122 };
 

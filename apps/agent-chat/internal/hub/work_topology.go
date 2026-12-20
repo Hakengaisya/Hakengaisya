@@ -95,7 +95,7 @@ func (s *Service) WorkTopology(ctx context.Context, serverID string) (domain.Wor
 				return domain.WorkTopology{}, err
 			}
 		}
-		out.Rooms = append(out.Rooms, projectTopology(room, &board, waits))
+		out.Rooms = append(out.Rooms, projectTopology(room, &board, waits, a))
 	}
 	out.Projects, err = s.store.ProjectViews(ctx, serverID)
 	if err != nil {
@@ -111,14 +111,25 @@ func (s *Service) WorkTopology(ctx context.Context, serverID string) (domain.Wor
 	return out, nil
 }
 
-func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.TaskWait) domain.TopologyRoom {
+func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.TaskWait, viewer *domain.Access) domain.TopologyRoom {
 	out := domain.TopologyRoom{Room: r.Slug, Title: r.Title, Director: tb.Director,
 		Held:        r.Paused || r.MaxAutoTurns > 0 && r.AutoTurnsUsed >= r.MaxAutoTurns,
 		Departments: []domain.TopologyDepartment{}, Tasks: []domain.TopologyTask{}}
+	leads := map[string]string{"": tb.Director}
 	for _, d := range tb.Departments {
-		out.Departments = append(out.Departments, domain.TopologyDepartment{
-			ID: d.ID, Name: d.Name, Lead: d.Lead, Parent: d.Parent, Staff: append([]string{}, d.Staff...),
-		})
+		leads[d.ID] = d.Lead
+	}
+	for _, d := range tb.Departments {
+		team := domain.TopologyDepartment{
+			ID: d.ID, Name: d.Name, Lead: d.Lead, Parent: d.Parent, Staff: append([]string{}, d.Staff...), Capacity: d.Capacity,
+		}
+		if req := d.CapacityRequest; req != nil && d.Capacity != nil && req.Current == *d.Capacity && req.Requested > req.Current &&
+			req.Requester != "" && req.Requester == d.Lead && req.Supervisor != "" && req.Supervisor == leads[d.Parent] {
+			if viewer == nil || viewer.May(domain.WorkDispatch) && (viewer.Seats[r.Slug] == req.Supervisor || viewer.Seats[r.Slug] == req.Requester) {
+				team.Requested = req.Requested
+			}
+		}
+		out.Departments = append(out.Departments, team)
 	}
 	// Keep a completed input or handoff only while a live task references it.
 	needed := map[string]bool{}

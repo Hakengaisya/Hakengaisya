@@ -12,6 +12,13 @@ Use a disposable project for the first run. Give each participant a separate, sc
 2. Require ten named reviewers at 80%. Stop at nine votes, then observe eight approvals in ten. Repeat with seven approvals. Check the responsible reviewer, dissent, version, correction and evidence. A stale retry must leave the recorded outcome intact.
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
+
+## D09 · Staff capacity
+
+1. Add a child team with one employee and a spare seat. Confirm both leads are excluded. Assign the employee in a second visible channel and check the first team's available count. Submit for review, mute a seat and hold the channel in turn. Confirm the seat limit is unchanged.
+2. Request two more positions. Check the current and proposed totals as owner, requesting lead and parent. Confirm the employee and an unrelated lead see no pending total in topology. No viewer should receive the reason in this projection.
+3. Restart the Hub, approve once and verify the total refreshes while an existing task stays active. On a narrow screen open the correct team in Work.
+
 ## D07 · Reporting lines and handoff responsibility
 
 1. Give the director a top-level department, a second lead a child team, and assign work to a child employee. Check the direct supervisor and upward path. A director leading the parent appears only once. A missing or cyclic parent should stop the path without inventing a manager.

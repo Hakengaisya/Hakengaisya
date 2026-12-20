@@ -123,6 +123,8 @@
 .company-director, .dept>header {padding: 10px 0;}
 .company-title { flex: 1; min-width: 86px; display: grid; overflow-wrap: anywhere; }
 .dept { border-top: 1px solid var(--hairline); padding-bottom: 8px; }
+.dept[data-focused="true"] > header { background: var(--signal-accent-soft); border-radius: 7px; padding-inline: 8px; }
+.dept[data-focused="true"] { scroll-margin-top: 12px; }
 .dept .dept { margin: 10px 0 0 12px; border-left: 2px solid var(--hairline); padding-left: 12px; }
 .project-goals {
   display: flex;

@@ -42,11 +42,13 @@ type TopologyRoom struct {
 }
 
 type TopologyDepartment struct {
-	ID     string   `json:"id"`
-	Name   string   `json:"name"`
-	Lead   string   `json:"lead"`
-	Parent string   `json:"parent"`
-	Staff  []string `json:"staff"`
+	Capacity  *int     `json:"capacity,omitempty"`
+	Requested int      `json:"requested_capacity,omitempty"`
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Lead      string   `json:"lead"`
+	Parent    string   `json:"parent"`
+	Staff     []string `json:"staff"`
 }
 
 type RetiredInput struct {

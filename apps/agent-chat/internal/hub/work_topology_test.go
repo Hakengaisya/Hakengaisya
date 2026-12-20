@@ -130,6 +130,32 @@ func TestWorkTopologyUsesOnlyVisibleSeatsAndTasks(t *testing.T) {
 	}
 }
 
+func TestWorkTopologyChecksCurrentCapacityAndSupervisor(t *testing.T) {
+	var tb taskBoard
+	if err := json.Unmarshal([]byte(`{"director":"boss","departments":[
+		{"id":"B","parent":"A","lead":"requester","capacity":2,
+		"capacity_request":{"requested_by":"requester","supervisor":"parent","current":2,"requested":4}},
+		{"id":"A","lead":"parent","capacity":1}]}`), &tb); err != nil {
+		t.Fatal(err)
+	}
+	requested := func(member string, work ...string) int {
+		a := &domain.Access{Role: "lead", Seats: map[string]string{"dev": member}, Work: work}
+		return projectTopology(domain.Room{Slug: "dev"}, &tb, nil, a).Departments[0].Requested
+	}
+	if requested("requester") != 4 || requested("parent") != 4 || requested("parent", domain.WorkExecute) != 0 || requested("boss") != 0 {
+		t.Fatal("pending count escaped the two current dispatchers")
+	}
+	tb.Departments[1].Lead = "other"
+	if requested("parent") != 0 || requested("other") != 0 || requested("requester") != 0 {
+		t.Fatal("stale supervisor")
+	}
+	tb.Departments[1].Lead = "parent"
+	*tb.Departments[0].Capacity = 3
+	if requested("parent") != 0 {
+		t.Fatal("stale seat count")
+	}
+}
+
 func TestWorkTopologyDistinguishesRetiredInputAndConfirmedReplacement(t *testing.T) {
 	var tb taskBoard
 	err := json.Unmarshal([]byte(`{"jobs":[
@@ -143,7 +169,7 @@ func TestWorkTopologyDistinguishesRetiredInputAndConfirmedReplacement(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	view := func() domain.TopologyRoom { return projectTopology(domain.Room{Slug: "team"}, &tb, nil) }
+	view := func() domain.TopologyRoom { return projectTopology(domain.Room{Slug: "team"}, &tb, nil, nil) }
 	result := view()
 	if len(result.Tasks) != 5 || result.Tasks[1].ID != "T3" || result.Tasks[3].ID != "T5" {
 		t.Fatalf("unexpected projection: %+v", result.Tasks)
@@ -189,7 +215,7 @@ func TestWorkTopologyOmitsPrivateWaitDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := &domain.TaskWait{Reason: "wake_failed", Detail: "session path", On: "W", Next: "Check the client"}
-	r := projectTopology(domain.Room{Paused: true}, &tb, map[string]*domain.TaskWait{"T3": w})
+	r := projectTopology(domain.Room{Paused: true}, &tb, map[string]*domain.TaskWait{"T3": w}, nil)
 	if !r.Held || r.Tasks[0].Wait.Detail != "" || r.Tasks[0].Wait.Next != w.Next || w.Detail == "" {
 		t.Fatal("unsafe or lossy wait projection")
 	}

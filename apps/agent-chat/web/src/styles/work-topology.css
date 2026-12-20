@@ -106,7 +106,7 @@
 .wt-line > small { white-space: nowrap; }
 .wt-member .wt-line > svg:first-child, .wt-heading > svg:last-child { color: var(--ink-tertiary); }
 .wt-member .wt-state { margin-left: auto; }
-.wt-dept { margin-top: 1px; background: var(--soft); }
+.wt-dept { flex-wrap: wrap; margin-top: 1px; background: var(--soft); }
 .wt-tree summary { cursor: pointer; font-size: 12px; padding: 10px 6px; color: var(--ink-secondary); }
 .wt-job { padding: 7px 8px; border-radius: 6px; flex-wrap: wrap; gap: 5px 9px; color: var(--ink-secondary); }
 .wt-member .wt-job { margin-left: 22px; width: calc(100% - 22px); }
@@ -146,6 +146,12 @@
 .wt-plot svg { position: absolute; inset: 0; fill: none; stroke: var(--ink-tertiary); stroke-width: 1.7; }
 .wt-plot [data-edge="replacement"] { stroke: var(--mint); stroke-dasharray: 2 3; }
 .wt-map-tools span.wt-replacement-key::before { border-color: var(--mint); border-top-style: dotted; }
+.wt-staff { padding: 0 0 10px; border-bottom: 1px solid var(--hairline); }
+.wt-staff strong, .wt-staff small { display: block; }
+.wt-staff dl { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; margin-top: 12px; }
+.wt-staff dt { font-size: 11px; color: var(--ink-tertiary); }
+.wt-staff dd { margin: 0; font-weight: 600; font-size: 17px; }
+.wt-staff .wt-capacity-request { color: var(--gold); }
 .wt-reporting-line { list-style: none; padding: 0; margin: 0; }
 .wt-reporting-line li { position: relative; display: grid; align-items: start; padding: 3px 0 7px 18px; }
 .wt-reporting-line li::before { content: ""; position: absolute; left: 1px; top: 9px;
@@ -226,7 +232,6 @@
   .wt-tree li { padding-left: 11px; }
   .wt-tree li::before { width: 9px; }
   .wt-line { gap: 5px; }
-  .wt-dept { flex-wrap: wrap; }
   .wt-dept strong { max-width: 100%; }
   .wt-member .wt-line small { font-size: 11px; }
   .wt-person { flex-wrap: wrap; gap: 10px; }

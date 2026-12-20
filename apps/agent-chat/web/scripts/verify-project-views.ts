@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { projectSnapshot } from "../src/projectViews.ts";
-import type { Project, Seat, Snapshot } from "../src/workTopology.ts";
+import { accountForOtherChannels, staffCapacity, summarize, type Project, type Seat, type Snapshot } from "../src/workTopology.ts";
 
 function channel(room: string): Project {
   return { room,title:room,director:"",held:false,departments:[],tasks:[] };
@@ -27,6 +27,24 @@ test("project views retain room-scoped seats and count the same invitation only 
   assert.deepEqual(book.people[0].seats.map(s=>s.room),["b"]);
   assert.equal(projectSnapshot(data,""),data);
   assert.equal(data.people[0].seats.length,2);
+});
+
+test("filtered staff totals retain reservations without adding other project details", () => {
+  const source = structuredClone(data);
+  source.rooms[0].tasks.push({id:"T1",title:"Outside",worker:"member-a",state:"working",
+    department:"D1",version:2,from:"",depends_on:[],reviewer:""});
+  const view = projectSnapshot(source,"book");
+  const model = summarize(view,()=>false);
+  accountForOtherChannels(model,summarize(source,()=>false));
+  const p = view.rooms[0];
+  const team = {id:"D1",name:"Review",lead:"lead",parent:"",staff:["member-b"],capacity:2};
+  const capacity = staffCapacity(p,team,model);
+  assert.equal(capacity.reserved,1);
+  assert.equal(capacity.available,0);
+  assert.equal(model.lookup(p,"member-b")?.reservedElsewhere,true);
+  assert.equal(model.lookup(view.rooms[1],"member-c")?.state,"idle");
+  assert.equal(model.jobs.length,0);
+  assert.equal(JSON.stringify(model).includes("Outside"),false);
 });
 
 test("lost projects and server switches cannot rehydrate a former selection", () => {
