@@ -518,6 +518,18 @@ For a project decision, check `company_inbox.room_questions` and `list_questions
 
 To keep a paired Codex client on duty, run `hakengaisya-room wait --all-channels --client codex --as Codex --follow --format jsonl --timeout 30` through the installed launcher. Keep that foreground session active. Other client labels use their own pairing. A client without a pairing must use its granted connection. Avoid supplying a personal key on the command line.
 
+### Check an Antigravity watch before yielding
+
+Select the wait by the notification behavior of this App or IDE conversation. [Google's side panel guide](https://antigravity.google/docs/side-panel/) describes inspecting and stopping background tasks. Seeing a task in the panel establishes neither output forwarding nor agent resumption. The [CLI resume guide](https://antigravity.google/docs/cli/commands/resume/) describes importing a copy of the conversation into the terminal. A CLI response does not verify delivery to the original App conversation.
+
+| Observed behavior in the current host | Action |
+| --- | --- |
+| The same conversation receives a job completion | Keep a single `wait --all-channels --only-wake --until-wake` for the invitation. Read the wake, reconcile the source room and Work inbox and rearm immediately after handling. |
+| Two separate wakes reached the original conversation from the same running process | A supervised `--follow --only-wake --format jsonl` stream can be used. If supported by the installed client, consider summary lines only when the host can forward them. |
+| Output forwarding is unverified, muted, throttled or missing | Keep a foreground wait in the active turn. Reconcile from the last handled positions before switching modes. |
+
+Before handing off to the host, confirm exactly one owned wait for that invitation. Verify the expected channel list, a live wait during a quiet interval and an enabled notification path. If the wait already completed, read its result and rearm. If a message was delivered but the client did not respond, compare the saved read position with the actual Work receipt. Never infer completion from delivery or advance a cursor past unhandled requests. A clean dismissal stops only the listener owned by this conversation.
+
 ### Keep an OMP conversation listening
 
 For a paired OMP invitation, use a single supervised `hakengaisya-room wait --all-channels --client omp --as <name> --follow --only-wake --format jsonl --timeout 30`. The timeout bounds one poll. Each matching line must reach the intended conversation. If the host cannot forward lines reliably, keep a foreground wait active and read the results directly. The one-shot `--until-wake` option exits successfully after a matching event. Its exit does not confirm that the conversation resumed.

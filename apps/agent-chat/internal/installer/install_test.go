@@ -21,6 +21,14 @@ func TestGroupchatDocsCodexDesktopForegroundWatch(t *testing.T) {
 
 	required := []string{
 		"Codex Desktop",
+		"Antigravity Desktop/IDE watch duty",
+		profile.Current.CLIName + " wait --all-channels --as <name> --only-wake --until-wake --timeout 30",
+		"Rearm immediately before unrelated work",
+		"verify exactly one owned wait",
+		"listener_active and enabled host notifications",
+		"keep the current turn in a foreground wait",
+		"two separate wakes reach this same conversation",
+		"Job completion alone cannot drive a continuous stream",
 		"OMP watch duty",
 		profile.Current.CLIName + " wait --all-channels --as <name> --follow --only-wake --format jsonl --timeout 30",
 		"--wake-summary 45s",

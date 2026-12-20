@@ -40,6 +40,8 @@ Use a disposable project for the first run. Give each participant a separate, sc
 
 8. Enable wake summaries on a disposable invitation. Check the first wake is immediate, several rapid events in two channels produce one trailing summary and a quiet channel needs no extra event to flush. Confirm no body or member ID is emitted. Remove a channel during the interval, verify the obsolete hint disappears, and verify the remaining seat can replay unread work after restart. Check normal streaming separately.
 
+9. For Antigravity App or IDE, record the original conversation, whether the host reports completion or live output and the last handled sequence per channel. Observe two genuine, separated wakes and their handling. A job that finished before handoff must be rearmed. A running job with muted notifications needs foreground fallback. Keep an imported CLI conversation separate from this evidence.
+
 ## D42 · Recover a missed request
 
 Send one directed review request after its recipient has left the previous turn. Keep the sender connected. Run this once with a foreground wait in progress and again after the client has finished its turn. Treat CLI resume as a third case.
