@@ -10,6 +10,12 @@ A project can involve several teams working in different channels. A project vie
 
 The selector offers **All projects** and the project views that include at least one channel you can read. The count reflects your visible channels. You can filter further by channel, employee, team or task. The same invitation appears once in People. Availability also respects an execution reservation in another channel visible to you.
 
+## Inspect project history
+
+Select a view, then choose **Project history**. Work history opens with the same authorized channel set. The project and channel selectors can narrow the timeline, decisions, returns, missing logs and employee or team archives. A task number remains local to its channel. The Hub applies the channel filter before the page limit and checks note visibility separately for each record.
+
+Each page uses the current channel membership. If it changes while loading older pages, refresh the timeline to avoid mixing two scopes. Losing access to the last channel removes the project selector entry. Notes and decisions keep the permissions of their original channel.
+
 ## Authority and record identity
 
 The project identifier persists through a rename. Each channel keeps its own Work objective, department hierarchy, task identifiers, delivery evidence, read positions and permissions. An identical ticket number in two channels refers to two separate tasks. Opening one goes to its source channel. Editing a view cannot change invitations, dispatch a worker, sign a delivery or grant access to other channels.

@@ -111,11 +111,15 @@ func (s *Store) SaveProjectView(ctx context.Context, id string, in domain.Projec
 
 // Filter memberships before returning names. A viewer never receives hidden totals or the edit revision.
 func (s *Store) ProjectViews(ctx context.Context, serverID string) ([]domain.ProjectView, error) {
+	return projectViews(ctx, s.reader, serverID)
+}
+
+func projectViews(ctx context.Context, reader roadmapQueryer, serverID string) ([]domain.ProjectView, error) {
 	a := domain.Scope(ctx)
 	if a != nil && a.ServerID != serverID {
 		return nil, domain.NewError(domain.ErrPermissionDenied, "Select an accessible server.", "")
 	}
-	rows, err := s.reader.QueryContext(ctx, `SELECT v.id,v.name,v.revision,COALESCE(r.slug,''),COALESCE(r.min_role,'')
+	rows, err := reader.QueryContext(ctx, `SELECT v.id,v.name,v.revision,COALESCE(r.slug,''),COALESCE(r.min_role,'')
         FROM project_views v LEFT JOIN project_channels c ON v.id=c.project_id
         LEFT JOIN rooms r ON r.slug=c.room_slug AND r.server_id=v.server_id AND r.archived=0
           AND r.channel_type NOT IN ('announcement','roadmap') AND NOT EXISTS(SELECT 1 FROM company_feeds WHERE destination=r.slug)

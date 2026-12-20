@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { FolderKanban, Pencil, Plus } from "lucide-react";
+import { BookOpen, FolderKanban, Pencil, Plus } from "lucide-react";
 import { request } from "../api/client";
 import type { Snapshot } from "../workTopology";
 import type { ProjectView } from "../projectViews";
@@ -9,6 +9,7 @@ import "../styles/project-views.css";
 type Props = {
   data: Snapshot; owner: boolean; active: string; select: (id: string) => void;
   saved: (view: ProjectView) => void;
+  openHistory: (project: string) => void;
 };
 function Editor({ data, original, close, saved }: Pick<Props,"data"|"saved"> & { original?: ProjectView; close: () => void }) {
   const [name, rename] = useState(original?.name ?? "");
@@ -63,7 +64,7 @@ function Editor({ data, original, close, saved }: Pick<Props,"data"|"saved"> & {
   </Dialog>;
 }
 
-export function ProjectViews({data, active, owner, select, saved}: Props) {
+export function ProjectViews({data, active, owner, select, saved, openHistory}: Props) {
   const [editing, edit] = useState<ProjectView | "new">();
   const options = data.projects ?? [];
   const current = options.find(p => p.id === active);
@@ -77,6 +78,9 @@ export function ProjectViews({data, active, owner, select, saved}: Props) {
       </select></label>
       {current && <small>{current.rooms.length} {current.rooms.length === 1 ? "channel" : "channels"}</small>}
     </>}
+    {current && <button type="button" aria-label="Project history" title="Project history" onClick={() => openHistory(current.id)}>
+      <BookOpen size={14}/><span>Project history</span>
+    </button>}
     {owner && <>
       {current && <button type="button" aria-label="Edit project view" title="Edit project view" onClick={() => edit(current)}>
         <Pencil size={14}/><span>Edit</span>

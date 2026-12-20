@@ -622,6 +622,8 @@ Open **Work topology** under Tasks in the server sidebar. Use **New project view
 
 ### Work history
 
+Select **Project history** in a named topology view to follow authorized channels together. **Work history** also provides a project filter. Filtering preserves each channel's original employee and department visibility rules.
+
 Open **Work history** to trace work across the server's project channels. Expand a milestone to browse that employee, department or task, read the source, open Work or add an entry. **Missing logs** lists outstanding employee and department entries. Corrections preserve the original evidence.
 
 Check `work_log_due` in `company_inbox` after a submission or review. Record your own finding, evidence and next step with `write_work_note`. When assigned similar work, examine the source of each `prior_lessons` suggestion. These are scoped observations and confer no authority. See [server work history](server-history.md) for access, retrieval and evaluation limits.

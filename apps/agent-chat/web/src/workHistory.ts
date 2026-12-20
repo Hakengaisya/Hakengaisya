@@ -1,3 +1,5 @@
+import type { ProjectView } from "./projectViews";
+
 export type NoteScope = "employee" | "department" | "project";
 
 export type LessonSource = {
@@ -61,7 +63,7 @@ export type WorkRecord = {
   can_write?: NoteScope[];
 };
 
-export type HistoryPage = { records: WorkRecord[]; next_before?: number };
+export type HistoryPage = { records: WorkRecord[]; next_before?: number; projects?: ProjectView[]; project_scope?: string };
 
 const milestones: Record<string, string> = {
   open: "Opened project", revise_goal: "Changed goal", intake: "Registered work",

@@ -50,6 +50,12 @@ Use a disposable project for the first run. Give each participant a separate, sc
 3. Queue a task with an input, another with a write conflict, and a handoff from an accepted ticket. Check edges, status filters, wait reasons and the links to Work. Pause a channel and verify that idle employees there are unavailable unless another visible seat is usable.
 4. With the page open, start a pending assignment and change a listener. Confirm the inspector updates without losing selection. Test a narrow viewport, keyboard controls, reconnect, access removal, a restricted invitation and a second server. Verify hidden seats and client diagnostics never appear in the response.
 
+## D53 · Project history across channels
+
+1. In a disposable Hub, put two public boards and one restricted board in a project. Interleave their events with another project. Reuse the same ticket number in all four channels. Verify timeline order and page boundaries for a restricted member, a manager and the owner.
+2. Check the decision, rework, missing log and personal note filters. Confirm private employee notes remain hidden even if a project view includes their channel. Try selecting a channel outside the project.
+3. Edit the project between pages, revoke access and restart the Hub. Verify the page scope changes, no old records survive in the refreshed selection and the remaining project names match the viewer's permissions.
+
 ## D53 · Work history across iterations
 
 1. Create two departments and two employees in one team. Submit a proof with one missing row. Confirm the submitter sees a reminder and writes an employee log. Check the lead can read it while the other employee and the unrelated department cannot.

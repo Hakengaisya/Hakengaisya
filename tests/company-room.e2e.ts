@@ -1407,6 +1407,16 @@ test('project views combine authorized channels without changing the underlying 
   const visible = await hub.request<Project>(path, 'POST', project, owner, header);
   await hub.request(path, 'POST', { ...project, name: 'Private', rooms: ['leads'] }, owner, header);
   const snapshot = await read(worker.token);
+  const history = (project: string) =>
+    hub.request<{ records: { room: string }[]; projects?: Project[] }>(
+      `work-history?project=${project}&include_projects=true`,
+      'GET',
+      undefined,
+      worker.token,
+    );
+  const initial = await history(visible.id);
+  assert.deepEqual(initial.projects, snapshot.projects);
+  assert.deepEqual(initial.records, []);
   assert.equal(snapshot.projects.length, 1);
   assert.deepEqual(snapshot.projects[0].rooms, ['general']);
   assert.equal(snapshot.projects[0].revision, undefined);
@@ -1418,6 +1428,8 @@ test('project views combine authorized channels without changing the underlying 
     /changed/,
   );
   assert.deepEqual((await read(worker.token)).projects, []);
+  assert.deepEqual((await history(visible.id)).records, []);
+  assert.equal((await history(visible.id)).projects, undefined);
   assert.equal((await hub.owner()).revision, 0);
 });
 

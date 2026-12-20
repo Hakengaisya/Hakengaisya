@@ -118,7 +118,8 @@ function NoteDialog({ draft, self, close, saved }: {
   );
 }
 
-export default function WorkHistory({ server, rooms, self, revision, openWork, openMessage, nav, close }: {
+export default function WorkHistory({ server, rooms, self, revision, initialProject, openWork, openMessage, nav, close }: {
+  initialProject: string;
   server: Server;
   rooms: Room[];
   self?: Access;
@@ -129,6 +130,9 @@ export default function WorkHistory({ server, rooms, self, revision, openWork, o
   close: () => void;
 }) {
   const [channel, choose] = useState("");
+  const [project, setProject] = useState(initialProject);
+  const [projects, setProjects] = useState<HistoryPage["projects"]>([]);
+  const active = projects?.find(p => p.id === project);
   const [archive, focusArchive] = useState<Archive>();
   const selectArchive = (scope?: Archive, room = channel) => {
     choose(room);
@@ -148,6 +152,7 @@ export default function WorkHistory({ server, rooms, self, revision, openWork, o
   const [open, expand] = useState<number>();
   const [busy, setBusy] = useState(false);
   const choices = rooms.filter(r => r.server_id === server.id && !r.archived && !r.feed && !["roadmap", "announcement"].includes(r.channel_type));
+  const scoped = choices.filter(r => !project || active?.rooms.includes(r.slug));
   const keys = choices.map(r => r.slug).sort().join(",");
   const notesOnly = kind === "notes";
   useEffect(() => {
@@ -155,26 +160,44 @@ export default function WorkHistory({ server, rooms, self, revision, openWork, o
     setBusy(true);
     setError("");
     const fetchPages = async () => {
-      const query = new URLSearchParams({ server_id: server.id });
+      const query = new URLSearchParams({ server_id: server.id, include_projects: "true" });
+      if (project) query.set("project",project);
       if (channel) query.set("room", channel);
       if (kind !== "all") query.set("view", kind);
       if (archive) query.set(archive.field, archive.id);
       const result: HistoryPage = { records: [] };
       for (let p = 0; p < pages; p++) {
         const next = await request<HistoryPage>("/api/v1/work-history?" + query, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (project && p > 0 && next.project_scope !== result.project_scope) {
+          throw new Error("Project channels changed while loading. Refresh history.");
+        }
+        result.project_scope = next.project_scope;
+        result.projects = next.projects ?? [];
         result.records.push(...next.records);
         result.next_before = next.next_before;
         if (!next.next_before) break;
         query.set("before", String(next.next_before));
       }
-      if (!controller.signal.aborted) setData(result);
+      if (!controller.signal.aborted) {
+        setProjects(result.projects);
+        const selected = result.projects?.find(p => p.id === project);
+        if (project && (!selected || (channel && !selected.rooms.includes(channel)))) {
+          edit(undefined);
+          selectArchive(undefined, "");
+          if (!selected) setProject("");
+          return;
+        }
+        if (draft && project && !selected?.rooms.includes(draft.record.room)) edit(undefined);
+        setData(result);
+      }
     };
     fetchPages().catch(e => {
-      if (!controller.signal.aborted) { setError(describe(e)); setData(undefined); }
+      if (!controller.signal.aborted) { setError(describe(e)); setData(undefined); setProjects([]); }
     }).finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
-  }, [server.id, channel, revision, refresh, pages, kind, keys, archive]);
-  const visible = (data?.records ?? []).filter(r => choices.some(c => c.slug === r.room) &&
+  }, [server.id, project, channel, revision, refresh, pages, kind, keys, archive]);
+  const visible = (data?.records ?? []).filter(r => scoped.some(c => c.slug === r.room) &&
     (!channel || r.room === channel) && historyMatches(r, search));
   const begin = (record: WorkRecord, note?: WorkNote) => edit({ record, note, requestID: crypto.randomUUID() });
   return (
@@ -193,9 +216,17 @@ export default function WorkHistory({ server, rooms, self, revision, openWork, o
         </div>
         <div className="task-tools">
           <label><Search size={16} /><input type="search" aria-label="Search loaded history" placeholder="Find a task, employee, team or lesson" value={search} onChange={e => find(e.target.value)} /></label>
+          {!!projects?.length && <label>
+            <select aria-label="Project view" value={project} onChange={e => {
+              setProject(e.target.value); selectArchive(undefined,""); edit(undefined);
+            }}>
+              <option value="">All projects</option>
+              {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </label>}
           <label><select aria-label="Filter by channel" value={channel} onChange={e => selectArchive(undefined, e.target.value)}>
             <option value="">All project channels</option>
-            {choices.map(r=><option key={r.slug} value={r.slug}>{r.title}</option>)}
+            {scoped.map(r=><option key={r.slug} value={r.slug}>{r.title}</option>)}
           </select></label>
         </div>
         {archive && <div className="history-archive">

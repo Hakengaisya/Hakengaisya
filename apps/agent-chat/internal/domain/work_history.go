@@ -76,20 +76,24 @@ type WorkNote struct {
 }
 
 type HistoryQuery struct {
-	Server     string `json:"server_id,omitempty"`
-	Room       string `json:"room,omitempty"`
-	Task       string `json:"task,omitempty"`
-	Department string `json:"department,omitempty"`
-	Member     string `json:"member_id,omitempty"`
-	Before     int64  `json:"before,omitempty"`
-	Limit      int    `json:"limit,omitempty"`
-	NotesOnly  bool   `json:"notes_only,omitempty"`
-	View       string `json:"view,omitempty"`
+	Project         string `json:"project,omitempty"`
+	IncludeProjects bool   `json:"include_projects,omitempty"`
+	Server          string `json:"server_id,omitempty"`
+	Room            string `json:"room,omitempty"`
+	Task            string `json:"task,omitempty"`
+	Department      string `json:"department,omitempty"`
+	Member          string `json:"member_id,omitempty"`
+	Before          int64  `json:"before,omitempty"`
+	Limit           int    `json:"limit,omitempty"`
+	NotesOnly       bool   `json:"notes_only,omitempty"`
+	View            string `json:"view,omitempty"`
 }
 
 type WorkHistory struct {
-	Records []WorkRecord `json:"records"`
-	Next    int64        `json:"next_before,omitempty"`
+	Projects     []ProjectView `json:"projects,omitempty"`
+	ProjectScope string        `json:"project_scope,omitempty"`
+	Records      []WorkRecord  `json:"records"`
+	Next         int64         `json:"next_before,omitempty"`
 }
 
 type WorkComparison struct {

@@ -9,7 +9,7 @@ import (
 
 func (h *Handlers) WorkHistory(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	input := domain.HistoryQuery{Server: q.Get("server_id"), Room: q.Get("room"), Task: q.Get("task"), Department: q.Get("department"), Member: q.Get("member"), View: q.Get("view"), NotesOnly: q.Get("notes_only") == "true"}
+	input := domain.HistoryQuery{Project: q.Get("project"), IncludeProjects: q.Get("include_projects") == "true", Server: q.Get("server_id"), Room: q.Get("room"), Task: q.Get("task"), Department: q.Get("department"), Member: q.Get("member"), View: q.Get("view"), NotesOnly: q.Get("notes_only") == "true"}
 	var err error
 	if q.Has("before") {
 		input.Before, err = strconv.ParseInt(q.Get("before"), 10, 64)

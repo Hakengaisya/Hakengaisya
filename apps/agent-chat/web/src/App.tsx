@@ -217,6 +217,7 @@ export const App: React.FC = () => {
   const [work, setWork] = useState(false);
   const [workspacePage, setWorkspacePage] = useState<"tasks" | "usage" | "history" | "topology" | "models" | null>(null);
   const refreshTopology = useRef<(() => void) | undefined>(undefined);
+  const [historyProject, setHistoryProject] = useState("");
   const showServerPage = workspacePage !== null;
   const [taskFocus, setTaskFocus] = useState<string>();
   const [roadmapFocus, setRoadmapFocus] = useState<string>();
@@ -1603,7 +1604,7 @@ export const App: React.FC = () => {
         onModels={owner && meta?.token_required ? () => setWorkspacePage("models") : undefined}
         onTopology={() => setWorkspacePage("topology")}
         history={workspacePage === "history"}
-        onHistory={() => setWorkspacePage("history")}
+        onHistory={() => { setHistoryProject(""); setWorkspacePage("history"); }}
         onTasks={() => setWorkspacePage("tasks")}
         onUsage={() => setWorkspacePage("usage")}
         onAppSettings={() => setShowAppSettings(true)}
@@ -1685,13 +1686,15 @@ export const App: React.FC = () => {
           </React.Suspense>
         ) : workspacePage === "topology" ? (
           <React.Suspense fallback={<p role="status">Loading work topology…</p>}>
-            <WorkTopology owner={owner && !!meta?.token_required} key={JSON.stringify([server.id, self?.id, self?.role, self?.seats, self?.work])}
+            <WorkTopology openHistory={project => { setHistoryProject(project); setWorkspacePage("history"); }}
+              owner={owner && !!meta?.token_required} key={JSON.stringify([server.id, self?.id, self?.role, self?.seats, self?.work])}
               server={server} revision={boardRefresh + roadmapReconnect} refresh={refreshTopology}
               nav={() => setNavOpen(true)} close={() => setWorkspacePage(null)} openWork={openProjectTask} />
           </React.Suspense>
         ) : workspacePage === "history" ? (
           <React.Suspense fallback={<p role="status">Loading work history…</p>}>
-            <WorkHistory key={JSON.stringify([server.id, self?.id, self?.role, self?.seats, self?.work])}
+            <WorkHistory initialProject={historyProject}
+              key={JSON.stringify([server.id, self?.id, self?.role, self?.seats, self?.work, historyProject])}
               server={server} rooms={rooms} self={self} revision={boardRefresh + roadmapReconnect}
               nav={() => setNavOpen(true)} close={() => setWorkspacePage(null)} openWork={openProjectTask}
               openMessage={openChatMessage} />

@@ -43,6 +43,45 @@ func (s *Store) WorkHistory(ctx context.Context, q domain.HistoryQuery, actor, s
 	query := recordSelect + ` AND r.server_id=? AND r.channel_type NOT IN ('announcement','roadmap')
         AND NOT EXISTS(SELECT 1 FROM company_feeds f WHERE f.destination=r.slug)`
 	args := []any{q.Server}
+	if q.IncludeProjects || q.Project != "" {
+		if actor != "" {
+			return empty, historyDenied()
+		}
+		if a := domain.Scope(ctx); a != nil {
+			var valid bool
+			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM workspace_access WHERE id=? AND server_id=? AND digest=? AND role=?)`,
+				a.ID, a.ServerID, a.Digest, a.Role).Scan(&valid); err != nil {
+				return empty, err
+			}
+			if !valid {
+				return empty, historyDenied()
+			}
+		}
+		projects, err := projectViews(ctx, tx, q.Server)
+		if err != nil {
+			return empty, err
+		}
+		if q.IncludeProjects {
+			out.Projects = projects
+		}
+		if q.Project != "" {
+			var visible []string
+			for _, p := range projects {
+				if p.ID == q.Project {
+					visible = p.Rooms
+					break
+				}
+			}
+			if len(visible) == 0 {
+				return out, nil
+			}
+			// Bind pagination to the visible channel set, never a hidden membership revision.
+			out.ProjectScope = domain.KeyHash(q.Server + "/" + q.Project + "/" + strings.Join(visible, ","))[:24]
+			channels, _ := json.Marshal(visible)
+			query += " AND w.room IN (SELECT value FROM json_each(?))"
+			args = append(args, string(channels))
+		}
+	}
 	if q.Room != "" {
 		query += " AND w.room=?"
 		args = append(args, q.Room)

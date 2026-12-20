@@ -2,6 +2,8 @@ package hub
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
@@ -23,7 +25,18 @@ func (s *Service) WorkHistory(ctx context.Context, q domain.HistoryQuery, actor,
 			q.Server = room.ServerID
 		}
 	}
-	return s.store.WorkHistory(ctx, q, actor, session)
+	out, err := s.store.WorkHistory(ctx, q, actor, session)
+	if err != nil {
+		return domain.WorkHistory{}, err
+	}
+	if a := domain.Scope(ctx); a != nil && (q.IncludeProjects || q.Project != "") {
+		fresh, err := s.ResolveAccess(ctx, a.Digest)
+		if err != nil || fresh.ID != a.ID || fresh.Role != a.Role || fresh.ServerID != a.ServerID ||
+			!maps.Equal(fresh.Seats, a.Seats) || !maps.Equal(fresh.Writable, a.Writable) || !slices.Equal(fresh.Work, a.Work) {
+			return domain.WorkHistory{}, domain.NewError(domain.ErrPermissionDenied, "Your project access changed. Refresh history.", "")
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) AppendWorkNote(ctx context.Context, room, actor, session string, in domain.NoteInput) (domain.WorkNote, error) {

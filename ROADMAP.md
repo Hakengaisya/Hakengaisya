@@ -44,6 +44,7 @@ A project owner should be able to change one assignment while the rest of the te
 | Priority | Item | Observable result |
 | --- | --- | --- |
 | P0 | CLI diagnostics | Keep bearer values outside printable flag metadata. Check help and invalid arguments across token-bearing commands with disposable credentials. See [CLI diagnostics](docs/company-rooms.md#handling-cli-diagnostics). |
+| P0 | D53, project history | [History by project](docs/project-views.md#inspect-project-history) follows the current authorized project membership across pages. Preserve record-level and note-level access in each channel. |
 | P0 | D04, project views | Group active channels in the [Work topology](docs/project-views.md). A viewer only sees their own authorized slice. Board authority, reviews and task IDs stay in each source channel. |
 | P0 | D48, Work comparisons | [Compare handoffs and revisions](docs/company-rooms.md#comparing-handoffs-and-revisions) within a channel. Inspect declared scope, evidence and pending stop status. Live repository diffs and runtime previews remain separate work. |
 | P0 | D12, delivery drafts | The [planning inbox and roadmap form](docs/company-rooms.md#continuing-work-on-a-quiet-channel) surface unchecked steps with parent context and duplicate warnings. A lead supplies scope, staffing and acceptance. Multi-stage project planning remains open. |
