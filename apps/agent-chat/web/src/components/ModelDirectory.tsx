@@ -1,16 +1,54 @@
-import { useEffect, useState, type RefObject } from "react";
-import { Bot, ChevronDown, Hash, Layers3, Menu, Radio, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { ArrowUpRight, Bot, ChevronDown, Hash, Layers3, Menu, Radio, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
 import { request } from "../api/client";
-import { clientTitle, connection, matchModel, removalPreview, restrictions, turnUsage, workload, workSummary, type Inventory, type ModelEntry, type ModelSeat } from "../modelDirectory";
-import type { Directory } from "../types/domain";
+import { clientTitle, connection, handoffRoom, matchModel, removalPreview, restrictions, turnUsage, workload, workSummary, type Inventory, type ModelEntry, type ModelSeat } from "../modelDirectory";
+import type { Directory, Room } from "../types/domain";
 import { posting } from "../workRoles";
 import "../styles/model-directory.css";
 
 const views = { all: "All connections", invitation: "Invitations", local: "Local agents" } as const;
 type View = keyof typeof views;
 
-function AccessPreview({entry}:{entry:ModelEntry}) {
+type Navigation = { rooms: Room[]; openWork: (slug:string) => void };
+
+function AccessPreview({entry,rooms,openWork}:Navigation & {entry:ModelEntry}) {
   const [room,select] = useState("");
+  const [checking, check] = useState("");
+  const [error, fail] = useState("");
+  const pending = useRef<AbortController | undefined>(undefined);
+  const latest = useRef({entry,rooms,openWork});
+  useLayoutEffect(() => { latest.current = {entry,rooms,openWork}; }, [entry,rooms,openWork]);
+  const cancel = () => {
+    pending.current?.abort();
+    pending.current = undefined;
+  };
+  useLayoutEffect(() => cancel, []);
+  const visit = async (target: string) => {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    check(target);
+    fail("");
+    try {
+      const next = await request<Inventory>("/api/v1/model-directory", {cache:"no-store",signal:controller.signal});
+      if (controller.signal.aborted) return;
+      const current = next.entries.find(e => e.id === entry.id && e.server_id === entry.server_id);
+      const seat = current && removalPreview(current,room || undefined)?.review.find(s => s.room === target);
+      const visible = latest.current;
+      const shown = removalPreview(visible.entry,room || undefined)?.review.find(s => s.room === target);
+      if (current && seat && shown && handoffRoom(current,seat,visible.rooms) === target &&
+          handoffRoom(visible.entry,shown,visible.rooms) === target) {
+        visible.openWork(target);
+      } else fail("This handoff changed. Refresh the directory and check the current channel.");
+    } catch {
+      if (!controller.signal.aborted) fail("Could not verify this handoff. Refresh the directory and try again.");
+    } finally {
+      if (pending.current === controller) {
+        pending.current = undefined;
+        check("");
+      }
+    }
+  };
   const channels = entry.seats.filter(s => s.access_kind === "direct");
   const impact = removalPreview(entry,room || undefined);
   const byRoom = new Map(channels.map(s => [s.room,s]));
@@ -20,11 +58,13 @@ function AccessPreview({entry}:{entry:ModelEntry}) {
       : source ? "Feed for " + source.channel : "#" + seat.room;
     return <li key={seat.room}>{seat.channel} <small>· {relation}</small></li>;
   };
-  return <details className="md-preview">
+  return <details className="md-preview" onToggle={e => {
+    if (!e.currentTarget.open) { cancel(); check(""); fail(""); }
+  }}>
     <summary>Preview access removal</summary>
     <div className="md-scope">
       <label>Preview removing
-        <select value={room} onChange={e => select(e.target.value)}>
+        <select value={room} onChange={e => { cancel(); check(""); fail(""); select(e.target.value); }}>
           <option value="">Entire invitation</option>
           {channels.length > 1 && channels.map(s =>
             <option key={s.room} value={s.room}>{s.channel} · #{s.room}</option>)}
@@ -42,9 +82,18 @@ function AccessPreview({entry}:{entry:ModelEntry}) {
         </div>
         {impact.review.length > 0 && <section className="md-handoff">
           <strong>Check handoffs</strong>
-          {impact.review.map(s => <p key={s.room}>
-            {s.channel} · {[s.positions?.map(p => ({director:"Director",lead:"Lead",staff:"Staff"})[p]).join(" / "),workSummary(s)].filter(Boolean).join(" · ")}
-          </p>)}
+          {impact.review.map(s => {
+            const target = handoffRoom(entry,s,rooms);
+            const roles = s.positions?.map(p => ({director:"Director",lead:"Lead",staff:"Staff"})[p]).join(" / ");
+            return <div className="md-handoff-row" key={s.room}>
+              <span>{s.channel}<small>{[roles,workSummary(s)].filter(Boolean).join(" · ")}</small></span>
+              {target ? <button type="button" disabled={!!checking} onClick={() => void visit(target)}
+                aria-label={"Open " + s.channel + " in Work on " + entry.server + " #" + target}>
+                {checking === target ? "Checking…" : "Open Work"}<ArrowUpRight size={14}/>
+              </button> : <small>Channel unavailable</small>}
+            </div>;
+          })}
+          {error && <p role="alert">{error}</p>}
           <small>Access removal leaves Work responsibilities in place. Plan the handoff in Work.</small>
         </section>}
         <small>Preview only · {entry.server} · No access has changed.</small>
@@ -53,7 +102,7 @@ function AccessPreview({entry}:{entry:ModelEntry}) {
   </details>;
 }
 
-function Entry({ entry: e, selected, toggle }: { entry: ModelEntry; selected: boolean; toggle: () => void }) {
+function Entry({ entry: e, selected, toggle, rooms, openWork }: Navigation & { entry: ModelEntry; selected: boolean; toggle: () => void }) {
   const { clients, models, state } = connection(e);
   const load = workload(e.seats);
   const name = e.name || "Unclaimed invitation";
@@ -84,7 +133,7 @@ function Entry({ entry: e, selected, toggle }: { entry: ModelEntry; selected: bo
           : "Model and provider unknown. A client name or invitation cannot identify the model."}</span>
       </div>
       {e.kind === "invitation" && e.seats.length > 0 &&
-        <AccessPreview key={JSON.stringify(e.seats.map(s => [s.room,s.access_kind,s.source_room]))} entry={e}/>}
+        <AccessPreview key={JSON.stringify(e.seats.map(s => [s.room,s.access_kind,s.source_room]))} entry={e} rooms={rooms} openWork={openWork}/>}
       <h3>Channel access</h3>
       {!e.seats.length && <p>No current seats on this server.</p>}
       {e.seats.map(s => <section className="md-seat" key={s.room}>
@@ -102,7 +151,7 @@ function Entry({ entry: e, selected, toggle }: { entry: ModelEntry; selected: bo
   </article>;
 }
 
-export default function ModelDirectory({ directory, revision, refresh, nav, close }: {
+export default function ModelDirectory({ directory, revision, refresh, nav, close, rooms, openWork }: Navigation & {
   directory: Directory; revision: number; refresh: RefObject<(() => void) | undefined>;
   nav: () => void; close: () => void;
 }) {
@@ -178,7 +227,7 @@ export default function ModelDirectory({ directory, revision, refresh, nav, clos
       {!data && busy && <p role="status">Loading connections…</p>}
       {data && (filtered.length ? <>
         <div className="md-head" aria-hidden="true"><span>Connection</span><span>Model & client</span><span>Server</span><span>Presence</span></div>
-        {filtered.map(e => <Entry key={e.id} entry={e} selected={open === e.id} toggle={() => expand(open === e.id ? "" : e.id)}/>)}
+        {filtered.map(e => <Entry key={e.id} entry={e} rooms={rooms} openWork={openWork} selected={open === e.id} toggle={() => expand(open === e.id ? "" : e.id)}/>)}
         <p className="md-foot">Read only · A connection shows its own server permissions. Model names reflect saved settings where available.</p>
       </> : <div className="task-empty"><Layers3/><h2>{data.entries.length ? "No matching connections" : "No model connections yet"}</h2>
         {data.entries.length > 0 ? <button onClick={() => { find(""); setServer(""); setView("all"); }}>Clear filters</button>

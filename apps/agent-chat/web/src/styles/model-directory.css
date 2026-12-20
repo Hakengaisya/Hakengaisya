@@ -57,7 +57,16 @@
 .md-scope small { font-size: 12px; color: var(--ink-tertiary); }
 .md-handoff { padding: 8px 12px; border-left: 2px solid var(--gold); background: var(--room-well); }
 .md-handoff strong { color: var(--gold); }
-.md-handoff p, .md-impact p { margin: 4px 0; }
+.md-impact p { margin: 4px 0; }
+.md-handoff-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 4px 14px; padding-block: 7px; }
+.md-handoff-row + .md-handoff-row { border-top: 1px solid var(--hairline); }
+.md-handoff-row span { min-width: 0; overflow-wrap: anywhere; color: var(--ink-primary); }
+.md-handoff-row span small { display: block; }
+.md-handoff-row button { display: inline-flex; min-height: 36px; align-items: center; gap: 5px; padding: 6px 10px;
+  font-weight: 580; font-size: 12px; color: var(--signal-accent); border-radius: 6px; background: var(--signal-accent-soft); }
+.md-handoff-row button:hover { text-decoration: underline; }
+.md-handoff-row button:focus-visible { outline: 2px solid var(--signal-accent); }
 .md-foot { padding: 16px 0; }
 @container (max-width: 700px) {
   .md-head, .md-time { display: none; }

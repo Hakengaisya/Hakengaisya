@@ -1,7 +1,7 @@
 import test from "node:test";
 import { posting } from "../src/workRoles.ts";
 import assert from "node:assert/strict";
-import { connection, matchModel, removalPreview, restrictions, turnUsage, workload, workSummary, type ModelEntry, type ModelSeat } from "../src/modelDirectory.ts";
+import { connection, handoffRoom, matchModel, removalPreview, restrictions, turnUsage, workload, workSummary, type ModelEntry, type ModelSeat } from "../src/modelDirectory.ts";
 
 const seat: ModelSeat = { room:"art", channel:"Editorial", channel_type:"work", client:"codex",
   status:"listening", listener:false, muted:false, held:false, bound:true, writable:true,
@@ -32,6 +32,32 @@ test("removing one direct channel affects its dedicated feeds and preserves the 
   assert.equal(removalPreview({...e,seats:[active,feed("stale","absent")]}),undefined);
   assert.equal(removalPreview(entry),undefined);
   assert.deepEqual(seats,before);
+});
+
+test("handoff links match a current board by server and room, never by title", () => {
+  const direct:ModelSeat = {...seat,access_kind:"direct",positions:["lead"]};
+  const current = {...entry,seats:[direct]};
+  const board = {slug:direct.room,server_id:entry.server_id,channel_type:"work" as const,archived:false};
+  assert.equal(handoffRoom(current,direct,[board]),board.slug);
+  assert.equal(handoffRoom(current,direct,[]),undefined);
+  assert.equal(handoffRoom(current,direct,[board,board]),undefined);
+  assert.equal(handoffRoom({...current,kind:"local"},direct,[board]),undefined);
+  assert.equal(handoffRoom({...current,server_id:"outside"},direct,[board]),undefined);
+  assert.equal(handoffRoom({...current,seats:[]},direct,[board]),undefined);
+  for (const changed of [{archived:true},{slug:"other"},{server_id:"private"},{channel_type:"review" as const},
+    {feed:{source:direct.room,purpose:"progress" as const}}]) {
+    assert.equal(handoffRoom(current,direct,[{...board,...changed}]),undefined);
+  }
+  for (const channel_type of ["discussion","management","review","work","announcement","roadmap"] as const) {
+    const target = {...direct,channel_type};
+    assert.equal(handoffRoom({...current,seats:[target]},target,[{...board,channel_type}]),
+      channel_type === "roadmap" || channel_type === "announcement" ? undefined : board.slug);
+  }
+  for (const changed of [{access_kind:"project_feed" as const},{access_kind:"shared_feed" as const},
+    {source_room:"other"},{work_channel:false}]) {
+    const target = {...direct,...changed};
+    assert.equal(handoffRoom({...current,seats:[target]},target,[board]),undefined);
+  }
 });
 
 test("an idle leadership position and unknown Work status still need inspection", () => {

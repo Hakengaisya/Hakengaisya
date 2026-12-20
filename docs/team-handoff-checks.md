@@ -49,6 +49,7 @@ Use a disposable project for the first run. Give each participant a separate, sc
 1. In an isolated Hub, give one invitation two direct channels. Give one project dedicated feeds and keep the server's shared pair. Open its owner-only preview. Removing that project should show its own feeds under **Would lose access** and the other channel and shared pair under **Would keep access**.
 2. Check a director who also leads a team, a worker with an outstanding review and a second server with the same display name. Only affected positions should appear. Select the entire invitation, a single direct channel and a local agent. Check the last-channel case on a narrow display.
 3. Verify no write request, wake, role change or board revision during inspection. Fold the dedicated feeds in the fixture. Confirm the stale preview closes and the refreshed channel set survives restart.
+4. Use matching employee and channel names on two servers. Open the affected Work board from each preview and confirm the server and channel. Test a director with no open tasks. Remove an invitation from the fixture snapshot or switch the preview selection while the check is pending. The old link must not navigate. Verify no grant, task or client change.
 
 ## D54 · Model directory and current work
 

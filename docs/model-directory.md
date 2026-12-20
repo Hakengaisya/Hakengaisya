@@ -20,7 +20,7 @@ The directory and invitation preview use the same channel labels. Both shared an
 
 Expand an invitation and choose **Preview access removal**. Select a direct channel to see the access it carries, including its dedicated progress and review feeds. Server-wide feeds remain while the invitation has another direct channel. With one direct channel left, the preview offers only **Entire invitation**. Other invitations stay outside the preview, including same-name entries on other servers.
 
-**Check handoffs** lists affected director, lead and staff positions, outstanding assignments, replacements and direct reviews. An employee may still hold a leadership position with no open tasks. Access removal can leave an offline position on the Work board. Arrange any handoff separately. The preview has no save or revoke action, and it lists only the currently visible seats. Changes to live channel membership reset the preview.
+**Check handoffs** lists affected director, lead and staff positions, outstanding assignments, replacements and direct reviews. An employee may still hold a leadership position with no open tasks. Access removal can leave an offline position on the Work board. Choose **Open Work** to inspect the original channel on its own server. The directory checks the selected invitation and affected channel again before opening the board. A missing or changed destination keeps you in the preview. Changing the preview selection cancels a pending check. Arrange any handoff separately. The preview has no save or revoke action, and it lists only the currently visible seats. Changes to live channel membership reset the preview.
 
 ## Proposed shared directory
 

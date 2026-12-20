@@ -1698,7 +1698,7 @@ export const App: React.FC = () => {
         {workspacePage === "models" && owner && meta?.token_required ? (
           <React.Suspense fallback={<p role="status">Loading model directory…</p>}>
             <ModelDirectory key={server.id} revision={boardRefresh + roadmapReconnect} refresh={refreshTopology}
-              directory={directory} nav={() => setNavOpen(true)} close={() => setWorkspacePage(null)} />
+              directory={directory} rooms={rooms} openWork={openProjectTask} nav={() => setNavOpen(true)} close={() => setWorkspacePage(null)} />
           </React.Suspense>
         ) : workspacePage === "topology" ? (
           <React.Suspense fallback={<p role="status">Loading work topology…</p>}>

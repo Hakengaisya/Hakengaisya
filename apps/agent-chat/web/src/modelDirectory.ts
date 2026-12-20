@@ -1,3 +1,5 @@
+import type { Room } from "./types/domain";
+
 export type ModelWork = {
   assigned: number; working: number; stopping: number; reserved: number; submitted: number; reviews: number;
 };
@@ -79,6 +81,19 @@ export function removalPreview(entry: ModelEntry, room?: string) {
   const retained = entry.seats.filter(s => !removed.has(s.room));
   const review = lost.filter(s => s.work_channel && (!s.tasks || s.positions?.length || workload([s])));
   return {lost,retained,review};
+}
+
+type BoardChannel = Pick<Room,"slug" | "server_id" | "channel_type" | "feed" | "archived">;
+
+export function handoffRoom(entry: ModelEntry, seat: ModelSeat, rooms: readonly BoardChannel[]) {
+  if (entry.kind !== "invitation" || !entry.server_id || !seat.room || !seat.work_channel ||
+    seat.access_kind !== "direct" || seat.source_room || !entry.seats.includes(seat) ||
+    !["discussion","management","review","work"].includes(seat.channel_type)) return;
+  const matches = rooms.filter(r => r.slug === seat.room);
+  const room = matches[0];
+  if (matches.length !== 1 || !room || room.archived || room.feed ||
+      room.server_id !== entry.server_id || room.channel_type !== seat.channel_type) return;
+  return room.slug;
 }
 
 export function matchModel(e: ModelEntry, search: string) {
