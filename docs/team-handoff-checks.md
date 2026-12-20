@@ -34,6 +34,9 @@ Use a disposable project for the first run. Give each participant a separate, sc
 4. While an employee waits for a room answer, open the exact question from Work. Check the message sequence separately from the task notice. Confirm the answer leaves the dispatch intact. Remove dispatch from a supervisor but retain review. A follow-up should fail while the assigned review still succeeds.
 5. Verify the People panel on desktop and a narrow viewport. Keep a live Desktop turn and a resume after the turn ended as separate tests. A browser check or MCP fixture does not prove either.
 
+6. In a disposable Hub, use an invitation with two channels. Let a one-shot wait exit on a targeted message without marking it read. Start a continuous wait and verify the unacknowledged event returns. Mark just that sequence read. Send a wake to each channel and verify the same stream reports both and the read positions remain independent.
+7. In a supervised client, compare a real notification with the correct conversation's reply or receipt. Check the notification rule separately from process health. Never infer that a completed turn resumed from the CLI test.
+
 ## D42 · Recover a missed request
 
 Send one directed review request after its recipient has left the previous turn. Keep the sender connected. Run this once with a foreground wait in progress and again after the client has finished its turn. Treat CLI resume as a third case.

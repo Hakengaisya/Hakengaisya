@@ -21,6 +21,11 @@ func TestGroupchatDocsCodexDesktopForegroundWatch(t *testing.T) {
 
 	required := []string{
 		"Codex Desktop",
+		"OMP watch duty",
+		profile.Current.CLIName + " wait --all-channels --as <name> --follow --only-wake --format jsonl --timeout 30",
+		"processed cursor per channel",
+		"muted or rate-limited notifications",
+		"Do not depend on job completion",
 		"Scope boundary",
 		"%LOCALAPPDATA%\\Programs\\" + profile.Current.AppName + "\\" + profile.Current.CLIName + ".exe",
 		"version --json",
@@ -51,6 +56,9 @@ func TestGroupchatDocsCodexDesktopForegroundWatch(t *testing.T) {
 
 	for _, doc := range docs {
 		t.Run(doc.name, func(t *testing.T) {
+			if strings.Contains(doc.text, "**Antigravity Desktop/IDE**, OMP)") {
+				t.Fatalf("OMP still has one-shot guidance in %s", doc.name)
+			}
 			if strings.Contains(doc.text, "Codex CLI / Codex Desktop") {
 				t.Fatalf("found contradictory Codex Desktop auto_wake grouping in %s", doc.name)
 			}

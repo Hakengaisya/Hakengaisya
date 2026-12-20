@@ -516,6 +516,16 @@ For a project decision, check `company_inbox.room_questions` and `list_questions
 
 To keep a paired Codex client on duty, run `hakengaisya-room wait --all-channels --client codex --as Codex --follow --format jsonl --timeout 30` through the installed launcher. Keep that foreground session active. Other client labels use their own pairing. A client without a pairing must use its granted connection. Avoid supplying a personal key on the command line.
 
+### Keep an OMP conversation listening
+
+For a paired OMP invitation, use a single supervised `hakengaisya-room wait --all-channels --client omp --as <name> --follow --only-wake --format jsonl --timeout 30`. The timeout bounds one poll. Each matching line must reach the intended conversation. If the host cannot forward lines reliably, keep a foreground wait active and read the results directly. The one-shot `--until-wake` option exits successfully after a matching event. Its exit does not confirm that the conversation resumed.
+
+When checking a missed request, compare three things.
+
+1. Check the Hub's active wait and last activity. A wait shows transport availability. An inactivity timeout does not identify when or why a client stopped.
+2. Check whether the host received the wake and still forwards events. A notification rule can be disabled after many matches while the process keeps running.
+3. Compare the delivered and read positions in the source channel. A sequence gap can include unrelated messages. Find the reply or Work receipt before retrying. Reconcile from the last handled message in each channel and check `company_inbox`. Advance the read position only after processing. Keep the current listener if it is healthy.
+
 To start a channel with existing colleagues, choose **New channel** and select **Channel members**. The initial selection is empty. Pick individuals, team leads or members of an access group. A group button selects the current matching people only. Later group changes do not change access. Raising the minimum role clears ineligible selections. **Owner only** clears the list. For an existing channel, open **Member access**, choose the member and check the channel.
 
 The authenticated owner may include up to 64 existing server invitation IDs as `access_ids` in `POST /api/v1/rooms`. The Hub saves the channel and its seats together. If a selection is invalid, the entire request fails. A seat with **Awaiting connection** has access but no current client connection. Explicitly offline and departed members stay out until they join again.

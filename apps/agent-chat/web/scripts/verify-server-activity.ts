@@ -24,7 +24,7 @@ test("message age steps through minutes, hours, days and months with the origina
 import { currentWait, waitDescription, type ListedJob } from "../src/taskWait.ts";
 import { ringFrames, serverActivity } from "../src/serverActivity.ts";
 import type { Attention, Room } from "../src/types/domain.ts";
-import { listenerLabel } from "../src/listener.ts";
+import { deliveryGap, listenerLabel } from "../src/listener.ts";
 import { visibleDecisions, type PendingDecision } from "../src/decisions.ts";
 
 test("personal decisions respect both room grants and match the task, author or source channel", () => {
@@ -43,6 +43,17 @@ test("personal decisions respect both room grants and match the task, author or 
     limited.delete(hidden);
     assert.deepEqual(visibleDecisions([card], limited, "", ""), []);
   }
+});
+
+test("a live listener can have delivered messages beyond its read position", () => {
+  const member = { is_human: false, removed: false, last_read_seq: 43, last_delivered_seq: 47 };
+  assert.match(deliveryGap(member) ?? "", /#43.*#47/);
+  assert.equal(deliveryGap({ ...member, last_delivered_seq: undefined }), undefined);
+  assert.equal(deliveryGap({ ...member, last_delivered_seq: 43 }), undefined);
+  assert.equal(deliveryGap({ ...member, last_read_seq: 48 }), undefined);
+  assert.equal(deliveryGap({ ...member, last_read_seq: -1 }), undefined);
+  assert.equal(deliveryGap({ ...member, removed: true }), undefined);
+  assert.equal(deliveryGap({ ...member, is_human: true }), undefined);
 });
 
 test("only a real message wait marks a seat as listening", () => {

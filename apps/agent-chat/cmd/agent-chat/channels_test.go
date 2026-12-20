@@ -112,4 +112,64 @@ func TestWaitAllChannelsWakesOnAnyChannel(t *testing.T) {
 	if line.RoomSlug != "delivery" || !line.MentionsMe || line.Content != "please take the export" {
 		t.Fatalf("expected the delivery mention, got %+v", line)
 	}
+	// A one-shot exit proves delivery only. Replay the unread wake on the next
+	// foreground stream, then handle two more wakes without restarting it.
+	cursor := func(room string) domain.Member {
+		t.Helper()
+		m,err:=st.GetMember(ctx,room,coder.Seats[room])
+		if err!=nil{t.Fatal(err)}
+		return m
+	}
+	if m:=cursor("delivery"); m.LastDeliveredSeq!=line.Seq || m.LastReadSeq>=line.Seq{
+		t.Fatalf("one-shot cursor read=%d delivered=%d, want unread #%d",m.LastReadSeq,m.LastDeliveredSeq,line.Seq)
+	}
+	follow,stop:=context.WithTimeout(ctx,10*time.Second)
+	defer stop()
+	stream:=make(chan streamLine,8)
+	done:=make(chan error,1)
+	go func(){
+		done<-runChannelsStream(follow,streamOptions{
+			HubURL:ts.URL,Token:key,AsName:"Coder",TimeoutSec:2,Follow:true,OnlyWake:true,Format:"jsonl",
+			Stdout: wakeLines{lines:stream},Stderr:io.Discard,
+		})
+	}()
+	expect:=func(room,content string)streamLine{
+		t.Helper()
+		select{
+		case msg:=<-stream:
+			if msg.RoomSlug!=room || msg.Content!=content || !msg.WakesMe{t.Fatalf("unexpected wake: %+v",msg)}
+			return msg
+		case err:=<-done:t.Fatalf("follow ended before %s: %v",room,err)
+		case <-follow.Done():t.Fatalf("no wake for %s",room)
+		}
+		return streamLine{}
+	}
+	again:=expect("delivery",line.Content)
+	if again.Seq!=line.Seq{t.Fatal("lost original unacknowledged wake")}
+	if _,err:=svc.MarkRead(domain.WithAccess(ctx,coder),"delivery",coder.Seats["delivery"],again.Seq);err!=nil{t.Fatal(err)}
+	post("general","check the draft",coder.Seats["general"])
+	general:=expect("general","check the draft")
+	post("delivery","check the final proof",coder.Seats["delivery"])
+	last:=expect("delivery","check the final proof")
+	stop()
+	select{
+	case err:=<-done:if err!=nil {t.Fatal(err)}
+	case <-time.After(4*time.Second):t.Fatal("follow did not stop")
+	}
+	if m:=cursor("general");m.LastDeliveredSeq!=general.Seq || m.LastReadSeq>=general.Seq{t.Fatal("one channel marked another read")}
+	if m:=cursor("delivery");m.LastDeliveredSeq!=last.Seq || m.LastReadSeq!=again.Seq { t.Fatal("streaming advanced the read position without acknowledgement") }
+}
+
+type wakeLines struct{lines chan<- streamLine}
+
+func (w wakeLines) Write(p []byte)(int,error){
+  for _,raw:=range bytes.Split(bytes.TrimSpace(p),[]byte{'\n'}){
+    var line streamLine
+    if err:=json.Unmarshal(raw,&line);err!=nil{return 0,err}
+    select{
+      case w.lines<-line:
+      default:return 0,io.ErrShortWrite
+    }
+  }
+  return len(p),nil
 }

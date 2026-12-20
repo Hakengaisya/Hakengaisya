@@ -2,11 +2,19 @@ import type { Member } from "./types/domain";
 
 type Presence = Pick<Member, "listener_active" | "listener_started" | "status" | "removed" | "muted" | "is_human" | "auto_wake">;
 
+export function deliveryGap(m: Pick<Member, "is_human" | "removed" | "last_read_seq" | "last_delivered_seq">) {
+  const delivered = m.last_delivered_seq;
+  if (m.is_human || m.removed || delivered == null || !Number.isSafeInteger(delivered) ||
+      !Number.isSafeInteger(m.last_read_seq) || m.last_read_seq < 0 || delivered <= m.last_read_seq) return;
+  return "Read through #" + m.last_read_seq + ". Delivery reached #" + delivered +
+    ". Check the conversation for a reply or a work receipt before retrying.";
+}
+
 export function listenerLabel(m: Presence) {
   if (m.is_human || m.removed || m.status === "offline" || m.muted || m.listener_active === undefined)
     return;
   if (m.listener_active)
-    return { label: "Listening", detail: "A client is waiting for messages in this channel.", tone: "active" };
+    return { label: "Listening", detail: "A message wait is open. Check the client for notification delivery and the conversation for a response.", tone: "active" };
   if (m.status === "working" || m.status === "thinking")
     return { label: "In a turn", detail: "The seat reports an active turn. There is no open message wait.", tone: "turn" };
   if (m.auto_wake)

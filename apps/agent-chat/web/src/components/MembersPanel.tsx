@@ -9,14 +9,15 @@ import {
 } from "../types/domain";
 import { Badges, GroupDetails } from "./AccessGroups";
 import { floorLabel, floorPosition } from "../speech";
-import { listenerLabel } from "../listener";
+import { deliveryGap, listenerLabel } from "../listener";
+import { exactMessageTime } from "../messageTime";
 import { Dialog, initials, type Present } from "./Workspace";
 
 const STATUS_REASONS: Record<string, string> = {
   explicit_offline: "went offline",
   mcp_disconnected: "connection closed",
   left_room: "left the channel",
-  stale_timeout: "no heartbeat",
+  stale_timeout: "activity timed out",
 };
 
 // Away members show why they stopped responding, so a closed connection is not mistaken for a deliberate exit.
@@ -70,7 +71,9 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
   const connected = agents.filter((m) => !["idle", "offline"].includes(m.status)).length;
   const info = (m: Member) =>
     m.client_type === "invited" ? m.role : m.role || getClientVisual(m.client_type, false).label;
+  const gap = active && deliveryGap(active);
   return (
+    <>
     <aside className={"roster" + (p.mobileOpen ? " visible" : "")} aria-label="Channel people">
       <header>
         <h2>
@@ -192,6 +195,7 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
           </span>
         )}
       </div>
+    </aside>
       {owner && active && (
         <Dialog title={active.display_name} close={() => select("")}>
           <form
@@ -207,10 +211,16 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
             }}
           >
             <p>
-              {statusText(active)} · {active.client_type} · Read #{active.last_read_seq} · Delivered
-              #{active.last_delivered_seq} · Last seen {active.last_seen_at}
+              {statusText(active)} · {active.client_type}
             </p>
+            <p>Last activity · <time dateTime={active.last_seen_at}>{exactMessageTime(active.last_seen_at) || "Unknown"}</time></p>
+            {gap
+              ? <p><strong>Delivery ahead of read position</strong><br />{gap}</p>
+              : <p>Read #{active.last_read_seq} · Delivered {active.last_delivered_seq == null ? "unknown" : "#" + active.last_delivered_seq}</p>}
             {listenerLabel(active) && <p>{listenerLabel(active)?.detail}</p>}
+            {active.status_reason === "stale_timeout" && (
+              <p>Last activity records what the Hub observed. Check the client's wait and notification history to find when it stopped responding.</p>
+            )}
             {active.status === "offline" && !active.status_reason && active.client_type === "invited" && (
               <p>Access granted. This seat is waiting for a client. Resume the conversation and listen on all its channels.</p>
             )}
@@ -320,6 +330,6 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
           </form>
         </Dialog>
       )}
-    </aside>
+    </>
   );
 };
