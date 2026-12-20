@@ -89,6 +89,7 @@ type TopologyFollowUp struct {
 }
 
 type TopologyTask struct {
+	CanAssign      bool               `json:"can_assign,omitempty"`
 	FollowUp       *TopologyFollowUp  `json:"follow_up,omitempty"`
 	MessageSeq     int64              `json:"message_seq,omitempty"`
 	MessageChanged bool               `json:"message_changed,omitempty"`

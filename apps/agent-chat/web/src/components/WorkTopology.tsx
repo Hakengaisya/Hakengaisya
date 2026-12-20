@@ -9,7 +9,7 @@ import { messageAge } from "../messageTime";
 import { workRoles } from "../workRoles";
 import type { Server } from "../types/domain";
 import {
-  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, listenerState, pendingFollowUp, reportingLine, revisionIntent, seatKey, sourceLinks, staffCapacity, statusText, summarize, taskState, waitLinks, wakeReceipt,
+  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, listenerState, pendingFollowUp, queuedIntent, reportingLine, revisionIntent, seatKey, sourceLinks, staffCapacity, statusText, summarize, taskState, waitLinks, wakeReceipt,
   type Department, type Employee, type Job, type Model, type Project, type AssignmentIntent, type Snapshot, type State, type TopologyTarget,
 } from "../workTopology";
 import "../styles/work-topology.css";
@@ -279,6 +279,7 @@ function Inspector({ model, data, selected, pick, openWork, openMessage, openChe
   if (!person && !room) return null;
   const local = model.jobs.filter(j => j.project === room);
   const revision = room && task && revisionIntent(owner,data.server_id,room,task);
+  const assign = room && task && queuedIntent(data.server_id,room,task);
   const ask = room && task && followUpIntent(data.server_id,room,task);
   const pending = task && pendingFollowUp(task);
   const successor = task && local.find(j => j.task.prior?.id === task.id);
@@ -353,7 +354,10 @@ function Inspector({ model, data, selected, pick, openWork, openMessage, openChe
         {pending && <button className="wt-pending" onClick={() => openMessage(room.room,pending.seq)}>
           {pending.count} awaiting reply · Open #{pending.seq}<ArrowUpRight size={14}/>
         </button>}
-        {(ask || revision) && <div className="wt-actions">
+        {(assign || ask || revision) && <div className="wt-actions">
+          {assign && <button className="wt-assign" onClick={() => openWork(room.room,task.id,assign)}>
+            Assign employee<UserRound size={14}/>
+          </button>}
           {ask && <button className="wt-ask" onClick={() => openWork(room.room,task.id,ask)}>
             Follow up<MessageCircleQuestion size={14}/>
           </button>}

@@ -13,6 +13,13 @@ Use a disposable project for the first run. Give each participant a separate, sc
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
 
+## D05 · Choose an employee from a queued request
+
+1. Queue a chat request while one employee is busy and another team is working. Check the picker as owner and receiving lead. Another lead, a worker and a supervisor without dispatch should have no topology assignment button.
+2. Open the picker from a project filtered to one channel. Verify it starts empty and the busy employee cannot be selected. Expand the comparison on a narrow display. Choose an available employee, cancel and confirm the board revision stays the same.
+3. Keep a draft open while a worker claims the task. Verify the draft cannot override the claim. Repeat with a channel hold and a goal change.
+4. Confirm a valid assignment. After a restart the task should still be **Not started**, with the original message and intended worker. Have the worker start it and compare the other dispatches. Record live client and deliverable checks separately.
+
 ## D03 · Trace a request from topology
 
 1. Queue a task from a chat message. Attach it to the second item on a list that a worker cannot see. The owner should see both links and the worker should see only the chat link. Check that inspecting the task leaves the worker's read position unchanged.

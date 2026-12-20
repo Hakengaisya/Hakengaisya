@@ -140,7 +140,7 @@ interface View extends WorkSeats {
   board: Board | null;
 }
 type Form = {
-  fromTopology?: boolean;
+  fromTopology?: AssignmentIntent;
   followUpID?: string;
   op: string;
   goal?: Goal;
@@ -337,6 +337,8 @@ export function CompanyDesk({
       : team.lead;
     return owner || (access.dispatch && !!actor && up(actor) && actor !== job.worker && actor === supervisor);
   };
+  const mayAssign = (team: Team) => !readonly && !followHeld && access.dispatch &&
+    (owner || (!!actor && up(actor) && actor === team.lead));
   const consumed = useRef<AssignmentIntent | undefined>(undefined);
   useEffect(() => {
     if (!change || !view || consumed.current === change) return;
@@ -345,15 +347,17 @@ export function CompanyDesk({
     if (busy || draft) return;
     const job = jobs.find(j => j.id === change.id);
     const team = teams.find(d => d.id === change.department);
-    if (readonly || locked || !job || !team || focus !== change.id ||
-        !matchesAssignment(change,room.server_id,room.slug,job,board?.goal_version ?? 1) ||
-        (change.op === "follow_up"
-          ? !canAsk(job,team) || followHeld || !up(job.worker)
-          : !owner || !teamAccess(access,owner,false).revise || !proposalTaskActions(board?.disputes,job).revise)) {
+    const allowed = job && team && (
+      (change.op === "assign" && mayAssign(team)) ||
+      (change.op === "follow_up" && canAsk(job,team) && !followHeld && up(job.worker)) ||
+      (change.op === "revise" && owner && teamAccess(access,owner,false).revise && proposalTaskActions(board?.disputes,job).revise)
+    );
+    if (readonly || locked || !job || !team || !allowed || focus !== change.id ||
+        !matchesAssignment(change,room.server_id,room.slug,job,board?.goal_version ?? 1)) {
       setNotice("This assignment changed or is unavailable. Check the current task in Work.");
       return;
     }
-    begin({op:change.op,team,job,fromTopology:true});
+    begin({op:change.op,team,job,fromTopology:change});
   }, [change,view,owner,readonly,locked,focus,room.server_id,room.slug,busy,draft]);
   const exit = (saved?: View, receipt?: string) => {
     if (draft?.fromTopology && draft.job) {
@@ -365,7 +369,8 @@ export function CompanyDesk({
   };
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!draft || busy || followError || staleRevision || invalidWorker) return;
+    if (!draft || busy || followError || staleRevision || staleAssignment || invalidWorker ||
+        (op === "assign" && !worker)) return;
     const form = new FormData(e.currentTarget);
     const goal = form.has("goal-criteria") ? takeGoal(form, draft.op === "open" ? 0 : draft.goalVersion ?? 1) : undefined;
     const requirements = needsScope ? readRequirements(form) : undefined;
@@ -439,7 +444,7 @@ export function CompanyDesk({
       else if (v.receipt?.next_claim)
         setNotice((op === "submit" ? "Submitted for review. " : op === "stopped" ? "Work stopped. " : "") +
           "Check " + v.receipt.next_claim.id + " for the next available task.");
-      exit(v,receipt);
+      exit(v,op === "assign" && v.receipt?.id ? `Assigned ${v.receipt.id} to ${name(worker)} · Waiting for start` : receipt);
       setShow(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to save. Check the room and try again.");
@@ -466,6 +471,8 @@ export function CompanyDesk({
   const unanswered = draft?.job ? view?.unanswered_follow_ups?.[draft.job.id]?.length ?? 0 : 0;
   const followTarget = employees.find(m => m.member_id === draft?.job?.worker);
   const currentJob = jobs.find(j => j.id === draft?.job?.id);
+  const staleAssignment = op === "assign" && !!draft?.fromTopology && (!selectedTeam || !mayAssign(selectedTeam) ||
+    !matchesAssignment(draft.fromTopology,room.server_id,room.slug,currentJob,board?.goal_version ?? 1));
   const staleRevision = op === "revise" && (!currentJob || !selectedTeam || currentJob.version !== draft?.job?.version ||
     currentJob.worker !== draft.job.worker || currentJob.state !== draft.job.state || currentJob.department !== selectedTeam.id ||
     (board?.goal_version ?? 1) !== draft.goalVersion || !teamAccess(access,owner || selectedTeam.lead === actor,false).revise ||
@@ -537,6 +544,7 @@ export function CompanyDesk({
   // A disabled selected option would be omitted from FormData, silently queuing a different brief.
   const invalidWorker = needsWorker && !pendingInputs && !!worker &&
     (!canManageSelected || !executable(worker) || !up(worker) || isBusy(worker) || !!reviewHold(worker) ||
+      (op === "assign" && currentJob?.review_policy?.reviewers?.includes(worker)) ||
       (selectedTeam?.lead !== worker && !selectedTeam?.staff.includes(worker)));
   const canChooseDirector =
     board &&
@@ -1216,9 +1224,15 @@ export function CompanyDesk({
               {draft.team ? " / " + draft.team.name : ""}
               {draft.job ? " / " + draft.job.id + " v" + draft.job.version : ""}
             </small>
-            {draft.fromTopology && <p className="company-note">{op === "follow_up"
+            {draft.fromTopology && op !== "assign" && <p className="company-note">{op === "follow_up"
               ? "After sending, return to this task in Work topology."
               : "After saving, follow this assignment in Work topology."}</p>}
+            {staleAssignment && <div role="alert" className="company-error">This task is no longer ready to assign or its goal changed. Reopen it in Work.</div>}
+            {op === "assign" && draft.fromTopology && draft.job && <div className="task-source">
+              <strong>{draft.job.title}</strong>
+              <small>Goal v{draft.job.goal_version ?? 1} · {draft.job.acceptance}</small>
+              <small>The employee receives the assignment and starts work separately.</small>
+            </div>}
             {staleRevision && <div role="alert" className="company-error">This assignment or its goal changed. Reopen the task before saving.</div>}
             {op === "open" && !owner && (
               <p className="company-note">You will direct this project from your current seat.</p>
@@ -1479,26 +1493,30 @@ export function CompanyDesk({
               </details>
             )}
             {pendingInputs && <p className="company-note">This task will wait in the queue. No employee is reserved until all inputs are accepted.</p>}
-            {op === "assign" && canManageSelected && !draft.job?.dispute && draft.job?.requirements && view && (
-              <AssignmentEvidence
-                room={room.slug}
-                task={draft.job.id}
-                held={id => !!reviewHold(id)}
-                version={draft.job.version}
-                revision={view.revision}
-                requirements={draft.job.requirements}
-                name={name}
-                roster={members.map(m => [
-                  m.member_id, m.status === "offline", m.removed, m.muted, m.client_type,
-                  executable(m.member_id),
-                ].join("/")).sort().join(",")}
-              />
+            {op === "assign" && !staleAssignment && canManageSelected && !draft.job?.dispute && draft.job?.requirements && view && (
+              <details className="company-note" open={!draft.fromTopology}>
+                <summary>Compare employees</summary>
+                <AssignmentEvidence
+                  room={room.slug}
+                  task={draft.job.id}
+                  held={id => !!reviewHold(id)}
+                  version={draft.job.version}
+                  revision={view.revision}
+                  requirements={draft.job.requirements}
+                  name={name}
+                  roster={members.map(m => [
+                    m.member_id, m.status === "offline", m.removed, m.muted, m.client_type,
+                    executable(m.member_id),
+                  ].join("/")).sort().join(",")}
+                />
+              </details>
             )}
             {needsWorker && canManageSelected && selectedTeam && !pendingInputs && (
               <label>
                 Employee
                 <select
                   name="worker"
+                  disabled={staleAssignment}
                   className="input"
                   required={op === "assign"}
                   value={worker}
@@ -1672,7 +1690,8 @@ export function CompanyDesk({
                 className={
                   op === "cancel" || op === "remove_department" ? "btn btn-danger" : "btn btn-primary"
                 }
-                disabled={busy || readonly || !!followError || staleRevision || invalidWorker || (locked && op !== "stopped")}
+                disabled={busy || readonly || !!followError || staleRevision || staleAssignment || invalidWorker ||
+                  (op === "assign" && !worker) || (locked && op !== "stopped")}
               >
                 {busy ? "Saving…" : labels[draft.op]}
               </button>

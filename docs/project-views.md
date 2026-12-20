@@ -44,6 +44,14 @@ Select **tasks on earlier goals** to see open tasks whose assigned goal predates
 
 For example, two teams start on goal v1. When the owner revises packaging for v2, both original tasks still refer to v1. Inspect the stopping task to see the proposed replacement's goal. Once the packager confirms the stop, the replacement follows v2. The migration team can keep working on v1. Decide whether that team's brief also needs to change. An earlier goal alone never blocks work or changes its review criteria.
 
+## Assign a queued task
+
+Select **Unassigned** and open a task. **Assign employee** is available to the owner and the receiving department's lead with dispatch access when the task is ready. Check unresolved inputs, overlapping writes and channel holds first. An offer to the receiving team and an assignment are separate actions.
+
+The Work draft shows the objective, goal version and acceptance check. Expand **Compare employees** to see available evidence. Choose an eligible member of the department and confirm. **Back** leaves the queue unchanged. The graph returns to the selected project and channel. If another employee claimed the task while the draft was open, check the new assignment before acting.
+
+The assigned task appears under **Not started** until the employee starts it. Assignment alone gives no evidence of an active model session or a completed deliverable.
+
 ## Ask the current employee
 
 Open an assigned or running task in **Work topology**. The owner and the direct supervisor with dispatch access can see how many follow-ups still need replies. Choose **Open** beside the count to read the oldest one in the source channel. Read receipts alone leave the count unchanged.

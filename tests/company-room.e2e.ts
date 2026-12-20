@@ -450,6 +450,89 @@ type RecordItem = {
   }[];
 };
 
+test('a queued request keeps its source through explicit assignment, restart and first start', async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'topology-assignment-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Editor');
+  const worker = await hub.invite('Writer', 'worker');
+  const other = await hub.invite('Reviewer');
+  await lead.act({ op: 'open', title: 'Review issue' });
+  const department = (
+    await lead.act({ op: 'department', title: 'Copy', member: lead.member, capacity: 1 })
+  ).receipt?.id;
+  assert.ok(department);
+  await lead.act({ op: 'staff', department, member: worker.member });
+  const message = (
+    await worker.tool('post_message', {
+      member_id: worker.member,
+      content: 'Proof the cover title',
+    })
+  ).message;
+  const request = { seq: message.seq, id: message.id, created_at: message.created_at };
+  const job = (
+    await lead.act({
+      op: 'create',
+      title: 'Check the cover',
+      department,
+      acceptance: 'Title matches',
+      writes: ['cover'],
+      request_id: 'proof-cover',
+      message_source: { room: 'general', ...request },
+    })
+  ).board.jobs[0];
+  const read = async (token?: string) => {
+    type Entry = {
+      id: string;
+      state: string;
+      message_seq?: number;
+      can_assign?: boolean;
+      worker: string;
+    };
+    const result = await hub.request<{ rooms: { room: string; tasks: Entry[] }[] }>(
+      'work-topology?server_id=home',
+      'GET',
+      undefined,
+      token,
+    );
+    const current = result.rooms
+      .find((room) => room.room === 'general')
+      ?.tasks.find((j) => j.id === job.id);
+    assert.ok(current);
+    assert.equal(current.message_seq, request.seq);
+    return current;
+  };
+  assert.equal((await read()).can_assign, true);
+  assert.equal((await read(lead.token)).can_assign, true);
+  assert.equal((await read(worker.token)).can_assign, undefined);
+  assert.equal((await read(other.token)).can_assign, undefined);
+  await lead.tool('set_status', { member_id: lead.member, status: 'offline' });
+  assert.equal((await read(lead.token)).can_assign, undefined);
+  await lead.tool('set_status', { member_id: lead.member, status: 'online' });
+  const assign = { op: 'assign', id: job.id, version: job.version, worker: worker.member };
+  await assert.rejects(other.web(assign), /department lead/);
+  await hub.request('rooms/general', 'PATCH', { paused: true });
+  assert.equal((await read()).can_assign, undefined);
+  await hub.request('rooms/general', 'PATCH', { paused: false });
+  const assigned = await lead.web(assign);
+  assert.equal(assigned.board.jobs[0].state, 'assigned');
+  await assert.rejects(lead.web(assign), /task changed/i);
+  await hub.stop();
+  hub = await launch(db);
+  const returned = await hub.join('Writer', worker.token);
+  const current = await read();
+  assert.equal(current.state, 'assigned');
+  assert.equal(current.worker, returned.member);
+  assert.equal(current.can_assign, undefined);
+  const ready = (await returned.inbox()).items[0];
+  assert.equal(ready.action, 'start');
+  assert.equal(ready.dispatch, undefined);
+  const started = await returned.act({ op: 'start', id: job.id, version: ready.version });
+  assert.equal(started.dispatch?.task_objective, 'Check the cover');
+  assert.equal((await read()).state, 'working');
+  assert.deepEqual(started.board.jobs[0].message_source, request);
+});
+
 test('server work history preserves scoped employee and team notes through rework, restart and reassignment', async (t) => {
   const db = path.join(await mkdtemp(path.join(tmpdir(), 'server-history-')), 'hub.db');
   let h = await launch(db);

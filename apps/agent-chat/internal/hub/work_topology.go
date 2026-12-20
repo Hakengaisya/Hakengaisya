@@ -144,7 +144,7 @@ func (s *Service) WorkTopology(ctx context.Context, serverID string) (domain.Wor
 		if err := s.store.AttachTopologySources(ctx, room, view.Revision, project.Tasks); err != nil {
 			return domain.WorkTopology{}, err
 		}
-		if err := s.topologyFollowUps(ctx, project, members, view.Revision); err != nil {
+		if err := s.topologyActions(ctx, project, members, view.Revision); err != nil {
 			return domain.WorkTopology{}, err
 		}
 		out.Rooms = append(out.Rooms, project)
@@ -163,14 +163,8 @@ func (s *Service) WorkTopology(ctx context.Context, serverID string) (domain.Wor
 	return out, nil
 }
 
-func (s *Service) topologyFollowUps(ctx context.Context, project domain.TopologyRoom, members []domain.Member, revision int64) error {
-	tracked := map[string]*domain.TopologyTask{}
-	for i := range project.Tasks {
-		if task := &project.Tasks[i]; task.FollowUp != nil {
-			tracked[task.ID] = task
-		}
-	}
-	if len(tracked) == 0 {
+func (s *Service) topologyActions(ctx context.Context, project domain.TopologyRoom, members []domain.Member, revision int64) error {
+	if len(project.Tasks) == 0 {
 		return nil
 	}
 	online := make(map[string]bool, len(members))
@@ -178,9 +172,18 @@ func (s *Service) topologyFollowUps(ctx context.Context, project domain.Topology
 		online[m.MemberID] = !m.IsHuman && !m.Removed && !m.Muted && m.Status != domain.StatusOffline && !managedClient(m.ClientType)
 	}
 	viewer := domain.Scope(ctx)
-	canSend := !project.Held && (viewer == nil || online[viewer.Seats[project.Room]])
-	for _, task := range tracked {
-		task.FollowUp.CanSend = canSend && online[task.Worker]
+	canAct := !project.Held && (viewer == nil || online[viewer.Seats[project.Room]])
+	tracked := map[string]*domain.TopologyTask{}
+	for i := range project.Tasks {
+		task := &project.Tasks[i]
+		task.CanAssign = task.CanAssign && canAct
+		if task.FollowUp != nil {
+			task.FollowUp.CanSend = canAct && online[task.Worker]
+			tracked[task.ID] = task
+		}
+	}
+	if len(tracked) == 0 {
+		return nil
 	}
 	refs, err := s.store.OpenFollowUps(ctx, project.Room, revision, "", "")
 	if err != nil {
@@ -281,6 +284,10 @@ func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.Task
 			DependsOn:  append([]string{}, j.DependsOn...), From: j.From,
 			BlockedBy: hold.BlockedBy, WaitingFor: hold.WaitingFor, DuplicateOf: hold.DuplicateOf}
 		if !closedTask(j.State) && j.Dispute == "" {
+			lead := leads[j.Department]
+			t.CanAssign = j.State == "queued" && j.Worker == "" && !out.Held && j.Department != "" && lead != "" &&
+				len(t.WaitingFor) == 0 && t.DuplicateOf == "" && t.BlockedBy == "" && len(t.Retired) == 0 &&
+				(viewer == nil || viewer.Writable[r.Slug] && viewer.May(domain.WorkDispatch) && viewer.Seats[r.Slug] == lead)
 			t.CanRevise = viewer == nil && (j.State == "assigned" || j.State == "working")
 			t.Prior = priorAssignment(tb, byID, i)
 			if j.Worker != "" && (j.State == "assigned" || j.State == "working") {

@@ -383,6 +383,53 @@ func TestWorkTopologyChecksTheSpecificAssignmentBeforeReportingReuse(t *testing.
 	}
 }
 
+func TestWorkTopologyQueueAssignmentChecksDepartmentAndHolds(t *testing.T) {
+	var tb taskBoard
+	if err := json.Unmarshal([]byte(`{"director":"boss","departments":[
+	  {"id":"A","lead":"publisher"},{"id":"B","parent":"A","lead":"editor","staff":["writer"]}],
+	  "jobs":[{"id":"T1","department":"B","title":"Proof","state":"queued"},
+	    {"id":"T2","department":"B","title":"Proof","state":"queued"},
+	    {"id":"T3","department":"B","title":"Print","state":"queued","depends_on":["T1"]},
+	    {"id":"T4","department":"B","title":"Cover","state":"queued","writes":["cover"]},
+	    {"id":"T5","department":"B","state":"working","worker":"writer","writes":["cover/print"]},
+	    {"id":"T6","department":"B","title":"Proposal","state":"queued","dispute":"battle"},
+	    {"id":"T7","department":"A","title":"Original","state":"accepted","result":"print"},
+	    {"id":"T8","department":"B","title":"Handoff","state":"queued","from":"T7"}]}`), &tb); err != nil {
+		t.Fatal(err)
+	}
+	room := domain.Room{Slug: "dev"}
+	check := func(a *domain.Access, want string) {
+		t.Helper()
+		got := ""
+		for _, job := range projectTopology(room, &tb, nil, a).Tasks {
+			if job.CanAssign {
+				got += job.ID
+			}
+		}
+		if got != want {
+			t.Fatalf("assignable = %q, want %q", got, want)
+		}
+	}
+	check(nil, "T1T8")
+	a := &domain.Access{Role: "lead", Seats: map[string]string{"dev": "editor"}, Writable: map[string]bool{"dev": true}}
+	check(a, "T1T8")
+	for _, actor := range []string{"publisher", "boss", "writer"} {
+		a.Seats["dev"] = actor
+		check(a, "")
+	}
+	a.Seats["dev"] = "editor"
+	a.Writable["dev"] = false
+	check(a, "")
+	a.Writable["dev"] = true
+	a.Work = []string{domain.WorkReview}
+	check(a, "")
+	room.Paused = true
+	check(nil, "")
+	room.Paused = false
+	room.MaxAutoTurns, room.AutoTurnsUsed = 5, 5
+	check(nil, "")
+}
+
 func TestWorkTopologyFollowUpsRequireTheCurrentDirectSupervisor(t *testing.T) {
 	var tb taskBoard
 	if err := json.Unmarshal([]byte(`{"director":"boss","departments":[

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ahead, deliveryMatches, listenerState, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, matchesAssignment, pendingFollowUp, reportingLine, revisionIntent, sourceLinks, staffCapacity, summarize, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
+import { ahead, deliveryMatches, listenerState, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, matchesAssignment, pendingFollowUp, queuedIntent, reportingLine, revisionIntent, sourceLinks, staffCapacity, summarize, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
 
 function seat(room: string, extra: Partial<Seat> = {}): Seat {
   return { room, member_id: room + "-member", status: "online", listener_active: true,
@@ -119,6 +119,29 @@ test("an earlier goal flags open work in its own channel without blocking execut
   assert.equal(matchesAssignment(intent,"home","a",active,2),true);
   assert.equal(matchesAssignment(intent,"home","a",active,3),false);
   assert.equal(matchesAssignment(intent,"home","a",{...active,goal_version:2},2),false);
+});
+
+test("assignment opens for a ready queue entry and becomes stale on a claim, hold or goal change", () => {
+  const queued = task("T1",{can_assign:true,goal_version:2});
+  const p = {...room("a",queued),goal_version:3};
+  const pick = queuedIntent("home",p,queued);
+  assert.ok(pick);
+  assert.equal(pick.op,"assign");
+  assert.equal(pick.worker,"");
+  assert.equal(matchesAssignment(pick,"home","a",queued,3),true);
+  assert.equal(matchesAssignment(pick,"home","a",queued,4),false);
+  assert.equal(matchesAssignment(pick,"home","b",queued,3),false);
+  assert.equal(queuedIntent("home",{...p,held:true},queued),undefined);
+  assert.equal(queuedIntent("home",p,{...queued,can_assign:undefined}),undefined);
+  for (const change of [{worker:"claimed"},{state:"assigned" as const},{waiting_for:["T2"]},
+      {blocked_by:"T3"},{duplicate_of:"T4"}]) {
+    const updated = {...queued,...change};
+    assert.equal(queuedIntent("home",p,updated),undefined);
+    assert.equal(matchesAssignment(pick,"home","a",updated,3),false);
+  }
+  assert.equal(queuedIntent("home",p,{...queued,retired_inputs:[{id:"T3",reason:"missing"}]}),undefined);
+  assert.equal(matchesAssignment(pick,"home","a",{...queued,dispute:"contest"},3),false);
+  assert.equal(revisionIntent(true,"home",p,{...queued,can_revise:true}),undefined);
 });
 
 test("a follow-up reuses only the live target and keeps pending references separate", () => {

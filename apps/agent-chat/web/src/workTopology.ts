@@ -82,16 +82,16 @@ export function waitLinks(task: Task) {
 }
 
 export type AssignmentIntent = TopologyTarget & {
-  op: "revise" | "follow_up";
+  op: "assign" | "revise" | "follow_up";
   goal: number; currentGoal: number;
-  server: string; version: number; state: "assigned" | "working";
+  server: string; version: number; state: "queued" | "assigned" | "working";
   department: string; worker: string;
 };
 export type Task = {
   message_seq?: number; message_changed?: boolean; checklist?: {room:string;item:string};
   follow_up?: {can_send:boolean;count:number;oldest_seq?:number};
   goal_version?: number; next_goal_version?: number;
-  can_revise?: boolean; change_pending?: boolean;
+  can_assign?: boolean; can_revise?: boolean; change_pending?: boolean;
   prior?: { id: string; version: number; revision: number; worker?: string; stop_revision?: number; same_conversation?: boolean };
   id: string; title: string; department: string; version: number;
   state: "queued" | "assigned" | "working" | "stopping" | "review" | "accepted" | "cancelled";
@@ -113,9 +113,16 @@ export function earlierGoal(p: Project, task: Task) {
 }
 
 function assignmentIntent(op: AssignmentIntent["op"], server: string, project: Project, task: Task): AssignmentIntent | undefined {
-  if (!task.worker || (task.state !== "assigned" && task.state !== "working")) return;
+  if (task.state === "queued") {
+    if (op !== "assign" || task.worker || !task.can_assign || project.held || task.blocked_by ||
+      task.waiting_for?.length || task.duplicate_of || task.retired_inputs?.length) return;
+  } else if (op === "assign" || !task.worker || (task.state !== "assigned" && task.state !== "working")) return;
   return { op, server, room:project.room, id:task.id, version:task.version, state:task.state,
     department:task.department, worker:task.worker, goal:task.goal_version ?? 1, currentGoal:project.goal_version ?? 1 };
+}
+
+export function queuedIntent(server: string, project: Project, task: Task) {
+  return assignmentIntent("assign",server,project,task);
 }
 
 export function revisionIntent(owner: boolean, server: string, project: Project, task: Task) {
@@ -138,7 +145,10 @@ export function pendingFollowUp(task: Task) {
 
 export function matchesAssignment(intent: AssignmentIntent, server: string, room: string, task?: {
   id: string; version: number; state: string; department: string; worker: string; dispute?: string; goal_version?: number;
+  blocked_by?: string; waiting_for?: string[]; duplicate_of?: string;
 }, currentGoal = 1) {
+  if (intent.op === "assign" && (task?.state !== "queued" || task.worker || task.blocked_by ||
+    task.duplicate_of || task.waiting_for?.length)) return false;
   return !!task && !task.dispute && server === intent.server && room === intent.room &&
     currentGoal === intent.currentGoal && (task.goal_version ?? 1) === intent.goal &&
     task.id === intent.id && task.version === intent.version && task.worker === intent.worker &&
