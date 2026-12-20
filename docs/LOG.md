@@ -41,3 +41,8 @@ Copied from answered cards in the project server. Each approved one action; stan
 - Root causes: a ready task with no listener carried no reason anywhere; an idle auto-wake member whose own client reconnected was also resumed by the Hub. Found in review: the wake error kept in a wait was cut inside a multi-byte character (Dev #262), fixed. Process miss: `npm run audit` was not run before review, so Chinese test text reached a review branch (Dev #267).
 - Verified on the rebased branch: lint, typecheck, audit (588 files), `npm test` 323 pass / 4 skipped and evaluator 59, `company:test` (web 50, 21 Markdown/WS cases, 12 Go packages, e2e 45), go vet on Windows and Linux, Linux build. Wakes in tests are simulated; no real client was run.
 - Open: the Work page does not show waits yet (GPT-6-Workflow); the Hub explains but does not retry; wake failures are kept in memory and lost on a Hub restart. Sign-off for director-produced work moves to independent peers under D52 (DEC-028). No release was run, so the local Hub does not have D44 yet.
+
+## 2026-12-20 · Integrated repository handoff
+
+- `docs/DECISIONS.md`: DEC-047 supersedes DEC-009. OMP-Helper coordinates integrated `main` updates and releases (Dev #365-367). Independent work, review and CI continue. The standalone repository is outside this decision.
+- The owner chose to retain all previous versions for the `9762240` Windows release (Dev #331). This is a one-build exception to DEC-011 and DEC-039, not a new retention default. OMP-Helper reported the fast-forward and passing CI in Dev #354-355 and started the release with `keep=0` (Dev #360).
