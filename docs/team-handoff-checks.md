@@ -18,7 +18,8 @@ Use a disposable project for the first run. Give each participant a separate, sc
 2. Return the proof, correct it and accept the new version. Add a department entry to the acceptance and correct the entry. Check source messages, both versions, the original team name and the two submission attempts. Repeat the same request and verify only one entry exists.
 3. Rename the team, assign the same type and difficulty to the second employee and restart the disposable Hub. Check the inbox contains the corrected team suggestion, evidence and source. Check that no personal note or obsolete advice traveled with it.
 4. Accept the second task without rework. Check that the comparison shows one return then zero. A different task type should receive no suggestion. Remove lead authority and verify that private employee entries and writes are no longer available to the former lead.
-5. Repeat with the offline and revoked reviewer cases in [server work history](server-history.md). Keep live observations and owner acceptance separate from fixture results.
+5. As the lead, link a department check on the second acceptance to the version used at submission. Correct the original advice and check that the link keeps that exact earlier version. Try an employee note, a later suggestion and one from another department. All three must be rejected. Change the reported outcome from verified to inconclusive, restart the test Hub and check that the original is still readable.
+6. Repeat with the offline and revoked reviewer cases in [server work history](server-history.md). Keep live observations and owner acceptance separate from fixture results.
 
 ## D47 · Check who needs to act
 

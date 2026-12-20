@@ -30,6 +30,14 @@ func missingNote(scope historyScope, r domain.WorkRecord) string {
 // Compare only actual, recorded outcomes. No score or adoption is inferred.
 func compareHistory(ctx context.Context, tx *sql.Tx, r domain.WorkRecord) (*domain.WorkComparison, error) {
 	var out domain.WorkComparison
+	var selected int64
+	for _, note := range r.Notes {
+		if note.Trial != nil && !note.Replaced {
+			out.Note = note.Trial.Source.ID
+			selected = note.Trial.Source.Seq
+			break
+		}
+	}
 	err := tx.QueryRowContext(ctx, `SELECT p.task,p.seq,
         (SELECT count(*) FROM work_records e JOIN messages em ON em.room_slug=e.room AND em.seq=e.seq
           WHERE e.room=p.room AND e.task=p.task AND e.action='return' AND e.id<p.id AND em.history_cleared=0 AND em.recalled_at='' AND em.timeline_hidden=0),
@@ -38,9 +46,9 @@ func compareHistory(ctx context.Context, tx *sql.Tx, r domain.WorkRecord) (*doma
         FROM work_records p JOIN messages m ON m.room_slug=p.room AND m.seq=p.seq
         WHERE p.room=? AND p.department=? AND p.task_type=? AND p.difficulty=? AND p.action='accept' AND p.task<>? AND p.id<?
           AND m.history_cleared=0 AND m.recalled_at='' AND m.timeline_hidden=0 AND p.historical=0
-          AND EXISTS(SELECT 1 FROM work_notes n WHERE n.record=p.id AND n.scope='department' AND
-            julianday(n.at)<julianday(?) AND NOT EXISTS(SELECT 1 FROM work_notes x WHERE x.supersedes=n.id AND julianday(x.at)<julianday(?)))
-        ORDER BY p.id DESC LIMIT 1`, r.Task, r.ID, r.Room, r.Department, r.TaskType, r.Difficulty, r.Task, r.ID, r.At, r.At).
+          AND ((?<>0 AND p.seq=?) OR (?=0 AND EXISTS(SELECT 1 FROM work_notes n WHERE n.record=p.id AND n.scope='department' AND
+            julianday(n.at)<julianday(?) AND NOT EXISTS(SELECT 1 FROM work_notes x WHERE x.supersedes=n.id AND julianday(x.at)<julianday(?)))))
+        ORDER BY p.id DESC LIMIT 1`, r.Task, r.ID, r.Room, r.Department, r.TaskType, r.Difficulty, r.Task, r.ID, selected, selected, selected, r.At, r.At).
 		Scan(&out.Task, &out.Seq, &out.Before, &out.After)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

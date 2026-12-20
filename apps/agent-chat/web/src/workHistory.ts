@@ -1,5 +1,21 @@
 export type NoteScope = "employee" | "department" | "project";
 
+export type LessonSource = {
+  note_id: number;
+  task: string;
+  seq: number;
+  version: number;
+  next: string;
+  evidence: string;
+  replaced?: boolean;
+};
+
+export const outcomeLabels = {
+  verified: "Verified",
+  regression: "Regression",
+  inconclusive: "Inconclusive",
+} as const;
+
 export type WorkNote = {
   id: number;
   record_id: number;
@@ -12,6 +28,7 @@ export type WorkNote = {
   next: string;
   supersedes?: number;
   replaced?: boolean;
+  trial?: { source: LessonSource; outcome: keyof typeof outcomeLabels };
 };
 
 export type WorkRecord = {
@@ -39,7 +56,8 @@ export type WorkRecord = {
   historical?: boolean;
   notes?: WorkNote[];
   missing_note?: NoteScope;
-  comparison?: { task: string; seq: number; earlier_returns: number; current_returns: number };
+  suggestions?: LessonSource[];
+  comparison?: { lesson_id?: number; task: string; seq: number; earlier_returns: number; current_returns: number };
   can_write?: NoteScope[];
 };
 
@@ -66,6 +84,7 @@ export const scopeLabels: Record<NoteScope, string> = {
 export function historyMatches(item: WorkRecord, term: string) {
   const note = item.notes ?? [];
   return [item.title, item.channel, item.author, item.employee, item.task, item.team, item.task_type,
-    eventLabel(item.action), ...note.flatMap(n => [n.author, n.finding, n.evidence, n.next])]
+    eventLabel(item.action), ...note.flatMap(n => [n.author, n.finding, n.evidence, n.next, n.trial?.source.task,
+      n.trial?.source.next, n.trial?.source.evidence, n.trial && outcomeLabels[n.trial.outcome]])]
     .join(" ").toLowerCase().includes(term.trim().toLowerCase());
 }

@@ -7,7 +7,7 @@ import { request } from "../api/client";
 import { exactMessageTime } from "../messageTime";
 import type { Access, Room, Server } from "../types/domain";
 import {
-  eventLabel, historyMatches, scopeLabels,
+  eventLabel, historyMatches, outcomeLabels, scopeLabels,
   type HistoryPage, type WorkNote, type WorkRecord,
 } from "../workHistory";
 import { Dialog } from "./Workspace";
@@ -33,6 +33,10 @@ function NoteDialog({ draft, self, close, saved }: {
   const { record, note, requestID } = draft;
   const missing = record.missing_note;
   const [scope, setScope] = useState(note?.scope ?? (missing && record.can_write?.includes(missing) ? missing : record.can_write![0]!));
+  const [lesson, selectLesson] = useState(note?.trial?.source.note_id ?? 0);
+  const options = [...(record.suggestions ?? [])];
+  if (note?.trial && !options.some(s => s.note_id === note.trial?.source.note_id)) options.push(note.trial.source);
+  const selected = scope === "department" && options.find(s => s.note_id === lesson);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -46,6 +50,7 @@ function NoteDialog({ draft, self, close, saved }: {
         headers: self ? { "X-Hakengaisya-Member": "board" } : { "X-Hakengaisya-Owner": "board" },
         body: JSON.stringify({
           record_id: record.id, scope, supersedes: note?.id, request_id: requestID,
+          ...(selected ? { lesson_id: selected.note_id, outcome: data.get("outcome") } : {}),
           finding: data.get("finding"), evidence: data.get("evidence"), next: data.get("next"),
         }),
       });
@@ -70,6 +75,30 @@ function NoteDialog({ draft, self, close, saved }: {
             : "Visible to the owner, director and relevant department."}
           {note && " The previous entry stays in history."}
         </p>
+        {scope === "department" && options.length > 0 && <>
+          <label>Earlier advice checked (optional)
+            <select name="lesson" value={lesson} disabled={saving} onChange={e => selectLesson(Number(e.target.value))}>
+              <option value={0}>No advice linked</option>
+              {options.map(s => <option key={s.note_id} value={s.note_id}>
+                {s.task} v{s.version} · Note #{s.note_id}{s.replaced ? " · Superseded" : ""}
+              </option>)}
+            </select>
+          </label>
+          {selected && <>
+            <div className="record-help">
+              <p>{selected.next}</p>
+              <p>Source #{selected.seq} · {selected.evidence}</p>
+              {selected.replaced && <p>This was the version at submission. It has since been corrected.</p>}
+            </div>
+            <label>Observed outcome
+              <select key={lesson} name="outcome" required disabled={saving}
+                defaultValue={note?.trial?.source.note_id === lesson ? note.trial.outcome : ""}>
+                <option value="" disabled>Choose the result of the check</option>
+                {Object.entries(outcomeLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
+          </>}
+        </>}
         <label>What happened?
           <textarea name="finding" rows={3} required maxLength={1200} defaultValue={note?.finding} />
         </label>
@@ -221,7 +250,7 @@ export default function WorkHistory({ server, rooms, self, revision, openWork, o
                       {r.comparison.task} · {r.comparison.earlier_returns}
                     </button>
                     <span>→ {r.task} · {r.comparison.current_returns}</span>
-                    <small>Same team, type and difficulty. Counts alone do not establish improvement.</small>
+                    <small>{r.comparison.lesson_id ? "Linked to note #" + r.comparison.lesson_id + ". " : "Same team, type and difficulty. "}Counts alone do not establish improvement.</small>
                   </div>}
                   {r.comparison && r.task && <WorkUsageComparison
                     server={server.id} self={self} room={r.room} earlier={r.comparison.task} current={r.task}
@@ -230,6 +259,15 @@ export default function WorkHistory({ server, rooms, self, revision, openWork, o
                   {notes.map(n => (
                     <div key={n.id} className="history-note" data-replaced={n.replaced}>
                       <header><strong>{scopeLabels[n.scope]} · {n.author}</strong><small>{n.replaced ? "Superseded" : n.supersedes ? "Correction" : <time dateTime={n.at} title={exactMessageTime(n.at)}>{timeLabel.format(new Date(n.at))}</time>}</small></header>
+                      {n.trial && <div className="history-check" data-outcome={n.trial.outcome}>
+                        <strong>{outcomeLabels[n.trial.outcome]}</strong>
+                        <button className="plain" onClick={() => openMessage(r.room, n.trial!.source.seq)}>
+                          {n.trial.source.task} v{n.trial.source.version} · Note #{n.trial.source.note_id}
+                        </button>
+                        {n.trial.source.replaced && <small>Source later corrected</small>}
+                        <p>{n.trial.source.next}</p>
+                        <p><span>Source evidence</span> {n.trial.source.evidence}</p>
+                      </div>}
                       <p>{n.finding}</p>
                       <p><span>Evidence</span> {n.evidence}</p>
                       <p><span>Next time</span> {n.next}</p>

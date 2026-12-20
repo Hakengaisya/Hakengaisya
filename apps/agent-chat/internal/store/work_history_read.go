@@ -148,6 +148,17 @@ func (s *Store) WorkHistory(ctx context.Context, q domain.HistoryQuery, actor, s
 				if q.View == "missing" && r.Pending == "" {
 					continue
 				}
+				for i := range r.Notes {
+					if err := attachTrial(ctx, tx, sc, r, &r.Notes[i]); err != nil {
+						return empty, err
+					}
+				}
+				if sc.canWrite && sc.leads[r.Department] {
+					r.Suggestions, err = priorSuggestions(ctx, tx, r, 0)
+					if err != nil {
+						return empty, err
+					}
+				}
 				if r.Action == "accept" && r.TaskType != "" && r.Difficulty != "" && (sc.owner || sc.manager || sc.teams[r.Department]) {
 					comparison, err := compareHistory(ctx, tx, r)
 					if err != nil {

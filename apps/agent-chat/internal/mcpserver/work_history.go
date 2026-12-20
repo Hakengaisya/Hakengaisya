@@ -17,13 +17,15 @@ func historyTool(write bool) ToolDefinition {
 	required := []string{"room", "member_id"}
 	if write {
 		name = "write_work_note"
-		desc = "Append an attributed Work log entry for a recorded milestone. Supply an observed finding, evidence reference and a next step. Employee notes cover your work. Leads summarize their own departments. Keep project decisions with the director. Only correct your own note using supersedes. Reuse request_id for a retry. This never signs off, changes the board or authorizes deployment."
+		desc = "Append an attributed Work log entry for a recorded milestone. Supply an observed finding, evidence reference and a next step. Employee notes cover your work. Leads can link a department acceptance or return to an earlier suggestion using its lesson_id and observed outcome. Include the check in evidence. This does not adopt a policy. Keep project decisions with the director. Only correct your own note using supersedes. Reuse request_id for a retry. This never signs off, changes the board or authorizes deployment."
 		props["record_id"] = map[string]any{"type": "integer", "minimum": 1}
 		props["scope"] = map[string]any{"type": "string", "enum": []string{"employee", "department", "project"}}
 		for k, max := range map[string]int{"finding": 1200, "evidence": 500, "next": 600, "request_id": 128} {
 			props[k] = map[string]any{"type": "string", "minLength": 1, "maxLength": max}
 		}
 		props["supersedes"] = map[string]any{"type": "integer", "minimum": 1}
+		props["lesson_id"] = map[string]any{"type": "integer", "minimum": 1, "description": "An exact note_id from this milestone's suggestions."}
+		props["outcome"] = map[string]any{"type": "string", "enum": []string{"verified", "regression", "inconclusive"}}
 		required = append(required, "record_id", "scope", "finding", "evidence", "next", "request_id")
 	} else {
 		for _, key := range []string{"department", "task", "employee"} {

@@ -382,7 +382,14 @@ type RecordItem = {
   previous?: string;
   attempt?: number;
   missing_note?: string;
-  comparison?: { task: string; seq: number; earlier_returns: number; current_returns: number };
+  suggestions?: { note_id: number; task: string; next: string; replaced?: boolean }[];
+  comparison?: {
+    task: string;
+    seq: number;
+    earlier_returns: number;
+    current_returns: number;
+    lesson_id?: number;
+  };
   can_write?: string[];
   notes?: {
     id: number;
@@ -391,6 +398,10 @@ type RecordItem = {
     next: string;
     replaced?: boolean;
     supersedes?: number;
+    trial?: {
+      outcome: string;
+      source: { note_id: number; task: string; seq: number; next: string; replaced?: boolean };
+    };
   }[];
 };
 
@@ -640,6 +651,63 @@ test('server work history preserves scoped employee and team notes through rewor
     earlier_returns: 1,
     current_returns: 0,
   });
+  const reviewed = async (token?: string) => (await history(token, `&task=${nextId}`)).records[0];
+  assert.equal(follow.suggestions, undefined);
+  assert.equal((await reviewed(next.token)).suggestions, undefined);
+  assert.deepEqual(
+    (await reviewed(lead.token)).suggestions?.map((s) => s.note_id),
+    [corrected.id],
+  );
+  const trial = {
+    ...team,
+    record_id: follow.id,
+    request_id: 'test-on-next-proof',
+    lesson_id: corrected.id,
+    outcome: 'verified',
+    finding: 'The footer test found all rows',
+    evidence: 'Independent count on the new proof',
+    next: 'Check each page with a counter',
+  };
+  const evaluate = (input: object) =>
+    back.tool('write_work_note', { member_id: back.member, ...input });
+  await assert.rejects(evaluate({ ...trial, lesson_id: original.id }), /eligible/);
+  await assert.rejects(evaluate({ ...trial, lesson_id: project.id }), /eligible/);
+  await assert.rejects(evaluate({ ...trial, lesson_id: a.id }), /eligible/);
+  await assert.rejects(evaluate({ ...trial, outcome: 'adopted' }), /outcome/);
+  await assert.rejects(evaluate({ ...trial, lesson_id: undefined }), /outcome/);
+  await assert.rejects(evaluate({ ...trial, scope: 'employee' }), /outcome/);
+  const checked = await evaluate(trial);
+  assert.equal(checked.trial.source.note_id, corrected.id);
+  assert.equal(checked.trial.source.seq, accepted.seq);
+  assert.equal(checked.trial.outcome, 'verified');
+  assert.equal((await evaluate(trial)).reused, true);
+  await assert.rejects(evaluate({ ...trial, outcome: 'regression' }), /different entry/);
+  assert.equal((await reviewed()).comparison?.lesson_id, corrected.id);
+  const late = await evaluate({
+    ...team,
+    request_id: 'later-advice',
+    supersedes: corrected.id,
+    next: 'Advice written after delivery',
+  });
+  await assert.rejects(
+    evaluate({ ...trial, request_id: 'late-choice', lesson_id: late.id }),
+    /eligible/,
+  );
+  assert.equal((await evaluate(trial)).trial.source.replaced, true);
+  const observed = await reviewed(next.token);
+  assert.equal(observed.notes?.[0].trial?.source.next, corrected.next);
+  assert.equal(observed.notes?.[0].trial?.source.replaced, true);
+  assert.doesNotMatch(JSON.stringify(observed), /Advice written after delivery|missing footer/);
+  const erratum = await evaluate({
+    ...trial,
+    request_id: 'trial-correction',
+    supersedes: checked.id,
+    outcome: 'inconclusive',
+    finding: 'The count was only a sample',
+  });
+  assert.equal(erratum.trial.source.note_id, corrected.id);
+  assert.equal((await reviewed()).notes?.[1].replaced, true);
+  assert.equal((await reviewed()).notes?.[0].trial?.outcome, 'inconclusive');
   const usageFor = (task: string, token?: string) =>
     h.request<{
       scope: string;
@@ -707,6 +775,12 @@ test('server work history preserves scoped employee and team notes through rewor
   await assert.rejects(history(lead.token));
   await assert.rejects(read(back));
   assert.ok((await history(undefined, '&notes_only=true')).records.length >= 2);
+  await h.stop();
+  h = await launch(db);
+  const retained = await reviewed();
+  assert.equal(retained.notes?.[0].trial?.outcome, 'inconclusive');
+  assert.equal(retained.notes?.[0].trial?.source.note_id, corrected.id);
+  assert.equal(retained.notes?.[1].trial?.outcome, 'verified');
 });
 
 test('a waiting employee links to the room question and keeps the original assignment', async (t) => {

@@ -38,6 +38,13 @@ CREATE TABLE IF NOT EXISTS work_notes (
  request_id TEXT NOT NULL, UNIQUE(room,actor,request_id), UNIQUE(supersedes)
 );
 CREATE INDEX IF NOT EXISTS notes_record ON work_notes(record,id);
+CREATE TABLE IF NOT EXISTS work_lesson_links (
+ note INTEGER PRIMARY KEY REFERENCES work_notes(id) ON DELETE CASCADE,
+ source INTEGER NOT NULL REFERENCES work_notes(id) ON DELETE CASCADE,
+ outcome TEXT NOT NULL CHECK(outcome IN ('verified','regression','inconclusive')),
+ CHECK(source<>note)
+);
+CREATE INDEX IF NOT EXISTS lesson_links_source ON work_lesson_links(source);
 `
 
 // Legacy boards cannot establish who held each position at every earlier revision.
@@ -337,6 +344,17 @@ func (s *Store) AppendWorkNote(ctx context.Context, room, actor, session string,
 		if old.Record != in.Record || old.Scope != in.Scope || old.Finding != in.Finding || old.Evidence != in.Evidence || old.Next != in.Next || old.Supersedes != in.Supersedes {
 			return empty, badInput("This request ID is already attached to a different entry.")
 		}
+		var same bool
+		if err := tx.QueryRowContext(ctx, `SELECT coalesce(l.source,0)=? AND coalesce(l.outcome,'')=?
+            FROM work_notes n LEFT JOIN work_lesson_links l ON n.id=l.note WHERE n.id=?`, in.Lesson, in.Outcome, old.ID).Scan(&same); err != nil {
+			return empty, err
+		}
+		if !same {
+			return empty, badInput("This request ID is already attached to a different entry.")
+		}
+		if err := attachTrial(ctx, tx, scope, r, &old); err != nil {
+			return empty, err
+		}
 		old.Reused = true
 		return old, nil
 	}
@@ -351,6 +369,11 @@ func (s *Store) AppendWorkNote(ctx context.Context, room, actor, session string,
 		}
 		prior = in.Supersedes
 	}
+	if in.Lesson != 0 || in.Outcome != "" {
+		if err := validateTrial(ctx, tx, r, in); err != nil {
+			return empty, err
+		}
+	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO work_notes(record,room,scope,actor,author,at,finding,evidence,next_step,supersedes,request_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 		in.Record, room, in.Scope, scope.id, scope.name, formatTime(time.Now()), in.Finding, in.Evidence, in.Next, prior, in.RequestID)
 	if err != nil {
@@ -360,8 +383,16 @@ func (s *Store) AppendWorkNote(ctx context.Context, room, actor, session string,
 	if err != nil {
 		return empty, err
 	}
+	if in.Lesson > 0 {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO work_lesson_links(note,source,outcome) VALUES(?,?,?)", id, in.Lesson, in.Outcome); err != nil {
+			return empty, err
+		}
+	}
 	note, err := scanWorkNote(tx.QueryRowContext(ctx, noteSelect+" WHERE n.id=?", id))
 	if err != nil {
+		return empty, err
+	}
+	if err := attachTrial(ctx, tx, scope, r, &note); err != nil {
 		return empty, err
 	}
 	return note, tx.Commit()
