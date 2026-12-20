@@ -202,7 +202,7 @@
 .wt-inspector button svg { flex: none; }
 .wt-inspector button.wt-open { justify-content: center; width: 100%; padding: 8px; margin-top: 16px;
   background: var(--signal-accent-soft); border-radius: 7px; font-weight: 600; }
-.wt-inspector button.wt-change { padding: 5px 10px; border-radius: 6px; background: var(--signal-accent-soft); font-weight: 600; }
+.wt-inspector button.wt-change { margin-inline-end: 10px; padding: 5px 10px; border-radius: 6px; background: var(--signal-accent-soft); font-weight: 600; }
 .wt-revision { border-left: 2px solid var(--mint); padding-left: 10px; margin: 12px 0; }
 .wt-revision[data-pending="true"] { border-color: var(--gold); }
 .wt-revision strong { font-size: 13px; }
@@ -212,6 +212,11 @@
 .wt-delivery[data-gap="true"] span, .wt-body .wt-gap-label { color: var(--gold); }
 .wt-body .task-tools:has(select[aria-label="Delivery status"]) label:not(:first-child) { flex: 1 1 124px; }
 .wt-body .task-tools:has(select[aria-label="Delivery status"]) select { max-width: 100%; }
+.wt-questions { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px;
+  color: var(--signal-accent); font-size: 12px; font-weight: 560; }
+.wt-questions:hover, .wt-questions[aria-pressed="true"] { background: var(--signal-accent-soft); }
+.wt-wait-next { display: grid; justify-items: start; border-top: 1px solid var(--hairline); margin-top: 9px; padding-top: 6px; }
+.wt-wait-next > button { padding-block: 5px; }
 .wt-hint { padding: 12px; background: var(--soft); border-radius: 8px; margin-top: 12px; }
 .wt-error { padding: 28px; color: var(--ink-secondary); }
 @container (max-width: 840px) {

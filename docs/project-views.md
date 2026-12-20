@@ -14,6 +14,12 @@ The selector offers **All projects** and the project views that include at least
 
 Select an employee, team or task to follow its current **Reporting line**. Each seat belongs to its own channel. For a departmental transfer, **Handoff responsibility** lists the two current leads. The receiving lead controls local assignment. A change of lead does not rewrite historical authorship. Review and approval still follow the task policy.
 
+## Find tasks awaiting an answer
+
+Owners and leads can select **tasks awaiting answers** to show the matching tasks and their linked inputs. With a single match, the details open directly. The count follows the active project, channel and search. It counts tasks whose next participant is actively waiting for a room answer. A participant can have several responsibilities, so the count can differ from the number of questions.
+
+Use **Open question** to read the original card or **Notice** to check the separate Work event and its delivery status. Both links open the source channel. Inspecting the graph leaves chat cursors and assignments alone. A wait can end when a client stops waiting, even if the question remains open. Check Decisions for outstanding cards. A required stop takes precedence.
+
 ## Redirect an assignment
 
 As the authenticated workspace owner, select an assigned or running task and choose **Change task**. The channel's Work form opens with the current employee preselected if still eligible. Review the objective, employee, paths, dependent tasks and acceptance criteria. Opening the draft leaves the assignment unchanged. Close it or save to return to the reporting tree for the same project and channel. A stale assignment needs a fresh draft. Proposal changes stay in their dispute.

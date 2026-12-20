@@ -13,6 +13,11 @@ Use a disposable project for the first run. Give each participant a separate, sc
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
 
+## D49 · Answer a waiting participant
+
+1. Give two channels matching task IDs and notice sequences. Have both employees wait for different questions. Check the count, search and channel filters as the owner. Select the only match on a phone. Verify that the notice and question links highlight different messages in the right channel.
+2. Compare the lead and employee snapshots. Keep question text, wake diagnostics and session data out of topology. Verify the graph leaves read positions unchanged. Answer one question and confirm the original assignment remains active. Request a stop on the other task and check that the stop takes priority.
+
 ## D06 · Redirect an assignment from topology
 
 1. Select a running task as the owner. Open the revision draft and dismiss it. Check that the board revision and selected channel are unchanged. Repeat from an employee invitation and verify the shortcut is absent.

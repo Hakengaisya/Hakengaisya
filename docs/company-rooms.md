@@ -632,6 +632,8 @@ Open **Work topology** under Tasks in the server sidebar. Use **New project view
 
 Select a task, employee or department to see its **Reporting line** for that channel. The first supervisor is the employee's direct lead. A lead reports through the parent department to the director. A director who leads the top-level team appears once. A handoff shows the current sending and receiving leads separately. The original delivery record and the active reviewer remain authoritative for historical attribution and sign-off.
 
+For an active room question, [filter tasks awaiting answers](project-views.md#find-tasks-awaiting-an-answer). Owners and leads can inspect the next step and open the original question or Work notice. A read receipt alone does not answer the question.
+
 As the authenticated owner, [redirect one assignment](project-views.md#redirect-an-assignment) from its detail panel. Saving the Work form returns to topology. Check the stop and replacement there. A confirmed change alone does not start the replacement.
 
 Select a department to [check staffing](project-views.md#check-staffing). The workspace owner and the requesting lead and direct supervisor with dispatch rights see the proposed total while the request is pending. Topology omits the reason. Approval changes the seat limit and leaves active assignments alone.

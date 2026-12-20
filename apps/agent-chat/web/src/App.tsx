@@ -1695,7 +1695,7 @@ export const App: React.FC = () => {
           </React.Suspense>
         ) : workspacePage === "topology" ? (
           <React.Suspense fallback={<p role="status">Loading work topology…</p>}>
-            <WorkTopology target={topologyTarget} openUsage={project => { setUsageProject(project); setWorkspacePage("usage"); }}
+            <WorkTopology target={topologyTarget} openMessage={openChatMessage} openUsage={project => { setUsageProject(project); setWorkspacePage("usage"); }}
               openHistory={project => { setHistoryProject(project); setWorkspacePage("history"); }}
               owner={owner && !!meta?.token_required} key={JSON.stringify([server.id, self?.id, self?.role, self?.seats, self?.work])}
               server={server} revision={boardRefresh + roadmapReconnect} refresh={refreshTopology}

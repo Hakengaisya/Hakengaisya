@@ -822,6 +822,30 @@ test('a waiting employee links to the room question and keeps the original assig
   assert.equal(wait.reason, 'question_wait');
   assert.equal(wait.question_seq, question.message_seq);
   assert.notEqual(wait.notice_seq, wait.question_seq);
+  const projected = async (token?: string) => {
+    type Task = { id: string; wait?: Wait & { question_seq?: number } };
+    const result = await hub.request<{ rooms: { room: string; tasks: Task[] }[] }>(
+      'work-topology?server_id=home',
+      'GET',
+      undefined,
+      token,
+    );
+    assert.doesNotMatch(
+      JSON.stringify(result),
+      /Which proof\?|context-Reporter|conversation_ref|mcp_session_id/,
+    );
+    return result.rooms.find((r) => r.room === 'general')?.tasks.find((task) => task.id === id)
+      ?.wait;
+  };
+  for (const key of [undefined, lead.token]) {
+    const current = await projected(key);
+    assert.equal(current?.reason, 'question_wait');
+    assert.equal(current?.question_seq, question.message_seq);
+    assert.equal(current?.notice_seq, wait.notice_seq);
+    assert.equal(current?.on, employee.member);
+    assert.equal(current?.for, 'submit');
+  }
+  assert.equal(await projected(employee.token), undefined);
   assert.equal(
     (await lead.tool('who_is_online', {})).members.find(
       (m: { member_id: string }) => m.member_id === employee.member,
@@ -833,6 +857,7 @@ test('a waiting employee links to the room question and keeps the original assig
   });
   assert.equal((await pending).question.answers[0].custom_text, 'Blue');
   assert.notEqual((await inspect())?.reason, 'question_wait');
+  assert.equal((await projected())?.question_seq, undefined);
   const box = await employee.inbox();
   assert.deepEqual(box.items[0].dispatch, started.dispatch);
   assert.equal(box.room_questions[0].question_id, question.id);

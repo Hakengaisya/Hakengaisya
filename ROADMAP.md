@@ -44,6 +44,7 @@ A project owner should be able to change one assignment while the rest of the te
 | Priority | Item | Observable result |
 | --- | --- | --- |
 | P0 | CLI diagnostics | Keep bearer values outside printable flag metadata. Check help and invalid arguments across token-bearing commands with disposable credentials. See [CLI diagnostics](docs/company-rooms.md#handling-cli-diagnostics). |
+| P0 | D49, waiting participants | [Find tasks awaiting answers](docs/project-views.md#find-tasks-awaiting-an-answer) and open the source question or Work notice from topology. |
 | P0 | D06, targeted revisions | [Change one assignment](docs/project-views.md#redirect-an-assignment) from topology. Verify the stop, replacement and stored conversation match. Check live client resumption and cache use separately. |
 | P0 | D09, team capacity | [Inspect staffing](docs/project-views.md#check-staffing), separate vacant seats from available employees and open the source department to review a pending increase. |
 | P0 | D07, direct supervision | [Follow reporting lines](docs/project-views.md#find-the-responsible-person) within a channel and inspect current handoff leads without changing sign-off authority. |

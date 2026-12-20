@@ -36,6 +36,17 @@ export function deliveryMatches(seats: Seat[], channel: string, filter: string) 
 export type Person = { id: string; name: string; seats: Seat[] };
 export type Department = { capacity?: number; requested_capacity?: number; id: string; name: string; lead: string; staff: string[]; parent: string };
 export type TopologyTarget = { room: string; id: string; project?: string; channel?: string };
+export function waitLinks(task: Task) {
+  const wait = task.wait;
+  if (!wait || closed(task)) return {};
+  const valid = (seq?: number) => seq && Number.isSafeInteger(seq) && seq > 0 ? seq : undefined;
+  return {
+    question: wait.reason === "question_wait" && task.state !== "stopping" && wait.for !== "stop"
+      ? valid(wait.question_seq) : undefined,
+    notice: wait.notice ? valid(wait.notice_seq) : undefined,
+  };
+}
+
 export type RevisionIntent = TopologyTarget & {
   server: string; version: number; state: "assigned" | "working";
   department: string; worker: string;

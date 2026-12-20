@@ -194,7 +194,7 @@ func projectTopology(r domain.Room, tb *taskBoard, waits map[string]*domain.Task
 		if w := waits[j.ID]; w != nil {
 			// Free-form wake diagnostics can contain private client details.
 			t.Wait = &domain.TaskWait{For: w.For, Reason: w.Reason, On: w.On, OnName: w.OnName,
-				Next: w.Next, Notice: w.Notice, Since: w.Since, QuestionSeq: w.QuestionSeq}
+				Next: w.Next, Notice: w.Notice, NoticeSeq: w.NoticeSeq, Since: w.Since, QuestionSeq: w.QuestionSeq}
 		}
 		out.Tasks = append(out.Tasks, t)
 	}

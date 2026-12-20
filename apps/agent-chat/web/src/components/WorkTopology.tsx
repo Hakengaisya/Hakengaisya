@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
-  ArrowUpRight, ChevronRight, CircleDashed, GitBranch, Menu, Network, Radio,
+  ArrowUpRight, ChevronRight, CircleDashed, GitBranch, Menu, MessageCircleQuestion, Network, Radio,
   RefreshCw, Search, UserRound, UsersRound, X,
 } from "lucide-react";
 import { request } from "../api/client";
@@ -8,7 +8,7 @@ import { waitDescription } from "../taskWait";
 import { messageAge } from "../messageTime";
 import type { Server } from "../types/domain";
 import {
-  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, handoffTeams, jobKey, listenerState, reportingLine, revisionIntent, seatKey, staffCapacity, statusText, summarize, taskState,
+  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, handoffTeams, jobKey, listenerState, reportingLine, revisionIntent, seatKey, staffCapacity, statusText, summarize, taskState, waitLinks,
   type Department, type Employee, type Job, type Model, type Project, type RevisionIntent, type Snapshot, type State, type TopologyTarget,
 } from "../workTopology";
 import "../styles/work-topology.css";
@@ -17,6 +17,7 @@ import { projectSnapshot, type ProjectView } from "../projectViews";
 
 type Props = {
   target?: TopologyTarget;
+  openMessage: (room: string, seq: number) => void;
   openUsage: (project: string) => void;
   openHistory: (project: string) => void;
   owner: boolean;
@@ -228,7 +229,8 @@ function TaskMap({ project, model, jobs, pick, selected }: Plot) {
   </>;
 }
 
-function Inspector({ model, data, selected, pick, openWork, owner }: {
+function Inspector({ model, data, selected, pick, openWork, openMessage, owner }: {
+  openMessage: Props["openMessage"];
   owner: boolean;
   model: Model; data: Snapshot; selected: string; pick: PickNode; openWork: Props["openWork"];
 }) {
@@ -238,6 +240,7 @@ function Inspector({ model, data, selected, pick, openWork, owner }: {
     p.departments.some(d => teamKey(p,d) === selected));
   const dept = room?.departments.find(d => teamKey(room,d) === selected);
   const task = job?.task;
+  const {question,notice} = task ? waitLinks(task) : {};
   const section = (label: string, jobs: Job[]) => jobs.length > 0 && <>
     <h4>{label} · {jobs.length}</h4>
     {jobs.map(j => <div className="wt-detail-item" key={jobKey(j)}>
@@ -338,7 +341,17 @@ function Inspector({ model, data, selected, pick, openWork, owner }: {
           {task.wait?.since && <p title={task.wait.since}>{messageAge(task.wait.since, Date.now())}</p>}
           {job.missingExecution ? <p>Restore the execution role or reassign this task to an eligible employee.</p>
             : task.wait?.next && !(task.retired_inputs?.length && task.wait.reason === "inputs_pending") && <p>{task.wait.next}</p>}
-          {task.wait?.notice && <small>{waitDescription(task.wait).notice}</small>}
+          {task.wait && <div className="wt-wait-next">
+            <small>{waitDescription(task.wait).step}
+              {task.wait.on && <> · {seatLink(room,task.wait.on)}</>}
+            </small>
+            {question && <button onClick={() => openMessage(room.room,question)}>
+              <MessageCircleQuestion size={15} />Open question #{question}
+            </button>}
+            {notice ? <button onClick={() => openMessage(room.room,notice)}>
+              Notice #{notice} · {waitDescription(task.wait).notice}
+            </button> : task.wait.notice && <small>{waitDescription(task.wait).notice}</small>}
+          </div>}
         </div>}
         {task.retired_inputs?.map(ref => {
           const stopping = ref.reason === "stopping" ? local.find(item => item.task.id === (ref.stopping_task ?? ref.id) &&
@@ -402,7 +415,8 @@ function Inspector({ model, data, selected, pick, openWork, owner }: {
   </aside>;
 }
 
-function TopologyBody({ data: snapshot, target, openWork, openHistory, openUsage, owner, applyView }: {
+function TopologyBody({ data: snapshot, target, openWork, openMessage, openHistory, openUsage, owner, applyView }: {
+  openMessage: Props["openMessage"];
   target: Props["target"];
   openHistory: Props["openHistory"];
   openUsage: Props["openUsage"];
@@ -420,21 +434,31 @@ function TopologyBody({ data: snapshot, target, openWork, openHistory, openUsage
   const [channel, setChannel] = useState(() => target?.channel ?? "");
   const [filter, setFilter] = useState<Filter>("");
   const [delivery, setDelivery] = useState("");
+  const [questionsOnly, setQuestionsOnly] = useState(false);
   const [search, setSearch] = useState("");
   const [selected, pick] = useState(() => target ? "task:" + seatKey(target.room,target.id) : "");
   const layout = useRef<HTMLDivElement>(null);
+  const selectedWait = useRef("");
   const selectProject = (id: string) => {
-    setProject(id); setChannel(""); pick(""); setSearch(""); setFilter(""); setDelivery("");
+    setProject(id); setChannel(""); pick(""); setSearch(""); setFilter(""); setDelivery(""); setQuestionsOnly(false);
   };
   useEffect(() => {
     if (project && !selectedView) selectProject("");
     else if (channel && !data.rooms.some(r => r.room === channel)) { setChannel(""); pick(""); }
   },[project, selectedView, channel, data.rooms]);
   useEffect(() => {
-    if (!selected.startsWith("task:") || model.jobs.some(j => taskKey(j) === selected)) return;
+    const current = model.jobs.find(j => taskKey(j) === selected);
+    const previousWait = selectedWait.current;
+    selectedWait.current = questionsOnly && current && waitLinks(current.task).question ? selected : "";
+    if (!selected.startsWith("task:")) return;
+    if (questionsOnly && previousWait === selected && !selectedWait.current) {
+      pick("");
+      return;
+    }
+    if (current) return;
     const next = model.jobs.find(j => j.task.prior && selected === "task:" + seatKey(j.project.room,j.task.prior.id));
     if (next) pick(taskKey(next));
-  }, [selected,model]);
+  }, [selected,model,questionsOnly]);
   const choose = (key: string) => {
     pick(key);
     if (key) requestAnimationFrame(() => layout.current?.querySelector(".wt-inspector")?.scrollTo(0,0));
@@ -448,7 +472,8 @@ function TopologyBody({ data: snapshot, target, openWork, openHistory, openUsage
     open.filter(j => state === "blocked" ? j.blocked : j.task.state === state && (state !== "working" || !j.blocked)).length;
   const matchesJob = (j: Job) => match(j.task.title,j.task.id,j.project.title,j.project.room,
     j.project.departments.find(d => d.id === j.task.department)?.name ?? "",model.name(j.project,j.task.worker),
-    model.name(j.project,j.task.reviewer),reason(j));
+    model.name(j.project,j.task.reviewer),j.task.wait?.on_name ?? "",reason(j));
+  const waiting = open.filter(j => waitLinks(j.task).question && matchesJob(j));
   const visible = people.filter(p => deliveryMatches(p.seats,channel,delivery) && (!filter || p.state === filter) &&
     (match(p.name, statusText[p.state]) || [...p.execution,...p.submitted,...p.reviews].some(j => (!channel || j.project.room === channel) && matchesJob(j)) ||
       projects.some(r => p.seats.some(s => s.room === r.room && (match(r.title, r.room) ||
@@ -464,7 +489,7 @@ function TopologyBody({ data: snapshot, target, openWork, openHistory, openUsage
           live.some(matchesJob) || seats.some(row => match(row.name)))) return [];
       return [{ project:p, jobs:live }];
     }
-    const focus = tasks.filter(j => matchesJob(j) && (!filter || (filter === "blocked" ? j.blocked :
+    const focus = tasks.filter(j => (!questionsOnly || waitLinks(j.task).question) && matchesJob(j) && (!filter || (filter === "blocked" ? j.blocked :
       filter === j.task.state && (filter !== "working" || !j.blocked))));
     if (!focus.length) return [];
     const adjacent = new Set(focus.flatMap(({ task:t }) => [t.id,...t.depends_on,t.from,t.blocked_by,t.duplicate_of,...(t.retired_inputs ?? []).map(ref => ref.stopping_task ?? ref.replacement)]));
@@ -472,6 +497,7 @@ function TopologyBody({ data: snapshot, target, openWork, openHistory, openUsage
   });
   const changeView = (v: View) => {
     setView(v);
+    setQuestionsOnly(false);
     setFilter("");
     setDelivery("");
     pick("");
@@ -510,6 +536,15 @@ function TopologyBody({ data: snapshot, target, openWork, openHistory, openUsage
     <div className="wt-layout">
       <div className="wt-content">
         <div className="wt-meta"><span>{people.length} {people.length === 1 ? "person" : "people"} · {open.length} open {open.length === 1 ? "task" : "tasks"}</span>
+          {(waiting.length > 0 || questionsOnly) && <button className="wt-questions" aria-pressed={questionsOnly}
+            onClick={() => {
+              changeView("tasks");
+              setQuestionsOnly(!questionsOnly);
+              const only = waiting.length === 1 ? waiting[0] : undefined;
+              if (!questionsOnly && only) choose(taskKey(only));
+            }}>
+            <MessageCircleQuestion size={15}/>{waiting.length} {waiting.length === 1 ? "task awaiting an answer" : "tasks awaiting answers"}
+          </button>}
           <small>{view === "tasks" ? "Includes linked inputs" : "Availability across visible channels"}</small></div>
         {view === "people" ? visible.map(p =>
           <button key={p.id} className="wt-person" onClick={() => choose(personKey(p))} aria-pressed={selected === personKey(p)}>
@@ -540,11 +575,11 @@ function TopologyBody({ data: snapshot, target, openWork, openHistory, openUsage
             </section>;
           })}
         {!(view === "people" ? visible.length : plots.length) && <div className="task-empty">
-          <CircleDashed /><h2>{filter || search || delivery ? "No matches" : view === "people" ? "No employees" : "No visible work"}</h2>
-          {(filter || search || channel || delivery) && <button onClick={() => {setSearch(""); setChannel(""); setFilter(""); setDelivery("");}}>Clear filters</button>}
+          <CircleDashed /><h2>{filter || search || delivery || questionsOnly ? "No matches" : view === "people" ? "No employees" : "No visible work"}</h2>
+          {(filter || search || channel || delivery || questionsOnly) && <button onClick={() => {setSearch(""); setChannel(""); setFilter(""); setDelivery(""); setQuestionsOnly(false);pick("");}}>Clear filters</button>}
         </div>}
       </div>
-      <Inspector key={selected} owner={owner} model={model} data={data} selected={selected} pick={choose}
+      <Inspector key={selected} openMessage={openMessage} owner={owner} model={model} data={data} selected={selected} pick={choose}
         openWork={(room,id,change) => openWork(room,id,change && {...change,project,channel})} />
     </div>
   </div>;
@@ -563,6 +598,6 @@ export default function WorkTopology(props: Props) {
     </header>
     {error && <p className="wt-error" role="alert">{error}</p>}
     {!error && !data && <p className="wt-error" role="status">Loading work topology…</p>}
-    {data && <TopologyBody data={data} target={props.target} openWork={props.openWork} openHistory={props.openHistory} openUsage={props.openUsage} owner={props.owner} applyView={applyView} />}
+    {data && <TopologyBody data={data} target={props.target} openMessage={props.openMessage} openWork={props.openWork} openHistory={props.openHistory} openUsage={props.openUsage} owner={props.owner} applyView={applyView} />}
   </section>;
 }

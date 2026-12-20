@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ahead, deliveryMatches, listenerState, dependencies, handoffTeams, jobKey, matchesRevision, reportingLine, revisionIntent, staffCapacity, summarize, type Project, type Seat, type Task } from "../src/workTopology.ts";
+import { ahead, deliveryMatches, listenerState, dependencies, handoffTeams, jobKey, matchesRevision, reportingLine, revisionIntent, staffCapacity, summarize, waitLinks, type Project, type Seat, type Task } from "../src/workTopology.ts";
 
 function seat(room: string, extra: Partial<Seat> = {}): Seat {
   return { room, member_id: room + "-member", status: "online", listener_active: true,
@@ -47,6 +47,21 @@ test("same ticket number in two channels keeps reviews separate from execution",
   assert.equal(jobKey(people[0].execution[0]),"beta/T1");
   assert.equal(jobs.length,2);
   assert.equal(inspect([one]).people[0].state,"idle");
+});
+
+test("live room questions and task notices use distinct verified sequence numbers", () => {
+  const wait = {for:"submit",reason:"question_wait",next:"Inspect",notice:"read" as const,notice_seq:11,question_seq:19};
+  const job = task("T1",{state:"working",wait});
+  assert.deepEqual(waitLinks(job),{question:19,notice:11});
+  assert.deepEqual(waitLinks({...job,state:"accepted"}),{});
+  assert.deepEqual(waitLinks({...job,state:"cancelled"}),{});
+  assert.equal(waitLinks({...job,state:"stopping"}).question,undefined);
+  assert.equal(waitLinks({...job,wait:{...wait,reason:"read"}}).question,undefined);
+  assert.equal(waitLinks({...job,wait:{...wait,notice:undefined}}).notice,undefined);
+  for (const n of [0,-1,2.5,Number.MAX_SAFE_INTEGER+1,undefined]) {
+    const result = waitLinks({...job,wait:{...wait,question_seq:n,notice_seq:n}});
+    assert.ok(!result.question && !result.notice);
+  }
 });
 
 test("a revision draft targets the original live assignment in its own channel", () => {

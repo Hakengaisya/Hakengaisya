@@ -278,9 +278,9 @@ func TestWorkTopologyOmitsPrivateWaitDiagnostics(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"jobs":[{"id":"T3","state":"working","worker":"W"}]}`), &tb); err != nil {
 		t.Fatal(err)
 	}
-	w := &domain.TaskWait{Reason: "wake_failed", Detail: "session path", On: "W", Next: "Check the client"}
+	w := &domain.TaskWait{Reason: "wake_failed", Detail: "session path", On: "W", Next: "Check the client", Notice: "delivered", NoticeSeq: 17}
 	r := projectTopology(domain.Room{Paused: true}, &tb, map[string]*domain.TaskWait{"T3": w}, nil)
-	if !r.Held || r.Tasks[0].Wait.Detail != "" || r.Tasks[0].Wait.Next != w.Next || w.Detail == "" {
+	if !r.Held || r.Tasks[0].Wait.Detail != "" || r.Tasks[0].Wait.Next != w.Next || w.Detail == "" || r.Tasks[0].Wait.NoticeSeq != 17 {
 		t.Fatal("unsafe or lossy wait projection")
 	}
 }
