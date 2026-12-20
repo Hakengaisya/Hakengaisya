@@ -44,6 +44,7 @@ func NewRouter(svc *hub.Service, mcp *mcpserver.Server, meta ServerMeta, sec Sec
 	mux.HandleFunc("GET /api/v1/cli-clients", ownerOnly(h.LocalCLI))
 	mux.HandleFunc("POST /api/v1/rooms/{slug}/cli-clients", ownerOnly(h.LocalCLI))
 	mux.HandleFunc("GET /api/v1/directory", h.Directory)
+	mux.HandleFunc("GET /api/v1/model-directory", ownerOnly(h.ModelDirectory))
 	mux.HandleFunc("POST /api/v1/servers", h.SaveServer)
 	mux.HandleFunc("PATCH /api/v1/servers/{id}", h.SaveServer)
 	mux.HandleFunc("POST /api/v1/groups", h.SaveGroup)

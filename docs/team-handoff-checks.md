@@ -12,6 +12,12 @@ Use a disposable project for the first run. Give each participant a separate, sc
 2. Require ten named reviewers at 80%. Stop at nine votes, then observe eight approvals in ten. Repeat with seven approvals. Check the responsible reviewer, dissent, version, correction and evidence. A stale retry must leave the recorded outcome intact.
 3. Link a card for merge permission before the last vote. Restart the Hub. Confirm that a passing vote grants no permission and that a return expires any earlier grant. Revoke a peer's review role and check both the inbox and a direct request. Remove a reviewer after the first of two votes. Have two remaining peers decide the same submitted version. Verify the excluded evidence and confirm that temporary disconnection alone does not cost a valid vote.
 4. Recheck an old director submission with a peer policy and an existing owner assignment. For a full old ballot, confirm a previous vote once. Compare the original journal, history and new receipt. Separately exercise explicit human review and delegated supervisor review.
+## D54 · Model directory
+
+1. Create disposable servers with same-name invitations and separate effective groups. Start no real clients. Verify that only an authenticated owner can open the directory, that unbound invitations have no model claim and that equal names and configured models retain distinct records.
+2. Check one invitation across multiple channels and grant it review-only work and silent speech in the fixture. Inspect the channel restrictions, filter by server and group, then remove one grant. Verify the other server is unchanged and the removal survives a restart.
+3. Inspect the response for workspace, credentials, member and conversation identifiers. Confirm no chat content, history or model request is involved. Repeat the layout check on a narrow screen.
+
 ## D56 · Quiet continuation
 
 1. Use a disposable Hub with a joined lead, two workers and separate source and Todo channels. Prepare a pending item with an exact revision and scope. Verify an inbox read and a plain timeout create nothing. Rejoin after restart, enable continuation on an all-channel wait and send no chat. Verify one Todo, one source route, one assigned Work ticket and a separate worker start.

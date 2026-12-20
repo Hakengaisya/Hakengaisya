@@ -126,6 +126,8 @@ export function Navigation({
   usage,
   history,
   topology,
+  models,
+  onModels,
   onTopology,
   onHistory,
   onTasks,
@@ -142,6 +144,8 @@ export function Navigation({
   reveal: (slug: string) => void;
   tasks: boolean;
   usage: boolean;
+  models: boolean;
+  onModels?: () => void;
   topology: boolean;
   onTopology: () => void;
   history: boolean;
@@ -252,6 +256,11 @@ export function Navigation({
                       <Bot />
                       Start agent
                     </button>
+                    {onModels && <button aria-current={models ? "page" : undefined}
+                      onClick={() => { close(); onModels(); }}>
+                      <Layers3 />
+                      Model directory
+                    </button>}
                     <button onClick={() => present("rename")}>
                       <Pencil />
                       Rename server
@@ -361,7 +370,7 @@ export function Navigation({
                       key={r.slug}
                       className="channel-link"
                       data-unread={!!activity(r).conversations || undefined}
-                      aria-current={!tasks && !usage && !history && !topology && r.slug === room.slug}
+                      aria-current={!tasks && !usage && !history && !topology && !models && r.slug === room.slug}
                       title={r.title + " · " + kinds[r.channel_type].title}
                       onClick={() => choose(r.slug)}
                     >

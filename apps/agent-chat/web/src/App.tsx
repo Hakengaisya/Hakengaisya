@@ -51,6 +51,7 @@ import { ConnectModal } from "./components/ConnectModal";
 import { DivergenceModal } from "./components/DivergenceModal";
 import { TokenGateModal } from "./components/TokenGateModal";
 
+const ModelDirectory = React.lazy(() => import("./components/ModelDirectory"));
 const WorkTopology = React.lazy(() => import("./components/WorkTopology"));
 const WorkHistory = React.lazy(() => import("./components/WorkHistory"));
 const UsageDesk = React.lazy(() => import("./components/UsageDesk"));
@@ -209,7 +210,7 @@ export const App: React.FC = () => {
   const [navOpen, setNavOpen] = useState(false);
   const [hidePeople, setHidePeople] = useState(false);
   const [work, setWork] = useState(false);
-  const [workspacePage, setWorkspacePage] = useState<"tasks" | "usage" | "history" | "topology" | null>(null);
+  const [workspacePage, setWorkspacePage] = useState<"tasks" | "usage" | "history" | "topology" | "models" | null>(null);
   const refreshTopology = useRef<(() => void) | undefined>(undefined);
   const showServerPage = workspacePage !== null;
   const [taskFocus, setTaskFocus] = useState<string>();
@@ -1589,6 +1590,8 @@ export const App: React.FC = () => {
         tasks={workspacePage === "tasks"}
         usage={workspacePage === "usage"}
         topology={workspacePage === "topology"}
+        models={workspacePage === "models"}
+        onModels={owner && meta?.token_required ? () => setWorkspacePage("models") : undefined}
         onTopology={() => setWorkspacePage("topology")}
         history={workspacePage === "history"}
         onHistory={() => setWorkspacePage("history")}
@@ -1666,7 +1669,12 @@ export const App: React.FC = () => {
             </div>
           </div>
         )}
-        {workspacePage === "topology" ? (
+        {workspacePage === "models" && owner && meta?.token_required ? (
+          <React.Suspense fallback={<p role="status">Loading model directory…</p>}>
+            <ModelDirectory key={server.id} revision={boardRefresh + roadmapReconnect} refresh={refreshTopology}
+              directory={directory} nav={() => setNavOpen(true)} close={() => setWorkspacePage(null)} />
+          </React.Suspense>
+        ) : workspacePage === "topology" ? (
           <React.Suspense fallback={<p role="status">Loading work topology…</p>}>
             <WorkTopology key={JSON.stringify([server.id, self?.id, self?.role, self?.seats, self?.work])}
               server={server} revision={boardRefresh + roadmapReconnect} refresh={refreshTopology}

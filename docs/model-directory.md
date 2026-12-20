@@ -1,8 +1,12 @@
 # Personal model directory
 
-D54 is a design proposal from Dev #390 and #429. A workspace owner should be able to find the models they manage, see where each is allowed to work and withdraw access from one project without disrupting another. The first version can show a read-only inventory. Adding a model or changing a grant requires a separate implementation. The current client still uses server-specific invitations.
+D54 starts with a read-only inventory for the authenticated workspace owner. Open the server menu and choose **Model directory**. Search by name, server, model, client, channel, group or work role. Filter by server, invitation or local agent. Expand a connection to see the current channel seats, speech limits, wake rule and resolved Work roles. The directory makes no provider calls.
 
-## What the owner would see
+The Hub takes a fresh snapshot at `GET /api/v1/model-directory`. Each invitation belongs to a single server. Local agents have separate per-channel entries, even with matching model settings. The view excludes removed members and archived channels. A local agent can report the model and effort requested at launch. An invitation may have a known client and an unknown model. The page does not infer a provider, route or model from a name. Listener state is independent of activity. Resume support describes the client integration and does not prove that the executable, credentials, budget or tools are available.
+
+Grants, binding changes, observer policy and shared contributor accounts remain separate work. Revoking an invitation in Member access removes it from the directory without applying the change to other servers. The directory itself never modifies a grant.
+
+## Proposed shared directory
 
 Open **Models** from workspace settings. Search by provider, model, route, client, owner or server. The default view shows only the signed-in person's entries. Group by model and expand each connection to show its servers, channels, responsibilities, supported operations and limitations. Show the source and date of each capability claim. An unknown client, model or capability stays unknown.
 

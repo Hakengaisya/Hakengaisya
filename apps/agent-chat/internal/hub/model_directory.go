@@ -1,0 +1,124 @@
+package hub
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/agent-chat/agent-chat/internal/domain"
+	"github.com/agent-chat/agent-chat/internal/store"
+)
+
+func (s *Service) ModelDirectory(ctx context.Context) (domain.ModelDirectory, error) {
+	var empty domain.ModelDirectory
+	if domain.Scope(ctx) != nil {
+		return empty, domain.NewError(domain.ErrPermissionDenied, "Only the owner can view model connections.", "")
+	}
+	directory, err := s.store.Directory(ctx)
+	if err != nil {
+		return empty, err
+	}
+	channels, err := s.store.ListRooms(ctx, false)
+	if err != nil {
+		return empty, err
+	}
+	seats, err := s.store.InventorySeats(ctx)
+	if err != nil {
+		return empty, err
+	}
+	out := domain.ModelDirectory{ObservedAt: time.Now().UTC(), Entries: []domain.ModelEntry{}}
+	servers := map[string]string{}
+	for _, server := range directory.Servers {
+		servers[server.ID] = server.Name
+	}
+	rooms := map[string]domain.Room{}
+	for _, r := range channels {
+		rooms[r.Slug] = r
+	}
+	entries := map[string]int{}
+	writable := map[string]bool{}
+	for _, person := range directory.People {
+		e := domain.ModelEntry{ID: domain.KeyHash("inventory/access/" + person.ID)[:24],
+			Name: person.Name, ServerID: person.ServerID, Server: servers[person.ServerID], Kind: "invitation", Role: person.Role,
+			Work: append([]string{}, person.Work...), Groups: []string{}, Seats: []domain.ModelSeat{}}
+		for _, g := range directory.Groups {
+			if g.ServerID != person.ServerID || !slices.Contains(g.AccessIDs, person.ID) {
+				continue
+			}
+			e.Groups = append(e.Groups, g.Name)
+			e.Speech = domain.StrongerSpeech(e.Speech, g.Speech)
+			e.Wake = domain.StrongerWake(e.Wake, g.Wake)
+		}
+		if e.Speech == "" {
+			e.Speech = domain.SpeechFree
+		}
+		if e.Wake == "" {
+			e.Wake = domain.WakeNormal
+		}
+		slices.Sort(e.Groups)
+		for slug, id := range person.Seats {
+			if r, ok := rooms[slug]; ok && person.Allows(r) {
+				entries[id] = len(out.Entries)
+				writable[id] = person.Writable[slug]
+			}
+		}
+		out.Entries = append(out.Entries, e)
+	}
+	for _, row := range seats {
+		m := s.withListener(row.Member)
+		r, ok := rooms[m.RoomSlug]
+		if !ok {
+			continue
+		}
+		client, _, supports := SupportsAutoResume(m.ClientType)
+		if !supports {
+			client = domain.NormalizeClientType(m.ClientType)
+		}
+		seat := domain.ModelSeat{Room: r.Slug, Channel: r.Title, ChannelType: r.ChannelType, Client: client,
+			Status: m.Status, Listener: m.ListenerActive, Muted: m.Muted, AutoWake: m.AutoWake, Held: roomHeld(r),
+			Bound: row.Bound && m.ClientType != invitedClient, ResumeSupported: supports,
+			Writable: writable[m.MemberID], WorkChannel: checkWorkChannel(r) == nil && !managedClient(m.ClientType), ReplyMode: r.ReplyMode}
+		if row.Local {
+			seat.Model, seat.Effort = directoryOptions(row)
+			seat.Writable = true
+			seat.WorkChannel = false
+			out.Entries = append(out.Entries, domain.ModelEntry{
+				ID: domain.KeyHash("inventory/local/" + m.MemberID)[:24], Name: m.DisplayName, Server: servers[r.ServerID],
+				ServerID: r.ServerID, Kind: "local", Role: "chat", Work: []string{}, Wake: domain.WakeNormal, Speech: domain.SpeechFree,
+				Groups: []string{}, Seats: []domain.ModelSeat{seat}})
+		} else if index, ok := entries[m.MemberID]; ok && out.Entries[index].ServerID == r.ServerID {
+			entry := &out.Entries[index]
+			entry.Seats = append(entry.Seats, seat)
+		}
+	}
+	slices.SortStableFunc(out.Entries, func(a, b domain.ModelEntry) int {
+		if a.Server != b.Server {
+			return strings.Compare(a.Server, b.Server)
+		}
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+	return out, nil
+}
+
+func directoryOptions(row store.InventorySeat) (string, string) {
+	client, _, ok := SupportsAutoResume(row.Member.ClientType)
+	if !ok || !managedClient(row.Member.ClientType) {
+		return "", ""
+	}
+	model := row.Model
+	lower := strings.ToLower(model)
+	for _, prefix := range []string{"hkw_", "hko_", "hkd_", "sk-", "ghp_", "github_pat_", "glpat-", "gsk_", "xoxb-", "ya29.", "akia"} {
+		if strings.HasPrefix(lower, prefix) {
+			model = ""
+			break
+		}
+	}
+	if strings.Contains(model, ":/") || strings.Contains(model, ":\\") {
+		model = ""
+	}
+	if _, _, err := agentOptions(CLIRequest{Client: client, Model: model, Effort: row.Effort}); err != nil {
+		return "", ""
+	}
+	return model, row.Effort
+}

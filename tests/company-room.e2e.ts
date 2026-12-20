@@ -1390,6 +1390,41 @@ test('two departments use the real embedded policy, room messages and separate M
   assert.deepEqual(await hub.owner(), latest);
 });
 
+test('only the owner can read model connections and revocation keeps the other server intact', async (t) => {
+  const h = await launch(':memory:');
+  t.after(() => h.stop());
+  const member = await h.invite('Morgan');
+  const second = await h.request<{ id: string }>('servers', 'POST', { name: 'Publishing' });
+  await h.request('access', 'POST', {
+    name: 'Morgan',
+    role: 'worker',
+    server_id: second.id,
+    channels: [`${second.id}-general`],
+  });
+  await assert.rejects(h.request('model-directory', 'GET', undefined, member.token), /FORBIDDEN/);
+  const fetchEntries = async () => {
+    const result = await h.request<{
+      entries: { id: string; name: string; server_id: string; seats: { model?: string }[] }[];
+    }>('model-directory');
+    const raw = JSON.stringify(result);
+    assert.ok(!raw.includes(member.member) && !raw.includes(member.token));
+    assert.doesNotMatch(raw, /workspace|conversation_ref|context-Morgan|mcp_session_id|join_code/);
+    return result.entries;
+  };
+  const before = await fetchEntries();
+  assert.equal(before.length, 2);
+  assert.equal(new Set(before.map((e) => e.id)).size, 2);
+  assert.ok(before.every((e) => e.name === 'Morgan' && e.seats[0].model === undefined));
+  const directory = await h.request<{ people: { server_id: string; id: string }[] }>('directory');
+  const grant = directory.people.find((p) => p.server_id === 'home');
+  assert.ok(grant);
+  await h.request(`access/${grant.id}`, 'DELETE');
+  assert.deepEqual(
+    await fetchEntries(),
+    before.filter((e) => e.server_id === second.id),
+  );
+});
+
 test('a quiet all-channel wait refills Todo once and preserves the assignment across restarts', {
   timeout: 30000,
 }, async (t) => {
