@@ -78,6 +78,23 @@ function npm(argv: string[], cwd: string) {
     throw new Error('Run via npm run company:build or npm run company:test');
   invoke(process.execPath, [process.env.npm_execpath, ...argv], cwd);
 }
+// Build with the controller runtime so Go and Node use the same Unicode data.
+function writePolicyPathCase() {
+  const lower: Record<number, number[]> = {};
+  const cased: number[] = [];
+  const ignorable: number[] = [];
+  for (let code = 0; code <= 0x10ffff; code++) {
+    const ch = String.fromCodePoint(code);
+    const mapped = ch.toLowerCase();
+    if (ch !== mapped) lower[code] = Array.from(mapped, (r) => r.codePointAt(0) ?? code);
+    if (/\p{Case_Ignorable}/u.test(ch)) ignorable.push(code);
+    else if (/\p{Cased}/u.test(ch)) cased.push(code);
+  }
+  writeFileSync(
+    path.join(hub, 'internal/hub/policy/path-case.json'),
+    JSON.stringify({ lower, cased, ignorable }),
+  );
+}
 async function stageWindowsRuntime() {
   const [major, minor] = process.versions.node.split('.').map(Number);
   if (major !== 24 || minor < 13)
@@ -131,6 +148,7 @@ if (action === 'build' || action === 'test' || action === 'package' || action ==
     target: 'node24',
     outfile: 'apps/agent-chat/internal/hub/policy/arena-runner.cjs',
   });
+  writePolicyPathCase();
   mkdirSync(path.dirname(bin), { recursive: true });
   for (const name of ['LICENSE', 'NOTICE']) {
     copyFileSync(path.join(hub, name), path.join(path.dirname(bin), name));

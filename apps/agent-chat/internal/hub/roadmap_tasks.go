@@ -427,7 +427,7 @@ func taskScopeKey(title, acceptance string, writes []string) string {
 	clean := func(v string) string { return strings.Join(strings.FieldsFunc(v, workPolicySpace), " ") }
 	paths := make([]string, len(writes))
 	for i, w := range writes {
-		paths[i] = strings.ToLower(w)
+		paths[i] = policyLowerPath(w)
 	}
 	slices.Sort(paths)
 	key, _ := json.Marshal([]any{clean(title), clean(acceptance), paths})
@@ -521,7 +521,7 @@ func (tb *taskBoard) reviewReservations(index int) map[string]string {
 }
 
 func normalizeScopePath(path string) string {
-	return strings.ToLower(strings.TrimRight(strings.ReplaceAll(path, "\\", "/"), "/"))
+	return policyLowerPath(strings.TrimRight(strings.ReplaceAll(path, "\\", "/"), "/"))
 }
 
 func writePathsOverlap(paths, other []string) bool {

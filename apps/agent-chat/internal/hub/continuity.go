@@ -85,7 +85,8 @@ func normalizeBriefPaths(values []string) ([]string, error) {
 	out := make([]string, 0, len(values))
 	for _, value := range values {
 		path := strings.TrimRight(strings.ReplaceAll(value, "\\", "/"), "/")
-		if path != strings.TrimSpace(path) || path == "" || len(path) >= 256 || strings.ContainsAny(path, "?:*\x00") || seen[strings.ToLower(path)] {
+		key := policyLowerPath(path)
+		if path != strings.TrimSpace(path) || path == "" || len(path) >= 256 || strings.ContainsAny(path, "?:*\x00") || seen[key] {
 			return nil, planProblem("Use unique workspace-relative paths.")
 		}
 		for _, part := range strings.Split(path, "/") {
@@ -93,7 +94,7 @@ func normalizeBriefPaths(values []string) ([]string, error) {
 				return nil, planProblem("Use exact workspace-relative paths.")
 			}
 		}
-		seen[strings.ToLower(path)] = true
+		seen[key] = true
 		out = append(out, path)
 	}
 	return out, nil

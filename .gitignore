@@ -28,6 +28,7 @@ coverage/
 /dist/
 /apps/agent-chat/internal/hub/policy/company.cjs
 /apps/agent-chat/internal/hub/policy/arena-runner.cjs
+/apps/agent-chat/internal/hub/policy/path-case.json
 *.db
 *.db-wal
 *.db-shm

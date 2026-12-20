@@ -2760,6 +2760,86 @@ for (const trigger of ['wait', 'delivery'] as const) {
   });
 }
 
+test('prepared paths agree with the controller on matching, overlapping and distinct case mappings', {
+  timeout: 30000,
+}, async (t) => {
+  const h = await launch(':memory:');
+  t.after(() => h.stop());
+  const { lead, worker, prepare, source, wait, todo } = await continuationProject(h);
+  const upper = ['Specs/\u0130.txt', 'Specs/\u039f\u03a3'];
+  const same = upper.map((path) => path.toLowerCase());
+  const distinct = ['specs/i.txt', 'specs/\u03bf\u03c3'];
+  const prior = await lead.act({
+    op: 'create',
+    department: prepare.department,
+    worker: worker.member,
+    title: prepare.title,
+    acceptance: prepare.acceptance,
+    writes: upper,
+  });
+  const id = prior.receipt?.id;
+  assert.ok(id);
+  await worker.act({ op: 'start', id, version: 1 });
+  await worker.act({ op: 'submit', id, version: 2, result: 'Preview', evidence: 'Draft' });
+  const prepareWith = (writes: string[], title = prepare.title) =>
+    lead.tool('continue_work', { ...prepare, title, writes });
+  const queue = async () =>
+    (
+      await h.request<{ items: { task?: string; reason: string }[] }>(
+        'rooms/general/upcoming-work',
+        'GET',
+        undefined,
+        lead.token,
+      )
+    ).items;
+  const advance = async () => lead.tool('continue_work', { op: 'inspect', member_id: lead.member });
+  for (let i = 0; i < upper.length; i++) {
+    await assert.rejects(prepareWith([upper[i], same[i]]));
+    const nested = await prepareWith([`${same[i]}/nested`], 'Inspect nesting');
+    const check = await advance();
+    assert.equal(check.reason, 'write_conflict');
+    assert.equal(check.task, id);
+    assert.equal((await queue())[0].reason, 'write_conflict');
+    await lead.tool('continue_work', {
+      op: 'withdraw',
+      plan_id: nested.plan_id,
+      member_id: lead.member,
+    });
+  }
+  const match = await prepareWith(same.toReversed());
+  const held = await advance();
+  assert.equal(held.plan_id, match.plan_id);
+  assert.equal(held.reason, 'matching_task');
+  assert.equal(held.task, id);
+  const other = (
+    await lead.tool('update_roadmap', {
+      room: source,
+      changes: [{ op: 'add', title: 'Separate files' }],
+    })
+  ).items[1];
+  const ready = await lead.tool('continue_work', {
+    ...prepare,
+    item: other.id,
+    expected_updated_at: other.updated_at,
+    writes: distinct,
+  });
+  assert.deepEqual(
+    (await queue()).map((x) => x.reason),
+    ['matching_task', 'ready'],
+  );
+  assert.equal((await advance()).plan_id, ready.plan_id);
+  const next = (await wait(lead, true)).continuation;
+  assert.equal(next.action, 'assigned');
+  assert.equal(next.plan_id, ready.plan_id);
+  const task = (await worker.inbox()).items.find((j: { id: string }) => j.id === next.task);
+  const active = await worker.act({ op: 'start', id: task.id, version: task.version });
+  assert.deepEqual(active.dispatch?.writes, distinct);
+  const list = (await lead.tool('read_roadmap', { room: todo })).items;
+  assert.equal(list.length, 1);
+  assert.equal(list[0].source.id, other.id);
+  assert.equal((await h.owner()).board.jobs[0].state, 'review');
+});
+
 test('a full Todo list holds its own plan across restart without losing completed history', {
   timeout: 30000,
 }, async (t) => {
