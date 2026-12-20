@@ -1,12 +1,44 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { connection, matchModel, posting, restrictions, turnUsage, workload, workSummary, type ModelEntry, type ModelSeat } from "../src/modelDirectory.ts";
+import { connection, matchModel, posting, removalPreview, restrictions, turnUsage, workload, workSummary, type ModelEntry, type ModelSeat } from "../src/modelDirectory.ts";
 
 const seat: ModelSeat = { room:"art", channel:"Editorial", channel_type:"work", client:"codex",
   status:"listening", listener:false, muted:false, held:false, bound:true, writable:true,
   resume_supported:true, auto_wake:false, work_channel:true, reply_mode:"duty" };
 const entry: ModelEntry = { id:"1", name:"Reviewer", server:"Journal", server_id:"home",
   role:"lead", work:["review"], kind:"invitation", wake:"mentions", speech:"silent", groups:["Quality"], seats:[seat] };
+
+test("removing one direct channel affects its dedicated feeds and preserves the shared pair", () => {
+  const active:ModelSeat = {...seat,access_kind:"direct",positions:["director","lead"],tasks:{
+    assigned:0,working:1,stopping:0,reserved:0,submitted:1,reviews:1}};
+  const direct:ModelSeat = {...active,room:"proof",positions:[],tasks:{...active.tasks!,working:0,submitted:0,reviews:0}};
+  const feed = (room:string,source_room?:string):ModelSeat => ({...seat,room,source_room,
+    access_kind:source_room ? "project_feed" : "shared_feed",work_channel:false});
+  const seats = [active,direct,feed("notes","art"),feed("qa","art"),feed("other","proof"),feed("progress"),feed("review")];
+  const before = structuredClone(seats);
+  const e = {...entry,seats};
+  const scope = removalPreview(e,"art");
+  assert.deepEqual(scope?.lost.map(s => s.room),["art","notes","qa"]);
+  assert.deepEqual(scope?.retained.map(s => s.room),["proof","other","progress","review"]);
+  assert.deepEqual(scope?.review,[active]);
+  assert.deepEqual(removalPreview(e,"proof")?.review,[]);
+  assert.deepEqual(removalPreview(e)?.lost,seats);
+  assert.deepEqual(removalPreview(e)?.retained,[]);
+  for (const id of ["progress","notes","another-server"]) assert.equal(removalPreview(e,id),undefined);
+  assert.equal(removalPreview({...e,kind:"local"}),undefined);
+  assert.equal(removalPreview({...e,seats:[active]},"art"),undefined);
+  assert.equal(removalPreview({...e,seats:[active,active]}),undefined);
+  assert.equal(removalPreview({...e,seats:[active,feed("stale","absent")]}),undefined);
+  assert.equal(removalPreview(entry),undefined);
+  assert.deepEqual(seats,before);
+});
+
+test("an idle leadership position and unknown Work status still need inspection", () => {
+  const blank:ModelSeat = {...seat,access_kind:"direct",tasks:{assigned:0,working:0,stopping:0,reserved:0,submitted:0,reviews:0}};
+  const leader:ModelSeat = {...blank,room:"lead",positions:["director","lead"]};
+  const unknown = {...blank,room:"pending",tasks:undefined};
+  assert.deepEqual(removalPreview({...entry,seats:[blank,leader,unknown]})?.review,[leader,unknown]);
+});
 
 test("model identity and listener state are independent of client and activity labels", () => {
   assert.deepEqual(connection(entry).models,["Unknown model"]);

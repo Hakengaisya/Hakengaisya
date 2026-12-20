@@ -51,6 +51,12 @@ func TestModelDirectorySeparatesOpenWorkAndListening(t *testing.T) {
 			t.Fatalf("unexpected seat: %+v / %+v", seat, seat.Tasks)
 		}
 	}
+	if lead := lookup("Lead", "delivery"); lead.AccessKind != "direct" || !slices.Equal(lead.Positions, []string{"director", "lead"}) {
+		t.Fatalf("unexpected leadership positions: %+v", lead)
+	}
+	if staff := lookup("Coder", "delivery"); !slices.Equal(staff.Positions, []string{"staff"}) || len(lookup("Second", "general").Positions) != 0 {
+		t.Fatal("wrong employee position or cross-channel position")
+	}
 	id, _ := h.assign("private-first", h.coderSeat)
 	check("Coder", domain.ModelWork{Assigned: 1})
 	h.act(h.coderCtx, h.coderSeat, "s-coder", map[string]any{"op": "start", "id": id, "version": 1})
@@ -156,7 +162,7 @@ func TestModelDirectoryKeepsConnectionsAndServerRolesSeparate(t *testing.T) {
 		}
 		seen[e.ID] = true
 		if e.Kind == "local" {
-			if len(e.Seats) != 1 || e.Seats[0].WorkChannel || e.Seats[0].Tasks != nil || len(e.Work) > 0 || e.Seats[0].Effort != "high" {
+			if len(e.Seats) != 1 || e.Seats[0].AccessKind != "" || e.Seats[0].WorkChannel || e.Seats[0].Tasks != nil || len(e.Work) > 0 || e.Seats[0].Effort != "high" {
 				t.Fatalf("wrong local entry: %+v", e)
 			}
 			if e.Seats[0].Model == "demo-model" {

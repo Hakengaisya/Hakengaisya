@@ -38,6 +38,12 @@ Use a disposable project for the first run. Give each participant a separate, sc
 2. Reopen the temporary Hub before confirming the stop. Verify both versions persist. Confirm the stop and select **tasks on earlier goals**. Check that only migration matches, its dispatch is unchanged and it is still working. A closed input must stay out of the count.
 3. Change only the channel goal between selecting **Change task** and loading Work. The old selection must leave the draft closed. Check another channel with the same ticket number and a different goal history.
 
+## D54 · Preview access removal
+
+1. In an isolated Hub, give one invitation two direct channels. Give one project dedicated feeds and keep the server's shared pair. Open its owner-only preview. Removing that project should show its own feeds under **Would lose access** and the other channel and shared pair under **Would keep access**.
+2. Check a director who also leads a team, a worker with an outstanding review and a second server with the same display name. Only affected positions should appear. Select the entire invitation, a single direct channel and a local agent. Check the last-channel case on a narrow display.
+3. Verify no write request, wake, role change or board revision during inspection. Fold the dedicated feeds in the fixture. Confirm the stale preview closes and the refreshed channel set survives restart.
+
 ## D54 · Model directory and current work
 
 Use two servers with identically named connections. Submit a task in one, take a second task and verify the original direct review remains visible after restart. Request a change to a different employee. Check the outgoing stop and incoming reservation separately and confirm the other server is unchanged. Verify the channel turn count, missing data and views on a phone. Invitations cannot read the owner directory.

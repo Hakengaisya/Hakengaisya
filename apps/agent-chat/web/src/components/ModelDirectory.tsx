@@ -1,12 +1,56 @@
 import { useEffect, useState, type RefObject } from "react";
 import { Bot, ChevronDown, Hash, Layers3, Menu, Radio, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
 import { request } from "../api/client";
-import { clientTitle, connection, matchModel, posting, restrictions, turnUsage, workload, workSummary, type Inventory, type ModelEntry } from "../modelDirectory";
+import { clientTitle, connection, matchModel, posting, removalPreview, restrictions, turnUsage, workload, workSummary, type Inventory, type ModelEntry, type ModelSeat } from "../modelDirectory";
 import type { Directory } from "../types/domain";
 import "../styles/model-directory.css";
 
 const views = { all: "All connections", invitation: "Invitations", local: "Local agents" } as const;
 type View = keyof typeof views;
+
+function AccessPreview({entry}:{entry:ModelEntry}) {
+  const [room,select] = useState("");
+  const channels = entry.seats.filter(s => s.access_kind === "direct");
+  const impact = removalPreview(entry,room || undefined);
+  const byRoom = new Map(channels.map(s => [s.room,s]));
+  const label = (seat:ModelSeat) => {
+    const source = seat.source_room && byRoom.get(seat.source_room);
+    const relation = seat.access_kind === "shared_feed" ? "Shared feed"
+      : source ? "Feed for " + source.channel : "#" + seat.room;
+    return <li key={seat.room}>{seat.channel} <small>· {relation}</small></li>;
+  };
+  return <details className="md-preview">
+    <summary>Preview access removal</summary>
+    <div className="md-scope">
+      <label>Preview removing
+        <select value={room} onChange={e => select(e.target.value)}>
+          <option value="">Entire invitation</option>
+          {channels.length > 1 && channels.map(s =>
+            <option key={s.room} value={s.room}>{s.channel} · #{s.room}</option>)}
+        </select>
+      </label>
+      {channels.length === 1 && <small>This is the last direct channel. An invitation needs at least one.</small>}
+      {impact ? <>
+        <div className="md-impact">
+          <section><strong>Would lose access · {impact.lost.length}</strong>
+            <ul>{impact.lost.map(label)}</ul>
+          </section>
+          <section><strong>Would keep access · {impact.retained.length}</strong>
+            {impact.retained.length ? <ul>{impact.retained.map(label)}</ul> : <p>No channels on this invitation</p>}
+          </section>
+        </div>
+        {impact.review.length > 0 && <section className="md-handoff">
+          <strong>Check handoffs</strong>
+          {impact.review.map(s => <p key={s.room}>
+            {s.channel} · {[s.positions?.map(p => ({director:"Director",lead:"Lead",staff:"Staff"})[p]).join(" / "),workSummary(s)].filter(Boolean).join(" · ")}
+          </p>)}
+          <small>Access removal leaves Work responsibilities in place. Plan the handoff in Work.</small>
+        </section>}
+        <small>Preview only · {entry.server} · No access has changed.</small>
+      </> : <p role="status">Access changed or the snapshot is incomplete. Refresh the directory.</p>}
+    </div>
+  </details>;
+}
 
 function Entry({ entry: e, selected, toggle }: { entry: ModelEntry; selected: boolean; toggle: () => void }) {
   const { clients, models, state } = connection(e);
@@ -38,6 +82,8 @@ function Entry({ entry: e, selected, toggle }: { entry: ModelEntry; selected: bo
           ? "The local launch settings supply the requested model. Runtime identity and provider remain unverified."
           : "Model and provider unknown. A client name or invitation cannot identify the model."}</span>
       </div>
+      {e.kind === "invitation" && e.seats.length > 0 &&
+        <AccessPreview key={JSON.stringify(e.seats.map(s => [s.room,s.access_kind,s.source_room]))} entry={e}/>}
       <h3>Channel access</h3>
       {!e.seats.length && <p>No current seats on this server.</p>}
       {e.seats.map(s => <section className="md-seat" key={s.room}>

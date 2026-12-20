@@ -32,6 +32,10 @@ type ModelWork struct {
 }
 
 type ModelSeat struct {
+	AccessKind string   `json:"access_kind,omitempty"`
+	SourceRoom string   `json:"source_room,omitempty"`
+	Positions  []string `json:"positions,omitempty"`
+
 	Tasks           *ModelWork   `json:"tasks,omitempty"`
 	TurnsUsed       int          `json:"turns_used"`
 	TurnLimit       int          `json:"turn_limit"`

@@ -66,6 +66,7 @@ func (s *Service) ModelDirectory(ctx context.Context) (domain.ModelDirectory, er
 		out.Entries = append(out.Entries, e)
 	}
 	loads := make(map[string]map[string]*domain.ModelWork)
+	positions := make(map[string]map[string][]string)
 	for _, row := range seats {
 		m := s.withListener(row.Member)
 		r, ok := rooms[m.RoomSlug]
@@ -91,6 +92,15 @@ func (s *Service) ModelDirectory(ctx context.Context) (domain.ModelDirectory, er
 				Groups: []string{}, Seats: []domain.ModelSeat{seat}})
 		} else if index, ok := entries[m.MemberID]; ok && out.Entries[index].ServerID == r.ServerID {
 			entry := &out.Entries[index]
+			seat.AccessKind = "direct"
+			if r.Feed != nil {
+				if r.Feed.Shared {
+					seat.AccessKind = "shared_feed"
+				} else {
+					seat.AccessKind = "project_feed"
+					seat.SourceRoom = r.Feed.Source
+				}
+			}
 			if seat.WorkChannel {
 				if _, loaded := loads[r.Slug]; !loaded {
 					board, err := (&boards{s: s}).get(ctx, r.Slug)
@@ -98,7 +108,9 @@ func (s *Service) ModelDirectory(ctx context.Context) (domain.ModelDirectory, er
 						return empty, err
 					}
 					loads[r.Slug] = directoryWork(board, r.Slug)
+					positions[r.Slug] = directoryPositions(board)
 				}
+				seat.Positions = positions[r.Slug][m.MemberID]
 				seat.Tasks = loads[r.Slug][m.MemberID]
 				if seat.Tasks == nil {
 					seat.Tasks = &domain.ModelWork{}
@@ -114,6 +126,20 @@ func (s *Service) ModelDirectory(ctx context.Context) (domain.ModelDirectory, er
 		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 	})
 	return out, nil
+}
+
+func directoryPositions(board *taskBoard) map[string][]string {
+	result := map[string][]string{}
+	if board.Director != "" {
+		result[board.Director] = []string{"director"}
+	}
+	for _, team := range board.Departments {
+		result[team.Lead] = append(result[team.Lead], "lead")
+		for _, id := range team.Staff {
+			result[id] = append(result[id], "staff")
+		}
+	}
+	return result
 }
 
 func directoryWork(board *taskBoard, room string) map[string]*domain.ModelWork {

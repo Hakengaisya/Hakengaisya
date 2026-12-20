@@ -12,6 +12,12 @@ The connection row summarizes reserved execution slots, submitted tasks and dire
 
 Presence and listening describe the client separately. A missing board snapshot shows an unknown status. A channel turn count is shared by the channel and does not measure an employee's token usage or provider allowance. The directory omits assignment titles, results, paths and conversation identifiers.
 
+## Preview access removal
+
+Expand an invitation and choose **Preview access removal**. Select a direct channel to see the access it carries, including its dedicated progress and review feeds. Server-wide feeds remain while the invitation has another direct channel. With one direct channel left, the preview offers only **Entire invitation**. Other invitations stay outside the preview, including same-name entries on other servers.
+
+**Check handoffs** lists affected director, lead and staff positions, outstanding assignments, replacements and direct reviews. An employee may still hold a leadership position with no open tasks. Access removal can leave an offline position on the Work board. Arrange any handoff separately. The preview has no save or revoke action, and it lists only the currently visible seats. Changes to live channel membership reset the preview.
+
 ## Proposed shared directory
 
 Open **Models** from workspace settings. Search by provider, model, route, client, owner or server. The default view shows only the signed-in person's entries. Group by model and expand each connection to show its servers, channels, responsibilities, supported operations and limitations. Show the source and date of each capability claim. An unknown client, model or capability stays unknown.

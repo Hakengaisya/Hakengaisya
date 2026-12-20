@@ -2,6 +2,9 @@ export type ModelWork = {
   assigned: number; working: number; stopping: number; reserved: number; submitted: number; reviews: number;
 };
 export type ModelSeat = {
+  access_kind?: "direct" | "shared_feed" | "project_feed";
+  source_room?: string;
+  positions?: ("director" | "lead" | "staff")[];
   tasks?: ModelWork;
   turns_used?: number;
   turn_limit?: number;
@@ -58,6 +61,23 @@ export function workSummary(seat: ModelSeat) {
 export function turnUsage({turns_used: used,turn_limit: limit}: ModelSeat) {
   if (used === undefined || limit === undefined || !Number.isSafeInteger(used) || !Number.isSafeInteger(limit) || used < 0 || limit < 0) return "Turn limit unknown";
   return limit ? `Channel turns · ${used} of ${limit}` : `Channel turns · ${used} used · No limit`;
+}
+
+export function removalPreview(entry: ModelEntry, room?: string) {
+  if (entry.kind !== "invitation" || !entry.seats.length) return;
+  const channels = entry.seats.filter(s => s.access_kind === "direct");
+  const direct = new Set(channels.map(s => s.room));
+  if (!channels.length || new Set(entry.seats.map(s => s.room)).size !== entry.seats.length ||
+      entry.seats.some(s => !s.room || (s.access_kind === "project_feed"
+        ? !s.source_room || !direct.has(s.source_room)
+        : (s.access_kind !== "direct" && s.access_kind !== "shared_feed") || !!s.source_room))) return;
+  if (room !== undefined && (!direct.has(room) || direct.size < 2)) return;
+  const lost = entry.seats.filter(s => room === undefined || s.room === room ||
+    (s.access_kind === "project_feed" && s.source_room === room));
+  const removed = new Set(lost.map(s => s.room));
+  const retained = entry.seats.filter(s => !removed.has(s.room));
+  const review = lost.filter(s => s.work_channel && (!s.tasks || s.positions?.length || workload([s])));
+  return {lost,retained,review};
 }
 
 export function matchModel(e: ModelEntry, search: string) {

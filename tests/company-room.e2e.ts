@@ -5887,6 +5887,22 @@ test('Work shares one progress and review pair per server, a project may take it
   const first = await lead.act(intake);
   const task = first.board.jobs[0];
   assert.equal((await lead.act(intake)).receipt?.reused, true);
+  const preview = async () => {
+    type Seat = { room: string; access_kind: string; source_room?: string; positions?: string[] };
+    const view = await hub.request<{ entries: { name: string; seats: Seat[] }[] }>(
+      'model-directory',
+    );
+    const project = view.entries.find((e) => e.name === 'Project lead');
+    assert.ok(project);
+    assert.doesNotMatch(
+      JSON.stringify(project),
+      /private-result|details for reviewer|conversation_ref|workspace|Invoice export/,
+    );
+    const direct = project.seats.find((s) => s.room === 'general');
+    assert.equal(direct?.access_kind, 'direct');
+    assert.deepEqual(direct.positions, ['director', 'lead']);
+    return project.seats;
+  };
   const feeds = await channels(colleague.token);
   assert.equal(feeds.length, 2);
   const progress = feeds.find((r) => r.feed?.purpose === 'progress');
@@ -5895,6 +5911,9 @@ test('Work shares one progress and review pair per server, a project may take it
   assert.equal(progress.channel_type, 'announcement');
   assert.equal(review.channel_type, 'review');
   assert.ok(feeds.every((r) => r.feed?.shared && !r.feed.source && !r.join_code));
+  const initial = (await preview()).filter((s) => s.access_kind === 'shared_feed');
+  assert.equal(initial.length, 2);
+  assert.ok(initial.every((s) => !s.source_room));
   // Every invitation of the server reads the shared pair; the project itself stays closed.
   const slugs = (rooms: Channel[]) => rooms.map((r) => r.slug).sort();
   assert.deepEqual(slugs(await channels(outsider)), slugs(feeds));
@@ -5957,6 +5976,10 @@ test('Work shares one progress and review pair per server, a project may take it
   hub = await launch(db);
   const restored = await hub.join('Project lead', lead.token);
   assert.equal((await restored.act(intake)).receipt?.reused, true);
+  assert.deepEqual(
+    (await preview()).filter((s) => s.access_kind === 'shared_feed').map((s) => s.room),
+    initial.map((s) => s.room),
+  );
   assert.equal((await channels()).length, 2);
   assert.equal((await messages(progress.slug)).length, 2);
   await hub.request(`rooms/${progress.slug}`, 'PATCH', { archived: true });
@@ -5984,12 +6007,18 @@ test('Work shares one progress and review pair per server, a project may take it
     ['progress', 'review'],
   );
   const ownProgress = own.changed[0].room;
+  const scoped = await preview();
+  assert.equal(scoped.filter((s) => s.access_kind === 'shared_feed').length, 2);
+  const linked = scoped.filter((s) => s.access_kind === 'project_feed');
+  assert.deepEqual(linked.map((s) => s.room).sort(), own.changed.map((s) => s.room).sort());
+  assert.ok(linked.every((s) => s.source_room === 'general'));
   await restored.act({ op: 'start', id: second.id, version: second.version });
   assert.match((await messages(ownProgress))[0].content, /Started.*Second check/);
   assert.equal((await messages(progress.slug)).length, 2);
   await assert.rejects(messages(ownProgress, outsider), /FORBIDDEN/);
   const folded = (await restored.tool('set_work_feeds', { own: false })) as typeof own;
   assert.ok(folded.changed.length === 2 && folded.changed.every((c) => c.archived));
+  assert.equal((await preview()).filter((s) => s.access_kind === 'project_feed').length, 0);
   await restored.act({
     op: 'submit',
     id: second.id,
