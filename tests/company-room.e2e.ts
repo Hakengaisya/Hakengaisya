@@ -2413,7 +2413,9 @@ test('a reconnected planner recovers and withdraws a specific held brief without
     item: second.id,
     expected_updated_at: second.updated_at,
     writes: ['private/file'],
-    constraints: ['Private check'],
+    constraints: ['Private check', 'Preserve numbering'],
+    requirements: { task_type: 'testing', difficulty: 'complex' },
+    details: 'Original private notes',
   });
   await lead.tool('update_roadmap', {
     room: source,
@@ -2456,6 +2458,69 @@ test('a reconnected planner recovers and withdraws a specific held brief without
     ],
   );
   assert.deepEqual((await read({ after_plan: first.plan_id })).plans, [plans.plans[1]]);
+  const recover = { op: 'brief', member_id: planner.member, plan_id: later.plan_id };
+  const one = await planner.tool('continue_work', recover);
+  assert.deepEqual(one, {
+    plan_id: later.plan_id,
+    goal_version: 1,
+    current_goal: 1,
+    revision: before.revision,
+    round: 0,
+    held: false,
+    owner_held: false,
+    brief: {
+      room: 'general',
+      member_id: planner.member,
+      source_room: source,
+      item: second.id,
+      expected_updated_at: second.updated_at,
+      todo_room: todo,
+      department: prepare.department,
+      worker: employee.member,
+      title: prepare.title,
+      acceptance: prepare.acceptance,
+      details: 'Original private notes',
+      constraints: ['Private check', 'Preserve numbering'],
+      requirements: { task_type: 'testing', difficulty: 'complex' },
+      writes: ['private/file'],
+    },
+  });
+  assert.doesNotMatch(
+    JSON.stringify(one),
+    /Revised index|conversation_ref|session_id|Source-only research/,
+  );
+  const readonlyBrief = await planner.tool('continue_work', { ...recover, plan_id: first.plan_id });
+  assert.deepEqual(readonlyBrief.brief.writes, []);
+  for (const seat of [employee, unrelated])
+    await assert.rejects(seat.tool('continue_work', { ...recover, member_id: seat.member }));
+  for (const patch of [
+    { plan_id: null },
+    { plan_id: '' },
+    { plan_id: undefined },
+    { plan_id: 'invalid' },
+    { after_plan: first.plan_id },
+    { item: item.id },
+    { writes: [] },
+    { worker: employee.member },
+  ])
+    await assert.rejects(planner.tool('continue_work', { ...recover, ...patch }));
+  for (const projection of [
+    plans,
+    snapshot,
+    await planner.inbox(),
+    await hub.request(
+      'rooms/general/upcoming-work/owner',
+      'GET',
+      undefined,
+      'local-company-owner',
+      'X-Hakengaisya-Owner',
+    ),
+    await hub.request('work-topology?server_id=home'),
+  ])
+    assert.doesNotMatch(
+      JSON.stringify(projection),
+      /Original private notes|Private check|private\/file/,
+    );
   assert.doesNotMatch(
     JSON.stringify(plans),
     /private\/file|Private check|conversation_ref|session_id|acceptance|constraints|details|writes/,
@@ -2494,9 +2559,11 @@ test('a reconnected planner recovers and withdraws a specific held brief without
   });
   assert.deepEqual((await read()).plans, [plans.plans[0]]);
   await assert.rejects(read({ after_plan: later.plan_id }));
+  await assert.rejects(planner.tool('continue_work', recover));
   const next = (await wait(planner, true)).continuation;
   assert.equal(next.plan_id, first.plan_id);
   assert.equal(next.action, 'assigned');
+  await assert.rejects(planner.tool('continue_work', { ...recover, plan_id: first.plan_id }));
   assert.deepEqual((await read()).plans, []);
 });
 

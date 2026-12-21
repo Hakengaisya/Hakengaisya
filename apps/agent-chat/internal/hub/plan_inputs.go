@@ -161,9 +161,14 @@ func planDependencies(board *taskBoard, team, task string) map[string]int {
 	return depth
 }
 
-// PreparedInputs keeps planning details out of the shared queue and ordinary inbox.
-func (s *Service) PreparedInputs(ctx context.Context, slug, id, session, planID string) (domain.PlanInputs, error) {
-	var empty domain.PlanInputs
+type plannerSnapshot struct {
+	plan     domain.PreparedWork
+	board    taskBoard
+	revision int64
+}
+
+func (s *Service) plannerSnapshot(ctx context.Context, slug, id, session, planID string) (plannerSnapshot, error) {
+	var empty plannerSnapshot
 	if _, err := s.plannerAccess(ctx, slug, id, session); err != nil {
 		return empty, err
 	}
@@ -188,13 +193,34 @@ func (s *Service) PreparedInputs(ctx context.Context, slug, id, session, planID 
 		if lead, _, ok := board.department(p.Department); !ok || lead != id {
 			break
 		}
-		inputs := planInputRows(&board, p.WorkBrief)
 		if _, err = s.plannerAccess(ctx, slug, id, session); err != nil {
 			return empty, err
 		}
-		return domain.PlanInputs{Room: slug, PlanID: planID, Department: p.Department, Revision: view.Revision, Inputs: inputs}, nil
+		return plannerSnapshot{plan: p, board: board, revision: view.Revision}, nil
 	}
 	return empty, planProblem("Choose a current plan you manage in this channel.")
+}
+
+func (s *Service) PreparedBrief(ctx context.Context, slug, id, session, planID string) (domain.SavedBrief, error) {
+	snapshot, err := s.plannerSnapshot(ctx, slug, id, session, planID)
+	if err != nil {
+		return domain.SavedBrief{}, err
+	}
+	p := snapshot.plan
+	return domain.SavedBrief{
+		PlanID: p.PlanID, Revision: snapshot.revision, Round: p.Round, GoalVersion: p.GoalVersion,
+		CurrentGoal: max(1, len(snapshot.board.Goals)), Held: p.Held, OwnerHeld: p.OwnerHeld, Brief: p.WorkBrief,
+	}, nil
+}
+
+// PreparedInputs keeps planning details out of the shared queue and ordinary inbox.
+func (s *Service) PreparedInputs(ctx context.Context, slug, id, session, planID string) (domain.PlanInputs, error) {
+	snapshot, err := s.plannerSnapshot(ctx, slug, id, session, planID)
+	if err != nil {
+		return domain.PlanInputs{}, err
+	}
+	p := snapshot.plan
+	return domain.PlanInputs{Room: slug, PlanID: p.PlanID, Department: p.Department, Revision: snapshot.revision, Inputs: planInputRows(&snapshot.board, p.WorkBrief)}, nil
 }
 
 func (s *Service) ReplacePlanInput(ctx context.Context, slug, id, session, planID, retired, replacement string, revision int64) (domain.Continuation, error) {

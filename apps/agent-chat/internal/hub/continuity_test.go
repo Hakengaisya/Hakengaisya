@@ -789,6 +789,76 @@ func TestPlanImpactRechecksThePlannerAndChecklistGrants(t *testing.T) {
 	}
 }
 
+func TestSavedBriefIsPrivateToOneCurrentJoinedPlanner(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	body, _ := json.Marshal(map[string]any{"op": "create", "title": "Earlier proof", "department": b.Department, "acceptance": "Check", "writes": []string{}})
+	input, err := h.svc.CompanyAction(ctx, b.Room, b.MemberID, "lead", false, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.DependsOn = []string{input.Receipt.ID}
+	b.Constraints = []string{"Inspect signatures", "Keep footer"}
+	b.Requirements = &domain.WorkRequirements{TaskType: "testing", Difficulty: "routine"}
+	plan, err := h.svc.PrepareWork(ctx, b, "lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(who context.Context, session, id string) (domain.SavedBrief, error) {
+		return h.svc.PreparedBrief(who, b.Room, b.MemberID, session, id)
+	}
+	owner := context.Background()
+	for _, bad := range []struct {
+		who         context.Context
+		session, id string
+	}{
+		{owner, "lead", plan.PlanID}, {ctx, "other", plan.PlanID}, {ctx, "lead", ""}, {ctx, "lead", "unknown"},
+	} {
+		if data, e := read(bad.who, bad.session, bad.id); e == nil || data.Brief.Title != "" {
+			t.Fatal("unexpected plan access")
+		}
+	}
+	controls, err := h.svc.OwnerUpcoming(owner, b.Room)
+	if err != nil || len(controls) != 1 {
+		t.Fatal("owner controls")
+	}
+	if err = h.svc.SetOwnerPlanHold(owner, b.Room, controls[0].Reference, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = read(ctx, "lead", plan.PlanID); err == nil {
+		t.Fatal("stale handle after owner edit")
+	}
+	page, err := h.svc.ListPreparedWork(ctx, b.Room, b.MemberID, "lead", "")
+	if err != nil || len(page.Plans) != 1 {
+		t.Fatal("active plan")
+	}
+	held, err := h.svc.SetPlanHold(ctx, b.Room, b.MemberID, "lead", page.Plans[0].PlanID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := h.member(b.Room, b.MemberID)
+	got, err := read(ctx, "lead", held.PlanID)
+	if err != nil || !reflect.DeepEqual(got.Brief, b) || got.PlanID != held.PlanID || !got.Held || !got.OwnerHeld ||
+		got.Revision != input.Revision || got.CurrentGoal != 1 || got.GoalVersion != 1 {
+		t.Fatalf("saved brief: %+v %v", got, err)
+	}
+	after := h.member(b.Room, b.MemberID)
+	if before.LastReadSeq != after.LastReadSeq || before.LastDeliveredSeq != after.LastDeliveredSeq {
+		t.Fatal("changed chat cursors")
+	}
+	access := domain.Scope(ctx)
+	h.grant(access.ID, "Planner", "lead", b.Room, b.SourceRoom)
+	if _, err = read(ctx, "lead", held.PlanID); err == nil {
+		t.Fatal("expired grant returned a brief")
+	}
+	fresh, err := h.svc.ResolveAccess(owner, access.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = read(domain.WithAccess(owner, fresh), "lead", held.PlanID); err == nil {
+		t.Fatal("missing destination grant returned a brief")
+	}
+}
+
 func TestPlanInputsRequireCurrentChecklistAccess(t *testing.T) {
 	h, ctx, b := workPlanFixture(t)
 	saved, err := h.svc.PrepareWork(ctx, b, "lead")
@@ -806,6 +876,9 @@ func TestPlanInputsRequireCurrentChecklistAccess(t *testing.T) {
 	}
 	if _, err = h.svc.PreparedInputs(domain.WithAccess(context.Background(), fresh), b.Room, b.MemberID, "lead", saved.PlanID); err == nil {
 		t.Fatal("current access read a plan without its source")
+	}
+	if _, err = h.svc.PreparedBrief(domain.WithAccess(context.Background(), fresh), b.Room, b.MemberID, "lead", saved.PlanID); err == nil {
+		t.Fatal("missing source grant returned a brief")
 	}
 }
 

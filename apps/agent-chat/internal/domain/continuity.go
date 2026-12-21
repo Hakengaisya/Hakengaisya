@@ -159,6 +159,18 @@ type PlanInput struct {
 	Stopping    *PlanInputTask `json:"stopping,omitempty"`
 }
 
+// SavedBrief is available only to the original planner on an explicit MCP read.
+type SavedBrief struct {
+	PlanID      string    `json:"plan_id"`
+	Revision    int64     `json:"revision"`
+	GoalVersion int       `json:"goal_version"`
+	CurrentGoal int       `json:"current_goal"`
+	Round       int       `json:"round"`
+	Held        bool      `json:"held"`
+	OwnerHeld   bool      `json:"owner_held"`
+	Brief       WorkBrief `json:"brief"`
+}
+
 type PlanInputs struct {
 	Room       string      `json:"room"`
 	PlanID     string      `json:"plan_id"`
