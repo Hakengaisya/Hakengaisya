@@ -104,8 +104,36 @@ func (s *Service) CompareAssignments(ctx context.Context, slug, task string) (do
 
 // ComparePreparedWork uses the current planner's visible plans and the same local evidence as Assign.
 func (s *Service) ComparePreparedWork(ctx context.Context, slug, id, session, planID string) (domain.PlanEvidence, error) {
+	return s.comparePlan(ctx, slug, planComparison{planner: id, session: session, planID: planID})
+}
+
+func (s *Service) CompareOwnerPlan(ctx context.Context, slug, reference string, revision int64) (domain.PlanEvidence, error) {
+	if domain.Scope(ctx) != nil || len(reference) != 64 || revision < 1 {
+		return domain.PlanEvidence{}, planProblem("Choose a current plan on the local owner's board.")
+	}
+	return s.comparePlan(ctx, slug, planComparison{reference: reference, revision: revision})
+}
+
+type planComparison struct {
+	planner, session, planID string
+	reference                string
+	revision                 int64
+}
+
+func (s *Service) comparePlan(ctx context.Context, slug string, target planComparison) (domain.PlanEvidence, error) {
 	var empty domain.PlanEvidence
-	room, _, err := s.planningSeat(ctx, slug, id, session)
+	viewer := func() (domain.Room, error) {
+		if target.reference == "" {
+			room, _, err := s.planningSeat(ctx, slug, target.planner, target.session)
+			return room, err
+		}
+		room, err := s.store.GetRoom(ctx, slug)
+		if err != nil || checkWorkChannel(room) != nil || !canPreviewWork(nil, room) {
+			return domain.Room{}, planProblem("Select an active project.")
+		}
+		return room, nil
+	}
+	room, err := viewer()
 	if err != nil {
 		return empty, err
 	}
@@ -113,7 +141,13 @@ func (s *Service) ComparePreparedWork(ctx context.Context, slug, id, session, pl
 	if err != nil {
 		return empty, err
 	}
+	if target.reference != "" && view.Revision != target.revision {
+		return empty, planProblem("The board changed. Refresh Upcoming work.")
+	}
 	var board taskBoard
+	if len(view.Board) == 0 {
+		return empty, planProblem("Choose a project with a current plan.")
+	}
 	if err = json.Unmarshal(view.Board, &board); err != nil {
 		return empty, err
 	}
@@ -123,13 +157,19 @@ func (s *Service) ComparePreparedWork(ctx context.Context, slug, id, session, pl
 	}
 	var plan domain.PreparedWork
 	for _, row := range plans {
-		if row.Plan.PlanID == planID && row.Plan.MemberID == id {
-			plan = row.Plan
-			break
+		if target.reference != "" {
+			identity := domain.PlanSummary{PlanID: row.Plan.PlanID, SourceTitle: row.SourceTitle, TodoTitle: row.TodoTitle}
+			if ownerPlanReference(slug, identity) != target.reference {
+				continue
+			}
+		} else if row.Plan.PlanID != target.planID || row.Plan.MemberID != target.planner {
+			continue
 		}
+		plan = row.Plan
+		break
 	}
 	lead, staff, found := board.department(plan.Department)
-	if plan.PlanID == "" || plan.Room != slug || !found || lead != id {
+	if plan.PlanID == "" || plan.Room != slug || !found || lead != plan.MemberID {
 		return empty, planProblem("Choose a current plan you manage in this channel.")
 	}
 	profile := domain.WorkRequirements{TaskType: "implementation", Difficulty: "standard"}
@@ -143,8 +183,8 @@ func (s *Service) ComparePreparedWork(ctx context.Context, slug, id, session, pl
 	if err != nil {
 		return empty, err
 	}
-	// Recheck the seat after reading history. The plan can change without advancing the board.
-	latest, _, err := s.planningSeat(ctx, slug, id, session)
+	// Plans and checklist titles can change without advancing the board.
+	latest, err := viewer()
 	if err != nil {
 		return empty, err
 	}
@@ -164,7 +204,8 @@ func (s *Service) ComparePreparedWork(ctx context.Context, slug, id, session, pl
 		return empty, err
 	}
 	for _, row := range summaries {
-		if row.PlanID != planID || row.Worker != plan.Worker || row.Department != plan.Department {
+		if row.PlanID != plan.PlanID || row.Worker != plan.Worker || row.Department != plan.Department ||
+			target.reference != "" && ownerPlanReference(slug, row) != target.reference {
 			continue
 		}
 		rows := compareSeats(&board, plan.Department, append([]string{lead}, staff...), profile, members, events, nil, current.WorkRoles)
@@ -179,7 +220,7 @@ func (s *Service) ComparePreparedWork(ctx context.Context, slug, id, session, pl
 				rows[i].Availability = "review_hold"
 			}
 		}
-		return domain.PlanEvidence{Room: slug, PlanID: planID, Department: plan.Department, Worker: plan.Worker,
+		return domain.PlanEvidence{Room: slug, PlanID: target.planID, Reference: target.reference, Department: plan.Department, Worker: plan.Worker,
 			Revision: view.Revision, Reason: row.Reason, Requirements: profile, Members: rows}, nil
 	}
 	return empty, planProblem("The plan changed. Refresh plans before comparing employees.")

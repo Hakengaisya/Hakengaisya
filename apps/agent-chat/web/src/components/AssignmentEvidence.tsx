@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { request } from "../api/client";
 import { count, dollars, seconds, validEvidence } from "../usage";
-import { orderEvidence, orders, type Order, type SeatEvidence } from "../assignmentEvidence";
+import { matchesPlan, orderEvidence, orders, type Order, type SeatEvidence, type PlanTarget } from "../assignmentEvidence";
 import { requirementsLabel, type TaskRequirements } from "./TaskRequirements";
 
 interface Report {
@@ -11,6 +11,13 @@ interface Report {
   revision: number;
   requirements: TaskRequirements;
   members: SeatEvidence[];
+}
+
+function validRows(rows: SeatEvidence[]) {
+  return Array.isArray(rows) && rows.every(row => row && typeof row.member === "string" &&
+    typeof row.availability === "string" && Number.isSafeInteger(row.submissions) && row.submissions >= 0 &&
+    Number.isSafeInteger(row.rework) && row.rework >= 0 && row.rework <= row.submissions &&
+    validEvidence(row.accepted, row.submissions));
 }
 
 export function AssignmentEvidence({ room, task, version, revision, requirements, name, roster, held }: {
@@ -25,8 +32,6 @@ export function AssignmentEvidence({ room, task, version, revision, requirements
 }) {
   const [report, setReport] = useState<Report>();
   const [failed, fail] = useState(false);
-  const [order, sort] = useState<Order>("availability");
-  const [available, limit] = useState(false);
   const [identity, setIdentity] = useState("");
   const key = JSON.stringify([room,task,version,revision,requirements.task_type,requirements.difficulty,roster]);
   useEffect(() => {
@@ -40,10 +45,7 @@ export function AssignmentEvidence({ room, task, version, revision, requirements
       if (controller.signal.aborted) return;
       if (data.room !== room || data.task !== task || data.version !== version ||
         data.revision !== revision || data.requirements?.difficulty !== requirements.difficulty ||
-        data.requirements?.task_type !== requirements.task_type || !Array.isArray(data.members) ||
-        !data.members.every(row => row && typeof row.member === "string" && typeof row.availability === "string" &&
-          Number.isSafeInteger(row.submissions) && row.submissions >= 0 && Number.isSafeInteger(row.rework) &&
-          row.rework >= 0 && row.rework <= row.submissions && validEvidence(row.accepted, row.submissions))) {
+        data.requirements?.task_type !== requirements.task_type || !validRows(data.members)) {
         fail(true);
         return;
       }
@@ -54,7 +56,55 @@ export function AssignmentEvidence({ room, task, version, revision, requirements
   }, [room, task, version, revision, requirements.difficulty, requirements.task_type, roster]);
   if (failed) return <small>Comparison unavailable. Refresh Work to check the task and department.</small>;
   if (!report || identity !== key) return <small>Checking comparable tasks…</small>;
-  const rows = orderEvidence(report.members.map(r => r.availability === "available" && held(r.member)
+  return <EvidenceTable members={report.members} requirements={requirements} name={name} held={held}/>;
+}
+
+type PlanReport = PlanTarget & Pick<Report,"requirements"|"members">;
+
+export function PlanComparison({ target, ids, name }: {
+  target: PlanTarget; ids: string[]; name: (id: string) => string;
+}) {
+  const [expanded, expand] = useState(false);
+  return <details className="upcoming-comparison" onToggle={e => expand(e.currentTarget.open)}>
+    <summary>Compare employees</summary>
+    {expanded && <PlanResults target={target} ids={ids} name={name}/>}
+  </details>;
+}
+
+function PlanResults({ target, ids, name }: {
+  target: PlanTarget; ids: string[]; name: (id: string) => string;
+}) {
+  const [report, setReport] = useState<PlanReport>();
+  const [failed, fail] = useState(false);
+  const { room, reference, revision } = target;
+  useEffect(() => {
+    const controller = new AbortController();
+    request<PlanReport>("/api/v1/rooms/" + encodeURIComponent(room) + "/upcoming-work/compare", {
+      method:"POST", headers:{"X-Hakengaisya-Owner":"board"}, body:JSON.stringify({reference,revision}),
+      cache:"no-store", signal:controller.signal,
+    }).then(data => {
+      if (controller.signal.aborted) return;
+      if (!data.requirements?.task_type || !data.requirements.difficulty || !validRows(data.members)) {
+        fail(true);
+        return;
+      }
+      setReport(data);
+    }).catch(() => { if (!controller.signal.aborted) fail(true); });
+    return () => controller.abort();
+  },[room,reference,revision]);
+  if (failed || (report && !matchesPlan(report,target,ids))) {
+    return <p role="alert">Comparison unavailable. Check the latest plan and try again.</p>;
+  }
+  if (!report) return <p role="status">Checking comparable tasks…</p>;
+  return <EvidenceTable members={report.members} requirements={report.requirements} name={name} current={target.worker}/>;
+}
+
+function EvidenceTable({ members, requirements, name, held, current }: Pick<Report,"members"|"requirements"> & {
+  name: (id: string) => string; held?: (id: string) => string | undefined; current?: string;
+}) {
+  const [order, sort] = useState<Order>("availability");
+  const [available, limit] = useState(false);
+  const rows = orderEvidence(members.map(r => r.availability === "available" && held?.(r.member)
     ? { ...r, availability: "review_hold" } : r),order,available);
   const metric = (value: string, n: number, total: number) => (
     <>{n ? value : "—"}<small>{count(n)}/{count(total)} {total === 1 ? "task" : "tasks"}</small></>
@@ -76,10 +126,10 @@ export function AssignmentEvidence({ room, task, version, revision, requirements
         {!rows.length && <small>No employee is currently available.</small>}
         {rows.map(row => {
           const a = row.accepted;
-          const review = row.availability === "review_hold" && held(row.member);
+          const review = row.availability === "review_hold" && (held?.(row.member) || "Waiting for review");
           return (
             <article key={row.member} data-available={row.availability === "available"}>
-              <header><b>{name(row.member)}</b><small>{review ? review : row.availability === "no_execute" ? "No execution access" : row.availability.replaceAll("_", " ")}</small></header>
+              <header><b>{name(row.member)}{row.member === current && " · Current"}</b><small>{review ? review : row.availability === "no_execute" ? "No execution access" : row.availability.replaceAll("_", " ")}</small></header>
               {row.submissions ? (
                 <>
                   <small>{count(a.tasks)} accepted · {count(row.submissions)} submitted · {count(row.rework)} resubmitted ({(row.rework / row.submissions).toLocaleString(undefined,{style:"percent",maximumFractionDigits:1})})</small>
@@ -98,7 +148,7 @@ export function AssignmentEvidence({ room, task, version, revision, requirements
           );
         })}
       </div>
-      <small>Each average shows measured tasks out of accepted tasks. Unknown values sort last. Choose the employee below.</small>
+      <small>Each average shows measured tasks out of accepted tasks. Unknown values sort last. {current ? "Use New employee to change the plan." : "Choose the employee below."}</small>
     </section>
   );
 }

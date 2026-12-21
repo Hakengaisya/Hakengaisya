@@ -97,6 +97,33 @@ func TestComparePreparedWorkRequiresVisiblePlanAndActivePlanner(t *testing.T) {
 	if err != nil || first.Worker != b.Worker || first.Reason != "ready" || first.Requirements != *b.Requirements || len(first.Members) != 3 {
 		t.Fatalf("unexpected comparison: %+v %v", first, err)
 	}
+	plans, err := h.svc.OwnerUpcoming(owner, b.Room)
+	if err != nil || len(plans) != 1 {
+		t.Fatalf("owner plan: %v %v", plans, err)
+	}
+	compare := func(who context.Context, project, ref string, revision int64) (domain.PlanEvidence, error) {
+		return h.svc.CompareOwnerPlan(who, project, ref, revision)
+	}
+	ref := plans[0].Reference
+	report, err := compare(owner, b.Room, ref, first.Revision)
+	if err != nil || report.Reference != ref || report.PlanID != "" || first.Reference != "" || first.PlanID != id {
+		t.Fatalf("owner and planner handles: %v %v", report, err)
+	}
+	report.Reference, report.PlanID = "", id
+	actual, _ := json.Marshal(report)
+	expect, _ := json.Marshal(first)
+	if string(actual) != string(expect) {
+		t.Fatal("owner did not see the same department evidence")
+	}
+	if _, err := compare(ctx, b.Room, ref, first.Revision); err == nil {
+		t.Fatal("planner used owner comparison")
+	}
+	if _, err := compare(owner, b.Room, ref, first.Revision+1); err == nil {
+		t.Fatal("stale board comparison")
+	}
+	if _, err := compare(owner, b.SourceRoom, ref, first.Revision); err == nil {
+		t.Fatal("cross-room comparison")
+	}
 	for _, row := range first.Members {
 		if row.Accepted.MeanCostUSD != nil || row.Accepted.MeanWallSeconds != nil || row.Accepted.Tasks != 0 || row.Availability != "available" {
 			t.Fatalf("invented measurements: %+v", row)
@@ -124,6 +151,9 @@ func TestComparePreparedWorkRequiresVisiblePlanAndActivePlanner(t *testing.T) {
 	}
 	if _, err := read(ctx, "lead", id); err == nil {
 		t.Fatal("stale handle exposed reassigned plan")
+	}
+	if _, err := compare(owner, b.Room, ref, first.Revision); err == nil {
+		t.Fatal("stale owner reference exposed reassigned plan")
 	}
 	now, err := read(ctx, "lead", moved.PlanID)
 	if err != nil || now.Worker != target || now.Revision != first.Revision {

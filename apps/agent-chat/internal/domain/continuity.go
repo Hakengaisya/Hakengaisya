@@ -91,7 +91,8 @@ type OwnerUpcoming struct {
 
 type PlanEvidence struct {
 	Room         string           `json:"room"`
-	PlanID       string           `json:"plan_id"`
+	PlanID       string           `json:"plan_id,omitempty"`
+	Reference    string           `json:"reference,omitempty"`
 	Department   string           `json:"department"`
 	Worker       string           `json:"worker"`
 	Revision     int64            `json:"revision"`

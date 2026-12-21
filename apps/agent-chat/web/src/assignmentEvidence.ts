@@ -8,6 +8,18 @@ export type SeatEvidence = {
   accepted: AcceptedUsage;
 };
 
+export type PlanTarget = {
+  room: string; reference: string; revision: number; department: string; worker: string;
+};
+
+export function matchesPlan(data: PlanTarget & { members: SeatEvidence[] }, plan: PlanTarget, ids: string[]) {
+  if (data.room !== plan.room || data.reference !== plan.reference || data.revision !== plan.revision ||
+    data.worker !== plan.worker || data.department !== plan.department) return false;
+  const team = new Set(ids);
+  return team.size === ids.length && team.has(plan.worker) && data.members.length === team.size &&
+    data.members.every(row => team.delete(row.member));
+}
+
 type ReviewTask = {
   id: string; state: string; worker: string; department: string;
   blocked_by?: string; review_holds?: Record<string,string>;

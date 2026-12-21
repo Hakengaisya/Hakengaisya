@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { evidenceValue, orderEvidence, reviewReservation, reviewWaitLabel, type SeatEvidence, type Order } from "../src/assignmentEvidence.ts";
+import { matchesPlan, evidenceValue, orderEvidence, reviewReservation, reviewWaitLabel, type SeatEvidence, type Order } from "../src/assignmentEvidence.ts";
 
 const unknown: SeatEvidence = {
   member:"first",availability:"available",submissions:0,rework:0,
@@ -17,6 +17,20 @@ const second: SeatEvidence = {
   accepted:{...first.accepted,tasks:8,mean_cost_usd:2,mean_wall_seconds:0,mean_input:100,
     cache_input:1000,cached_input:750,cache_hit_rate:.75},
 };
+
+test("plan comparisons belong to the current owner reference, board, employee and whole team", () => {
+  const target = { room:"work",reference:"a".repeat(64),revision:6,department:"D2",worker:first.member };
+  const report = { ...target,members:[first,second,unknown] };
+  const ids = [unknown.member,second.member,first.member];
+  assert.equal(matchesPlan(report,target,ids),true);
+  for (const change of [{room:"news"},{reference:"b".repeat(64)},{revision:7},{department:"D3"},
+    {worker:second.member},{members:[first,second,second]},{members:[first,second]}]) {
+    assert.equal(matchesPlan({...report,...change},target,ids),false);
+  }
+  assert.equal(matchesPlan(report,target,[...ids,"new"]),false);
+  assert.equal(matchesPlan(report,target,[...ids,first.member]),false);
+  assert.equal(matchesPlan({...report,members:[second]},target,[second.member]),false);
+});
 
 test("metric choice changes order, keeps unknown last and distinguishes observed zero", () => {
   const rows = [unknown,first,second];

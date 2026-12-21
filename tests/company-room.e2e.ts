@@ -2500,7 +2500,7 @@ test('a reconnected planner recovers and withdraws a specific held brief without
   assert.deepEqual((await read()).plans, []);
 });
 
-test('only the current planner can compare matching local results before reassignment', {
+test('the current planner and local owner compare the same evidence with separate handles', {
   timeout: 30000,
 }, async (t) => {
   const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-plan-compare-')), 'project.db');
@@ -2570,6 +2570,23 @@ test('only the current planner can compare matching local results before reassig
       cache_hit_rate: number | null;
     };
   };
+  const base = 'rooms/general/upcoming-work/';
+  const owner = 'local-company-owner';
+  const header = 'X-Hakengaisya-Owner';
+  const controls = await hub.request<{ items: { reference: string }[] }>(
+    `${base}owner`,
+    'GET',
+    undefined,
+    owner,
+    header,
+  );
+  const reference = controls.items[0].reference;
+  const compare = (revision: number, key = owner) =>
+    hub.request(`${base}compare`, 'POST', { reference, revision }, key, header);
+  const { plan_id, ...expected } = initial;
+  assert.equal(plan_id, saved.plan_id);
+  assert.deepEqual(await compare(initial.revision), { ...expected, reference });
+  await assert.rejects(compare(initial.revision, lead.token));
   const original = initial.members.find((r: Row) => r.member === worker.member);
   assert.equal(original.availability, 'review_hold');
   assert.equal(original.submissions, 2);
@@ -2611,7 +2628,11 @@ test('only the current planner can compare matching local results before reassig
   assert.equal((await hub.owner()).revision, revision);
   assert.equal((await planner.tool('read_roadmap', { room: todo })).items.length, 0);
   await planner.act({ op: 'accept', id: current, version: 3, note: 'Done', evidence: 'Checked' });
+  await assert.rejects(compare(revision));
   const now = await planner.tool('continue_work', input);
+  const { plan_id: unchanged, ...updated } = now;
+  assert.equal(unchanged, plan_id);
+  assert.deepEqual(await compare(now.revision), { ...updated, reference });
   assert.equal(now.reason, 'ready');
   assert.equal(now.members.find((r: Row) => r.member === worker.member).accepted.tasks, 2);
   const moved = await planner.tool('continue_work', {
@@ -2620,6 +2641,7 @@ test('only the current planner can compare matching local results before reassig
     worker: backup.member,
   });
   await assert.rejects(planner.tool('continue_work', input));
+  await assert.rejects(compare(now.revision));
   const live = { ...input, plan_id: moved.plan_id };
   assert.equal((await planner.tool('continue_work', live)).worker, backup.member);
   await planner.tool('continue_work', { ...live, op: 'withdraw' });

@@ -130,7 +130,12 @@ func TestPreparedWorkViewerAcrossBoardAndTopology(t *testing.T) {
 	ownerURL := "http://127.0.0.1/api/v1/rooms/general/upcoming-work/owner"
 	call := func(handler http.Handler, token, method, header, body string) *httptest.ResponseRecorder {
 		t.Helper()
-		req := httptest.NewRequest(method, ownerURL, strings.NewReader(body))
+		url := ownerURL
+		if method == "compare" {
+			method = http.MethodPost
+			url = strings.TrimSuffix(url, "/owner") + "/compare"
+		}
+		req := httptest.NewRequest(method, url, strings.NewReader(body))
 		req.RemoteAddr = "127.0.0.1:38412"
 		req.Header.Set("Authorization", "Bearer "+token)
 		if header != "" {
@@ -159,6 +164,38 @@ func TestPreparedWorkViewerAcrossBoardAndTopology(t *testing.T) {
 	if target.SourceTitle != "Source notes" || target.TodoTitle != "todo" || len(target.Reference) != 64 {
 		t.Fatal("missing plan identity")
 	}
+	view, err := st.Company(ctx, "general")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, _ := json.Marshal(map[string]any{"reference": target.Reference, "revision": view.Revision})
+	for _, key := range []string{planner, peer, worker, ""} {
+		if r := call(secure, key, "compare", header, string(request)); r.Code < 400 {
+			t.Fatal("non-owner comparison succeeded")
+		}
+	}
+	shared := router(api.SecurityConfig{Token: owner, AllowNonLoopback: true})
+	if call(shared, owner, "compare", header, string(request)).Code < 400 ||
+		call(embedded, "fixture-extension", "compare", header, string(request)).Code < 400 ||
+		call(secure, owner, "compare", "", string(request)).Code < 400 {
+		t.Fatal("comparison must require a local owner board")
+	}
+	for _, bad := range []string{string(request) + "{}", strings.TrimSuffix(string(request), "}") + `,"worker":"other"}`, `{"reference":"` + target.Reference + `"}`} {
+		if r := call(secure, owner, "compare", header, bad); r.Code != 400 {
+			t.Fatalf("malformed comparison: %d", r.Code)
+		}
+	}
+	r := call(secure, owner, "compare", header, string(request))
+	var evidence domain.PlanEvidence
+	if r.Code != 200 || r.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(r.Body.Bytes(), &evidence) != nil ||
+		evidence.Reference != target.Reference || evidence.Worker != member || evidence.Revision != view.Revision || len(evidence.Members) != 1 {
+		t.Fatalf("invalid owner comparison: %d, %v", r.Code, evidence)
+	}
+	for _, hidden := range []string{"plan_id", "source_room", "todo_room", brief.Details, brief.Acceptance, brief.Title, "writes", "mcp_session_id", "conversation_ref"} {
+		if strings.Contains(r.Body.String(), hidden) {
+			t.Fatalf("owner comparison exposed %q", hidden)
+		}
+	}
 	edit := `{"reference":"` + target.Reference + `","hold":true}`
 	for _, verb := range []string{"GET", "POST"} {
 		for _, key := range []string{planner, peer, worker} {
@@ -183,6 +220,9 @@ func TestPreparedWorkViewerAcrossBoardAndTopology(t *testing.T) {
 	}
 	if r := call(secure, owner, "POST", header, edit); r.Code < 400 {
 		t.Fatal("stale owner control succeeded")
+	}
+	if r := call(secure, owner, "compare", header, string(request)); r.Code < 400 {
+		t.Fatal("stale reference read succeeded after pause")
 	}
 	updated := ownerList()
 	if !updated.OwnerHeld || updated.Reference == target.Reference || updated.Reason != "owner_held" {

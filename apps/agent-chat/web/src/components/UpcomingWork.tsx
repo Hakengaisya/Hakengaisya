@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowDownRight, ChevronDown, Clock3, Pause, Play, Radio, UserRoundCog } from "lucide-react";
 import { request } from "../api/client";
 import { Dialog } from "./Workspace";
+import { PlanComparison } from "./AssignmentEvidence";
 import { blockerTarget, currentPlan, describePlan, ownerPlan, validPlanMove, type PlanMove, type Replacement, type OwnerPlan, type BlockerTask, type BlockerTarget, type Upcoming } from "../upcomingWork";
 import "../styles/upcoming-work.css";
 
@@ -21,7 +22,8 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, owner, rev
   const [message, notify] = useState("");
   const url = "/api/v1/rooms/" + encodeURIComponent(room) + "/upcoming-work";
   const valid = !!selected && owner && currentPlan(items,selected);
-  const options = selected && move ? candidates(selected.department).filter(row => row.id !== selected.worker) : [];
+  const roster = selected && move ? candidates(selected.department) : [];
+  const options = roster.filter(row => row.id !== selected?.worker);
   const canMove = selected && move && validPlanMove(selected,move,revision,options);
   const close = () => { if (!saving) {select(undefined); setMove(undefined);} };
   async function confirm() {
@@ -152,6 +154,10 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, owner, rev
         </div>
         {(!valid || (move && move.revision !== revision)) && !saving ?
           <p role="alert">This plan or the board changed. Check the current list.</p> : move ? <>
+          {valid && revision === move.revision && !saving && roster.some(row => row.id === selected.worker) &&
+            <PlanComparison key={JSON.stringify([room,selected.reference,revision,roster])}
+              target={{room,reference:selected.reference,revision,department:selected.department,worker:selected.worker}}
+              ids={roster.map(row => row.id)} name={name}/>}
           <label>New employee
             <select className="input" value={canMove ? move.worker?.id : ""} disabled={saving}
               onChange={event => setMove({...move,worker:options.find(c=>c.id===event.target.value)})}>
