@@ -278,29 +278,6 @@ export function CompanyDesk({
       focusBlocker(undefined);
     }
   }, [blocker,view,focus,focusBlocker]);
-  const scrollPanel = useRef<HTMLDivElement>(null);
-  const pendingJump = useRef<ReturnType<typeof trackWorkJump> | null>(null);
-  useLayoutEffect(() => () => pendingJump.current?.cancel(), [view?.revision]);
-  useLayoutEffect(() => {
-    const panel = scrollPanel.current;
-    if (!focus || !board || !show || !panel) return;
-    const node = panel.querySelector<HTMLElement>("[data-focused=true]");
-    if (!node) return;
-    if (node instanceof HTMLDetailsElement) {
-      node.open = true;
-      const group = node.parentElement?.closest("details");
-      if (group) group.open = true;
-    }
-    if (blocker) node.focus({preventScroll:true});
-    node.scrollIntoView({ block: blocker || node.matches(".dept") ? "start" : "nearest" });
-    if (!panel.querySelector("[data-upcoming-loading]")) return;
-    const jump = trackWorkJump(panel,node);
-    pendingJump.current = jump;
-    return () => {
-      jump.cancel();
-      pendingJump.current = null;
-    };
-  }, [focus, !!board, show, blocker]);
   const employees = members.filter((m) => !m.is_human && !m.removed);
   const labelsBySeat = staffLabels(employees.map(m => [m.member_id,m.display_name] as const));
   const name = (id: string) =>
@@ -330,6 +307,34 @@ export function CompanyDesk({
     .map(m => [m.member_id, m.status, m.muted, m.auto_wake, m.listener_active, m.last_delivered_seq, m.last_read_seq]).sort();
   const list = useTaskList<ListedJob>(room.server_id, scope,
     JSON.stringify([view?.revision, retry, room.paused, room.max_auto_turns, room.auto_turns_used, room.open_question_count, presence]), true);
+  const waitingForTasks = inspect && !list;
+  const scrollPanel = useRef<HTMLDivElement>(null);
+  const pendingJump = useRef<ReturnType<typeof trackWorkJump> | null>(null);
+  useLayoutEffect(() => () => pendingJump.current?.cancel(), [view?.revision]);
+  useLayoutEffect(() => {
+    const panel = scrollPanel.current;
+    if (!focus || !board || !show || !panel) return;
+    const node = panel.querySelector<HTMLElement>("[data-focused=true]");
+    if (!node) return;
+    if (node instanceof HTMLDetailsElement) {
+      node.open = true;
+      const group = node.parentElement?.closest("details");
+      if (group) group.open = true;
+    }
+    if (blocker) node.focus({preventScroll:true});
+    node.scrollIntoView({ block: blocker || node.matches(".dept") ? "start" : "nearest" });
+    const plans = !!panel.querySelector("[data-upcoming-loading]");
+    if (!plans && !waitingForTasks) return;
+    const jump = trackWorkJump(panel,node,{plans, tasks:waitingForTasks});
+    pendingJump.current = jump;
+    return () => {
+      jump.cancel();
+      pendingJump.current = null;
+    };
+  }, [focus, !!board, show, blocker]);
+  useLayoutEffect(() => {
+    if (!waitingForTasks) pendingJump.current?.settle("tasks");
+  }, [waitingForTasks]);
   const listed = new Map(list?.tasks?.filter(t => t.room === room.slug).map(t => [t.id, t]));
   const locked =
     !owner && (room.paused || (room.max_auto_turns > 0 && room.auto_turns_used >= room.max_auto_turns));
@@ -1261,7 +1266,7 @@ export function CompanyDesk({
           {!room.archived && (owner || (access.plan && access.dispatch && myTeams.length > 0)) && (
             <UpcomingWork owner={owner} key={JSON.stringify([room.slug,owner,self?.id,self?.seats,self?.work])}
               room={room.slug} refresh={refresh + retry + (view?.revision ?? 0)} name={name}
-              onLoaded={() => pendingJump.current?.settle()}
+              onLoaded={() => pendingJump.current?.settle("plans")}
               jobs={jobs} open={next => { setNotice(""); focusBlocker(next); }}
               revision={view?.revision ?? 0} candidates={department => {
                 const group = teams.find(t => t.id === department);

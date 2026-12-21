@@ -1,3 +1,4 @@
+.company-scroll[data-work-jump] { overflow-anchor: none; }
 .upcoming-work {
   container-type: inline-size;
   border: 1px solid var(--hairline-strong);

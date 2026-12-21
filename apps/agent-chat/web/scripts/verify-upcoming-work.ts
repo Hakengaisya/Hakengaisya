@@ -2,30 +2,61 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { blockerTarget, currentBlocker, trackWorkJump, currentPlan, describePlan, ownerPlan, validPlanMove } from "../src/upcomingWork.ts";
 
-function lateQueue() {
+function lateQueue(plans = true, tasks = false) {
   const calls: unknown[] = [];
   const doc = { activeElement:{}, querySelector:(): object | null => null };
   const card = { ownerDocument:doc, dataset:{focused:"true"},
     getBoundingClientRect:() => ({top:1350}), scrollIntoView:(opt:unknown) => calls.push(opt) };
-  const panel = Object.assign(new EventTarget(), { scrollTop:0, contains:(el:unknown) => el === card,
+  const panel = Object.assign(new EventTarget(), { dataset:{} as {workJump?:string}, scrollTop:0, contains:(el:unknown) => el === card,
     getBoundingClientRect:() => ({top:90,bottom:770}) });
-  const jump = trackWorkJump(panel as unknown as HTMLElement,card as unknown as HTMLElement);
+  const jump = trackWorkJump(panel as unknown as HTMLElement,card as unknown as HTMLElement,{plans,tasks});
   return { panel,card,doc,jump,calls };
 }
 
 test("late plans bring the linked header back once without taking focus", () => {
   const {jump,calls} = lateQueue();
-  jump.settle();
-  jump.settle();
+  jump.settle("plans");
+  jump.settle("plans");
   assert.deepEqual(calls,[{block:"start"}]);
   const seen = lateQueue();
   seen.card.getBoundingClientRect = () => ({top:130});
-  seen.jump.settle();
+  seen.jump.settle("plans");
   assert.deepEqual(seen.calls,[]);
   const clipped = lateQueue();
   clipped.card.getBoundingClientRect = () => ({top:757});
-  clipped.jump.settle();
+  clipped.jump.settle("plans");
   assert.equal(clipped.calls.length,1);
+});
+
+test("task waits and plans may arrive in either order and each settles once", () => {
+  for (const first of ["plans","tasks"] as const) {
+    const last = first === "plans" ? "tasks" : "plans";
+    const {jump,panel,card,calls} = lateQueue(true,true);
+    card.scrollIntoView = opt => { calls.push(opt); panel.scrollTop += 480; };
+    assert.equal(panel.dataset.workJump,"");
+    jump.settle(first);
+    jump.settle(first);
+    assert.equal(calls.length,1);
+    assert.equal(panel.dataset.workJump,"");
+    jump.settle(last);
+    assert.equal(calls.length,2);
+    assert.equal(panel.dataset.workJump,undefined);
+    jump.settle(last);
+    assert.equal(calls.length,2);
+
+    const stopped = lateQueue(true,true);
+    stopped.jump.settle(first);
+    stopped.panel.dispatchEvent(new Event("wheel"));
+    stopped.jump.settle(last);
+    assert.equal(stopped.calls.length,1);
+    assert.equal(stopped.panel.dataset.workJump,undefined);
+  }
+  const only = lateQueue(false,true);
+  only.jump.settle("plans");
+  assert.equal(only.calls.length,0);
+  only.jump.settle("tasks");
+  assert.equal(only.calls.length,1);
+  assert.equal(only.panel.dataset.workJump,undefined);
 });
 
 test("a late plan list respects scrolling, changed focus, open forms and expired targets", () => {
@@ -42,7 +73,8 @@ test("a late plan list respects scrolling, changed focus, open forms and expired
   for (const change of changes) {
     const f = lateQueue();
     change(f);
-    f.jump.settle();
+    f.jump.settle("plans");
+    assert.equal(f.panel.dataset.workJump,undefined);
     assert.deepEqual(f.calls,[]);
   }
 });
