@@ -583,6 +583,50 @@ func publicUpcoming(rows []domain.PlanSummary, err error) ([]domain.UpcomingWork
 	return out, nil
 }
 
+func ownerPlanReference(slug string, row domain.PlanSummary) string {
+	identity, _ := json.Marshal([]string{slug, row.PlanID, row.SourceTitle, row.TodoTitle})
+	return domain.KeyHash("owner-plan\n" + string(identity))
+}
+
+func (s *Service) OwnerUpcoming(ctx context.Context, slug string) ([]domain.OwnerUpcoming, error) {
+	if domain.Scope(ctx) != nil {
+		return nil, planProblem("Use the local owner's board.")
+	}
+	rows, err := s.visiblePlanSummaries(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.OwnerUpcoming, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, domain.OwnerUpcoming{
+			UpcomingWork: row.UpcomingWork, Reference: ownerPlanReference(slug, row),
+			OwnerHeld: row.OwnerHeld, LeadHeld: row.Held, SourceTitle: row.SourceTitle, TodoTitle: row.TodoTitle,
+		})
+	}
+	return out, nil
+}
+
+func (s *Service) SetOwnerPlanHold(ctx context.Context, slug, reference string, hold bool) error {
+	if domain.Scope(ctx) != nil {
+		return planProblem("Use the local owner's board.")
+	}
+	rows, err := s.visiblePlanSummaries(ctx, slug)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if ownerPlanReference(slug, row) != reference {
+			continue
+		}
+		if err = s.store.SetOwnerPlanHold(ctx, slug, row, hold); err != nil {
+			return err
+		}
+		s.emitPlanChange(ctx, slug)
+		return nil
+	}
+	return planProblem("This plan changed or was dispatched. Refresh Upcoming work.")
+}
+
 func (s *Service) UpcomingWork(ctx context.Context, slug string) ([]domain.UpcomingWork, error) {
 	return publicUpcoming(s.visiblePlanSummaries(ctx, slug))
 }
@@ -660,6 +704,8 @@ func (s *Service) planSummariesForBoard(ctx context.Context, room domain.Room, v
 			item.Reason = "channel_held"
 		case row.Reason == "planner_access" || !slices.Contains(roles, domain.WorkPlan) || !slices.Contains(roles, domain.WorkDispatch):
 			item.Reason = "planner_access"
+		case p.OwnerHeld:
+			item.Reason = "owner_held"
 		case p.Held:
 			item.Reason = "plan_held"
 		case !leadCanAssign(board, p.WorkBrief) || p.GoalVersion != max(1, len(board.Goals)):
@@ -681,13 +727,20 @@ func (s *Service) planSummariesForBoard(ctx context.Context, room domain.Room, v
 				}
 			}
 		}
-		out = append(out, domain.PlanSummary{UpcomingWork: item, PlanID: p.PlanID, SourceRoom: p.SourceRoom, Item: p.Item, TodoRoom: p.TodoRoom, Held: p.Held})
+		out = append(out, domain.PlanSummary{
+			UpcomingWork: item, PlanID: p.PlanID, SourceRoom: p.SourceRoom, Item: p.Item, TodoRoom: p.TodoRoom,
+			Held: p.Held, OwnerHeld: p.OwnerHeld, SourceTitle: row.SourceTitle, TodoTitle: row.TodoTitle,
+		})
 	}
 	return out, nil
 }
 
 func (s *Service) tryPrepared(ctx context.Context, tb *taskBoard, p domain.PreparedWork, session string, advance bool) (domain.Continuation, error) {
 	result := domain.Continuation{Room: p.Room, PlanID: p.PlanID, Action: "held", Reason: "scope_changed"}
+	if p.OwnerHeld {
+		result.Reason = "owner_held"
+		return result, nil
+	}
 	if p.Held {
 		result.Reason = "plan_held"
 		return result, nil

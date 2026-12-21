@@ -2630,6 +2630,108 @@ test('only the current planner can compare matching local results before reassig
   assert.ok(defaults.members.every((r: Row) => r.submissions === 0));
 });
 
+test('only the local owner controls the owner pause and it does not clear a lead pause', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-owner-pause-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const { lead, worker, source, todo, prepare, wait } = await continuationProject(hub);
+  const owner = 'local-company-owner';
+  const header = 'X-Hakengaisya-Owner';
+  const endpoint = 'rooms/general/upcoming-work/owner';
+  type Control = {
+    reference: string;
+    owner_held: boolean;
+    lead_held: boolean;
+    title: string;
+    source_title: string;
+    todo_title: string;
+    reason: string;
+  };
+  const controls = async () =>
+    (await hub.request<{ items: Control[] }>(endpoint, 'GET', undefined, owner, header)).items;
+  const change = (lane: Control, hold: boolean) =>
+    hub.request(endpoint, 'POST', { reference: lane.reference, hold }, owner, header);
+  const first = await lead.tool('continue_work', prepare);
+  const other = (
+    await lead.tool('update_roadmap', {
+      room: source,
+      changes: [{ op: 'add', title: 'Another delivery' }],
+    })
+  ).items[1];
+  const ordered = await lead.tool('continue_work', {
+    ...prepare,
+    item: other.id,
+    expected_updated_at: other.updated_at,
+  });
+  const before = await hub.owner();
+  const initial = await controls();
+  assert.equal(initial[0].title, initial[1].title);
+  assert.notEqual(initial[0].source_title, initial[1].source_title);
+  assert.notEqual(initial[0].reference, initial[1].reference);
+  assert.doesNotMatch(JSON.stringify(initial), /plan_id|details|acceptance|writes|session_id/);
+  for (const key of [lead.token, worker.token]) {
+    await assert.rejects(hub.request(endpoint, 'GET', undefined, key, header));
+    await assert.rejects(
+      hub.request(endpoint, 'POST', { reference: initial[0].reference, hold: true }, key, header),
+    );
+  }
+  await assert.rejects(
+    hub.request(endpoint, 'POST', { reference: initial[0].reference, hold: true }),
+  );
+  await assert.rejects(
+    hub.request(
+      endpoint,
+      'POST',
+      { reference: initial[0].reference, hold: true, worker: worker.member },
+      owner,
+      header,
+    ),
+  );
+  assert.deepEqual(await change(initial[0], true), { owner_held: true });
+  await assert.rejects(change(initial[0], false));
+  const paused = await controls();
+  assert.equal(paused[0].owner_held, true);
+  assert.deepEqual(paused[1], initial[1]);
+  assert.equal((await hub.owner()).revision, before.revision);
+  await hub.stop();
+  hub = await launch(db);
+  await hub.join('Reviewer', worker.token);
+  const planner = await hub.join('Planner', lead.token);
+  const plans = async () =>
+    (await planner.tool('continue_work', { op: 'plans', member_id: planner.member })).plans;
+  const held = (await plans())[0];
+  assert.equal(held.reason, 'owner_held');
+  assert.equal(held.owner_held, true);
+  assert.notEqual(held.plan_id, first.plan_id);
+  const op = (op: string, plan_id: string) =>
+    planner.tool('continue_work', { op, plan_id, member_id: planner.member });
+  await assert.rejects(op('withdraw', held.plan_id));
+  await assert.rejects(op('resume', held.plan_id));
+  const both = await op('hold', held.plan_id);
+  await assert.rejects(change(paused[0], false));
+  const step = (await wait(planner, true)).continuation;
+  assert.equal(step.action, 'assigned');
+  assert.equal(step.plan_id, ordered.plan_id);
+  const now = await controls();
+  assert.equal(now.length, 1);
+  assert.equal(now[0].owner_held, true);
+  assert.equal(now[0].lead_held, true);
+  const active = await hub.owner();
+  await change(now[0], false);
+  assert.deepEqual((await hub.owner()).board.jobs, active.board.jobs);
+  const remaining = (await plans())[0];
+  assert.equal(remaining.held, true);
+  assert.equal(remaining.reason, 'plan_held');
+  await assert.rejects(op('resume', both.plan_id));
+  await op('resume', remaining.plan_id);
+  assert.equal((await plans())[0].reason, 'todo_pending');
+  const items = (await planner.tool('read_roadmap', { room: todo })).items;
+  assert.equal(items.length, 1);
+  assert.equal(items[0].source.id, other.id);
+});
+
 test('holding one prepared delivery survives restart and leaves its sibling eligible', {
   timeout: 30000,
 }, async (t) => {

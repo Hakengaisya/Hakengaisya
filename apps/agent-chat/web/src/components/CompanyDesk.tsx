@@ -1247,7 +1247,7 @@ export function CompanyDesk({
             />
           )}
           {!room.archived && (owner || (access.plan && access.dispatch && myTeams.length > 0)) && (
-            <UpcomingWork key={JSON.stringify([room.slug,self?.id,self?.seats,self?.work])}
+            <UpcomingWork owner={owner} key={JSON.stringify([room.slug,owner,self?.id,self?.seats,self?.work])}
               room={room.slug} refresh={refresh + retry + (view?.revision ?? 0)} name={name}
               jobs={jobs} open={next => { setNotice(""); focusBlocker(next); }}
               team={id => teams.find(t => t.id === id)?.name ?? "Former team"} />

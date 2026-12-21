@@ -127,4 +127,76 @@ func TestPreparedWorkViewerAcrossBoardAndTopology(t *testing.T) {
 			}
 		})
 	}
+	ownerURL := "http://127.0.0.1/api/v1/rooms/general/upcoming-work/owner"
+	call := func(handler http.Handler, token, method, header, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, ownerURL, strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:38412"
+		req.Header.Set("Authorization", "Bearer "+token)
+		if header != "" {
+			req.Header.Set(header, "board")
+		}
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		return resp
+	}
+	header := "X-Hakengaisya-Owner"
+	ownerList := func() domain.OwnerUpcoming {
+		t.Helper()
+		r := call(secure, owner, "GET", header, "")
+		var reply struct{ Items []domain.OwnerUpcoming }
+		if r.Code != 200 || r.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(r.Body.Bytes(), &reply) != nil || len(reply.Items) != 1 {
+			t.Fatalf("owner tools unavailable: %d", r.Code)
+		}
+		for _, hidden := range []string{"plan_id", "source_room", "todo_room", brief.Details, brief.Acceptance} {
+			if strings.Contains(r.Body.String(), hidden) {
+				t.Fatalf("unexpected field: %s", hidden)
+			}
+		}
+		return reply.Items[0]
+	}
+	target := ownerList()
+	if target.SourceTitle != "Source notes" || target.TodoTitle != "todo" || len(target.Reference) != 64 {
+		t.Fatal("missing plan identity")
+	}
+	edit := `{"reference":"` + target.Reference + `","hold":true}`
+	for _, verb := range []string{"GET", "POST"} {
+		for _, key := range []string{planner, peer, worker} {
+			if r := call(secure, key, verb, header, edit); r.Code < 400 {
+				t.Fatalf("member %s succeeded", verb)
+			}
+		}
+		if r := call(embedded, "fixture-extension", verb, header, edit); r.Code < 400 {
+			t.Fatal("no viewer accepted")
+		}
+		if r := call(secure, owner, verb, "", edit); r.Code < 400 {
+			t.Fatal("missing board header accepted")
+		}
+	}
+	for _, body := range []string{edit + "{}", strings.Replace(edit, "true", "null", 1), strings.Replace(edit, "true", "true, \"worker\":\"other\"", 1)} {
+		if r := call(secure, owner, "POST", header, body); r.Code != 400 {
+			t.Fatalf("invalid change: %d", r.Code)
+		}
+	}
+	if r := call(secure, owner, "POST", header, edit); r.Code != 200 {
+		t.Fatalf("hold failed: %d", r.Code)
+	}
+	if r := call(secure, owner, "POST", header, edit); r.Code < 400 {
+		t.Fatal("stale owner control succeeded")
+	}
+	updated := ownerList()
+	if !updated.OwnerHeld || updated.Reference == target.Reference || updated.Reason != "owner_held" {
+		t.Fatal("owner hold missing")
+	}
+	for _, route := range []string{"rooms/general/upcoming-work", "work-topology?server_id=home"} {
+		for _, key := range []string{owner, planner} {
+			req := httptest.NewRequest("GET", "http://127.0.0.1/api/v1/"+route, nil)
+			req.Header.Set("Authorization", "Bearer "+key)
+			resp := httptest.NewRecorder()
+			secure.ServeHTTP(resp, req)
+			if resp.Code != 200 || !strings.Contains(resp.Body.String(), "owner_held") || strings.Contains(resp.Body.String(), updated.Reference) || strings.Contains(resp.Body.String(), target.SourceTitle) {
+				t.Fatalf("unexpected public view: %s", route)
+			}
+		}
+	}
 }

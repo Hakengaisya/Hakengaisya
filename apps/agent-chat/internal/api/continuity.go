@@ -1,6 +1,8 @@
 package api
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
@@ -9,6 +11,38 @@ import (
 func (h *Handlers) hasWorkViewer(r *http.Request) bool {
 	ctx := r.Context()
 	return h.meta.TokenRequired && (ctx.Value(ownerContextKey{}) == true || domain.Scope(ctx) != nil)
+}
+
+func (h *Handlers) OwnerUpcoming(w http.ResponseWriter, r *http.Request) {
+	if !h.meta.TokenRequired || h.meta.AllowNonLoopback || !localBoardRequest(r, false) {
+		denied(w)
+		return
+	}
+	slug := r.PathValue("slug")
+	if r.Method == http.MethodGet {
+		rows, err := h.svc.OwnerUpcoming(r.Context(), slug)
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": rows})
+		return
+	}
+	var in struct {
+		Reference string `json:"reference"`
+		Hold      *bool  `json:"hold"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF || len(in.Reference) != 64 || in.Hold == nil {
+		writeAPIError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Choose a current plan and pause state.", "")
+		return
+	}
+	if err := h.svc.SetOwnerPlanHold(r.Context(), slug, in.Reference, *in.Hold); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"owner_held": *in.Hold})
 }
 
 func (h *Handlers) UpcomingWork(w http.ResponseWriter, r *http.Request) {

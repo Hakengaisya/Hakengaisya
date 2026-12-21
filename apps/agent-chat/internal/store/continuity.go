@@ -108,7 +108,7 @@ func (s *Store) PrepareWork(ctx context.Context, p domain.PreparedWork, session 
 		if err = json.Unmarshal([]byte(prior), &saved); err != nil {
 			return "", err
 		}
-		p.PlanID, p.Held = id, saved.Held
+		p.PlanID, p.Held, p.OwnerHeld = id, saved.Held, saved.OwnerHeld
 		raw, err := json.Marshal(p)
 		if err != nil {
 			return "", err
@@ -242,24 +242,66 @@ func (s *Store) EditWorkPlan(ctx context.Context, project, session, previous, wo
 	if err = check(p, json.RawMessage(board), member, seats.work); err != nil {
 		return "", err
 	}
-	// Chain the new ID to the prior version so changing back cannot revive an old action.
-	p.PlanID = "plan_" + domain.KeyHash(previous + "\n" + change)[:32]
-	updated, err := json.Marshal(p)
-	if err != nil {
-		return "", err
-	}
-	res, err := tx.ExecContext(ctx, `UPDATE prepared_work SET plan_id=?,brief=?
- WHERE plan_id=? AND project=? AND access_id=? AND brief=?`, p.PlanID, string(updated), previous, project, a.ID, raw)
-	if err != nil {
-		return "", err
-	}
-	if n, err := res.RowsAffected(); err != nil || n != 1 {
-		return "", companyConflict()
-	}
-	if err = tx.Commit(); err != nil {
+	if err = savePlanEdit(ctx, tx, &p, raw, change); err != nil {
 		return "", err
 	}
 	return p.PlanID, nil
+}
+
+// The owner's pause is independent of the planner's hold, connection and work permissions.
+func (s *Store) SetOwnerPlanHold(ctx context.Context, project string, row domain.PlanSummary, hold bool) error {
+	id := row.PlanID
+	if domain.Scope(ctx) != nil || id == "" {
+		return badInput("Select a plan from the owner's board.")
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var raw string
+	err = tx.QueryRowContext(ctx, `SELECT p.brief FROM prepared_work p JOIN rooms r ON r.slug=p.project
+ JOIN roadmap_items i ON i.id=p.source_id JOIN rooms dst ON dst.slug=p.todo_room
+ WHERE p.project=? AND p.plan_id=? AND r.archived=0 AND i.title=? AND dst.title=?`, project, id, row.SourceTitle, row.TodoTitle).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return companyConflict()
+	}
+	if err != nil {
+		return err
+	}
+	var p domain.PreparedWork
+	if err = json.Unmarshal([]byte(raw), &p); err != nil {
+		return err
+	}
+	if p.Room != project || p.PlanID != id || p.OwnerHeld == hold {
+		return companyConflict()
+	}
+	p.OwnerHeld = hold
+	change := "owner-resume"
+	if hold {
+		change = "owner-hold"
+	}
+	return savePlanEdit(ctx, tx, &p, raw, change)
+}
+
+func savePlanEdit(ctx context.Context, tx *sql.Tx, p *domain.PreparedWork, raw, change string) error {
+	// Chain the new ID to the prior version so changing back cannot revive an old action.
+	previous := p.PlanID
+	p.PlanID = "plan_" + domain.KeyHash(previous + "\n" + change)[:32]
+	updated, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE prepared_work SET plan_id=?,brief=? WHERE plan_id=? AND project=? AND brief=?`, p.PlanID, string(updated), previous, p.Room, raw)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return companyConflict()
+	}
+	return tx.Commit()
 }
 
 func (s *Store) WithdrawWorkPlan(ctx context.Context, project, id string) error {
@@ -274,6 +316,17 @@ func (s *Store) WithdrawWorkPlan(ctx context.Context, project, id string) error 
 		return err
 	}
 	defer tx.Rollback()
+	var ownerHeld bool
+	err = tx.QueryRowContext(ctx, `SELECT coalesce(json_extract(brief,'$.owner_held'),0) FROM prepared_work WHERE plan_id=? AND project=? AND access_id=?`, id, project, a.ID).Scan(&ownerHeld)
+	if errors.Is(err, sql.ErrNoRows) {
+		return badInput("Refresh the list of prepared work.")
+	}
+	if err != nil {
+		return err
+	}
+	if ownerHeld {
+		return badInput("The owner must release this pause before withdrawal.")
+	}
 	// Recreating identical work must not revive a stale withdrawal or reassignment.
 	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO withdrawn_work(source_id,round)
  SELECT source_id,round FROM prepared_work WHERE plan_id=? AND project=? AND access_id=?`, id, project, a.ID); err != nil {
@@ -292,7 +345,7 @@ func (s *Store) WithdrawWorkPlan(ctx context.Context, project, id string) error 
 // This runs inside the existing Work event transaction, after policy and roster checks.
 func commitContinuation(ctx context.Context, tx *sql.Tx, slug string, c *domain.CompanyCommit) error {
 	p := *c.Source.Prepared
-	if p.Held || p.Room != slug || c.MemberBoard || c.Runner || c.Source.Room != p.TodoRoom {
+	if p.Held || p.OwnerHeld || p.Room != slug || c.MemberBoard || c.Runner || c.Source.Room != p.TodoRoom {
 		return companyConflict()
 	}
 	actor, err := verifyWorkBrief(ctx, tx, p, c.Session)
@@ -331,8 +384,10 @@ func commitContinuation(ctx context.Context, tx *sql.Tx, slug string, c *domain.
 }
 
 type WorkPlanPreview struct {
-	Plan   domain.PreparedWork
-	Reason string
+	Plan        domain.PreparedWork
+	Reason      string
+	SourceTitle string
+	TodoTitle   string
 }
 
 // The owner sees the project queue. A planner sees only their own plans while all three seats remain valid.
@@ -352,7 +407,7 @@ func (s *Store) VisibleWorkPlans(ctx context.Context, project string, revision i
 		filter = " AND p.access_id=?"
 		params = append(params, a.ID)
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT p.brief, p.access_id, a.role, i.updated_at,
+	rows, err := tx.QueryContext(ctx, `SELECT p.brief, p.access_id, a.role, i.updated_at, i.title, dst.title,
        i.status<>'pending' OR i.archived_at<>'' OR i.rework_count<>p.round
        OR EXISTS(SELECT 1 FROM roadmap_messages WHERE item_id=p.source_id)
        OR EXISTS(SELECT 1 FROM roadmap_task_links WHERE item_id=p.source_id AND round=p.round)
@@ -367,6 +422,7 @@ func (s *Store) VisibleWorkPlans(ctx context.Context, project string, revision i
          AND (x.room_slug<>p.project OR x.member_id=json_extract(p.brief,'$.member_id'))
          AND m.removed=0 AND m.muted=0 AND r.archived=0 AND (r.min_role='worker' OR (r.min_role='lead' AND a.role='lead')))
        FROM prepared_work p JOIN roadmap_items i ON p.source_id=i.id
+       JOIN rooms dst ON dst.slug=p.todo_room
        JOIN workspace_access a ON p.access_id=a.id
        JOIN rooms r ON r.slug=p.project AND r.server_id=a.server_id AND r.archived=0
        WHERE p.project=? AND EXISTS(SELECT 1 FROM company_rooms c WHERE c.room_slug=p.project AND c.revision=?)`+filter+" ORDER BY p.rowid", params...)
@@ -376,10 +432,10 @@ func (s *Store) VisibleWorkPlans(ctx context.Context, project string, revision i
 	defer rows.Close()
 	var out []WorkPlanPreview
 	for rows.Next() {
-		var raw, accessID, role, stamp string
+		var raw, accessID, role, stamp, sourceTitle, todoTitle string
 		var changed, pending, held bool
 		var size, grants int
-		if err = rows.Scan(&raw, &accessID, &role, &stamp, &changed, &pending, &size, &held, &grants); err != nil {
+		if err = rows.Scan(&raw, &accessID, &role, &stamp, &sourceTitle, &todoTitle, &changed, &pending, &size, &held, &grants); err != nil {
 			return nil, err
 		}
 		var p domain.PreparedWork
@@ -390,7 +446,7 @@ func (s *Store) VisibleWorkPlans(ctx context.Context, project string, revision i
 			!a.Writable[p.SourceRoom] || !a.Writable[p.TodoRoom]) {
 			continue
 		}
-		row := WorkPlanPreview{Plan: p}
+		row := WorkPlanPreview{Plan: p, SourceTitle: sourceTitle, TodoTitle: todoTitle}
 		switch {
 		case grants != 3:
 			row.Reason = "planner_access"

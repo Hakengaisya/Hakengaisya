@@ -2,11 +2,28 @@ export type Upcoming = {
   title: string; worker: string; department: string; listening: boolean; reason: string; task?: string;
 };
 
+export type OwnerPlan = Upcoming & { reference: string; owner_held: boolean; lead_held: boolean; source_title: string; todo_title: string };
+export function ownerPlan(item: Upcoming): item is OwnerPlan {
+  const row = item as Partial<OwnerPlan>;
+  return typeof row.reference === "string" && /^[0-9a-f]{64}$/.test(row.reference) &&
+    typeof row.owner_held === "boolean" && typeof row.lead_held === "boolean" &&
+    typeof row.source_title === "string" && typeof row.todo_title === "string";
+}
+
+export function currentPlan(items: Upcoming[], selection: OwnerPlan) {
+  const found = items.filter(ownerPlan).filter(item => item.reference === selection.reference);
+  return found.length === 1 && found[0]?.owner_held === selection.owner_held &&
+    found[0].lead_held === selection.lead_held && found[0].department === selection.department &&
+    found[0].worker === selection.worker && found[0].title === selection.title &&
+    found[0].source_title === selection.source_title && found[0].todo_title === selection.todo_title;
+}
+
 const reasons = new Map<string, [string,string]>([
   ["ready", ["Ready", "The next authorized check can assign this brief. The employee must still start it."]],
   ["planner_offline", ["Lead disconnected", "The department lead needs to rejoin from the current work session."]],
   ["planner_access", ["Lead access changed", "Check the lead's project and checklist permissions."]],
   ["planner_busy", ["Lead busy", "Finish or redirect the lead's current assignment."]],
+  ["owner_held", ["Paused by owner", "Only the project owner can release this pause. Other plans can continue."]],
   ["plan_held", ["Paused by lead", "Only this plan is paused. Its lead can resume it when ready."]],
   ["channel_held", ["Project on hold", "Check the project pause and turn limit."]],
   ["checklist_held", ["Checklist on hold", "Check both lists for a pause or a turn limit."]],

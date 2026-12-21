@@ -1,9 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockerTarget, currentBlocker, describePlan } from "../src/upcomingWork.ts";
+import { blockerTarget, currentBlocker, currentPlan, describePlan, ownerPlan } from "../src/upcomingWork.ts";
 
 const draft = { title:"Layout", department:"D1", worker:"W", task:"T3", listening:true, reason:"matching_task" };
 const held = { id:"T3", state:"review", version:3, department:"D1" };
+
+test("owner confirmation requires the same visible version and both hold states", () => {
+  const row = {...draft, reference:"a".repeat(64), lead_held:true,owner_held:false,source_title:"Export",todo_title:"Todo"};
+  const other = {...row,reference:"b".repeat(64)};
+  assert.equal(ownerPlan(draft),false);
+  assert.equal(ownerPlan({...row, reference:"invalid"}),false);
+  assert.equal(currentPlan([row,other],row),true);
+  assert.equal(currentPlan([other],row),false);
+  assert.equal(currentPlan([row,row],row),false);
+  for (const change of [{department:"D3"},{title:"Reprint"},{worker:"V"},{owner_held:true},{lead_held:false},
+    {source_title:"New plan"},{todo_title:"Other"}]) {
+    assert.equal(currentPlan([{...row,...change}],row),false);
+  }
+  assert.equal(describePlan({...row,reason:"owner_held"}).label,"Paused by owner");
+});
 
 test("an upcoming hold opens only an eligible task in the current channel", () => {
   const link = blockerTarget("print",draft,[held]);

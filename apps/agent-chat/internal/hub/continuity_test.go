@@ -246,8 +246,93 @@ func TestReassignDoesNotReviveWithdrawnPlan(t *testing.T) {
 	}
 }
 
+func TestOwnerAndPlannerPausesAreIndependent(t *testing.T) {
+	h, ctx, b, id, worker := reassignFixture(t)
+	owner := context.Background()
+	controls := func() domain.OwnerUpcoming {
+		t.Helper()
+		rows, err := h.svc.OwnerUpcoming(owner, b.Room)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("controls: %v", err)
+		}
+		return rows[0]
+	}
+	edit := func(ref string, hold bool) error { return h.svc.SetOwnerPlanHold(owner, b.Room, ref, hold) }
+	if _, err := h.svc.OwnerUpcoming(ctx, b.Room); err == nil {
+		t.Fatal("planner read owner controls")
+	}
+	first := controls()
+	if err := h.svc.SetOwnerPlanHold(ctx, b.Room, first.Reference, true); err == nil {
+		t.Fatal("planner set owner hold")
+	}
+	if err := edit(first.Reference, true); err != nil {
+		t.Fatal(err)
+	}
+	row := controls()
+	if !row.OwnerHeld || row.LeadHeld || row.Reason != "owner_held" {
+		t.Fatalf("owner pause missing: %+v", row)
+	}
+	if err := edit(first.Reference, false); err == nil {
+		t.Fatal("stale release accepted")
+	}
+	saved, err := h.svc.PrepareWork(ctx, b, "lead")
+	if err != nil || saved.PlanID == id {
+		t.Fatalf("retry: %v", err)
+	}
+	if _, err = h.svc.WithdrawWork(ctx, b.Room, b.MemberID, "lead", saved.PlanID); err == nil {
+		t.Fatal("planner withdrew owner pause")
+	}
+	if _, err = h.svc.SetPlanHold(ctx, b.Room, b.MemberID, "lead", saved.PlanID, false); err == nil {
+		t.Fatal("planner released owner pause")
+	}
+	paused, err := h.svc.SetPlanHold(ctx, b.Room, b.MemberID, "lead", saved.PlanID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	switched, err := h.svc.ReassignWork(ctx, b.Room, b.MemberID, "lead", paused.PlanID, worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	both := controls()
+	if !both.OwnerHeld || !both.LeadHeld || both.Worker != worker {
+		t.Fatal("lost one of the pauses")
+	}
+	if err = edit(row.Reference, false); err == nil {
+		t.Fatal("released a changed plan")
+	}
+	if err = edit(both.Reference, false); err != nil {
+		t.Fatal(err)
+	}
+	held, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", true)
+	if err != nil || held.Reason != "plan_held" || held.PlanID == switched.PlanID {
+		t.Fatalf("lost lead hold: %+v %v", held, err)
+	}
+	if _, err = h.svc.SetPlanHold(ctx, b.Room, b.MemberID, "lead", held.PlanID, false); err != nil {
+		t.Fatal(err)
+	}
+	if tasks, err := h.svc.Tasks(ctx, "home"); err != nil || len(tasks) != 0 {
+		t.Fatal("release triggered dispatch")
+	}
+	step, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", true)
+	if err != nil || step.Action != "assigned" {
+		t.Fatalf("no assignment: %+v %v", step, err)
+	}
+	if err = edit(both.Reference, true); err == nil {
+		t.Fatal("changed a consumed plan")
+	}
+}
+
 func TestHoldCompetesWithAdvanceWithoutPartialDelivery(t *testing.T) {
+	t.Run("lead", func(t *testing.T) { testHoldRace(t, false) })
+	t.Run("owner", func(t *testing.T) { testHoldRace(t, true) })
+}
+
+func testHoldRace(t *testing.T, owner bool) {
 	h, ctx, b, id, _ := reassignFixture(t)
+	controls, err := h.svc.OwnerUpcoming(context.Background(), b.Room)
+	if err != nil || len(controls) != 1 {
+		t.Fatal("expected one pending plan")
+	}
 	start := make(chan struct{})
 	type result struct {
 		step domain.Continuation
@@ -256,6 +341,11 @@ func TestHoldCompetesWithAdvanceWithoutPartialDelivery(t *testing.T) {
 	held, advanced := make(chan result, 1), make(chan result, 1)
 	go func() {
 		<-start
+		if owner {
+			err := h.svc.SetOwnerPlanHold(context.Background(), b.Room, controls[0].Reference, true)
+			held <- result{err: err}
+			return
+		}
 		step, err := h.svc.SetPlanHold(ctx, b.Room, b.MemberID, "lead", id, true)
 		held <- result{step, err}
 	}()
@@ -279,7 +369,8 @@ func TestHoldCompetesWithAdvanceWithoutPartialDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	if hold.err == nil {
-		if len(plans) != 1 || !plans[0].Held || plans[0].PlanID != hold.step.PlanID || len(todo) != 0 || len(tasks) != 0 || run.step.Action == "assigned" {
+		if len(plans) != 1 || plans[0].OwnerHeld != owner || plans[0].Held == owner || (!owner && plans[0].PlanID != hold.step.PlanID) ||
+			plans[0].PlanID == id || len(todo) != 0 || len(tasks) != 0 || run.step.Action == "assigned" {
 			t.Fatalf("dispatch leaked past a pause: %+v %+v", hold, run)
 		}
 		return
