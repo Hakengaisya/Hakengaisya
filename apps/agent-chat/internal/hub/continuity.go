@@ -765,6 +765,9 @@ func (s *Service) planSummariesForBoard(ctx context.Context, room domain.Room, v
 		roles := view.WorkRoles[p.MemberID]
 		worker := roster[p.Worker]
 		item := domain.UpcomingWork{Title: p.Title, Department: p.Department, Worker: p.Worker, Listening: worker.ListenerActive}
+		if current := max(1, len(board.Goals)); p.GoalVersion > 0 && p.GoalVersion < current {
+			item.GoalVersion, item.CurrentGoal = p.GoalVersion, current
+		}
 		switch {
 		case roomHeld(room):
 			item.Reason = "channel_held"

@@ -101,6 +101,7 @@
 }
 .wt-upcoming button:hover { background: var(--soft); }
 .wt-upcoming button small { display: block; margin-top: 3px; }
+.wt-upcoming .wt-plan-goal, .wt-person-plans .wt-plan-goal { color: var(--gold); font-variant-numeric: tabular-nums; }
 .wt-upcoming button .wt-reserved { color: var(--gold); }
 .wt-upcoming button [data-ready] { font-size: 12px; font-weight: 560; color: var(--gold); }
 .wt-upcoming button [data-ready="true"] { color: var(--mint); }

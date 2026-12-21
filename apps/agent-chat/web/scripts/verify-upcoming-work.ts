@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockerTarget, currentBlocker, currentTodo, filterPlans, retiredPlan, trackWorkJump, currentPlan, describePlan, ownerPlan, validPlanMove, type Upcoming } from "../src/upcomingWork.ts";
+import { blockerTarget, currentBlocker, currentTodo, earlierPlanGoal, filterPlans, retiredPlan, trackWorkJump, currentPlan, describePlan, ownerPlan, validPlanMove, type Upcoming } from "../src/upcomingWork.ts";
 
 function lateQueue(plans = true, tasks = false) {
   const calls: unknown[] = [];
@@ -147,6 +147,30 @@ test("changing a planned employee requires a current choice and exact board", ()
   assert.equal(validPlanMove({...row,worker:"V"},choice,8,[worker]),false);
   for (const delta of [{id:"V2"},{label:"Robin"},{blocked:"Busy"},{blocked:"Offline"}]) {
     assert.equal(validPlanMove(row,choice,8,[{...worker,...delta}]),false);
+  }
+});
+
+test("only earlier saved goals show version drift and invalidate a stale owner action", () => {
+  const plan = {...draft,reason:"scope_changed",reference:"b".repeat(64),owner_held:false,lead_held:false,
+    source_title:"Index",todo_title:"Printing"};
+  const earlier = {...plan,goal_version:1,current_goal:3};
+  const paused = {...earlier,reason:"owner_held",owner_held:true};
+  assert.equal(describePlan(plan).label,"Scope changed");
+  assert.equal(describePlan(earlier).label,"Earlier goal");
+  assert.equal(describePlan(paused).label,"Paused by owner");
+  assert.equal(earlierPlanGoal(paused),"Saved goal v1 · Current v3");
+  assert.equal(currentPlan([earlier],plan),false);
+  assert.equal(currentPlan([{...earlier,current_goal:4}],earlier),false);
+  assert.equal(currentPlan([paused],paused),true);
+  const worker={id:"A",label:"Alex"};
+  assert.equal(validPlanMove(earlier,{revision:3,worker},3,[worker]),false);
+  const context={owner:true,name:()=>"Morgan",team:()=>"Print",target:()=>undefined};
+  assert.equal(filterPlans([earlier,paused,plan],"Held","saved v1",context).length,2);
+  for(const value of [undefined,0,-1,1.5,3,4,Number.MAX_SAFE_INTEGER+1]){
+    assert.equal(earlierPlanGoal({...earlier,goal_version:value}),"");
+  }
+  for(const value of [undefined,0,-1,1,2.5,Number.MAX_SAFE_INTEGER+1]){
+    assert.equal(earlierPlanGoal({...earlier,current_goal:value}),"");
   }
 });
 

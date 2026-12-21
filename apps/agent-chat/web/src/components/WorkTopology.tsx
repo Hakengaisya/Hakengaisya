@@ -7,7 +7,7 @@ import { request } from "../api/client";
 import { waitDescription } from "../taskWait";
 import { messageAge } from "../messageTime";
 import { workRoles } from "../workRoles";
-import { blockerTarget, describePlan, type BlockerTarget } from "../upcomingWork";
+import { blockerTarget, describePlan, earlierPlanGoal, type BlockerTarget } from "../upcomingWork";
 import type { Server } from "../types/domain";
 import {
   accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, listenerState, pendingFollowUp, plansByEmployee, queuedIntent, releaseIntent, reportingLine, reservationLabel, revisionIntent, seatIntent, seatKey, sourceLinks, staffCapacity, staffIntent, statusText, summarize, taskState, upcomingRows, waitLinks, wakeReceipt,
@@ -148,6 +148,7 @@ function PreparedList({ project, rows, openWork }: {
       const target = blockerTarget(project.room, item, project.tasks);
       return <button key={index} onClick={() => openWork(project.room, target)} title={hint}>
         <span><strong>{item.title}</strong><small>{team} · {worker}</small>
+          {earlierPlanGoal(item) && <small className="wt-plan-goal">{earlierPlanGoal(item)}</small>}
           {reservedElsewhere && <small className="wt-reserved">Reserved in another channel</small>}
         </span>
         <span data-ready={ready && !reservedElsewhere}>{ready && reservedElsewhere ? "Ready here" : label}{item.task && " · " + item.task}</span>
@@ -338,6 +339,7 @@ function Inspector({ model, data, channel, selected, pick, openWork, openMessage
           return <div className="wt-detail-item" key={i}>
             <small>{project.title} · {team}</small>
             <strong>{item.title}</strong>
+            {earlierPlanGoal(item) && <small className="wt-plan-goal">{earlierPlanGoal(item)}</small>}
             <span data-ready={ready && !reservedElsewhere}>{ready && reservedElsewhere ? "Ready here" : label}</span>
             {reservedElsewhere && <small>Reserved in another channel</small>}
             <button type="button" title={hint} onClick={() => openWork(project.room,target)}
@@ -608,7 +610,7 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openCheck
   const visible = people.filter(p => deliveryMatches(p.seats,channel,delivery) && (!filter || p.state === filter) &&
     (match(model.personName(p,channel), statusText[p.state], reservationLabel(p,employeePlans.get(p.id))) ||
       employeePlans.get(p.id)?.some(({item, team, worker, ready, reservedElsewhere}) =>
-        match(item.title,item.department,team,worker,ready ? "ready" : "held",describePlan(item).label,
+        match(item.title,item.department,team,worker,ready ? "ready" : "held",describePlan(item).label,earlierPlanGoal(item),
           item.task ?? "",reservedElsewhere ? "Reserved in another channel" : "")) ||
       [...p.execution,...p.submitted,...p.reviews].some(j => (!channel || j.project.room === channel) && matchesJob(j)) ||
       projects.some(r => p.seats.some(s => s.room === r.room && (match(r.title, r.room, model.name(r,s.member_id)) ||
@@ -616,7 +618,7 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openCheck
   const upcoming = projects.map(p => ({
     project:p,
     rows: view === "teams" ? upcomingRows(p,model).filter(({item, team, worker, ready, reservedElsewhere}) =>
-      match(p.title,p.room,item.title,item.department,team,worker,ready ? "ready" : "held",describePlan(item).label,
+      match(p.title,p.room,item.title,item.department,team,worker,ready ? "ready" : "held",describePlan(item).label,earlierPlanGoal(item),
         item.task ?? "",reservedElsewhere ? "Reserved in another channel" : "")) : [],
   }));
   const planned = upcoming.flatMap(({rows}) => rows);

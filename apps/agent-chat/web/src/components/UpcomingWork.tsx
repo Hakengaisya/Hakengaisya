@@ -3,7 +3,7 @@ import { ArrowDownRight, ChevronDown, Clock3, Pause, Play, Radio, Search, UserRo
 import { request } from "../api/client";
 import { Dialog } from "./Workspace";
 import { PlanComparison } from "./AssignmentEvidence";
-import { blockerTarget, currentPlan, currentTodo, type OwnerTodo, describePlan, filterPlans, retiredPlan, validPlanMove, type PlanFilter, type PlanMove, type Replacement, type OwnerPlan, type InputJob, type BlockerTarget, type Upcoming } from "../upcomingWork";
+import { blockerTarget, currentPlan, currentTodo, type OwnerTodo, describePlan, earlierPlanGoal, filterPlans, retiredPlan, validPlanMove, type PlanFilter, type PlanMove, type Replacement, type OwnerPlan, type InputJob, type BlockerTarget, type Upcoming } from "../upcomingWork";
 import "../styles/upcoming-work.css";
 
 export function UpcomingWork({ room, refresh, name, team, jobs, open, openTodo, owner, revision, candidates, onLoaded }: {
@@ -189,11 +189,12 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, openTodo, 
       {!rows.length && items.length > 0 && <p className="upcoming-empty">
         No plans match these filters. <button type="button" onClick={reset}>Show all plans</button>
       </p>}
-      {rows.map(({item,index,team:department,worker,target,retired,action,reference,label,hint,ready}) => {
+      {rows.map(({item,index,team:department,worker,target,retired,action,reference,goal,label,hint,ready}) => {
         return <div className="upcoming-row" key={action?.reference ?? index}>
           <div>
             <small>{department} · {worker}</small>
             <strong>{item.title}</strong>
+            {goal && <small className="upcoming-goal">{goal}</small>}
             {action && <small className="upcoming-origin">{action.source_title} → {action.todo_title}</small>}
             {reference && <small>Reference {reference}</small>}
             {item.listening && <small className="upcoming-listener"><Radio size={13}/> Listening</small>}
@@ -216,7 +217,8 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, openTodo, 
             </div>}
             <p>{hint}</p>
             {action && <div className="upcoming-actions">
-              <button className="upcoming-reassign" type="button" disabled={saving}
+              <button className="upcoming-reassign" type="button" disabled={saving || !!goal}
+                title={goal ? "Review the current project goal before changing the employee." : undefined}
                 aria-label={`Change employee · ${item.title} · ${action.source_title} · ${name(item.worker)} · ${action.reference.slice(0,8)}`}
                 onClick={() => {notify(""); select(action); setMove({revision});}}>
                 <UserRoundCog size={14} aria-hidden/>Change employee
@@ -238,6 +240,7 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, openTodo, 
         <div className="upcoming-subject">
           <small>{team(selected.department)} · {name(selected.worker)}</small>
           <strong>{selected.title}</strong>
+          {earlierPlanGoal(selected) && <small className="upcoming-goal">{earlierPlanGoal(selected)}</small>}
           <small>{selected.source_title} → {selected.todo_title}</small>
           <small>Reference {selected.reference.slice(0,8)}</small>
         </div>
@@ -264,6 +267,7 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, openTodo, 
         </> :
           <p>{!selected.owner_held ? "This plan will wait for you. Other work can still move ahead." :
             selected.lead_held ? "The lead’s pause will stay in place." :
+            earlierPlanGoal(selected) ? "This removes your pause. The brief still needs review against the current goal." :
             "The next work check can assign this delivery if all other requirements are met."}</p>}
         <footer>
           <button type="button" className="secondary" onClick={close} disabled={saving}>Back</button>

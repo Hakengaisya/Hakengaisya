@@ -2973,9 +2973,82 @@ test('a goal impact preview distinguishes current and earlier plans without rewr
   await changeGoal(2);
   await assert.rejects(read());
   const updated = await plans();
-  assert.deepEqual(updated.plans, prior.plans);
+  assert.deepEqual(updated.plans, [
+    { ...prior.plans[0], goal_version: 1, current_goal: 3 },
+    { ...prior.plans[1], goal_version: 2, current_goal: 3 },
+  ]);
+  assert.equal(prior.plans[0].current_goal, 2);
+  assert.equal(prior.plans[1].current_goal, undefined);
+  assert.equal(updated.plans[0].reason, 'scope_changed');
+  assert.equal(updated.plans[1].reason, 'owner_held');
   assert.deepEqual((await hub.owner()).board.jobs[0], active);
   assert.equal((await lead.tool('read_roadmap', { room: todo })).items.length, 0);
+});
+
+test('earlier upcoming goals survive restart and remain visible only to current managers', async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-saved-goals-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const { lead, worker, prepare, todo } = await continuationProject(hub);
+  const other = await hub.invite('Another lead');
+  const first = await lead.tool('continue_work', prepare);
+  const held = await lead.tool('continue_work', {
+    op: 'hold',
+    member_id: lead.member,
+    plan_id: first.plan_id,
+  });
+  await hub.owner({
+    op: 'revise_goal',
+    goal: {
+      version: 1,
+      objective: 'Private new goal',
+      reason: 'Private reason',
+      constraints: [],
+      criteria: [],
+      decisions: [],
+    },
+  });
+  type Preview = { goal_version?: number; current_goal?: number; reason: string };
+  const read = async (key = lead.token) =>
+    (await hub.request<{ items: Preview[] }>('rooms/general/upcoming-work', 'GET', undefined, key))
+      .items;
+  const topology = async (key: string) =>
+    (
+      await hub.request<{ rooms: { room: string; upcoming?: Preview[] }[] }>(
+        'work-topology?server_id=home',
+        'GET',
+        undefined,
+        key,
+      )
+    ).rooms.find((r) => r.room === 'general')?.upcoming;
+  const visible = await read();
+  assert.equal(visible.length, 1);
+  assert.equal(visible[0].reason, 'plan_held');
+  assert.equal(visible[0].goal_version, 1);
+  assert.equal(visible[0].current_goal, 2);
+  assert.doesNotMatch(
+    JSON.stringify(visible),
+    /Private new goal|Private reason|plan_id|writes|acceptance|details/,
+  );
+  assert.deepEqual(await topology(lead.token), visible);
+  assert.deepEqual(await topology('local-company-owner'), visible);
+  assert.deepEqual(await read(other.token), []);
+  assert.equal(await topology(worker.token), undefined);
+  await hub.stop();
+  hub = await launch(db);
+  const planner = await hub.join('Planner', lead.token);
+  await hub.join('Reviewer', worker.token);
+  const after = await planner.tool('continue_work', { op: 'plans', member_id: planner.member });
+  assert.equal(after.plans[0].plan_id, held.plan_id);
+  assert.deepEqual(await read(), visible);
+  await assert.rejects(
+    planner.tool('continue_work', {
+      op: 'resume',
+      member_id: planner.member,
+      plan_id: held.plan_id,
+    }),
+  );
+  assert.equal((await planner.tool('read_roadmap', { room: todo })).items.length, 0);
 });
 
 test('impact includes each visible pending plan once and leaves downstream work alone', async (t) => {

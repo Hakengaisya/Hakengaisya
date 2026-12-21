@@ -1,4 +1,5 @@
 export type Upcoming = {
+  goal_version?: number; current_goal?: number;
   title: string; worker: string; department: string; listening: boolean; reason: string; task?: string;
 };
 
@@ -25,7 +26,7 @@ export type PlanMove = { revision: number; worker?: Replacement };
 
 export function validPlanMove(plan: OwnerPlan, move: PlanMove, current: number, candidates: Replacement[]) {
   const chosen = move.worker;
-  if (!chosen || chosen.blocked || chosen.id === plan.worker || !chosen.id || !Number.isSafeInteger(current) ||
+  if (earlierPlanGoal(plan) || !chosen || chosen.blocked || chosen.id === plan.worker || !chosen.id || !Number.isSafeInteger(current) ||
       current < 1 || move.revision !== current) return false;
   const matches = candidates.filter(c => c.id === chosen.id);
   return matches.length === 1 && matches[0]?.label === chosen.label && !matches[0].blocked;
@@ -34,6 +35,7 @@ export function validPlanMove(plan: OwnerPlan, move: PlanMove, current: number, 
 export function currentPlan(items: Upcoming[], selection: OwnerPlan) {
   const found = items.filter(ownerPlan).filter(item => item.reference === selection.reference);
   return found.length === 1 && found[0]?.owner_held === selection.owner_held &&
+    found[0].goal_version === selection.goal_version && found[0].current_goal === selection.current_goal &&
     found[0].lead_held === selection.lead_held && found[0].department === selection.department &&
     found[0].worker === selection.worker && found[0].title === selection.title &&
     found[0].source_title === selection.source_title && found[0].todo_title === selection.todo_title;
@@ -186,6 +188,7 @@ export function filterPlans(items: Upcoming[], filter: PlanFilter, query: string
   for (const item of items) counts.set(identity(item),(counts.get(identity(item)) ?? 0)+1);
   return items.flatMap((item,index) => {
     const {label, hint, ready} = describePlan(item);
+    const goal = earlierPlanGoal(item);
     if (filter !== "All" && (filter === "Ready") !== ready) return [];
     const team = labels.team(item.department);
     const worker = labels.name(item.worker);
@@ -194,15 +197,25 @@ export function filterPlans(items: Upcoming[], filter: PlanFilter, query: string
     const action = labels.owner && ownerPlan(item) ? item : undefined;
     const reference = action && (counts.get(identity(item)) ?? 0) > 1 ? action.reference.slice(0,8) : "";
     if (terms.length) {
-      const text = [item.title,team,worker,label,target?.id,...(retired?.links.map(l => l.label+" "+l.target.id) ?? []),item.listening ? "Listening" : "",
+      const text = [item.title,team,worker,label,goal,target?.id,...(retired?.links.map(l => l.label+" "+l.target.id) ?? []),item.listening ? "Listening" : "",
         action?.source_title,action?.todo_title,reference].join(" ").normalize("NFKC").toLowerCase();
       if (!terms.every(term => text.includes(term))) return [];
     }
-    return [{item,index,team,worker,target,retired,action,reference,label,hint:retired?.hint ?? hint,ready}];
+    return [{item,index,team,worker,target,retired,action,reference,goal,label,hint:retired?.hint ?? hint,ready}];
   });
 }
 
+export function earlierPlanGoal(item: Upcoming) {
+  const {goal_version: saved, current_goal: current} = item;
+  if (saved && current && Number.isSafeInteger(saved) && Number.isSafeInteger(current) &&
+      saved > 0 && saved < current) return "Saved goal v" + saved + " · Current v" + current;
+  return "";
+}
+
 export function describePlan(item: Upcoming) {
+  if (item.reason === "scope_changed" && earlierPlanGoal(item)) {
+    return {label:"Earlier goal", hint:"The lead needs to review the current requirements and prepare an updated brief.", ready:false};
+  }
   const [label, hint] = reasons.get(item.reason) ?? ["Check required","Refresh Work and check the department lead's inbox."];
   return { label, hint, ready: item.reason === "ready" };
 }

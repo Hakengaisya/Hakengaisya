@@ -59,12 +59,14 @@ type PlanCandidate struct {
 
 // UpcomingWork omits brief details, file scope, checklist references and session bindings.
 type UpcomingWork struct {
-	Title      string `json:"title"`
-	Department string `json:"department"`
-	Worker     string `json:"worker"`
-	Reason     string `json:"reason"`
-	Task       string `json:"task,omitempty"`
-	Listening  bool   `json:"listening"`
+	GoalVersion int    `json:"goal_version,omitempty"`
+	CurrentGoal int    `json:"current_goal,omitempty"`
+	Title       string `json:"title"`
+	Department  string `json:"department"`
+	Worker      string `json:"worker"`
+	Reason      string `json:"reason"`
+	Task        string `json:"task,omitempty"`
+	Listening   bool   `json:"listening"`
 }
 
 // PlanSummary is private to the planner's current MCP seat.
