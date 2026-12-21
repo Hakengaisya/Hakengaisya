@@ -420,19 +420,17 @@ func (s *Service) continueWork(ctx context.Context, room, id, session string, ad
 			return next, nil
 		}
 	}
+	// Only independent plans reached tryPrepared. Their existing Todo is actionable.
+	if fallback.Action == "dispatch_existing" {
+		return fallback, nil
+	}
 	if len(queue.waiting) != 0 {
 		if blocker.Action == "" {
 			blocker = queue.first(board)
 			blocker.Room, blocker.PlanID = room, out.PlanID
 		}
 		blocker.NeedsStaff = true
-		if fallback.Action == "dispatch_existing" {
-			return blocker, nil
-		}
 		return s.withPlanningOptions(ctx, blocker, id, session, filter)
-	}
-	if fallback.Action == "dispatch_existing" {
-		return fallback, nil
 	}
 	if fallback.Action == "" {
 		fallback = domain.Continuation{Room: room, Action: "idle", Reason: "no_eligible_source"}

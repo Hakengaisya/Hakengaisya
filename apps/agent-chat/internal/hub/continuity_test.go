@@ -1897,6 +1897,63 @@ func TestContinuationKeepsPreparedWorkAfterSortingItsSource(t *testing.T) {
 	check("source_changed")
 }
 
+func TestIndependentTodoPrecedesUnstaffedQueueOnlyWithCurrentAccess(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	owner := context.Background()
+	act := func(fields map[string]any) string {
+		t.Helper()
+		data, _ := json.Marshal(fields)
+		result, err := h.svc.CompanyAction(ctx, b.Room, b.MemberID, "lead", false, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Receipt.ID
+	}
+	empty := act(map[string]any{"op": "department", "member": b.MemberID, "title": "Copy", "capacity": 1})
+	queue := act(map[string]any{"op": "create", "department": empty, "title": "Write notes", "acceptance": "Review", "writes": []string{"notes"}})
+	plan, err := h.svc.PrepareWork(ctx, b, "lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := h.svc.UpdateRoadmap(ctx, b.TodoRoom, []domain.RoadmapChange{{Op: "add", Title: new("Current Todo")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := domain.Scope(ctx)
+	roles := []string{domain.WorkPlan, domain.WorkDispatch}
+	if _, err = h.svc.SaveGroup(owner, "", domain.AccessGroup{ServerID: "home", Tag: domain.Tag{Name: "Managers"}, Work: &roles, AccessIDs: []string{a.ID}}, false); err != nil {
+		t.Fatal(err)
+	}
+	rejoin := func() context.Context {
+		t.Helper()
+		fresh, err := h.svc.ResolveAccess(owner, a.Digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return domain.WithAccess(owner, fresh)
+	}
+	ctx = rejoin()
+	before := h.member(b.Room, b.MemberID)
+	for _, advance := range []bool{false, true, true} {
+		step, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", advance)
+		if err != nil || step.Todo != list[0].ID || step.PlanID != plan.PlanID || step.NeedsStaff || step.Task != "" || len(step.Candidates) > 0 {
+			t.Fatalf("lost pending Todo: %+v %v", step, err)
+		}
+	}
+	after := h.member(b.Room, b.MemberID)
+	if before.LastReadSeq != after.LastReadSeq || before.LastDeliveredSeq != after.LastDeliveredSeq {
+		t.Fatal("Todo lookup moved chat")
+	}
+	h.grant(a.ID, "Planner", "lead", b.Room, b.SourceRoom)
+	if _, err = h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", true); err == nil {
+		t.Fatal("stale access")
+	}
+	step, err := h.svc.ContinueWork(rejoin(), b.Room, b.MemberID, "lead", true)
+	if err != nil || step.Task != queue || !step.NeedsStaff || step.Todo != "" || step.PlanID != "" {
+		t.Fatalf("queue exposed inaccessible Todo: %+v %v", step, err)
+	}
+}
+
 func TestContinuationChecksExistingTodoSourceAndAuthority(t *testing.T) {
 	h, ctx, b := workPlanFixture(t)
 	if _, err := h.svc.PrepareWork(ctx, b, "wrong"); err == nil {

@@ -3312,6 +3312,12 @@ test('a quiet lead keeps actionable work first but a sibling without executors c
     })
   ).receipt?.id;
   assert.ok(queued);
+  const openTodo = (
+    await lead.tool('update_roadmap', {
+      room: todo,
+      changes: [{ op: 'add', title: 'Previously scheduled print check' }],
+    })
+  ).items[0];
   const draft = { ...prepare, writes: ['art'] };
   const saved = await lead.tool('continue_work', draft);
   const inspect = { op: 'inspect', member_id: lead.member };
@@ -3324,9 +3330,17 @@ test('a quiet lead keeps actionable work first but a sibling without executors c
         key,
       )
     ).items[0];
-  assert.equal((await lead.tool('continue_work', inspect)).action, 'advance');
-  assert.equal((await preview(lead.token)).reason, 'ready');
-  assert.equal((await preview('local-company-owner')).reason, 'ready');
+  const scheduled = await lead.tool('continue_work', inspect);
+  assert.equal(scheduled.action, 'dispatch_existing');
+  assert.equal(scheduled.reason, 'todo_pending');
+  assert.equal(scheduled.plan_id, saved.plan_id);
+  assert.equal(scheduled.todo, openTodo.id);
+  assert.equal(scheduled.task, undefined);
+  assert.equal(scheduled.candidates, undefined);
+  assert.deepEqual((await lead.inbox()).continuation, scheduled);
+  assert.deepEqual((await wait(lead, true)).continuation, scheduled);
+  assert.equal((await preview(lead.token)).reason, 'todo_pending');
+  assert.equal((await preview('local-company-owner')).reason, 'todo_pending');
   const active = await hub.request<{ id: string; revision: number }>(
     `groups/${group.id}`,
     'PATCH',
@@ -3339,7 +3353,7 @@ test('a quiet lead keeps actionable work first but a sibling without executors c
   await lead.act({ op: 'staff', department: empty, member: extra.member });
   assert.equal((await lead.tool('continue_work', inspect)).task, queued);
   await extra.tool('set_status', { member_id: extra.member, status: 'offline' });
-  assert.equal((await lead.tool('continue_work', inspect)).action, 'advance');
+  assert.deepEqual(await lead.tool('continue_work', inspect), scheduled);
   const overlap = (
     await lead.act({
       op: 'create',
@@ -3354,7 +3368,8 @@ test('a quiet lead keeps actionable work first but a sibling without executors c
   const conflict = await lead.tool('continue_work', { ...inspect, op: 'advance' });
   assert.equal(conflict.action, 'dispatch_existing');
   assert.equal(conflict.task, overlap);
-  assert.equal((await lead.tool('read_roadmap', { room: todo })).items.length, 0);
+  assert.equal(conflict.todo, undefined);
+  assert.deepEqual((await lead.tool('read_roadmap', { room: todo })).items, [openTodo]);
   await lead.act({ op: 'cancel', id: overlap, version: 1, note: 'Remove overlap' });
   const input = (
     await lead.act({
@@ -3417,15 +3432,21 @@ test('a quiet lead keeps actionable work first but a sibling without executors c
   assert.equal(gated.candidates, undefined);
   assert.equal((await wait(lead, true)).continuation.task, offer.id);
   assert.equal((await hub.owner()).revision, reserved.revision);
-  assert.equal((await lead.tool('read_roadmap', { room: todo })).items.length, 0);
+  assert.deepEqual((await lead.tool('read_roadmap', { room: todo })).items, [openTodo]);
   await lead.act({ op: 'offer_handoff', id: offer.id, version: offer.version });
-  assert.equal((await preview(lead.token)).reason, 'ready');
-  assert.equal((await lead.tool('continue_work', inspect)).action, 'advance');
+  assert.equal((await preview(lead.token)).reason, 'todo_pending');
+  assert.deepEqual(await lead.tool('continue_work', inspect), scheduled);
   const before = await hub.owner();
   await hub.stop();
   hub = await launch(db);
   const planner = await hub.join('Planner', lead.token);
   const employee = await hub.join('Reviewer', worker.token);
+  assert.deepEqual((await wait(planner, true)).continuation, scheduled);
+  assert.deepEqual((await planner.tool('read_roadmap', { room: todo })).items, [openTodo]);
+  await planner.tool('update_roadmap', {
+    room: todo,
+    changes: [{ op: 'update', id: openTodo.id, status: 'done' }],
+  });
   assert.equal((await planner.tool('continue_work', inspect)).action, 'advance');
   assert.equal((await preview(lead.token)).reason, 'ready');
   assert.equal((await hub.owner()).revision, before.revision);
@@ -3439,7 +3460,10 @@ test('a quiet lead keeps actionable work first but a sibling without executors c
   );
   assert.equal(board.board.jobs.find((j) => j.id === step.task)?.worker, employee.member);
   assert.equal(board.board.jobs.find((j) => j.id === step.task)?.state, 'assigned');
-  assert.equal((await planner.tool('read_roadmap', { room: todo })).items.length, 1);
+  const filled = (await planner.tool('read_roadmap', { room: todo })).items;
+  assert.equal(filled.length, 2);
+  assert.equal(filled.find((row: { id: string }) => row.id === openTodo.id).status, 'done');
+  assert.equal(filled.find((row: { id: string }) => row.id === step.todo).tasks[0].id, step.task);
   assert.equal(board.board.jobs.find((j) => j.id === underReview)?.state, 'review');
   const fallback = await planner.tool('continue_work', { ...inspect, op: 'advance' });
   assert.equal(fallback.task, queued);
