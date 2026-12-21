@@ -9,10 +9,7 @@ import (
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
-type taskRequirements struct {
-	Kind       string `json:"task_type"`
-	Difficulty string `json:"difficulty"`
-}
+type taskRequirements = domain.WorkRequirements
 
 // CompareAssignments reads only the selected department's measured submissions.
 func (s *Service) CompareAssignments(ctx context.Context, slug, task string) (domain.AssignmentEvidence, error) {
@@ -62,7 +59,7 @@ func (s *Service) CompareAssignments(ctx context.Context, slug, task string) (do
 		return empty, denied
 	}
 	var requirements taskRequirements
-	if json.Unmarshal(job.Requirements, &requirements) != nil || requirements.Kind == "" || requirements.Difficulty == "" {
+	if json.Unmarshal(job.Requirements, &requirements) != nil || requirements.TaskType == "" || requirements.Difficulty == "" {
 		return empty, domain.NewError(domain.ErrInvalidArgument, "Set the task's work type and difficulty first.", "")
 	}
 	hold := board.queueStatus()[task]
@@ -103,6 +100,89 @@ func (s *Service) CompareAssignments(ctx context.Context, slug, task string) (do
 		}
 	}
 	return domain.AssignmentEvidence{Room: room.Slug, Task: job.ID, Version: job.Version, Revision: view.Revision, Requirements: job.Requirements, Members: result}, nil
+}
+
+// ComparePreparedWork uses the current planner's visible plans and the same local evidence as Assign.
+func (s *Service) ComparePreparedWork(ctx context.Context, slug, id, session, planID string) (domain.PlanEvidence, error) {
+	var empty domain.PlanEvidence
+	room, _, err := s.planningSeat(ctx, slug, id, session)
+	if err != nil {
+		return empty, err
+	}
+	view, err := s.store.Company(ctx, slug)
+	if err != nil {
+		return empty, err
+	}
+	var board taskBoard
+	if err = json.Unmarshal(view.Board, &board); err != nil {
+		return empty, err
+	}
+	plans, err := s.store.VisibleWorkPlans(ctx, slug, view.Revision)
+	if err != nil {
+		return empty, err
+	}
+	var plan domain.PreparedWork
+	for _, row := range plans {
+		if row.Plan.PlanID == planID && row.Plan.MemberID == id {
+			plan = row.Plan
+			break
+		}
+	}
+	lead, staff, found := board.department(plan.Department)
+	if plan.PlanID == "" || plan.Room != slug || !found || lead != id {
+		return empty, planProblem("Choose a current plan you manage in this channel.")
+	}
+	profile := domain.WorkRequirements{TaskType: "implementation", Difficulty: "standard"}
+	if plan.Requirements != nil {
+		profile = *plan.Requirements
+	}
+	if !profile.Valid() {
+		return empty, planProblem("Check the work type and difficulty.")
+	}
+	events, err := s.store.RoomUsageEvents(ctx, room.ServerID, slug)
+	if err != nil {
+		return empty, err
+	}
+	// Recheck the seat after reading history. The plan can change without advancing the board.
+	latest, _, err := s.planningSeat(ctx, slug, id, session)
+	if err != nil {
+		return empty, err
+	}
+	members, err := s.store.ListMembers(ctx, slug, false)
+	if err != nil {
+		return empty, err
+	}
+	current, err := s.store.Company(ctx, slug)
+	if err != nil {
+		return empty, err
+	}
+	if current.Revision != view.Revision || !maps.EqualFunc(current.WorkRoles, view.WorkRoles, slices.Equal) {
+		return empty, planProblem("Work changed. Refresh plans before comparing employees.")
+	}
+	summaries, err := s.planSummariesForBoard(ctx, latest, current, &board, members)
+	if err != nil {
+		return empty, err
+	}
+	for _, row := range summaries {
+		if row.PlanID != planID || row.Worker != plan.Worker || row.Department != plan.Department {
+			continue
+		}
+		rows := compareSeats(&board, plan.Department, append([]string{lead}, staff...), profile, members, events, nil, current.WorkRoles)
+		reserved := map[string]bool{}
+		for _, job := range board.Jobs {
+			if job.State == "review" && job.Workspace.PathKey == "" && writePathsOverlap(plan.Writes, job.Writes) {
+				reserved[job.Worker] = true
+			}
+		}
+		for i, seat := range rows {
+			if seat.Availability == "available" && reserved[seat.Member] {
+				rows[i].Availability = "review_hold"
+			}
+		}
+		return domain.PlanEvidence{Room: slug, PlanID: planID, Department: plan.Department, Worker: plan.Worker,
+			Revision: view.Revision, Reason: row.Reason, Requirements: profile, Members: rows}, nil
+	}
+	return empty, planProblem("The plan changed. Refresh plans before comparing employees.")
 }
 
 func compareSeats(board *taskBoard, team string, ids []string, requirements taskRequirements, members []domain.Member, events []domain.UsageEvent, policy *domain.ReviewPolicy, work map[string][]string) []domain.SeatEvidence {

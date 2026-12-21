@@ -86,6 +86,63 @@ func reassignFixture(t *testing.T) (*channelHub, context.Context, domain.WorkBri
 	return h, ctx, b, plan.PlanID, target
 }
 
+func TestComparePreparedWorkRequiresVisiblePlanAndActivePlanner(t *testing.T) {
+	h, ctx, b, id, target := reassignFixture(t)
+	read := func(viewer context.Context, session, plan string) (domain.PlanEvidence, error) {
+		return h.svc.ComparePreparedWork(viewer, b.Room, b.MemberID, session, plan)
+	}
+	owner := context.Background()
+	before := h.member(b.Room, b.MemberID)
+	first, err := read(ctx, "lead", id)
+	if err != nil || first.Worker != b.Worker || first.Reason != "ready" || first.Requirements != *b.Requirements || len(first.Members) != 3 {
+		t.Fatalf("unexpected comparison: %+v %v", first, err)
+	}
+	for _, row := range first.Members {
+		if row.Accepted.MeanCostUSD != nil || row.Accepted.MeanWallSeconds != nil || row.Accepted.Tasks != 0 || row.Availability != "available" {
+			t.Fatalf("invented measurements: %+v", row)
+		}
+	}
+	raw, _ := json.Marshal(first)
+	for _, hidden := range []string{b.Item, b.SourceRoom, b.TodoRoom, b.Details, b.Title, b.Acceptance, b.Writes[0], b.Constraints[0], "mcp_session_id", "conversation_ref"} {
+		if strings.Contains(string(raw), hidden) {
+			t.Fatalf("comparison exposed %q", hidden)
+		}
+	}
+	if _, err := read(owner, "lead", id); err == nil {
+		t.Fatal("unscoped read")
+	}
+	if _, err := read(ctx, "stale", id); err == nil {
+		t.Fatal("stale session read")
+	}
+	after := h.member(b.Room, b.MemberID)
+	if after.LastReadSeq != before.LastReadSeq || after.LastDeliveredSeq != before.LastDeliveredSeq {
+		t.Fatal("report advanced chat")
+	}
+	moved, err := h.svc.ReassignWork(ctx, b.Room, b.MemberID, "lead", id, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := read(ctx, "lead", id); err == nil {
+		t.Fatal("stale handle exposed reassigned plan")
+	}
+	now, err := read(ctx, "lead", moved.PlanID)
+	if err != nil || now.Worker != target || now.Revision != first.Revision {
+		t.Fatalf("reassigned report: %+v %v", now, err)
+	}
+	a := domain.Scope(ctx)
+	h.grant(a.ID, "Planner", "lead", b.Room, b.TodoRoom)
+	if _, err := read(ctx, "lead", moved.PlanID); err == nil {
+		t.Fatal("stale invitation exposed report")
+	}
+	fresh, err := h.svc.ResolveAccess(owner, a.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = read(domain.WithAccess(owner, fresh), "lead", moved.PlanID); err == nil {
+		t.Fatal("missing source access exposed report")
+	}
+}
+
 func TestReassignPreparedWorkChangesOnlyItsWorker(t *testing.T) {
 	h, ctx, b, id, target := reassignFixture(t)
 	second := b

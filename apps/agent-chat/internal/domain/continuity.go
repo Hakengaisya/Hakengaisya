@@ -74,6 +74,17 @@ type PlanSummary struct {
 	TodoRoom   string `json:"todo_room"`
 }
 
+type PlanEvidence struct {
+	Room         string           `json:"room"`
+	PlanID       string           `json:"plan_id"`
+	Department   string           `json:"department"`
+	Worker       string           `json:"worker"`
+	Revision     int64            `json:"revision"`
+	Reason       string           `json:"reason"`
+	Requirements WorkRequirements `json:"requirements"`
+	Members      []SeatEvidence   `json:"members"`
+}
+
 type PlanPage struct {
 	Room      string        `json:"room"`
 	Plans     []PlanSummary `json:"plans"`

@@ -2500,6 +2500,136 @@ test('a reconnected planner recovers and withdraws a specific held brief without
   assert.deepEqual((await read()).plans, []);
 });
 
+test('only the current planner can compare matching local results before reassignment', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-plan-compare-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const { lead, worker, prepare, todo } = await continuationProject(hub);
+  const extra = await hub.invite('Finch', 'worker');
+  const peer = await hub.invite('Other lead');
+  const department = prepare.department;
+  await hub.owner({ op: 'capacity', department, capacity: 2, version: 0 });
+  await lead.act({ op: 'staff', department, member: extra.member });
+  await lead.act({ op: 'department', member: peer.member, title: 'Other team', capacity: 1 });
+  const profile = { task_type: 'testing', difficulty: 'routine' };
+  const perform = async (title: string, difficulty: string, cost: number, approve: boolean) => {
+    const job = await lead.act({
+      op: 'create',
+      department,
+      worker: worker.member,
+      title,
+      acceptance: 'Done',
+      requirements: { ...profile, difficulty },
+      writes: ['private-spec'],
+    });
+    const id = job.receipt?.id;
+    assert.ok(id);
+    await worker.act({ op: 'start', id, version: 1 });
+    await worker.act({
+      op: 'submit',
+      id,
+      version: 2,
+      result: 'Internal results',
+      evidence: 'Private report',
+      usage: {
+        input_tokens: 200,
+        cached_input_tokens: 70,
+        output_tokens: 80,
+        cost_usd: cost,
+        wall_seconds: 23,
+      },
+    });
+    if (approve)
+      await lead.act({ op: 'accept', id, version: 3, note: 'Looks good', evidence: 'Checked' });
+    return id;
+  };
+  await perform('Routine', 'routine', 0.17, true);
+  await perform('Complex', 'complex', 3, true);
+  const current = await perform('Pending', 'routine', 1, false);
+  const brief = {
+    ...prepare,
+    requirements: profile,
+    writes: ['private-spec/cover'],
+    constraints: ['Keep approval marks'],
+  };
+  const saved = await lead.tool('continue_work', brief);
+  const input = { op: 'compare', member_id: lead.member, plan_id: saved.plan_id };
+  const initial = await lead.tool('continue_work', input);
+  assert.equal(initial.reason, 'write_conflict');
+  assert.deepEqual(initial.requirements, profile);
+  type Row = {
+    member: string;
+    availability: string;
+    submissions: number;
+    accepted: {
+      tasks: number;
+      mean_cost_usd: number | null;
+      mean_wall_seconds: number | null;
+      cache_hit_rate: number | null;
+    };
+  };
+  const original = initial.members.find((r: Row) => r.member === worker.member);
+  assert.equal(original.availability, 'review_hold');
+  assert.equal(original.submissions, 2);
+  assert.equal(original.accepted.tasks, 1);
+  assert.equal(original.accepted.mean_cost_usd, 0.17);
+  assert.equal(original.accepted.mean_wall_seconds, 23);
+  assert.equal(original.accepted.cache_hit_rate, 0.35);
+  const alternate = initial.members.find((r: Row) => r.member === extra.member);
+  assert.equal(alternate.availability, 'available');
+  assert.equal(alternate.accepted.mean_cost_usd, null);
+  assert.equal(alternate.accepted.cache_hit_rate, null);
+  assert.equal(initial.members.length, 3);
+  assert.ok(!initial.members.some((r: Row) => r.member === peer.member));
+  assert.doesNotMatch(
+    JSON.stringify(initial),
+    /Internal results|Private report|private-spec|Keep approval marks|conversation_ref|usage_events|session_id/,
+  );
+  for (const seat of [peer, worker, extra])
+    await assert.rejects(seat.tool('continue_work', { ...input, member_id: seat.member }));
+  for (const payload of [
+    { worker: extra.member },
+    { plan_id: '' },
+    { requirements: profile },
+    { after_plan: saved.plan_id },
+    { writes: [] },
+  ]) {
+    await assert.rejects(lead.tool('continue_work', { ...input, ...payload }));
+  }
+  await hub.stop();
+  hub = await launch(db);
+  const planner = await hub.join('Planner', lead.token);
+  await hub.join('Reviewer', worker.token);
+  const backup = await hub.join('Finch', extra.token);
+  const status = () => planner.tool('continue_work', { op: 'plans', member_id: planner.member });
+  const before = await status();
+  const revision = (await hub.owner()).revision;
+  assert.deepEqual(await planner.tool('continue_work', input), initial);
+  assert.deepEqual(await status(), before);
+  assert.equal((await hub.owner()).revision, revision);
+  assert.equal((await planner.tool('read_roadmap', { room: todo })).items.length, 0);
+  await planner.act({ op: 'accept', id: current, version: 3, note: 'Done', evidence: 'Checked' });
+  const now = await planner.tool('continue_work', input);
+  assert.equal(now.reason, 'ready');
+  assert.equal(now.members.find((r: Row) => r.member === worker.member).accepted.tasks, 2);
+  const moved = await planner.tool('continue_work', {
+    ...input,
+    op: 'reassign',
+    worker: backup.member,
+  });
+  await assert.rejects(planner.tool('continue_work', input));
+  const live = { ...input, plan_id: moved.plan_id };
+  assert.equal((await planner.tool('continue_work', live)).worker, backup.member);
+  await planner.tool('continue_work', { ...live, op: 'withdraw' });
+  await assert.rejects(planner.tool('continue_work', live));
+  const plain = await planner.tool('continue_work', prepare);
+  const defaults = await planner.tool('continue_work', { ...input, plan_id: plain.plan_id });
+  assert.deepEqual(defaults.requirements, { task_type: 'implementation', difficulty: 'standard' });
+  assert.ok(defaults.members.every((r: Row) => r.submissions === 0));
+});
+
 test('a planner redirects an unused brief without moving its queue position or starting work', {
   timeout: 30000,
 }, async (t) => {

@@ -258,6 +258,8 @@ An idle invitee without the execute role is marked **No execution access**. The 
 
 Use `company_board` with `compare_task` set to the queued task ID for the same read-only report. Check `revision` and `version` before acting. Assignment and start enforce the current rules. The report does not inspect provider accounts, validate a model identity, reserve a worker or send a message. A client can change models between tasks. Do not treat a seat's past costs as a quote.
 
+Before redirecting a prepared delivery, the original planner can use `continue_work` with `op=compare`, `room`, `member_id` and a current `plan_id` from `op=plans`. Compare the plan's `reason` with each employee's `availability`. A ready employee does not clear a blocked input, pending Todo or shared write reservation. The report uses the same department evidence as **Assign**, including coverage counts and unknown means. A brief without an explicit profile uses standard implementation work. No plan or assignment changes. Refresh after a reassignment or withdrawal.
+
 ### Planning a task with prerequisites
 
 In a department's **Add task** or **Change task** form, expand **Prerequisite tasks** to choose up to 12 tasks from the same department. A queued task waits for every selected input to pass independent review. Pending inputs reserve no employee. **Tasks** links to the outstanding items, and **Work** shows each input's state. Once the last one is accepted the normal claim, handoff and write-scope rules still apply. A new dispatch receives the accepted result references, evidence and version numbers in `accepted_inputs`.
