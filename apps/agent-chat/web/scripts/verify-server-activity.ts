@@ -26,7 +26,7 @@ import { staffLabels } from "../src/workTopology.ts";
 import { ringFrames, serverActivity } from "../src/serverActivity.ts";
 import { mergeRoster, parseWSEvent, type Attention, type Room } from "../src/types/domain.ts";
 import { deliveryGap, listenerLabel } from "../src/listener.ts";
-import { visibleDecisions, type PendingDecision } from "../src/decisions.ts";
+import { decisionLabelsBySeat, visibleDecisions, type PendingDecision } from "../src/decisions.ts";
 
 test("new member snapshots preserve intervening presence, joins and removals within one room", () => {
   const ts = "2026-10-01T10:00:00Z";
@@ -47,6 +47,26 @@ test("new member snapshots preserve intervening presence, joins and removals wit
   assert.deepEqual(mergeRoster("art",[prior],[online],[renamed]),[{...renamed,status:"online"}]);
   assert.deepEqual(mergeRoster("art",[],[joined],[a,b]),[a,b,joined]);
   assert.deepEqual(mergeRoster("art",initial,initial,[a,{...b,status:"offline"}]),[a,{...b,status:"offline"}]);
+});
+
+test("only direct decision authors use a visible seat from the same channel", () => {
+  const review: PendingDecision = {action:"review", room:"studio", project:"studio", task:"T7", version:3,
+    author:"Taylor", author_seat:"staff_123456", title:"Layout"};
+  const request: PendingDecision = {action:"capacity", room:"studio", department:"D3", version:8,
+    author:"Taylor",author_seat:"staff_987654", title:"Copy", current_capacity:1, requested_capacity:2};
+  const raw = [review, request];
+  const labels = new Map([["studio",new Map([["staff_123456","Taylor · 123456 (2)"],["staff_987654","Taylor · 987654"]])]]);
+  const shown = decisionLabelsBySeat(raw,labels);
+  assert.deepEqual(shown.map(d=>d.author),["Taylor · 123456 (2)","Taylor · 987654"]);
+  assert.deepEqual(raw.map(d=>d.author),["Taylor","Taylor"]);
+  const names = new Map([["studio","Studio"]]);
+  assert.deepEqual(visibleDecisions(shown,names,"","123456 (2)"),[shown[0]]);
+  assert.deepEqual(visibleDecisions(shown,names,"studio","987654"),[shown[1]]);
+  for (const changes of [{question_id:"q1",message_seq:10},{project:"other"},{room:"other"},
+    {author_seat:undefined},{author_seat:"missing"},{action:"approval" as const}]) {
+    const item = {...review,...changes};
+    assert.equal(decisionLabelsBySeat([item],labels)[0],item);
+  }
 });
 
 test("personal decisions respect both room grants and match the task, author or source channel", () => {

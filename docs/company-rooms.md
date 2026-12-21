@@ -694,7 +694,7 @@ Check `work_log_due` in `company_inbox` after a submission or review. Record you
 
 ### Decisions in Tasks
 
-In **Tasks**, the **Open** view shows up to three requests that need your response above ordinary work. **For you** shows the full list. Filter by the source or project channel. Search by author, title, task ID, type or message number. A blocking question comes before other cards. Open a row to answer the original question or inspect the decision card. The task ID on a linked delivery goes directly to the matching task in Work. An assigned review without a card opens Work directly.
+In **Tasks**, the **Open** view shows up to three requests that need your response above ordinary work. **For you** shows the full list. Filter by the source or project channel. Search by author, title, task ID, type or message number. A blocking question comes before other cards. Open a row to answer the original question or inspect the decision card. The task ID on a linked delivery goes directly to the matching task in Work. An assigned review without a card opens Work directly. Direct reviews and seat requests use the same channel-specific names as Work. If two employees share a name, search for the short suffix shown after the name. Questions and linked decision cards keep their recorded authors.
 
 **Seat request** shows the department, requester, current limit and proposed total. The owner and the active direct supervisor with dispatch access can open the source department, even if the team has no tasks yet. The request reason stays in Work. A held channel hides the decision until work resumes. A decision or withdrawal clears it.
 

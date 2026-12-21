@@ -35,7 +35,7 @@ export function DecisionQueue({ items, names, all, showAll, openMessage, openWor
           <div className="decision-entry" key={item.question_id ?? item.room + "/" + (team ?? task)}>
             <button type="button" className="decision-source"
               onClick={() => seq ? openMessage(item.room, seq) : openWork(item.room, team ?? task ?? "")}
-              aria-label={`Open ${decisionLabels[item.action]} · ${title} · ${names.get(item.room)} ${destination}`}>
+              aria-label={`Open ${decisionLabels[item.action]} · ${title} · ${item.author} · ${names.get(item.room)} ${destination}`}>
               <Icon size={18} aria-hidden />
               <span className="decision-copy">
                 <span className="decision-kind">

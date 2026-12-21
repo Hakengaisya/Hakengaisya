@@ -1742,6 +1742,18 @@ test('a child team without tasks can request seats from a dispatch-only supervis
   ];
   assert.deepEqual(await read(), expected);
   assert.deepEqual(await read(parent.token), expected);
+  const desktop = (token: string) =>
+    hub.request<{ decisions: unknown[]; seat_names?: Record<string, Record<string, string>> }>(
+      'tasks?server_id=home&include_decisions=true&include_seat_names=true',
+      'GET',
+      undefined,
+      token,
+    );
+  const active = await desktop(parent.token);
+  assert.deepEqual(active.decisions, [{ ...expected[0], author_seat: child.member }]);
+  assert.equal(active.seat_names?.general[child.member], 'Copy lead');
+  assert.equal((await desktop(child.token)).seat_names, undefined);
+  assert.equal((await desktop(director.token)).seat_names, undefined);
   assert.deepEqual(await read(director.token), []);
   assert.deepEqual(await read(child.token), []);
   await parent.tool('set_status', { member_id: parent.member, status: 'offline' });
@@ -3777,6 +3789,25 @@ test('desktop task labels use only current channel seats and leave ordinary task
   });
   assert.equal((await read(idle.token)).seat_names, undefined);
   assert.equal((await hub.owner()).revision, before.revision);
+  const id = before.board.jobs[0].id;
+  await worker.act({ op: 'start', id, version: 1 });
+  await worker.act({ op: 'submit', id, version: 2, result: 'Preview', evidence: 'Checked' });
+  const decisions = async (opts: string) =>
+    (
+      await hub.request<{ decisions: { author: string; author_seat?: string }[] }>(
+        `tasks?server_id=home&include_decisions=true${opts}`,
+        'GET',
+        undefined,
+        lead.token,
+      )
+    ).decisions;
+  const plain = await decisions('');
+  assert.equal(plain[0].author, 'Taylor');
+  assert.equal(plain[0].author_seat, undefined);
+  assert.deepEqual(await decisions('&include_seat_names=true'), [
+    { ...plain[0], author_seat: worker.member },
+  ]);
+  assert.deepEqual((await lead.tool('list_tasks', { include_decisions: true })).decisions, plain);
 });
 
 test('a director serving two teams sees a generic review hold without cross-team history', async (t) => {

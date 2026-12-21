@@ -132,7 +132,7 @@ Hold a disposable staging directory open without delete sharing. Release it duri
 ## D47 · Seat decisions in Tasks
 
 1. Request an increase for a child department before assigning any tasks. Only the owner and the direct supervisor with dispatch access should see **Seat request** under **For you**. Check that hiding Review but keeping Dispatch preserves the request. Removing Dispatch should hide it.
-2. Search by department name, ID and requester. Change the project channel filter and check the count. On a narrow screen, follow the request to its exact department. Opening the row leaves the request pending.
+2. Search by department name, ID and requester. Change the project channel filter and check the count. On a narrow screen, follow the request to its exact department. Opening the row leaves the request pending. Add an idle namesake and verify the requester matches Work even with no tasks. Search by the seat suffix and open the department using the keyboard. Remove the namesake and confirm the plain name returns. Repeat for a direct review. A linked question must keep its original author.
 3. Pause and resume the channel. Reopen after restarting the fixture Hub. Confirm that a withdrawal, approval or decline clears the item. A second decision must not commit after the first.
 
 ## D47 · Personal questions in Tasks

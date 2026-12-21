@@ -16,6 +16,7 @@ export type PendingDecision = {
   action: keyof typeof decisionLabels;
   title: string;
   author: string;
+  author_seat?: string;
   blocking?: boolean;
   project?: string;
   task?: string;
@@ -24,6 +25,19 @@ export type PendingDecision = {
   requested_capacity?: number;
   version?: number;
 };
+
+export function decisionLabelsBySeat(
+  rows: PendingDecision[],
+  labels: ReadonlyMap<string,ReadonlyMap<string,string>>,
+) {
+  return rows.map(item => {
+    if (!item.author_seat || item.question_id || item.message_seq) return item;
+    const direct = item.action === "review" && item.task && item.project === item.room;
+    if (!direct && item.action !== "capacity") return item;
+    const author = labels.get(item.room)?.get(item.author_seat);
+    return author && author !== item.author ? { ...item, author } : item;
+  });
+}
 
 export function visibleDecisions(
   rows: PendingDecision[],

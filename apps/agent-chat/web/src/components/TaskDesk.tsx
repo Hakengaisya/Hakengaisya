@@ -27,7 +27,7 @@ import { staffLabels } from "../workTopology";
 import { DecisionQueue } from "./DecisionQueue";
 import { TaskQuestions } from "./TaskQuestions";
 import { personalQuestions } from "../taskQuestions";
-import { visibleDecisions } from "../decisions";
+import { decisionLabelsBySeat, visibleDecisions } from "../decisions";
 import "../styles/tasks.css";
 
 export type OpenWork = (room: string, id?: string) => void;
@@ -142,12 +142,13 @@ export function TaskDesk({
     server.id, JSON.stringify([server.id, self?.id, self?.role, self?.seats, self?.work, self?.writable]),
     JSON.stringify([roomKey, revision, retry]), true, true,
   );
-  const decisions = visibleDecisions(list?.decisions ?? [], names, channel, search);
-  const tasks = useMemo(() => {
-    if (!list?.tasks || !list.seatNames) return list?.tasks;
+  const { tasks, cards } = useMemo(() => {
+    const rows = list?.decisions ?? [];
+    if (!list?.seatNames) return {tasks:list?.tasks, cards:rows};
     const labels = new Map(Object.entries(list.seatNames).map(([room,roster]) => [room,staffLabels(Object.entries(roster))]));
-    return taskLabels(list.tasks,labels);
+    return {tasks:list.tasks && taskLabels(list.tasks,labels), cards:decisionLabelsBySeat(rows,labels)};
   }, [list]);
+  const decisions = visibleDecisions(cards, names, channel, search);
   const error = list?.error;
   const matches = (tasks ?? []).filter(
     (t) =>

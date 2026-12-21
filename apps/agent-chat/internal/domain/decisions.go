@@ -11,6 +11,7 @@ type PendingDecision struct {
 	Seq        int64  `json:"message_seq,omitempty"`
 	Title      string `json:"title"`
 	Author     string `json:"author"`
+	AuthorSeat string `json:"author_seat,omitempty"`
 	Action     string `json:"action"`
 	Blocking   bool   `json:"blocking,omitempty"`
 	Project    string `json:"project,omitempty"`

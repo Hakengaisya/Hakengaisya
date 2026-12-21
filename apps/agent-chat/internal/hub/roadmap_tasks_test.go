@@ -8,6 +8,49 @@ import (
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
+func TestCapacityOnlyRosterFollowsVisibleRequests(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	sub, child := h.grant("", "Planner", "lead", b.Room)
+	id := child.Seats[b.Room]
+	if _, err := h.svc.JoinRoom(sub, domain.JoinRoomInput{Room: b.Room, AgentName: "Planner", MCPSessionID: "child"}); err != nil {
+		t.Fatal(err)
+	}
+	act := func(c context.Context, member, session string, op map[string]any) string {
+		t.Helper()
+		data, _ := json.Marshal(op)
+		v, err := h.svc.CompanyAction(c, b.Room, member, session, false, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Receipt.ID
+	}
+	dept := act(ctx, b.MemberID, "lead", map[string]any{"op": "department", "member": id, "parent": b.Department, "title": "Copy", "capacity": 1})
+	act(sub, id, "child", map[string]any{"op": "request_capacity", "department": dept, "capacity": 2, "version": 0, "note": "New project"})
+	for _, viewer := range []context.Context{ctx, context.Background()} {
+		page, err := h.svc.DesktopTasks(viewer, "home")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, _ := page["decisions"].([]domain.PendingDecision)
+		names, _ := page["seat_names"].(map[string]map[string]string)
+		if len(rows) != 1 || rows[0].AuthorSeat != id || names[b.Room][id] != "Planner" || names[b.Room][b.MemberID] != "Planner" {
+			t.Fatalf("requester not matched to their seat: %+v", rows)
+		}
+		plain, err := h.svc.TaskList(viewer, "home", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		normal, _ := plain["decisions"].([]domain.PendingDecision)
+		if len(normal) != 1 || normal[0].AuthorSeat != "" || plain["seat_names"] != nil {
+			t.Fatal("ordinary task read included desktop identity data")
+		}
+	}
+	view, err := h.svc.DesktopTasks(sub, "home")
+	if err != nil || view["seat_names"] != nil {
+		t.Fatalf("employee received an unrelated roster: %v", err)
+	}
+}
+
 func TestDesktopTaskNamesFollowCurrentChannelAccess(t *testing.T) {
 	h, ctx, b := workPlanFixture(t)
 	owner := context.Background()

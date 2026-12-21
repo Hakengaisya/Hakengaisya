@@ -67,8 +67,12 @@ func (s *Service) taskList(ctx context.Context, serverID string, includeDecision
 		if !t.DirectReview || linked[submission{t.Room, t.ID, t.Version}] {
 			continue
 		}
-		cards = append(cards, domain.PendingDecision{Room: t.Room, Project: t.Room, Task: t.ID, Version: t.Version,
-			Action: "review", Title: t.Title, Author: t.WorkerName})
+		card := domain.PendingDecision{Room: t.Room, Project: t.Room, Task: t.ID, Version: t.Version,
+			Action: "review", Title: t.Title, Author: t.WorkerName}
+		if _, ok := rosters[t.Room][t.Worker]; ok {
+			card.AuthorSeat = t.Worker
+		}
+		cards = append(cards, card)
 	}
 	result["decisions"] = append(cards, requests...)
 	if len(rosters) > 0 {
@@ -576,8 +580,15 @@ func (s *Service) taskRows(ctx context.Context, serverID string, includeDecision
 			return nil, nil, err
 		}
 		names := map[string]string{"human_" + r.Slug: "Owner"}
+		var roster map[string]string
+		if rosters != nil {
+			roster = make(map[string]string)
+		}
 		for _, m := range members {
 			names[m.MemberID] = m.DisplayName
+			if roster != nil && !m.IsHuman && !m.Removed && m.MemberID != "" {
+				roster[m.MemberID] = m.DisplayName
+			}
 		}
 		seat := ""
 		if a != nil {
@@ -588,28 +599,25 @@ func (s *Service) taskRows(ctx context.Context, serverID string, includeDecision
 				}
 			}
 		}
+		firstRequest := len(requests)
 		if includeDecisions && (a == nil || seat != "") {
 			teams, _ := topologyDepartments(r, tb, a)
 			for _, team := range teams {
 				if step := team.SeatAction; step != nil && step.Operation == "review_capacity" {
-					requests = append(requests, domain.PendingDecision{Room: r.Slug, Department: team.ID, Version: step.Revision,
-						Title: team.Name, Author: names[team.Lead], Action: "capacity", Current: *team.Capacity, Requested: team.Requested})
+					card := domain.PendingDecision{Room: r.Slug, Department: team.ID, Version: step.Revision,
+						Title: team.Name, Author: names[team.Lead], Action: "capacity", Current: *team.Capacity, Requested: team.Requested}
+					if _, ok := roster[team.Lead]; ok {
+						card.AuthorSeat = team.Lead
+					}
+					requests = append(requests, card)
 				}
 			}
+		}
+		if len(roster) > 0 && (len(tb.Jobs) > 0 || len(requests) > firstRequest) {
+			rosters[r.Slug] = roster
 		}
 		if len(tb.Jobs) == 0 {
 			continue
-		}
-		if rosters != nil {
-			roster := map[string]string{}
-			for _, m := range members {
-				if !m.IsHuman && !m.Removed && m.MemberID != "" {
-					roster[m.MemberID] = m.DisplayName
-				}
-			}
-			if len(roster) > 0 {
-				rosters[r.Slug] = roster
-			}
 		}
 		hints, err := s.store.LinkableTasks(ctx, r.Slug)
 		if err != nil {
