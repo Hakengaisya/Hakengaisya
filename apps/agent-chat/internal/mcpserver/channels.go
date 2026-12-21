@@ -49,11 +49,14 @@ func continuationPriority(step *domain.Continuation) int {
 	}
 	switch step.Action {
 	case "assigned":
-		return 6
+		return 7
 	case "current":
-		return 5
+		return 6
 	case "dispatch_existing":
-		return 4
+		if step.NeedsStaff {
+			return 4
+		}
+		return 5
 	}
 	if len(step.Candidates) > 0 {
 		if step.Action == "held" {

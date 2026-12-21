@@ -3447,6 +3447,94 @@ test('a quiet lead keeps actionable work first but a sibling without executors c
   assert.equal((await hub.owner()).revision, board.revision);
 });
 
+test('a quiet multi-project wait chooses actionable work before an unstaffed queue in either order', {
+  timeout: 30000,
+}, async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const { lead, worker, prepare, source, wait, todo } = await continuationProject(hub);
+  const seat = (
+    await hub.request<{ self: { id: string } }>('directory', 'GET', undefined, lead.token)
+  ).self.id;
+  const project = async (key: string) => {
+    const channel = (
+      await hub.request<{ room: { slug: string } }>('channels', 'POST', {
+        key,
+        title: key,
+        channel_type: 'work',
+        members: [lead.member],
+      })
+    ).room.slug;
+    const member = (
+      await lead.tool('join_room', {
+        room: channel,
+        agent_name: 'Planner',
+        client_type: 'fixture',
+        conversation_ref: 'context-Planner',
+        auto_wake: false,
+      })
+    ).member.member_id;
+    const act = (change: object) =>
+      lead.tool('company_action', { room: channel, member_id: member, change });
+    await act({ op: 'open', title: key });
+    const department = (await act({ op: 'department', member, title: 'Editing', capacity: 1 }))
+      .receipt.id;
+    const id = (
+      await act({ op: 'create', title: 'Needs staff', acceptance: 'Proof', department, writes: [] })
+    ).receipt.id;
+    const inspect = () =>
+      lead.tool('continue_work', { room: channel, member_id: member, op: 'inspect' });
+    return { channel, id, inspect };
+  };
+  const early = await project('alpha');
+  const late = await project('zulu');
+  const roles = ['plan', 'dispatch', 'review'];
+  const group = await hub.request<{ id: string; revision: number }>('groups', 'POST', {
+    server_id: 'home',
+    name: 'Managers',
+    color: 'blue',
+    work: roles,
+    access_ids: [seat],
+  });
+  const ready = (
+    await lead.act({
+      op: 'create',
+      department: prepare.department,
+      title: 'Available',
+      acceptance: 'Done',
+      writes: [],
+    })
+  ).receipt?.id;
+  assert.ok(ready);
+  const before = await hub.owner();
+  const first = await early.inspect();
+  assert.equal(first.task, early.id);
+  assert.equal(first.candidates.length, 1);
+  assert.equal((await late.inspect()).task, late.id);
+  const plain = await wait(lead, false);
+  assert.equal(plain.continuation, undefined);
+  const auto = await wait(lead, true);
+  assert.equal(auto.timed_out, true);
+  assert.deepEqual(auto.after_seqs, plain.after_seqs);
+  assert.deepEqual(
+    auto.continuation,
+    await lead.tool('continue_work', { op: 'inspect', member_id: lead.member }),
+  );
+  assert.equal(auto.continuation.room, 'general');
+  assert.equal(auto.continuation.task, ready);
+  await hub.request(`rooms/${source}`, 'PATCH', { paused: true });
+  assert.equal((await early.inspect()).candidates, undefined);
+  assert.equal((await wait(lead, true)).continuation.room, 'general');
+  await worker.tool('set_status', { member_id: worker.member, status: 'offline' });
+  assert.deepEqual((await wait(lead, true)).continuation, await early.inspect());
+  await worker.tool('set_status', { member_id: worker.member, status: 'online' });
+  assert.equal((await wait(lead, true)).continuation.room, 'general');
+  await hub.request(`groups/${group.id}`, 'PATCH', { ...group, work: [...roles, 'execute'] });
+  assert.equal((await wait(lead, true)).continuation.room, early.channel);
+  assert.equal((await hub.owner()).revision, before.revision);
+  assert.equal((await lead.tool('read_roadmap', { room: todo })).items.length, 0);
+});
+
 test('roadmap options survive an unstaffed queue without bypassing a live handoff or creating work', {
   timeout: 30000,
 }, async (t) => {

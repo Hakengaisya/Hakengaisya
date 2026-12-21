@@ -425,6 +425,7 @@ func (s *Service) continueWork(ctx context.Context, room, id, session string, ad
 			blocker = queue.first(board)
 			blocker.Room, blocker.PlanID = room, out.PlanID
 		}
+		blocker.NeedsStaff = true
 		if fallback.Action == "dispatch_existing" {
 			return blocker, nil
 		}
@@ -508,6 +509,7 @@ func (s *Service) withPlanningOptions(ctx context.Context, out domain.Continuati
 		if !queue.stillWaiting(board, out) {
 			out = existing
 		}
+		out.NeedsStaff = true
 	} else if out.Reason == "queued" {
 		return domain.Continuation{Room: out.Room, Action: "held", Reason: "refresh_before_retry"}, nil
 	}

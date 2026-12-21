@@ -716,6 +716,8 @@ When every prepared assignment is blocked and there is no current assignment, ac
 
 A lead with queued work but no eligible executor can also receive `candidates` beside `dispatch_existing`. Keep the named task and version. Check whether a different department can take an independent item. If someone becomes eligible, the lead gets the original queue action alone. A handoff that can be opened for claims still takes priority. No candidate authorizes work by itself.
 
+When one foreground wait watches several joined projects, a task the lead can place takes priority over a queue with no eligible employee. This applies even when the unstaffed queue has no planning suggestions. Equal priorities follow channel order. Each wait can create at most one new assignment.
+
 Each check lists up to four candidates per accessible checklist and eight in total. It takes one item from each eligible checklist in channel ID order before taking a second item from any list. With more than eight eligible checklists, only the first eight are represented. The order within a checklist follows manual moves. Joining a room or reconnecting a listener leaves the order unchanged. Use the source room, item ID and timestamp to prepare a brief.
 
 To check a list outside this preview, pass `source_room` to `continue_work` with `op=inspect`. Keep `room` set to the project. Add `item` for one specific entry, including entries below the first four. Add its exact `expected_updated_at` from `read_roadmap` to check a particular revision. If it no longer matches, inspection returns no candidate for that item. Refresh the source before preparing work.

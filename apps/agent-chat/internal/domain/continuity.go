@@ -129,6 +129,8 @@ type PlanPage struct {
 }
 
 type Continuation struct {
+	// Only used to order simultaneous foreground results across joined projects.
+	NeedsStaff bool            `json:"-"`
 	Room       string          `json:"room"`
 	Action     string          `json:"action"`
 	Reason     string          `json:"reason,omitempty"`

@@ -12,6 +12,22 @@ import (
 	"github.com/agent-chat/agent-chat/internal/store"
 )
 
+func TestWaitingForStaffDoesNotHideAnotherProjectQueue(t *testing.T) {
+	for _, options := range [][]domain.PlanCandidate{nil, {{NeedsScope: true}}} {
+		waiting := domain.Continuation{Room: "alpha", Action: "dispatch_existing", Reason: "queued", Task: "T1", Version: 1, NeedsStaff: true, Candidates: options}
+		ready := waiting
+		ready.NeedsStaff = false
+		if continuationPriority(&ready) <= continuationPriority(&waiting) || continuationPriority(&waiting) <= continuationPriority(&domain.Continuation{Action: "held", Candidates: options}) {
+			t.Fatal("work availability must outrank channel order and planning suggestions")
+		}
+		before, _ := json.Marshal(ready)
+		after, _ := json.Marshal(waiting)
+		if string(before) != string(after) {
+			t.Fatal("internal priority changed the public result")
+		}
+	}
+}
+
 func TestContinuationPriorityKeepsActionableResults(t *testing.T) {
 	options := []domain.PlanCandidate{{NeedsScope: true}}
 	order := []*domain.Continuation{nil, {Action: "idle"}, {Action: "held", PlanID: "held"}, {Action: "plan", Candidates: options},

@@ -1597,7 +1597,7 @@ func TestUnstaffedQueueOptionsKeepTheTaskAndChatPosition(t *testing.T) {
 	before := h.member(b.Room, b.MemberID)
 	for _, advance := range []bool{false, true, true} {
 		step, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", advance)
-		if err != nil || step.Action != "dispatch_existing" || step.Task != job.Receipt.ID || step.Version != job.Receipt.Version ||
+		if err != nil || !step.NeedsStaff || step.Action != "dispatch_existing" || step.Task != job.Receipt.ID || step.Version != job.Receipt.Version ||
 			len(step.Candidates) != 1 || step.Candidates[0].Item != b.Item || !step.Candidates[0].NeedsScope {
 			t.Fatalf("lost queue or options: %+v %v", step, err)
 		}
@@ -1641,7 +1641,7 @@ func TestContinuationRespectsExistingBoardWorkBeforeRefill(t *testing.T) {
 			}
 			for _, write := range []bool{false, true} {
 				step, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", write)
-				if err != nil || step.Action != action || step.Task != current.Receipt.ID {
+				if err != nil || step.NeedsStaff || step.Action != action || step.Task != current.Receipt.ID {
 					t.Fatalf("existing work bypassed: %+v %v", step, err)
 				}
 			}
