@@ -29,11 +29,19 @@ func inspectQueue(board *taskBoard, id string, roster map[string]domain.Member, 
 			continue
 		}
 		lead, staff, _ := board.department(j.Department)
-		if _, held := holds[j.ID]; held || lead != id {
+		hold := holds[j.ID]
+		if lead != id || hold.DuplicateOf != "" || len(hold.WaitingFor) > 0 {
 			continue
 		}
-		// A receiving lead can act on an unopened handoff without taking the work.
-		actionable := j.From != "" && j.HandoffOffer == nil || j.Dispute != ""
+		// Offering a handoff requires accepted inputs but does not reserve any writes.
+		if j.From != "" && j.HandoffOffer == nil {
+			q.priority = queuedStep(board, i)
+			return q
+		}
+		if hold.BlockedBy != "" {
+			continue
+		}
+		actionable := j.Dispute != ""
 		for _, candidate := range append([]string{lead}, staff...) {
 			m := roster[candidate]
 			if occupied[candidate] || executionHold(candidate, m, roles) != "" || reviewerSeat(m, j.ReviewPolicy, roster) {

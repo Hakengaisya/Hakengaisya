@@ -87,7 +87,19 @@ func TestPlannerQueueSkipsOnlyIndependentUnstaffedWork(t *testing.T) {
 	delete(roster, "editor")
 	board.Jobs[0].From = "T8"
 	check("T1")
+	board.Jobs[2].State = "review"
+	board.Jobs[2].Writes = []string{"copy/data"}
+	if hold := board.queueStatus()["T1"]; hold.BlockedBy != "T3" {
+		t.Fatal("expected an overlapping review")
+	}
+	check("T1")
+	board.Jobs[0].DependsOn = []string{"T3"}
+	check("")
+	board.Jobs[0].DependsOn = nil
 	board.Jobs[0].HandoffOffer = &struct{}{}
+	check("")
+	board.Jobs[2].State = "accepted"
+	board.Jobs[2].Writes = nil
 	check("")
 	board.Jobs[0].Dispute = "X1"
 	check("T1")

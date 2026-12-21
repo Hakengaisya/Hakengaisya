@@ -3307,7 +3307,7 @@ test('a quiet lead keeps actionable work first but a sibling without executors c
       op: 'create',
       title: 'Edit pages',
       acceptance: 'Proof',
-      writes: ['copy'],
+      writes: ['text'],
       department: empty,
     })
   ).receipt?.id;
@@ -3377,14 +3377,42 @@ test('a quiet lead keeps actionable work first but a sibling without executors c
     department: empty,
     title: 'Check proof',
     acceptance: 'Review',
-    writes: [],
+    writes: ['copy'],
   });
   const offer = handoff.board.jobs.at(-1);
   assert.ok(offer);
   assert.equal((await preview(lead.token)).task, offer.id);
-  assert.equal((await lead.tool('continue_work', { ...inspect, op: 'advance' })).task, offer.id);
+  const underReview = (
+    await lead.act({
+      op: 'create',
+      department: prepare.department,
+      title: 'Edit captions',
+      acceptance: 'All captions',
+      writes: ['copy/data'],
+      worker: worker.member,
+    })
+  ).receipt?.id;
+  assert.ok(underReview);
+  await worker.act({ op: 'start', id: underReview, version: 1 });
+  await worker.act({
+    op: 'submit',
+    id: underReview,
+    version: 2,
+    result: 'Captions',
+    evidence: 'Proof',
+  });
+  const reserved = await hub.owner();
+  assert.equal((await preview(lead.token)).task, offer.id);
+  assert.equal((await lead.tool('continue_work', inspect)).task, offer.id);
+  const gated = await lead.tool('continue_work', { ...inspect, op: 'advance' });
+  assert.equal(gated.task, offer.id);
+  assert.equal(gated.version, offer.version);
+  assert.equal((await wait(lead, true)).continuation.task, offer.id);
+  assert.equal((await hub.owner()).revision, reserved.revision);
+  assert.equal((await lead.tool('read_roadmap', { room: todo })).items.length, 0);
   await lead.act({ op: 'offer_handoff', id: offer.id, version: offer.version });
   assert.equal((await preview(lead.token)).reason, 'ready');
+  assert.equal((await lead.tool('continue_work', inspect)).action, 'advance');
   const before = await hub.owner();
   await hub.stop();
   hub = await launch(db);
@@ -3404,6 +3432,7 @@ test('a quiet lead keeps actionable work first but a sibling without executors c
   assert.equal(board.board.jobs.find((j) => j.id === step.task)?.worker, employee.member);
   assert.equal(board.board.jobs.find((j) => j.id === step.task)?.state, 'assigned');
   assert.equal((await planner.tool('read_roadmap', { room: todo })).items.length, 1);
+  assert.equal(board.board.jobs.find((j) => j.id === underReview)?.state, 'review');
   const fallback = await planner.tool('continue_work', { ...inspect, op: 'advance' });
   assert.equal(fallback.task, queued);
   assert.equal((await hub.owner()).revision, board.revision);
