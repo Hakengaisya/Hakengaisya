@@ -129,6 +129,40 @@ func reservedBy(tb *taskBoard, writes []string) string {
 	return ""
 }
 
+// Keep a superseded reference pinned until the planner explicitly chooses another input.
+func preparedInputHold(board *taskBoard, brief domain.WorkBrief) (string, string) {
+	pending := ""
+	for _, id := range brief.DependsOn {
+		idx := -1
+		for i := range board.Jobs {
+			if board.Jobs[i].ID == id {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 || board.Jobs[idx].Department != brief.Department || board.Jobs[idx].Dispute != "" {
+			return "input_retired", ""
+		}
+		input := &board.Jobs[idx]
+		switch input.State {
+		case "accepted":
+			if input.Result == "" {
+				return "input_retired", id
+			}
+		case "queued", "assigned", "working", "review":
+			if pending == "" {
+				pending = id
+			}
+		default:
+			return "input_retired", id
+		}
+	}
+	if pending != "" {
+		return "input_pending", pending
+	}
+	return "", ""
+}
+
 func (s *Service) PrepareWork(ctx context.Context, b domain.WorkBrief, session string) (domain.Continuation, error) {
 	result := domain.Continuation{Room: b.Room, Action: "prepared"}
 	room, board, err := s.planningSeat(ctx, b.Room, b.MemberID, session)
@@ -144,6 +178,19 @@ func (s *Service) PrepareWork(ctx context.Context, b domain.WorkBrief, session s
 	}
 	if b.Requirements != nil && !b.Requirements.Valid() {
 		return result, planProblem("Choose a supported task type and difficulty.")
+	}
+	if len(b.DependsOn) > 12 {
+		return result, planProblem("Select up to 12 prerequisite tasks.")
+	}
+	b.DependsOn = slices.Clone(b.DependsOn)
+	slices.Sort(b.DependsOn)
+	for i, id := range b.DependsOn {
+		if id == "" || (i > 0 && id == b.DependsOn[i-1]) {
+			return result, planProblem("Select each prerequisite once.")
+		}
+	}
+	if why, _ := preparedInputHold(board, b); why == "input_retired" {
+		return result, planProblem("Choose current tasks in this department. Use handoff for other departments.")
 	}
 	b.Constraints, err = normalizeBriefConstraints(b.Constraints)
 	if err != nil {
@@ -384,6 +431,9 @@ func workerHold(tb *taskBoard, p domain.PreparedWork, worker domain.Member, role
 	if !deliverableText(p.WorkBrief) {
 		return "brief_text_invalid", ""
 	}
+	if reason, task := preparedInputHold(tb, p.WorkBrief); reason != "" {
+		return reason, task
+	}
 	if tb.occupiedSeats()[p.Worker] {
 		return "worker_busy", ""
 	}
@@ -614,6 +664,9 @@ func (s *Service) tryPrepared(ctx context.Context, tb *taskBoard, p domain.Prepa
 	}
 	if len(p.Constraints) > 0 {
 		create["constraints"] = p.Constraints
+	}
+	if len(p.DependsOn) > 0 {
+		create["depends_on"] = p.DependsOn
 	}
 	change, err := json.Marshal(create)
 	if err != nil {

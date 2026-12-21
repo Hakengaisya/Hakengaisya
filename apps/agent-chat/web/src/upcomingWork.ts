@@ -18,6 +18,8 @@ const reasons = new Map<string, [string,string]>([
   ["worker_missing_execute", ["Execution role required", "Check the employee's current work roles."]],
   ["worker_unavailable", ["Employee unavailable", "Check whether the seat is offline, muted or limited to chat."]],
   ["brief_text_invalid", ["Brief needs editing", "Withdraw this brief and prepare it again with a valid title, acceptance and write paths."]],
+  ["input_pending", ["Waiting for input", "This brief can proceed after all required deliveries are accepted."]],
+  ["input_retired", ["Input unavailable", "Check the original input and prepare a new brief before using a replacement."]],
   ["matching_task", ["Matching task open", "Check the existing task or pending replacement. Other ready briefs can proceed."]],
   ["write_conflict", ["Write scope in use", "Wait for the existing task to release the overlapping paths."]],
 ]);
@@ -36,6 +38,7 @@ export function blockerTarget(room: string, item: Upcoming, jobs: readonly Block
   const reserved = executing || state === "review";
   const linked = (item.reason === "planner_busy" && executing) ||
     (item.reason === "queued" && state === "queued") ||
+    (item.reason === "input_pending" && department === item.department && ["queued", "assigned", "working", "review"].includes(state)) ||
     (item.reason === "matching_task" && department === item.department && (reserved || state === "queued")) ||
     (item.reason === "write_conflict" && reserved);
   if (!linked) return;

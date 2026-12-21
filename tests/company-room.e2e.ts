@@ -2880,6 +2880,160 @@ for (const trigger of ['wait', 'delivery'] as const) {
   });
 }
 
+test('prepared dependencies wait for acceptance, preserve retired references and let an independent list advance', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-plan-inputs-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const { lead, worker, source, todo, blockedList, prepare, wait } = await continuationProject(hub);
+  const create = await lead.act({
+    op: 'create',
+    department: prepare.department,
+    worker: worker.member,
+    title: 'Master pages',
+    acceptance: 'Proof',
+    writes: [],
+  });
+  const input = create.receipt?.id;
+  assert.ok(input);
+  await worker.act({ op: 'start', id: input, version: 1 });
+  await worker.act({
+    op: 'submit',
+    id: input,
+    version: 2,
+    result: 'First proof',
+    evidence: 'Review copy',
+  });
+  const draft = { ...prepare, depends_on: [input], title: 'Verify page order' };
+  for (const bad of [
+    null,
+    input,
+    [false],
+    [input, input],
+    ['T900'],
+    Array.from({ length: 13 }, (_, n) => `T${n + 1}`),
+  ]) {
+    await assert.rejects(lead.tool('continue_work', { ...draft, depends_on: bad }));
+  }
+  await assert.rejects(worker.tool('continue_work', { ...draft, member_id: worker.member }));
+  const original = await lead.tool('continue_work', draft);
+  for (const op of ['inspect', 'plans', 'advance', 'withdraw']) {
+    await assert.rejects(
+      lead.tool('continue_work', {
+        op,
+        member_id: lead.member,
+        depends_on: [input],
+        ...(op === 'withdraw' ? { plan_id: original.plan_id } : {}),
+      }),
+    );
+  }
+  const blocked = (await wait(lead, true)).continuation;
+  assert.equal(blocked.reason, 'input_pending');
+  assert.equal(blocked.task, input);
+  assert.equal(blocked.plan_id, original.plan_id);
+  assert.equal((await lead.tool('read_roadmap', { room: todo })).items.length, 0);
+  const revision = await hub.owner({
+    op: 'revise',
+    id: input,
+    version: 3,
+    department: prepare.department,
+    worker: worker.member,
+    title: 'Updated proof',
+    acceptance: 'Proof',
+    writes: [],
+  });
+  const fresh = revision.board.jobs.at(-1)?.id;
+  assert.ok(fresh && fresh !== input);
+  await worker.act({ op: 'start', id: fresh, version: 1 });
+  await worker.act({
+    op: 'submit',
+    id: fresh,
+    version: 2,
+    result: 'New proof',
+    evidence: 'Recounted pages',
+  });
+  const held = await lead.tool('continue_work', { op: 'plans', member_id: lead.member });
+  assert.equal(held.plans[0].reason, 'input_retired');
+  assert.equal(held.plans[0].task, input);
+  await lead.tool('continue_work', {
+    op: 'withdraw',
+    member_id: lead.member,
+    plan_id: original.plan_id,
+  });
+  await assert.rejects(lead.tool('continue_work', draft));
+  const next = await lead.tool('continue_work', { ...draft, depends_on: [fresh] });
+  assert.notEqual(next.plan_id, original.plan_id);
+  const other = (
+    await lead.tool('update_roadmap', {
+      room: source,
+      changes: [{ op: 'add', title: 'Related project' }],
+    })
+  ).items[1];
+  const separate = await lead.tool('continue_work', {
+    ...prepare,
+    title: 'Review colors',
+    todo_room: blockedList,
+    item: other.id,
+    expected_updated_at: other.updated_at,
+  });
+  await hub.stop();
+  hub = await launch(db);
+  const planner = await hub.join('Planner', lead.token);
+  const staff = await hub.join('Reviewer', worker.token);
+  const pending = await hub.request<{ items: { reason: string; task?: string }[] }>(
+    'rooms/general/upcoming-work',
+    'GET',
+    undefined,
+    lead.token,
+  );
+  assert.deepEqual(
+    pending.items.map((r) => [r.reason, r.task]),
+    [
+      ['input_pending', fresh],
+      ['ready', undefined],
+    ],
+  );
+  const moved = (await wait(planner, true)).continuation;
+  assert.equal(moved.plan_id, separate.plan_id);
+  assert.equal(moved.action, 'assigned');
+  const id = moved.task;
+  await staff.act({ op: 'start', id, version: 1 });
+  await staff.act({
+    op: 'submit',
+    id,
+    version: 2,
+    result: 'Colors',
+    evidence: 'Compared swatches',
+  });
+  assert.equal((await planner.tool('read_roadmap', { room: todo })).items.length, 0);
+  const receipt = await planner.tool('company_action', {
+    member_id: planner.member,
+    change: { op: 'accept', id: fresh, version: 3, note: 'Verified', evidence: 'Proof approved' },
+    compact: true,
+    continue_work: true,
+  });
+  const job = receipt.receipt.continuation;
+  assert.equal(job.action, 'assigned');
+  assert.equal(job.plan_id, next.plan_id);
+  const offer = (await staff.inbox()).items.find((r: { id: string }) => r.id === job.task);
+  assert.deepEqual(offer.depends_on, [fresh]);
+  const started = await staff.act({ op: 'start', id: job.task, version: offer.version });
+  assert.deepEqual(started.dispatch?.inputs.find((i) => i.id === 'accepted_inputs')?.external, [
+    {
+      task: fresh,
+      version: 4,
+      goal_version: 1,
+      reference: 'New proof',
+      evidence: 'Recounted pages',
+    },
+  ]);
+  const list = (await planner.tool('read_roadmap', { room: todo })).items;
+  assert.equal(list.length, 1);
+  assert.equal(list[0].source.id, prepare.item);
+  assert.equal(list[0].tasks[0].id, job.task);
+});
+
 test('prepared paths agree with the controller on matching, overlapping and distinct case mappings', {
   timeout: 30000,
 }, async (t) => {

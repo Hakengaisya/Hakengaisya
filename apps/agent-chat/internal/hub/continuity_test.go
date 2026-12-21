@@ -105,6 +105,62 @@ func TestPreparedConstraintsKeepTheAuthorizedOrder(t *testing.T) {
 	}
 }
 
+func TestPreparedInputsPinLocalTaskIDs(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	action := func(change map[string]any) string {
+		t.Helper()
+		raw, _ := json.Marshal(change)
+		v, err := h.svc.CompanyAction(ctx, b.Room, b.MemberID, "lead", false, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Receipt.ID
+	}
+	create := func(dept, title string) string {
+		return action(map[string]any{"op": "create", "department": dept, "title": title, "acceptance": "Check all pages", "writes": []string{}})
+	}
+	one, two := create(b.Department, "Cover"), create(b.Department, "Contents")
+	other := action(map[string]any{"op": "department", "member": b.MemberID, "title": "Design", "capacity": 1})
+	foreign := create(other, "Artwork")
+	prepare := func(ids ...string) (domain.Continuation, error) {
+		b.DependsOn = ids
+		return h.svc.PrepareWork(ctx, b, "lead")
+	}
+	for _, ids := range [][]string{{""}, {one, one}, {foreign}, {"T9999"}, make([]string, 13)} {
+		if _, err := prepare(ids...); err == nil {
+			t.Fatalf("accepted invalid inputs %q", ids)
+		}
+	}
+	original := []string{two, one}
+	saved, err := prepare(original...)
+	if err != nil || original[0] != two {
+		t.Fatalf("prepare mutated inputs: %v", err)
+	}
+	if replay, err := prepare(one, two); err != nil || replay.PlanID != saved.PlanID {
+		t.Fatalf("reordered inputs changed the plan: %v", err)
+	}
+	if _, err = prepare(two); err == nil {
+		t.Fatal("silently dropped the first input")
+	}
+	plans, err := h.st.WorkPlans(ctx, b.Room)
+	if err != nil || len(plans) != 1 || !slices.Equal(plans[0].DependsOn, []string{one, two}) {
+		t.Fatal("unexpected stored dependencies")
+	}
+	if next, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", true); err != nil || next.Action != "dispatch_existing" || next.Task != one {
+		t.Fatalf("existing queue lost priority: %+v %v", next, err)
+	}
+	action(map[string]any{"op": "cancel", "id": two, "version": 1, "note": "Unused"})
+	if _, err = h.svc.WithdrawWork(ctx, b.Room, b.MemberID, "lead", saved.PlanID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = prepare(one, two); err == nil {
+		t.Fatal("accepted retired prerequisite after pending one")
+	}
+	if items, err := h.svc.Roadmap(ctx, b.TodoRoom); err != nil || len(items) != 0 {
+		t.Fatal("invalid plan wrote to Todo")
+	}
+}
+
 func TestPreparedWorkRequirementsBindOnlyTheAuthorizedBrief(t *testing.T) {
 	h, ctx, b := workPlanFixture(t)
 	prepare := func(r *domain.WorkRequirements) (domain.Continuation, error) {

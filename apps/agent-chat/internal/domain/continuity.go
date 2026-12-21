@@ -35,6 +35,7 @@ type WorkBrief struct {
 	Writes            []string          `json:"writes"`
 	Requirements      *WorkRequirements `json:"requirements,omitempty"`
 	Constraints       []string          `json:"constraints,omitempty"`
+	DependsOn         []string          `json:"depends_on,omitempty"`
 }
 
 type PreparedWork struct {

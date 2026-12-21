@@ -18,13 +18,14 @@ func continuationTool() ToolDefinition {
 		"writes":       map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "maxItems": 32},
 		"requirements": requirements,
 		"constraints":  constraints,
+		"depends_on":   taskInputsSchema("On prepare, wait for acceptance of these task IDs in this department before creating a Todo or assigning work."),
 		"after_plan":   map[string]any{"type": "string", "minLength": 1, "description": "On plans only, copy next_after from the preceding page."},
 	}
 	for _, field := range []string{"room", "member_id", "source_room", "item", "expected_updated_at", "todo_room", "department", "worker", "title", "details", "acceptance", "plan_id"} {
 		properties[field] = map[string]any{"type": "string", "minLength": 1}
 	}
 	return ToolDefinition{Name: "continue_work",
-		Description: "Department lead with planning and dispatch. Use plans to recover your own saved IDs and holds after reconnect, 20 per page. Pass next_after as after_plan for more. Listing does not dispatch. Inspect before waiting. First act on current assignments and queued claims. When Todo drains, inspect authorized pending roadmap candidates and prepare one scoped delivery. A held plan may also list independent work. Its hold still applies. Candidates alternate across checklists in channel ID order. On inspect only, narrow suggestions with source_room, optionally item and its exact expected_updated_at, even outside the shortlist. The filter does not select a prepared brief. Omit filters on advance and withdraw. Steps are draft titles for unchecked leaves. Check parent context, repeated or shortened steps and the full source before selecting scope. Supply acceptance yourself. Supply project room, member_id, source_room, item, expected_updated_at, distinct todo_room, department, worker, title, details, acceptance and explicit writes ([] for read-only). On prepare only, optionally set requirements (task_type and difficulty) and up to 12 ordered delivery constraints. Keep project-wide rules separate. This authorizes only that brief. Advance when idle or use wait_for_messages with continue_work=true. Withdraw by plan_id. A worker must still start the assigned version. Never infer approval from checklist text.",
+		Description: "Department lead with planning and dispatch. Use plans to recover your own saved IDs and holds after reconnect, 20 per page. Pass next_after as after_plan for more. Listing does not dispatch. Inspect before waiting. First act on current assignments and queued claims. When Todo drains, inspect authorized pending roadmap candidates and prepare one scoped delivery. A held plan may also list independent work. Its hold still applies. Candidates alternate across checklists in channel ID order. On inspect only, narrow suggestions with source_room, optionally item and its exact expected_updated_at, even outside the shortlist. The filter does not select a prepared brief. Omit filters on advance and withdraw. Steps are draft titles for unchecked leaves. Check parent context, repeated or shortened steps and the full source before selecting scope. Supply acceptance yourself. Supply project room, member_id, source_room, item, expected_updated_at, distinct todo_room, department, worker, title, details, acceptance and explicit writes ([] for read-only). On prepare only, optionally set requirements (task_type and difficulty) and up to 12 ordered delivery constraints. Use depends_on for prerequisites in this department. Keep project-wide rules separate. This authorizes only that brief. Advance when idle or use wait_for_messages with continue_work=true. Withdraw by plan_id. A worker must still start the assigned version. Never infer approval from checklist text.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"room", "member_id", "op"}, "properties": properties, "additionalProperties": false}}
 }
 
@@ -58,6 +59,11 @@ func (s *Server) continuationCall(ctx context.Context, session string, args json
 		if raw, ok := fields["constraints"]; ok || input.Constraints != nil {
 			if _, ok := raw.([]any); !ok {
 				return nil, domain.NewError(domain.ErrInvalidArgument, "Supply task constraints as an array or omit them.", "")
+			}
+		}
+		if raw, ok := fields["depends_on"]; ok || input.DependsOn != nil {
+			if _, ok := raw.([]any); !ok {
+				return nil, domain.NewError(domain.ErrInvalidArgument, "Supply depends_on as an array of task IDs or omit it.", "")
 			}
 		}
 		return s.svc.PrepareWork(ctx, input.WorkBrief, session)
@@ -102,6 +108,10 @@ func workRequirementsSchema() map[string]any {
 			"task_type":  map[string]any{"type": "string", "enum": domain.WorkTaskTypes()},
 			"difficulty": map[string]any{"type": "string", "enum": domain.WorkDifficulties()},
 		}}
+}
+
+func taskInputsSchema(description string) map[string]any {
+	return map[string]any{"type": "array", "maxItems": 12, "uniqueItems": true, "items": map[string]string{"type": "string"}, "description": description}
 }
 
 func taskConstraintsSchema() map[string]any {
@@ -179,7 +189,7 @@ func companyTool(write bool) ToolDefinition {
 		fields["decision"] = map[string]any{"type": "string", "enum": []string{"approve", "changes", "withdraw"}}
 		fields["message_source"] = messageSourceSchema("For create only. Link an ordinary message from the same channel using its exact room, seq, id and timestamps. Set a stable request_id. Confirm the task objective and acceptance separately.")
 		fields["review_policy"] = reviewPolicySchema()
-		fields["depends_on"] = map[string]any{"type": "array", "maxItems": 12, "uniqueItems": true, "items": map[string]string{"type": "string"}, "description": "For create or revise. Use task IDs in this department only. Queue without a worker until every prerequisite is accepted. On revision omit to keep inputs or pass an empty list to clear them. Use handoff for another department."}
+		fields["depends_on"] = taskInputsSchema("For create or revise. Use task IDs in this department only. Queue without a worker until every prerequisite is accepted. On revision omit to keep inputs or pass an empty list to clear them. Use handoff for another department.")
 		fields["requirements"] = workRequirementsSchema()
 		fields["constraints"] = taskConstraintsSchema()
 		fields["writes"] = map[string]any{"type": "array", "items": map[string]string{"type": "string"}}

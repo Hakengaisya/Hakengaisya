@@ -30,6 +30,22 @@ test("an upcoming hold opens only an eligible task in the current channel", () =
 });
 
 const plan = { title:"Review proof", worker:"W", department:"D1", listening:true, reason:"ready" };
+test("a prepared prerequisite opens only its active input in the same department", () => {
+  const dependent = {...draft, reason:"input_pending"};
+  assert.equal(describePlan(dependent).label, "Waiting for input");
+  assert.equal(describePlan(dependent).ready, false);
+  for (const state of ["queued","assigned","working","review"]) {
+    assert.equal(blockerTarget("print",dependent,[{...held,state}])?.id,"T3");
+  }
+  assert.equal(blockerTarget("print",dependent,[{...held,department:"D2"}]),undefined);
+  for (const state of ["accepted","cancelled","stopping"]) {
+    assert.equal(blockerTarget("print",dependent,[{...held,state}]),undefined);
+  }
+  const retired = {...dependent,reason:"input_retired"};
+  assert.equal(blockerTarget("print",retired,[held]),undefined);
+  assert.equal(describePlan(retired).label,"Input unavailable");
+});
+
 test("incoming briefs separate readiness from listening and start authority", () => {
   assert.equal(describePlan({...plan,listening:false}).ready,true);
   assert.match(describePlan(plan).hint,/must still start/);
