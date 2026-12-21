@@ -107,6 +107,13 @@ func (q plannerQueue) first(board *taskBoard) domain.Continuation {
 	return q.priority
 }
 
+func (q plannerQueue) stillWaiting(board *taskBoard, step domain.Continuation) bool {
+	return slices.ContainsFunc(q.waiting, func(i int) bool {
+		j := &board.Jobs[i]
+		return j.ID == step.Task && j.Version == step.Version
+	})
+}
+
 func queueRoster(members []domain.Member) map[string]domain.Member {
 	out := make(map[string]domain.Member, len(members))
 	for _, m := range members {

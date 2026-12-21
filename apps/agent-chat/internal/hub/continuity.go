@@ -420,13 +420,15 @@ func (s *Service) continueWork(ctx context.Context, room, id, session string, ad
 			return next, nil
 		}
 	}
-	if blocker.Action != "" {
-		return blocker, nil
-	}
 	if len(queue.waiting) != 0 {
-		queued := queue.first(board)
-		queued.Room, queued.PlanID = room, out.PlanID
-		return queued, nil
+		if blocker.Action == "" {
+			blocker = queue.first(board)
+			blocker.Room, blocker.PlanID = room, out.PlanID
+		}
+		if fallback.Action == "dispatch_existing" {
+			return blocker, nil
+		}
+		return s.withPlanningOptions(ctx, blocker, id, session, filter)
 	}
 	if fallback.Action == "dispatch_existing" {
 		return fallback, nil
@@ -485,7 +487,7 @@ func (s *Service) planningOptions(ctx context.Context, filter planningFilter) ([
 	return options, nil
 }
 
-// A held brief keeps its reason and identity. Other candidates still require a separately scoped plan.
+// Planning suggestions cannot replace the lead's current work or authorize a dispatch.
 func (s *Service) withPlanningOptions(ctx context.Context, out domain.Continuation, id, session string, filter planningFilter) (domain.Continuation, error) {
 	options, err := s.planningOptions(ctx, filter)
 	if err != nil {
@@ -500,7 +502,14 @@ func (s *Service) withPlanningOptions(ctx context.Context, out domain.Continuati
 	}
 	if existing := queue.first(board); existing.Action != "" {
 		existing.Room, existing.PlanID = out.Room, out.PlanID
-		return existing, nil
+		if queue.priority.Action != "" {
+			return existing, nil
+		}
+		if !queue.stillWaiting(board, out) {
+			out = existing
+		}
+	} else if out.Reason == "queued" {
+		return domain.Continuation{Room: out.Room, Action: "held", Reason: "refresh_before_retry"}, nil
 	}
 	out.Candidates = options
 	if out.Action == "idle" && len(out.Candidates) > 0 {

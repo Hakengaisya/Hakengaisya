@@ -3401,12 +3401,20 @@ test('a quiet lead keeps actionable work first but a sibling without executors c
     result: 'Captions',
     evidence: 'Proof',
   });
+  const sourceOption = (
+    await lead.tool('update_roadmap', {
+      room: prepare.source_room,
+      changes: [{ op: 'add', title: 'New brief' }],
+    })
+  ).items.at(-1);
+  assert.ok(sourceOption);
   const reserved = await hub.owner();
   assert.equal((await preview(lead.token)).task, offer.id);
   assert.equal((await lead.tool('continue_work', inspect)).task, offer.id);
   const gated = await lead.tool('continue_work', { ...inspect, op: 'advance' });
   assert.equal(gated.task, offer.id);
   assert.equal(gated.version, offer.version);
+  assert.equal(gated.candidates, undefined);
   assert.equal((await wait(lead, true)).continuation.task, offer.id);
   assert.equal((await hub.owner()).revision, reserved.revision);
   assert.equal((await lead.tool('read_roadmap', { room: todo })).items.length, 0);
@@ -3435,7 +3443,93 @@ test('a quiet lead keeps actionable work first but a sibling without executors c
   assert.equal(board.board.jobs.find((j) => j.id === underReview)?.state, 'review');
   const fallback = await planner.tool('continue_work', { ...inspect, op: 'advance' });
   assert.equal(fallback.task, queued);
+  assert.equal(fallback.candidates?.[0]?.item, sourceOption.id);
   assert.equal((await hub.owner()).revision, board.revision);
+});
+
+test('roadmap options survive an unstaffed queue without bypassing a live handoff or creating work', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-queue-options-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const { lead, worker, prepare, source, item, wait, todo } = await continuationProject(hub);
+  const team = (
+    await lead.act({ op: 'department', title: 'Copy', member: lead.member, capacity: 1 })
+  ).receipt?.id;
+  assert.ok(team);
+  const access = (
+    await hub.request<{ self: { id: string } }>('directory', 'GET', undefined, lead.token)
+  ).self.id;
+  const roles = ['plan', 'dispatch', 'review'];
+  const group = await hub.request<{ id: string; revision: number }>('groups', 'POST', {
+    server_id: 'home',
+    name: 'Manager',
+    color: 'blue',
+    work: roles,
+    access_ids: [access],
+  });
+  const queued = (
+    await lead.act({
+      op: 'create',
+      department: team,
+      title: 'Edit notes',
+      acceptance: 'OK',
+      writes: ['text'],
+    })
+  ).receipt?.id;
+  assert.ok(queued);
+  const inspect = { op: 'inspect', member_id: lead.member };
+  const peek = (extra: object = {}) => lead.tool('continue_work', { ...inspect, ...extra });
+  const before = await hub.owner();
+  const first = await peek();
+  assert.equal(first.task, queued);
+  assert.equal(first.version, 1);
+  assert.equal(first.action, 'dispatch_existing');
+  assert.equal(first.candidates.length, 1);
+  assert.equal(first.candidates[0].item, item.id);
+  assert.equal(first.candidates[0].needs_scope, true);
+  assert.equal(first.candidates[0].steps[0].title, 'Read the proof');
+  assert.deepEqual((await lead.inbox()).continuation, first);
+  assert.deepEqual(
+    await peek({ source_room: source, item: item.id, expected_updated_at: item.updated_at }),
+    first,
+  );
+  assert.equal((await peek({ source_room: todo })).candidates, undefined);
+  assert.equal(
+    (
+      await peek({
+        source_room: source,
+        item: item.id,
+        expected_updated_at: '2001-01-01T00:00:00Z',
+      })
+    ).candidates,
+    undefined,
+  );
+  assert.deepEqual((await wait(lead, true)).continuation, first);
+  await hub.request(`rooms/${source}`, 'PATCH', { paused: true });
+  assert.equal((await peek()).candidates, undefined);
+  await hub.request(`rooms/${source}`, 'PATCH', { paused: false });
+  const enabled = await hub.request<{ id: string; revision: number }>(
+    `groups/${group.id}`,
+    'PATCH',
+    { ...group, work: [...roles, 'execute'] },
+  );
+  assert.equal((await peek()).candidates, undefined);
+  await hub.request(`groups/${group.id}`, 'PATCH', { ...enabled, work: roles });
+  assert.equal((await hub.owner()).revision, before.revision);
+  assert.equal((await lead.tool('read_roadmap', { room: todo })).items.length, 0);
+  await hub.stop();
+  hub = await launch(db);
+  const planner = await hub.join('Planner', lead.token);
+  await hub.join('Reviewer', worker.token);
+  assert.deepEqual((await wait(planner, true)).continuation, first);
+  const ready = await planner.tool('continue_work', prepare);
+  const step = (await wait(planner, true)).continuation;
+  assert.equal(step.action, 'assigned');
+  assert.equal(step.plan_id, ready.plan_id);
+  assert.equal((await planner.tool('read_roadmap', { room: todo })).items.length, 1);
+  assert.equal((await hub.owner()).board.jobs.find((j) => j.id === queued)?.version, 1);
 });
 
 test('a quiet wait surfaces independent planning options without replacing a held brief', {

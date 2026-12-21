@@ -1570,6 +1570,53 @@ func TestInspectWorkRespectsChecklistScope(t *testing.T) {
 	check(lookup, false)
 }
 
+func TestUnstaffedQueueOptionsKeepTheTaskAndChatPosition(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	owner := context.Background()
+	change, _ := json.Marshal(map[string]any{"op": "create", "title": "Unstaffed work", "department": b.Department, "acceptance": "Check", "writes": []string{}})
+	job, err := h.svc.CompanyAction(ctx, b.Room, b.MemberID, "lead", false, change)
+	if err != nil {
+		t.Fatal(err)
+	}
+	access := domain.Scope(ctx)
+	roles := []string{domain.WorkPlan, domain.WorkDispatch}
+	if _, err = h.svc.SaveGroup(owner, "", domain.AccessGroup{ServerID: "home", Tag: domain.Tag{Name: "Managers"}, Work: &roles, AccessIDs: []string{access.ID}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.svc.SetStatus(owner, b.Room, b.Worker, domain.StatusOffline); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", false); err == nil {
+		t.Fatal("stale grant read candidates")
+	}
+	fresh, err := h.svc.ResolveAccess(owner, access.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx = domain.WithAccess(owner, fresh)
+	before := h.member(b.Room, b.MemberID)
+	for _, advance := range []bool{false, true, true} {
+		step, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", advance)
+		if err != nil || step.Action != "dispatch_existing" || step.Task != job.Receipt.ID || step.Version != job.Receipt.Version ||
+			len(step.Candidates) != 1 || step.Candidates[0].Item != b.Item || !step.Candidates[0].NeedsScope {
+			t.Fatalf("lost queue or options: %+v %v", step, err)
+		}
+	}
+	after := h.member(b.Room, b.MemberID)
+	if before.LastReadSeq != after.LastReadSeq || before.LastDeliveredSeq != after.LastDeliveredSeq {
+		t.Fatal("inspecting options moved chat")
+	}
+	if _, err = h.svc.UpdateRoom(owner, b.Room, domain.UpdateRoomInput{Paused: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if step, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", true); err != nil || len(step.Candidates) != 0 || step.Reason != "channel_held" {
+		t.Fatalf("paused queue returned options: %+v %v", step, err)
+	}
+	if items, err := h.svc.Roadmap(ctx, b.TodoRoom); err != nil || len(items) > 0 {
+		t.Fatal("planning created a Todo")
+	}
+}
+
 func TestContinuationRespectsExistingBoardWorkBeforeRefill(t *testing.T) {
 	for _, state := range []string{"queued", "assigned"} {
 		t.Run(state, func(t *testing.T) {

@@ -71,6 +71,14 @@ func TestPlannerQueueSkipsOnlyIndependentUnstaffedWork(t *testing.T) {
 				board.Jobs[2].State = "accepted"
 			}()
 			queue := q()
+			current := queue.first(&board)
+			if !queue.stillWaiting(&board, current) {
+				t.Fatal("lost the current task")
+			}
+			current.Version++
+			if queue.stillWaiting(&board, current) {
+				t.Fatal("carried an old task across a board edit")
+			}
 			if _, blocked := queue.before(&board, p); blocked || len(queue.waiting) != 1 {
 				t.Fatalf("ready sibling blocked: %+v", queue)
 			}
