@@ -3,10 +3,13 @@ import { ArrowDownRight, ChevronDown, Clock3, Pause, Play, Radio, Search, UserRo
 import { request } from "../api/client";
 import { Dialog } from "./Workspace";
 import { PlanComparison } from "./AssignmentEvidence";
+import { ComparePlanGoals } from "./WorkComparison";
+import type { Goal } from "./ProjectGoal";
 import { blockerTarget, currentPlan, currentTodo, type OwnerTodo, describePlan, earlierPlanGoal, filterPlans, retiredPlan, validPlanMove, type PlanFilter, type PlanMove, type Replacement, type OwnerPlan, type InputJob, type BlockerTarget, type Upcoming } from "../upcomingWork";
 import "../styles/upcoming-work.css";
 
-export function UpcomingWork({ room, refresh, name, team, jobs, open, openTodo, owner, revision, candidates, onLoaded }: {
+export function UpcomingWork({ room, refresh, name, team, jobs, goals, open, openTodo, owner, revision, candidates, onLoaded }: {
+  goals?: Goal[];
   openTodo: (slug:string, item:string, title:string) => boolean;
   onLoaded: () => void;
   revision: number; candidates: (department: string) => Replacement[];
@@ -195,6 +198,9 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, openTodo, 
             <small>{department} · {worker}</small>
             <strong>{item.title}</strong>
             {goal && <small className="upcoming-goal">{goal}</small>}
+            {goal && goals && <ComparePlanGoals key={JSON.stringify([room,item.title,item.worker,item.department,item.goal_version,item.current_goal])}
+              history={goals} title={item.title} context={[department,worker,reference].filter(Boolean).join(" · ")}
+              saved={item.goal_version} current={item.current_goal}/>}
             {action && <small className="upcoming-origin">{action.source_title} → {action.todo_title}</small>}
             {reference && <small>Reference {reference}</small>}
             {item.listening && <small className="upcoming-listener"><Radio size={13}/> Listening</small>}

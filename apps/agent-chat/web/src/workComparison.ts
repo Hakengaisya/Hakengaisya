@@ -1,3 +1,5 @@
+import type { Goal } from "./components/ProjectGoal";
+
 export interface Brief {
   title: string;
   acceptance: string;
@@ -104,11 +106,11 @@ type FieldValue = { value: string; changed: boolean; rule?: { position: number; 
 
 export type WorkPair = {
   left: FieldValue[]; right: FieldValue[]; changed: boolean;
-  label: string; empty: string; paths: boolean; wording?: ReturnType<typeof compareWording>;
+  label: string; empty: string; paths: boolean; ruleLabel?: string; wording?: ReturnType<typeof compareWording>;
 };
 
 // A review identifies a failed rule by its position in the dispatched brief.
-function compareRules(left: string[], right: string[]): WorkPair {
+function compareRules(left: string[], right: string[], label = "Constraints", ruleLabel = "Constraint"): WorkPair {
   function side(lines: string[], other: string[]): FieldValue[] {
     return lines.map((value,i) => {
       const same = other[i] === value;
@@ -117,10 +119,44 @@ function compareRules(left: string[], right: string[]): WorkPair {
     });
   }
   return {
-    label:"Constraints",empty:"None",paths:false,
+    label,ruleLabel,empty:"None",paths:false,
     changed:left.length !== right.length || left.some((value,i) => value !== right[i]),
     left:side(left,right),right:side(right,left),
   };
+}
+
+export function goalPair(history: readonly Goal[] | undefined, saved?: number, current?: number) {
+  if (!history || !saved || !current || !Number.isSafeInteger(saved) || !Number.isSafeInteger(current) ||
+    saved < 1 || saved >= current || history.at(-1)?.version !== current) return;
+  const exact = (id:number) => {
+    const matches = history.filter(goal => goal.version === id);
+    const record = matches[0];
+    if (matches.length !== 1 || !record || !Number.isSafeInteger(record.revision) || record.revision < 1 ||
+        typeof record.objective !== "string" || !record.objective ||
+        (record.reason !== undefined && typeof record.reason !== "string") ||
+        ![record.constraints,record.criteria,record.decisions].every(list =>
+          Array.isArray(list) && list.every(line => typeof line === "string"))) return;
+    return record;
+  };
+  const left = exact(saved);
+  const right = exact(current);
+  if (left && right && left.revision < right.revision) return {left,right};
+  return undefined;
+}
+
+function textPair(label:string,left = "",right = "",empty = "None"): WorkPair {
+  return {label,empty,paths:false,...diffValues(left ? [left] : [],right ? [right] : []),
+    wording:compareWording(left,right)};
+}
+
+export function compareGoals(left: Goal, right: Goal): WorkPair[] {
+  return [
+    textPair("Objective",left.objective,right.objective),
+    compareRules(left.constraints,right.constraints,"Hard constraints"),
+    compareRules(left.criteria,right.criteria,"Acceptance criteria","Criterion"),
+    compareRules(left.decisions,right.decisions,"Approved decisions","Decision"),
+    textPair("Reason for change",left.reason,right.reason,"No reason recorded"),
+  ];
 }
 
 export function compareWork(choice: Comparison, person: (id: string) => string, team: (id: string) => string) {
@@ -132,8 +168,7 @@ export function compareWork(choice: Comparison, person: (id: string) => string, 
   const text = (label: string, left?: string, right?: string, empty?: string) =>
     add(label, left ? [left] : [], right ? [right] : [], empty);
   const prose = (label: string, left = "", right = "", empty = "None") => {
-    rows.push({label,empty,paths:false,...diffValues(left ? [left] : [],right ? [right] : []),
-      wording:compareWording(left,right)});
+    rows.push(textPair(label,left,right,empty));
   };
   const identity = (label: string, left: string, right: string, resolve: (id: string) => string) => {
     const diff = diffValues(left ? [left] : [], right ? [right] : []);

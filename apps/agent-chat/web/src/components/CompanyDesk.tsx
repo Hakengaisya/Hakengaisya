@@ -1288,6 +1288,7 @@ export function CompanyDesk({
           {!room.archived && (owner || (access.plan && access.dispatch && myTeams.length > 0)) && (
             <UpcomingWork owner={owner} key={JSON.stringify([room.slug,owner,self?.id,self?.seats,self?.work])}
               room={room.slug} refresh={refresh + retry + (view?.revision ?? 0)} name={name}
+              goals={owner || (!readonly && self?.role === "lead") ? board.goals : undefined}
               onLoaded={() => pendingJump.current?.settle("plans")}
               openTodo={(slug,item,title) => {
                 if (!rooms.some(r => r.slug === slug && r.server_id === room.server_id && r.channel_type === "roadmap" &&

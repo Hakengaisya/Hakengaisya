@@ -44,8 +44,8 @@
 .upcoming-reset:disabled { visibility: hidden; }
 .upcoming-empty button { font-weight: 600; color: var(--signal-accent); }
 .upcoming-row { display: grid; gap: 16px; grid-template-columns: repeat(2,minmax(0,1fr)); padding: 13px 14px; border-top: 1px solid var(--hairline); }
-.upcoming-row strong { display: block; font-size: 13px; line-height: 1.5; }
-.upcoming-row span { color: var(--gold); font-weight: 580; }
+.upcoming-row > div > strong { display: block; font-size: 13px; line-height: 1.5; }
+.upcoming-row span[data-ready] { color: var(--gold); font-weight: 580; }
 .upcoming-row span[data-ready="true"] { color: var(--mint); }
 .upcoming-row .upcoming-task {
   display: inline-flex;

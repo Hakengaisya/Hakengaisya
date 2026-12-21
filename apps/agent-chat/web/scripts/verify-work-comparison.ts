@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compareWork, compareWording, diffValues, taskComparisons, type WorkRecord } from "../src/workComparison.ts";
+import { goalPair, compareGoals, compareWork, compareWording, diffValues, taskComparisons, type WorkRecord } from "../src/workComparison.ts";
 import { correctionChanges, correctionPairs, type WorkNote } from "../src/workHistory.ts";
 
 const record = { id: 19, room: "lab", channel: "Lab", revision: 2, seq: 15, at: "", action: "accept", actor: "lead", author: "Taylor", title: "Proof" };
@@ -60,6 +60,34 @@ function ticket(id: string, extra: Partial<WorkRecord> = {}): WorkRecord {
 const original = ticket("T3",{state:"accepted",version:4,worker:"one",result:"Proof",evidence:"Checks passed"});
 const old = ticket("T7",{department:"B",state:"cancelled",superseded_by:"T10",from:"T3",worker:"two",version:5});
 const target = ticket("T10",{department:"B",from:"T3",worker:"three",supersedes:{id:"T7",version:2,revision:8}});
+
+test("goal comparison requires two exact visible versions with the current head", () => {
+  const saved={version:1,revision:1,objective:"First edition",constraints:[],criteria:[],decisions:[]};
+  const current={...saved,version:3,revision:8,objective:"Third edition"};
+  assert.deepEqual(goalPair([saved,current],1,3),{left:saved,right:current});
+  for (const list of [undefined,[],[current],[saved],[saved,saved,current],[saved,current,current],
+    [current,saved],[saved,current,{...current,version:4,revision:10}],[saved,{...current,revision:1}],
+    [saved,{...current,objective:""}]]) {
+    assert.equal(goalPair(list,1,3),undefined);
+  }
+  for(const n of [0,1.5,2,3,4,undefined]) assert.equal(goalPair([saved,current],n,3),undefined);
+});
+
+test("goal fields compare numbered entries and preserve the recorded wording", () => {
+  const left={version:2,revision:5,objective:"For staff",constraints:["Keep credits","No loans"],
+    criteria:["Printed","Signed"],decisions:["Digital"],reason:"For staff"};
+  const right={...left,version:3,revision:8,objective:"For visitors",constraints:["Keep credits","No ads"],
+    criteria:["Signed","Printed"],reason:"New readers"};
+  const rows=compareGoals(left,right);
+  assert.deepEqual(rows.filter(r=>r.changed).map(r=>r.label),["Objective","Hard constraints","Acceptance criteria","Reason for change"]);
+  assert.equal(rows[0]?.wording?.right.filter(p=>p.changed).map(p=>p.value).join(""),"visitors");
+  assert.equal(rows[1]?.right[1]?.rule?.other,undefined);
+  assert.equal(rows[2]?.ruleLabel,"Criterion");
+  assert.equal(rows[2]?.right[0]?.rule?.other,2);
+  assert.equal(rows[3]?.changed,false);
+  assert.equal(rows[4]?.right[0]?.value,"New readers");
+  assert.equal(compareGoals(left,left).some(r=>r.changed),false);
+});
 
 test("a revised handoff has two distinct sources on the current board", () => {
   const choices = taskComparisons(target,[original,old,target]);
