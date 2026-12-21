@@ -44,21 +44,32 @@ func (s *Service) plannerAccess(ctx context.Context, room, id, session string) (
 }
 
 func (s *Service) planningSeat(ctx context.Context, room, id, session string) (domain.Room, *taskBoard, error) {
+	r, board, _, err := s.planningView(ctx, room, id, session)
+	return r, board, err
+}
+
+func (s *Service) planningView(ctx context.Context, room, id, session string) (domain.Room, *taskBoard, map[string][]string, error) {
 	var empty domain.Room
 	r, err := s.plannerAccess(ctx, room, id, session)
 	if err != nil {
-		return empty, nil, err
+		return empty, nil, nil, err
 	}
-	board, err := (&boards{s: s}).get(ctx, room)
+	view, err := s.store.Company(ctx, room)
 	if err != nil {
-		return empty, nil, err
+		return empty, nil, nil, err
+	}
+	var board taskBoard
+	if len(view.Board) > 0 {
+		if err = json.Unmarshal(view.Board, &board); err != nil {
+			return empty, nil, nil, err
+		}
 	}
 	for _, d := range board.Departments {
 		if d.Lead == id {
-			return r, board, nil
+			return r, &board, view.WorkRoles, nil
 		}
 	}
-	return empty, nil, planProblem("Only this department's lead can prepare its next assignment.")
+	return empty, nil, nil, planProblem("Only this department's lead can prepare its next assignment.")
 }
 
 func leadCanAssign(board *taskBoard, b domain.WorkBrief) bool {
@@ -354,7 +365,7 @@ func (s *Service) InspectWork(ctx context.Context, b domain.WorkBrief, session s
 }
 
 func (s *Service) continueWork(ctx context.Context, room, id, session string, advance bool, filter planningFilter) (domain.Continuation, error) {
-	r, board, err := s.planningSeat(ctx, room, id, session)
+	r, board, queue, err := s.plannerWork(ctx, room, id, session)
 	if err != nil {
 		return domain.Continuation{}, err
 	}
@@ -369,13 +380,21 @@ func (s *Service) continueWork(ctx context.Context, room, id, session string, ad
 	if len(plans) > 0 {
 		out.PlanID = plans[0].PlanID
 	}
-	if current, ok := boardPriority(board, id); ok {
+	if current := queue.priority; current.Action != "" {
 		current.Room, current.PlanID = room, out.PlanID
 		return current, nil
 	}
-	var fallback domain.Continuation
+	var fallback, blocker domain.Continuation
 	blockedLists := make(map[string]bool)
 	for _, p := range plans {
+		if prior, blocked := queue.before(board, p); blocked {
+			if blocker.Action == "" {
+				blocker = prior
+				blocker.PlanID = p.PlanID
+				blocker.Room = room
+			}
+			continue
+		}
 		if blockedLists[p.TodoRoom] {
 			continue
 		}
@@ -400,6 +419,14 @@ func (s *Service) continueWork(ctx context.Context, room, id, session string, ad
 		default:
 			return next, nil
 		}
+	}
+	if blocker.Action != "" {
+		return blocker, nil
+	}
+	if len(queue.waiting) != 0 {
+		queued := queue.first(board)
+		queued.Room, queued.PlanID = room, out.PlanID
+		return queued, nil
 	}
 	if fallback.Action == "dispatch_existing" {
 		return fallback, nil
@@ -464,14 +491,14 @@ func (s *Service) withPlanningOptions(ctx context.Context, out domain.Continuati
 	if err != nil {
 		return domain.Continuation{}, err
 	}
-	current, board, err := s.planningSeat(ctx, out.Room, id, session)
+	current, board, queue, err := s.plannerWork(ctx, out.Room, id, session)
 	if err != nil {
 		return domain.Continuation{}, err
 	}
 	if roomHeld(current) {
 		return domain.Continuation{Room: out.Room, Action: "held", Reason: "channel_held"}, nil
 	}
-	if existing, ok := boardPriority(board, id); ok {
+	if existing := queue.first(board); existing.Action != "" {
 		existing.Room, existing.PlanID = out.Room, out.PlanID
 		return existing, nil
 	}
@@ -503,7 +530,11 @@ func employeeHold(tb *taskBoard, id string, worker domain.Member, roles map[stri
 	if tb.occupiedSeats()[id] {
 		return "worker_busy"
 	}
-	if worker.MemberID != id || worker.IsHuman || worker.Removed || worker.Muted || worker.Status == domain.StatusOffline || managedClient(worker.ClientType) {
+	return executionHold(id, worker, roles)
+}
+
+func executionHold(id string, worker domain.Member, roles map[string][]string) string {
+	if id == "" || worker.MemberID != id || worker.IsHuman || worker.Removed || worker.Muted || worker.Status == domain.StatusOffline || managedClient(worker.ClientType) {
 		return "worker_unavailable"
 	}
 	if assigned, ok := roles[id]; ok && !slices.Contains(assigned, domain.WorkExecute) {
@@ -529,24 +560,6 @@ func workerHold(tb *taskBoard, p domain.PreparedWork, worker domain.Member, role
 		return "write_conflict", conflict
 	}
 	return "", ""
-}
-
-func boardPriority(board *taskBoard, id string) (domain.Continuation, bool) {
-	for _, j := range board.Jobs {
-		if j.Worker == id && (j.State == "working" || j.State == "assigned" || j.State == "stopping") {
-			return domain.Continuation{Action: "current", Reason: j.State, Task: j.ID, Version: j.Version}, true
-		}
-	}
-	holds := board.queueStatus()
-	for _, j := range board.Jobs {
-		lead, _, _ := board.department(j.Department)
-		if j.State == "queued" && lead == id {
-			if _, held := holds[j.ID]; !held {
-				return domain.Continuation{Action: "dispatch_existing", Reason: "queued", Task: j.ID, Version: j.Version}, true
-			}
-		}
-	}
-	return domain.Continuation{}, false
 }
 
 func canPreviewWork(a *domain.Access, room domain.Room) bool {
@@ -706,6 +719,7 @@ func (s *Service) planSummariesForBoard(ctx context.Context, room domain.Room, v
 	for _, m := range members {
 		roster[m.MemberID] = s.withListener(m)
 	}
+	queues := make(map[string]plannerQueue)
 	out := make([]domain.PlanSummary, 0, len(plans))
 	for _, row := range plans {
 		p := row.Plan
@@ -731,7 +745,12 @@ func (s *Service) planSummariesForBoard(ctx context.Context, room domain.Room, v
 		case planning.MemberID == "" || planning.Muted || planning.Status == domain.StatusOffline || planning.MCPSessionID == "":
 			item.Reason = "planner_offline"
 		default:
-			if prior, ok := boardPriority(board, p.MemberID); ok {
+			queue, seen := queues[p.MemberID]
+			if !seen {
+				queue = inspectQueue(board, p.MemberID, roster, view.WorkRoles)
+				queues[p.MemberID] = queue
+			}
+			if prior, ok := queue.before(board, p); ok {
 				item.Reason, item.Task = "planner_busy", prior.Task
 				if prior.Action == "dispatch_existing" {
 					item.Reason = "queued"

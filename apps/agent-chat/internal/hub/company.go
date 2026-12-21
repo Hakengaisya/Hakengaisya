@@ -597,12 +597,9 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 			if conflict := reservedBy(&snapshot, source.Prepared.Writes); conflict != "" {
 				return empty, planProblem("Work scope reserved by " + conflict + ".")
 			}
-			for _, j := range snapshot.Jobs {
-				if j.State == "queued" && j.Department == source.Prepared.Department {
-					if _, held := snapshot.queueStatus()[j.ID]; !held {
-						return empty, planProblem("Dispatch the existing queued task first.")
-					}
-				}
+			queue := inspectQueue(&snapshot, source.Prepared.MemberID, queueRoster(members), view.WorkRoles)
+			if _, blocked := queue.before(&snapshot, *source.Prepared); blocked {
+				return empty, planProblem("Check existing work before dispatching this plan.")
 			}
 		}
 		if origin.Op == "follow_up" {

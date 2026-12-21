@@ -3280,6 +3280,135 @@ test('planning suggestions keep checklist order across a first wait and reconnec
   assert.equal((await planner.tool('read_roadmap', { room: source })).items[0].id, prepare.item);
 });
 
+test('a quiet lead keeps actionable work first but a sibling without executors cannot starve a ready plan', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-queue-priority-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const { lead, worker, prepare, wait, todo } = await continuationProject(hub);
+  const empty = (
+    await lead.act({ op: 'department', title: 'Text', member: lead.member, capacity: 1 })
+  ).receipt?.id;
+  assert.ok(empty);
+  const seat = (
+    await hub.request<{ self: { id: string } }>('directory', 'GET', undefined, lead.token)
+  ).self.id;
+  const roles = ['plan', 'dispatch', 'review'];
+  const group = await hub.request<{ id: string; revision: number }>('groups', 'POST', {
+    server_id: 'home',
+    name: 'Planning only',
+    color: 'blue',
+    work: roles,
+    access_ids: [seat],
+  });
+  const queued = (
+    await lead.act({
+      op: 'create',
+      title: 'Edit pages',
+      acceptance: 'Proof',
+      writes: ['copy'],
+      department: empty,
+    })
+  ).receipt?.id;
+  assert.ok(queued);
+  const draft = { ...prepare, writes: ['art'] };
+  const saved = await lead.tool('continue_work', draft);
+  const inspect = { op: 'inspect', member_id: lead.member };
+  const preview = async (key: string) =>
+    (
+      await hub.request<{ items: { reason: string; task?: string }[] }>(
+        'rooms/general/upcoming-work',
+        'GET',
+        undefined,
+        key,
+      )
+    ).items[0];
+  assert.equal((await lead.tool('continue_work', inspect)).action, 'advance');
+  assert.equal((await preview(lead.token)).reason, 'ready');
+  assert.equal((await preview('local-company-owner')).reason, 'ready');
+  const active = await hub.request<{ id: string; revision: number }>(
+    `groups/${group.id}`,
+    'PATCH',
+    { ...group, work: [...roles, 'execute'] },
+  );
+  assert.equal((await lead.tool('continue_work', { ...inspect, op: 'advance' })).task, queued);
+  assert.equal((await preview(lead.token)).task, queued);
+  await hub.request(`groups/${group.id}`, 'PATCH', { ...active, work: roles });
+  const extra = await hub.invite('Editor', 'worker');
+  await lead.act({ op: 'staff', department: empty, member: extra.member });
+  assert.equal((await lead.tool('continue_work', inspect)).task, queued);
+  await extra.tool('set_status', { member_id: extra.member, status: 'offline' });
+  assert.equal((await lead.tool('continue_work', inspect)).action, 'advance');
+  const overlap = (
+    await lead.act({
+      op: 'create',
+      title: 'Check figures',
+      acceptance: 'Print',
+      department: empty,
+      writes: ['art/figures'],
+    })
+  ).receipt?.id;
+  assert.ok(overlap);
+  assert.equal((await preview(lead.token)).task, overlap);
+  const conflict = await lead.tool('continue_work', { ...inspect, op: 'advance' });
+  assert.equal(conflict.action, 'dispatch_existing');
+  assert.equal(conflict.task, overlap);
+  assert.equal((await lead.tool('read_roadmap', { room: todo })).items.length, 0);
+  await lead.act({ op: 'cancel', id: overlap, version: 1, note: 'Remove overlap' });
+  const input = (
+    await lead.act({
+      op: 'create',
+      title: 'Prepare proof',
+      acceptance: 'File',
+      department: prepare.department,
+      writes: [],
+      worker: worker.member,
+    })
+  ).receipt?.id;
+  assert.ok(input);
+  await worker.act({ op: 'start', id: input, version: 1 });
+  await worker.act({ op: 'submit', id: input, version: 2, result: 'Proof', evidence: 'OK' });
+  await lead.act({ op: 'accept', id: input, version: 3, note: 'OK', evidence: 'Checked' });
+  const handoff = await lead.act({
+    op: 'handoff',
+    id: input,
+    version: 4,
+    department: empty,
+    title: 'Check proof',
+    acceptance: 'Review',
+    writes: [],
+  });
+  const offer = handoff.board.jobs.at(-1);
+  assert.ok(offer);
+  assert.equal((await preview(lead.token)).task, offer.id);
+  assert.equal((await lead.tool('continue_work', { ...inspect, op: 'advance' })).task, offer.id);
+  await lead.act({ op: 'offer_handoff', id: offer.id, version: offer.version });
+  assert.equal((await preview(lead.token)).reason, 'ready');
+  const before = await hub.owner();
+  await hub.stop();
+  hub = await launch(db);
+  const planner = await hub.join('Planner', lead.token);
+  const employee = await hub.join('Reviewer', worker.token);
+  assert.equal((await planner.tool('continue_work', inspect)).action, 'advance');
+  assert.equal((await preview(lead.token)).reason, 'ready');
+  assert.equal((await hub.owner()).revision, before.revision);
+  const step = (await wait(planner, true)).continuation;
+  assert.equal(step.plan_id, saved.plan_id);
+  assert.equal(step.action, 'assigned');
+  const board = await hub.owner();
+  assert.deepEqual(
+    board.board.jobs.find((j) => j.id === queued),
+    before.board.jobs.find((j) => j.id === queued),
+  );
+  assert.equal(board.board.jobs.find((j) => j.id === step.task)?.worker, employee.member);
+  assert.equal(board.board.jobs.find((j) => j.id === step.task)?.state, 'assigned');
+  assert.equal((await planner.tool('read_roadmap', { room: todo })).items.length, 1);
+  const fallback = await planner.tool('continue_work', { ...inspect, op: 'advance' });
+  assert.equal(fallback.task, queued);
+  assert.equal((await hub.owner()).revision, board.revision);
+});
+
 test('a quiet wait surfaces independent planning options without replacing a held brief', {
   timeout: 30000,
 }, async (t) => {

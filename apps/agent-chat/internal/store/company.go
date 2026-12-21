@@ -202,6 +202,10 @@ func commitCompany(ctx context.Context, tx *sql.Tx, slug string, actor domain.Me
 	if archived || c.Revision != revision+1 || (!actor.IsHuman && !c.Runner && actor.Status == domain.StatusOffline) {
 		return companyConflict()
 	}
+	// A newly available seat can restore priority to an older queued assignment.
+	if c.Source != nil && c.Source.Prepared != nil && len(members) != len(c.Roster) {
+		return companyConflict()
+	}
 	for _, expected := range c.Roster {
 		found := false
 		for _, m := range members {
