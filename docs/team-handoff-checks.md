@@ -369,6 +369,27 @@ The test opens a private temporary database and five invited MCP sessions. The o
 
 This exercises actual Hub requests, policy decisions, SQLite persistence and file checks. The driver stands in for model clients. A passing run supplies no model timing, token savings or human approval.
 
+### Verify goal changes and correction costs across two departments
+
+Run the second exercise against the integrated build.
+
+```sh
+node --test --test-name-pattern="a two-team goal change" tests/company-room.e2e.ts
+```
+
+Four invited MCP sessions work in two departments. The owner revises the index and goal together. The other employee keeps the original paper check, dispatch and goal v1 while the first department stops its writes. After the Hub restarts, the original lead reviews the saved brief and explicitly selects the new index. The next quiet check waits for its acceptance before creating one linked Todo. The direct lead returns the proof against its second constraint. The next dispatch carries the exact criterion and evidence. Only the receiving lead or owner may place the handoff with a printing employee.
+
+The fixture reports these synthetic measurements to check accounting per accepted result. The corrected proof includes both submissions.
+
+| Delivery | Submissions | Input tokens | Reported seconds |
+| --- | ---: | ---: | ---: |
+| Replacement index | 1 | 450 | 10 |
+| Corrected proof | 2 | 1,000 | 25 |
+| Unchanged paper check | 1 | 550 | 13 |
+| Printing handoff | 1 | 400 | 9 |
+
+No cost is reported. These measurements verify attribution and retry totals only. Model timing, real session reuse, cost savings and owner acceptance remain unverified.
+
 ## D44 · Recover a missed Work notice
 
 Use a disposable Hub and simulated runners. Lose a timer after committing an assignment. Check that a disabled loop leaves it untouched and concurrent checks claim one undelivered notice. Reopen the store, inspect the receipt and compare the worker's task version and read positions. A simulated process start alone does not complete work.

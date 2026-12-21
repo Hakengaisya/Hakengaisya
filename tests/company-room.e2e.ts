@@ -7711,6 +7711,252 @@ test('queued work shared by parent and Lead has one receipt and supports self-as
   assert.equal(history?.[1].reviewer, lead.member);
 });
 
+test('a two-team goal change keeps the other dispatch and delivers only corrected evidence', {
+  timeout: 40000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-two-teams-')), 'work.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const { lead, worker, prepare, todo, wait } = await continuationProject(hub);
+  const printLead = await hub.invite('Print lead');
+  const printer = await hub.invite('Printer', 'worker');
+  const print = (
+    await lead.act({ op: 'department', member: printLead.member, title: 'Printing', capacity: 1 })
+  ).receipt?.id;
+  assert.ok(print);
+  await printLead.act({ op: 'staff', department: print, member: printer.member });
+  const proof = {
+    title: 'Make index',
+    acceptance: 'Match proof',
+    department: prepare.department,
+    worker: worker.member,
+    writes: ['index'],
+  };
+  const root = (await lead.act({ op: 'create', ...proof })).receipt?.id;
+  const control = (
+    await printLead.act({
+      op: 'create',
+      title: 'Check paper',
+      acceptance: 'Stock verified',
+      department: print,
+      worker: printer.member,
+      writes: ['stock'],
+    })
+  ).receipt?.id;
+  assert.ok(root && control);
+  const [left, right] = await Promise.all([
+    worker.act({ op: 'start', id: root, version: 1 }),
+    printer.act({ op: 'start', id: control, version: 1 }),
+  ]);
+  assert.ok(left.dispatch && right.dispatch);
+  const running = right.dispatch;
+  const unchanged = async (seat: Pick<typeof printer, 'inbox'>) => {
+    const active = (await seat.inbox()).items.find((j: { id: string }) => j.id === control);
+    assert.equal(active.version, 2);
+    assert.equal(active.goal_version, 1);
+    assert.deepEqual(active.dispatch, running);
+    const job = (await hub.owner()).board.jobs.find((j) => j.id === control);
+    assert.equal(job?.state, 'working');
+    assert.equal(job.worker, printer.member);
+    assert.equal(job.version, 2);
+  };
+  const checks = ['Match the signed copy', 'Include page 42'];
+  const scheduled = await lead.tool('continue_work', {
+    ...prepare,
+    depends_on: [root],
+    constraints: checks,
+    writes: ['proof'],
+  });
+  const edit = await hub.owner({
+    op: 'revise',
+    ...proof,
+    id: root,
+    version: 2,
+    title: 'Make bilingual index',
+    goal: {
+      version: 1,
+      objective: 'Publish the bilingual catalog',
+      reason: 'New edition',
+      constraints: ['Keep drafts local'],
+      criteria: ['Both languages present'],
+      decisions: ['Use approved page order'],
+    },
+  });
+  assert.equal(edit.board.jobs.find((j) => j.id === root)?.state, 'stopping');
+  await unchanged(printer);
+  const stale = { op: 'submit', id: root, version: 2, result: 'Obsolete', evidence: 'Old pages' };
+  await assert.rejects(worker.act(stale), /task changed/);
+  const stopping = await lead.tool('continue_work', {
+    op: 'inputs',
+    member_id: lead.member,
+    plan_id: scheduled.plan_id,
+  });
+  assert.equal(stopping.inputs[0].state, 'stopping');
+  assert.equal(stopping.inputs[0].replacement, undefined);
+  const release = { op: 'stopped', id: root, version: 3, evidence: 'Index writes closed' };
+  await assert.rejects(printer.act(release), /assigned employee/);
+  const replaced = await worker.act(release);
+  const latest = replaced.board.jobs.at(-1);
+  assert.ok(latest && latest.supersedes?.id === root);
+  assert.equal(latest.worker, worker.member);
+  assert.equal(latest.reuse, true);
+  await unchanged(printer);
+  await hub.stop();
+  hub = await launch(db);
+  const [manager, editor, receiver, operator] = await Promise.all([
+    hub.join('Planner', lead.token),
+    hub.join('Reviewer', worker.token),
+    hub.join('Print lead', printLead.token),
+    hub.join('Printer', printer.token),
+  ]);
+  await unchanged(operator);
+  await assert.rejects(editor.act(stale), /task changed|closed/);
+  const plan = { member_id: manager.member, plan_id: scheduled.plan_id };
+  const reviewed = await manager.tool('continue_work', { ...plan, op: 'brief' });
+  const input = await manager.tool('continue_work', { ...plan, op: 'inputs' });
+  assert.equal(reviewed.revision, input.revision);
+  assert.equal(reviewed.current_goal, 2);
+  assert.equal(reviewed.goal_version, 1);
+  assert.equal(input.inputs[0].replacement.id, latest.id);
+  await assert.rejects(
+    receiver.tool('continue_work', { op: 'brief', ...plan, member_id: receiver.member }),
+  );
+  const confirmed = await manager.tool('continue_work', {
+    op: 'confirm_goal',
+    member_id: manager.member,
+    reviewed,
+    input_changes: [{ retired: root, replacement: latest.id }],
+  });
+  const blocked = (await wait(manager, true)).continuation;
+  assert.equal(blocked.reason, 'input_pending');
+  assert.equal(blocked.task, latest.id);
+  assert.equal((await manager.tool('read_roadmap', { room: todo })).items.length, 0);
+  const restarted = await editor.act({ op: 'start', id: latest.id, version: 1 });
+  assert.notEqual(restarted.dispatch?.run_id, left.dispatch.run_id);
+  assert.equal(restarted.dispatch?.actor_context, left.dispatch.actor_context);
+  assert.equal(restarted.receipt?.goal_version, 2);
+  assert.ok(!JSON.stringify(restarted.dispatch).includes('Keep drafts local'));
+  const submit = async (
+    seat: typeof editor,
+    id: string,
+    version: number,
+    result: string,
+    tokens: number,
+    seconds: number,
+  ) => {
+    await seat.act({
+      op: 'submit',
+      id,
+      version,
+      result,
+      evidence: 'Fixture checks',
+      usage: {
+        input_tokens: tokens,
+        output_tokens: 30,
+        wall_seconds: seconds,
+      },
+    });
+  };
+  const accept = (seat: typeof manager, id: string, version: number) =>
+    seat.act({ op: 'accept', id, version, note: 'Pass', evidence: 'Reviewed proof' });
+  await submit(editor, latest.id, 2, 'New index', 450, 10);
+  await assert.rejects(accept(editor, latest.id, 3));
+  await accept(manager, latest.id, 3);
+  const work = (await wait(manager, true)).continuation;
+  assert.equal(work.plan_id, confirmed.plan_id);
+  assert.equal(work.action, 'assigned');
+  const id = work.task;
+  const start = await editor.act({ op: 'start', id, version: 1 });
+  assert.deepEqual(start.dispatch?.constraints, checks);
+  assert.deepEqual(start.dispatch?.inputs.find((i) => i.id === 'accepted_inputs')?.external, [
+    {
+      task: latest.id,
+      version: 4,
+      goal_version: 2,
+      reference: 'New index',
+      evidence: 'Fixture checks',
+    },
+  ]);
+  await submit(editor, id, 2, 'Partial proof', 700, 18);
+  await manager.act({
+    op: 'return',
+    id,
+    version: 3,
+    failed_constraint: 1,
+    note: 'Incomplete',
+    evidence: 'Missing page 42',
+  });
+  await manager.act({ op: 'assign', id, version: 4, worker: editor.member });
+  const retry = await editor.act({ op: 'start', id, version: 5 });
+  const correction = retry.dispatch?.inputs.find((i) => i.id === 'correction')?.external as {
+    criterion: string;
+    evidence: string;
+  };
+  assert.equal(correction.criterion, checks[1]);
+  assert.equal(correction.evidence, 'Missing page 42');
+  await submit(editor, id, 6, 'Complete proof', 300, 7);
+  await accept(manager, id, 7);
+  await unchanged(operator);
+  const handoff = {
+    op: 'handoff',
+    id,
+    version: 8,
+    department: print,
+    goal_version: 2,
+    title: 'Check printed proof',
+    acceptance: 'Matches catalog',
+    writes: [],
+  };
+  await assert.rejects(manager.act({ ...handoff, goal_version: 1 }), /goal changed/);
+  await assert.rejects(manager.act({ ...handoff, worker: operator.member }), /receiving lead/);
+  const received = (await manager.act(handoff)).board.jobs.at(-1);
+  assert.ok(received && received.from === id);
+  assert.equal(received.source, 'Complete proof');
+  assert.equal(received.state, 'queued');
+  await assert.rejects(
+    manager.act({ op: 'assign', id: received.id, version: 1, worker: operator.member }),
+    /department lead/,
+  );
+  await unchanged(operator);
+  await submit(operator, control, 2, 'Stock verified', 550, 13);
+  await accept(receiver, control, 3);
+  await assert.rejects(
+    operator.act({ op: 'claim', id: received.id, version: 1 }),
+    /receiving lead/,
+  );
+  await receiver.act({ op: 'assign', id: received.id, version: 1, worker: operator.member });
+  const handoffRun = await operator.act({ op: 'start', id: received.id, version: 2 });
+  assert.equal(handoffRun.receipt?.goal_version, 2);
+  await submit(operator, received.id, 3, 'Printed proof verified', 400, 9);
+  await accept(receiver, received.id, 4);
+  const summary = async (task: string) =>
+    hub.request<Summary>(`usage?room=general&server_id=home&group_by=task&task=${task}`);
+  for (const [task, tokens, seconds, tries] of [
+    [latest.id, 450, 10, 1],
+    [id, 1000, 25, 2],
+    [control, 550, 13, 1],
+    [received.id, 400, 9, 1],
+  ] as const) {
+    const data = await summary(task);
+    assert.ok(data.accepted);
+    assert.equal(data.accepted.complete, 1);
+    assert.equal(data.accepted.mean_input, tokens);
+    assert.equal(data.accepted.mean_wall_seconds, seconds);
+    assert.equal(data.total.submissions, tries);
+    assert.equal(data.accepted.mean_cost_usd, null);
+  }
+  const history = (await hub.owner()).board.jobs.find((j) => j.id === id)?.review_history;
+  assert.deepEqual(
+    history?.map((r) => [r.version, r.decision]),
+    [
+      [3, 'returned'],
+      [7, 'accepted'],
+    ],
+  );
+  assert.equal(history?.[0].criterion, checks[1]);
+  assert.equal((await manager.tool('read_roadmap', { room: todo })).items.length, 1);
+});
+
 test('a revised chat request survives a restart and passes a checked artifact between teams', {
   timeout: 45000,
 }, async (t) => {
