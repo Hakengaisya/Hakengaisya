@@ -20,25 +20,34 @@ func roomHeld(r domain.Room) bool {
 	return r.Archived || r.Paused || r.MaxAutoTurns > 0 && r.AutoTurnsUsed >= r.MaxAutoTurns
 }
 
-func (s *Service) planningSeat(ctx context.Context, room, id, session string) (domain.Room, *taskBoard, error) {
+func (s *Service) plannerAccess(ctx context.Context, room, id, session string) (domain.Room, error) {
 	var empty domain.Room
 	a := domain.Scope(ctx)
 	if a == nil || session == "" || !a.May(domain.WorkPlan) || !a.May(domain.WorkDispatch) ||
 		id == "" || a.Seats[room] != id || !a.Writable[room] {
-		return empty, nil, planProblem("Join the project with planning and dispatch roles.")
+		return empty, planProblem("Join the project with planning and dispatch roles.")
 	}
 	fresh, err := s.ResolveAccess(ctx, a.Digest)
 	if err != nil || fresh.ID != a.ID || fresh.ServerID != a.ServerID || fresh.Role != a.Role ||
 		!maps.Equal(fresh.Seats, a.Seats) || !maps.Equal(fresh.Writable, a.Writable) || !slices.Equal(fresh.Work, a.Work) {
-		return empty, nil, planProblem("Access changed.")
+		return empty, planProblem("Access changed.")
 	}
 	r, err := s.store.GetRoom(ctx, room)
 	if err != nil || !a.Allows(r) || checkWorkChannel(r) != nil {
-		return empty, nil, planProblem("Select an accessible project.")
+		return empty, planProblem("Select an accessible project.")
 	}
 	actor, err := s.store.GetMember(ctx, room, id)
 	if err != nil || actor.MCPSessionID != session || actor.Muted || actor.Removed || actor.IsHuman || actor.Status == domain.StatusOffline {
-		return empty, nil, planProblem("Rejoin with your current project seat.")
+		return empty, planProblem("Rejoin with your current project seat.")
+	}
+	return r, nil
+}
+
+func (s *Service) planningSeat(ctx context.Context, room, id, session string) (domain.Room, *taskBoard, error) {
+	var empty domain.Room
+	r, err := s.plannerAccess(ctx, room, id, session)
+	if err != nil {
+		return empty, nil, err
 	}
 	board, err := (&boards{s: s}).get(ctx, room)
 	if err != nil {
@@ -143,13 +152,10 @@ func preparedInputHold(board *taskBoard, brief domain.WorkBrief) (string, string
 		if idx < 0 || board.Jobs[idx].Department != brief.Department || board.Jobs[idx].Dispute != "" {
 			return "input_retired", ""
 		}
-		input := &board.Jobs[idx]
-		switch input.State {
+		switch planInputStatus(board, idx) {
 		case "accepted":
-			if input.Result == "" {
-				return "input_retired", id
-			}
-		case "queued", "assigned", "working", "review":
+			continue
+		case "pending":
 			if pending == "" {
 				pending = id
 			}

@@ -101,6 +101,27 @@ type PlanEvidence struct {
 	Members      []SeatEvidence   `json:"members"`
 }
 
+type PlanInputTask struct {
+	ID      string `json:"id"`
+	Version int    `json:"version,omitempty"`
+	State   string `json:"state,omitempty"`
+}
+
+type PlanInput struct {
+	PlanInputTask
+	Status      string         `json:"status"`
+	Replacement *PlanInputTask `json:"replacement,omitempty"`
+	Stopping    *PlanInputTask `json:"stopping,omitempty"`
+}
+
+type PlanInputs struct {
+	Room       string      `json:"room"`
+	PlanID     string      `json:"plan_id"`
+	Department string      `json:"department"`
+	Revision   int64       `json:"revision"`
+	Inputs     []PlanInput `json:"inputs"`
+}
+
 type PlanPage struct {
 	Room      string        `json:"room"`
 	Plans     []PlanSummary `json:"plans"`

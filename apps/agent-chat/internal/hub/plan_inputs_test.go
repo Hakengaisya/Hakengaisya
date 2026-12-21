@@ -1,0 +1,65 @@
+package hub
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/agent-chat/agent-chat/internal/domain"
+)
+
+func TestPlanInputRowsStayPinnedAcrossReplacementAndStop(t *testing.T) {
+	var board taskBoard
+	if err := json.Unmarshal([]byte(`{"jobs":[
+		{"id":"T1","version":4,"state":"cancelled","department":"D1","superseded_by":"T2"},
+		{"id":"T2","version":3,"state":"cancelled","department":"D1","supersedes":{"id":"T1"},"superseded_by":"T3"},
+		{"id":"T3","version":2,"state":"working","department":"D1","supersedes":{"id":"T2"}},
+		{"id":"T4","version":4,"state":"accepted","department":"D1","result":"private proof"},
+		{"id":"T5","version":5,"state":"accepted","department":"D1"},
+		{"id":"T6","version":2,"state":"stopping","department":"D1"},
+		{"id":"T7","version":2,"state":"working","department":"D2"},
+		{"id":"T8","version":2,"state":"working","department":"D1","dispute":"X1"}
+	]}`), &board); err != nil {
+		t.Fatal(err)
+	}
+	brief := domain.WorkBrief{Department: "D1", DependsOn: []string{"T1", "T4", "T5", "T6", "T7", "T8", "T9"}}
+	rows := planInputRows(&board, brief)
+	if len(rows) != len(brief.DependsOn) || rows[0].ID != "T1" || rows[0].Version != 4 || rows[0].Status != "retired" ||
+		rows[0].Replacement == nil || rows[0].Replacement.ID != "T3" || rows[0].Replacement.Version != 2 ||
+		rows[1].Status != "accepted" || rows[2].Status != "retired" || rows[3].State != "stopping" || rows[3].Status != "retired" {
+		t.Fatalf("bad projection: %+v", rows)
+	}
+	for _, row := range rows[4:] {
+		if row.Status != "missing" || row.State != "" || row.Version != 0 || row.Replacement != nil || row.Stopping != nil {
+			t.Fatalf("unavailable input exposed: %+v", row)
+		}
+	}
+	raw, _ := json.Marshal(rows)
+	if strings.Contains(string(raw), "private proof") || brief.DependsOn[0] != "T1" {
+		t.Fatal("a result escaped or a prerequisite changed")
+	}
+	next := &board.Jobs[2]
+	next.State = "stopping"
+	held := planInputRows(&board, brief)[0]
+	if held.Stopping == nil || held.Stopping.ID != "T3" || held.Replacement != nil || held.ID != "T1" {
+		t.Fatal("a stopping successor was suggested")
+	}
+	next.State = "accepted"
+	for _, change := range []func(){
+		func() { next.Result = "" },
+		func() { next.Result = "ok"; next.Department = "D2" },
+		func() { next.Department = "D1"; next.Supersedes.ID = "T9" },
+		func() { next.Supersedes.ID = "T2"; next.Dispute = "X1" },
+		func() {
+			next.Dispute = ""
+			next.State = "cancelled"
+			next.SupersededBy = "T2"
+			board.Jobs[1].Supersedes.ID = "T3"
+		},
+	} {
+		change()
+		if row := planInputRows(&board, brief)[0]; row.Replacement != nil || row.Stopping != nil {
+			t.Fatalf("unverified successor: %+v", row)
+		}
+	}
+}

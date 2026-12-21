@@ -624,6 +624,26 @@ func TestPreparedConstraintsKeepTheAuthorizedOrder(t *testing.T) {
 	}
 }
 
+func TestPlanInputsRequireCurrentChecklistAccess(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	saved, err := h.svc.PrepareWork(ctx, b, "lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	access := domain.Scope(ctx)
+	h.grant(access.ID, "Planner", "lead", b.Room, b.TodoRoom)
+	if _, err = h.svc.PreparedInputs(ctx, b.Room, b.MemberID, "lead", saved.PlanID); err == nil {
+		t.Fatal("old access continued to read plan inputs after losing the source")
+	}
+	fresh, err := h.svc.ResolveAccess(context.Background(), access.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.svc.PreparedInputs(domain.WithAccess(context.Background(), fresh), b.Room, b.MemberID, "lead", saved.PlanID); err == nil {
+		t.Fatal("current access read a plan without its source")
+	}
+}
+
 func TestPreparedInputsPinLocalTaskIDs(t *testing.T) {
 	h, ctx, b := workPlanFixture(t)
 	action := func(change map[string]any) string {
@@ -665,11 +685,47 @@ func TestPreparedInputsPinLocalTaskIDs(t *testing.T) {
 	if err != nil || len(plans) != 1 || !slices.Equal(plans[0].DependsOn, []string{one, two}) {
 		t.Fatal("unexpected stored dependencies")
 	}
+	read := func(who context.Context, session, id string) (domain.PlanInputs, error) {
+		return h.svc.PreparedInputs(who, b.Room, b.MemberID, session, id)
+	}
+	for _, invalid := range []struct {
+		ctx         context.Context
+		session, id string
+	}{
+		{context.Background(), "lead", saved.PlanID}, {ctx, "stale", saved.PlanID}, {ctx, "lead", "wrong"}, {ctx, "lead", ""},
+	} {
+		if _, err := read(invalid.ctx, invalid.session, invalid.id); err == nil {
+			t.Fatal("unscoped or stale read")
+		}
+	}
+	before := h.member(b.Room, b.MemberID)
+	view, err := read(ctx, "lead", saved.PlanID)
+	if err != nil || view.Room != b.Room || view.Department != b.Department || view.PlanID != saved.PlanID ||
+		len(view.Inputs) != 2 || view.Inputs[0].ID != one || view.Inputs[1].ID != two || view.Inputs[0].State != "queued" ||
+		view.Inputs[0].Status != "pending" || view.Inputs[1].Status != "pending" {
+		t.Fatalf("pinned inputs: %+v %v", view, err)
+	}
+	after := h.member(b.Room, b.MemberID)
+	if before.LastReadSeq != after.LastReadSeq || before.LastDeliveredSeq != after.LastDeliveredSeq {
+		t.Fatal("reading prerequisites advanced chat")
+	}
 	if next, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", true); err != nil || next.Action != "dispatch_existing" || next.Task != one {
 		t.Fatalf("existing queue lost priority: %+v %v", next, err)
 	}
+	paused, err := h.svc.SetPlanHold(ctx, b.Room, b.MemberID, "lead", saved.PlanID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := read(ctx, "lead", saved.PlanID); err == nil {
+		t.Fatal("old plan still readable after hold")
+	}
 	action(map[string]any{"op": "cancel", "id": two, "version": 1, "note": "Unused"})
-	if _, err = h.svc.WithdrawWork(ctx, b.Room, b.MemberID, "lead", saved.PlanID); err != nil {
+	retired, err := read(ctx, "lead", paused.PlanID)
+	if err != nil || retired.Revision <= view.Revision || len(retired.Inputs) != 2 || retired.Inputs[0].Status != "pending" ||
+		retired.Inputs[1].Status != "retired" || retired.Inputs[1].State != "cancelled" || retired.Inputs[1].Replacement != nil {
+		t.Fatalf("retired prerequisite lost behind the first wait: %+v %v", retired, err)
+	}
+	if _, err = h.svc.WithdrawWork(ctx, b.Room, b.MemberID, "lead", paused.PlanID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = prepare(one, two); err == nil {

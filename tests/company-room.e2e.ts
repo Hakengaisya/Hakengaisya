@@ -3520,6 +3520,22 @@ test('prepared dependencies wait for acceptance, preserve retired references and
   }
   await assert.rejects(worker.tool('continue_work', { ...draft, member_id: worker.member }));
   const original = await lead.tool('continue_work', draft);
+  const inputs = { op: 'inputs', member_id: lead.member, plan_id: original.plan_id };
+  const first = await lead.tool('continue_work', inputs);
+  assert.equal(first.revision, (await hub.owner()).revision);
+  assert.deepEqual(first.inputs, [{ id: input, state: 'review', version: 3, status: 'pending' }]);
+  const otherLead = await hub.invite('Other lead');
+  for (const seat of [worker, otherLead])
+    await assert.rejects(seat.tool('continue_work', { ...inputs, member_id: seat.member }));
+  for (const payload of [
+    { plan_id: '' },
+    { plan_id: null },
+    { plan_id: 'bad' },
+    { worker: worker.member },
+    { after_plan: original.plan_id },
+    { depends_on: [input] },
+  ])
+    await assert.rejects(lead.tool('continue_work', { ...inputs, ...payload }));
   for (const op of ['inspect', 'plans', 'advance', 'withdraw']) {
     await assert.rejects(
       lead.tool('continue_work', {
@@ -3558,12 +3574,30 @@ test('prepared dependencies wait for acceptance, preserve retired references and
   const held = await lead.tool('continue_work', { op: 'plans', member_id: lead.member });
   assert.equal(held.plans[0].reason, 'input_retired');
   assert.equal(held.plans[0].task, input);
+  assert.ok(!('inputs' in held.plans[0]));
+  const retired = await lead.tool('continue_work', inputs);
+  assert.deepEqual(retired.inputs, [
+    {
+      id: input,
+      state: 'cancelled',
+      version: 4,
+      status: 'retired',
+      replacement: { id: fresh, state: 'review', version: 3 },
+    },
+  ]);
+  assert.doesNotMatch(
+    JSON.stringify(retired),
+    /New proof|Updated proof|Recounted pages|source_room|todo_room|mcp_session_id|details|writes|worker/,
+  );
+  assert.deepEqual(await lead.tool('continue_work', { op: 'plans', member_id: lead.member }), held);
+  assert.equal((await hub.owner()).revision, retired.revision);
   await lead.tool('continue_work', {
     op: 'withdraw',
     member_id: lead.member,
     plan_id: original.plan_id,
   });
   await assert.rejects(lead.tool('continue_work', draft));
+  await assert.rejects(lead.tool('continue_work', inputs));
   const next = await lead.tool('continue_work', { ...draft, depends_on: [fresh] });
   assert.notEqual(next.plan_id, original.plan_id);
   const other = (
@@ -3583,6 +3617,12 @@ test('prepared dependencies wait for acceptance, preserve retired references and
   hub = await launch(db);
   const planner = await hub.join('Planner', lead.token);
   const staff = await hub.join('Reviewer', worker.token);
+  const checkInputs = (plan_id: string) =>
+    planner.tool('continue_work', { op: 'inputs', member_id: planner.member, plan_id });
+  assert.deepEqual((await checkInputs(next.plan_id)).inputs, [
+    { id: fresh, state: 'review', version: 3, status: 'pending' },
+  ]);
+  assert.deepEqual((await checkInputs(separate.plan_id)).inputs, []);
   const pending = await hub.request<{ items: { reason: string; task?: string }[] }>(
     'rooms/general/upcoming-work',
     'GET',
@@ -3618,6 +3658,7 @@ test('prepared dependencies wait for acceptance, preserve retired references and
   const job = receipt.receipt.continuation;
   assert.equal(job.action, 'assigned');
   assert.equal(job.plan_id, next.plan_id);
+  await assert.rejects(checkInputs(next.plan_id));
   const offer = (await staff.inbox()).items.find((r: { id: string }) => r.id === job.task);
   assert.deepEqual(offer.depends_on, [fresh]);
   const started = await staff.act({ op: 'start', id: job.task, version: offer.version });
