@@ -3,10 +3,11 @@ import { ArrowDownRight, ChevronDown, Clock3, Pause, Play, Radio, Search, UserRo
 import { request } from "../api/client";
 import { Dialog } from "./Workspace";
 import { PlanComparison } from "./AssignmentEvidence";
-import { blockerTarget, currentPlan, describePlan, filterPlans, retiredPlan, validPlanMove, type PlanFilter, type PlanMove, type Replacement, type OwnerPlan, type InputJob, type BlockerTarget, type Upcoming } from "../upcomingWork";
+import { blockerTarget, currentPlan, currentTodo, type OwnerTodo, describePlan, filterPlans, retiredPlan, validPlanMove, type PlanFilter, type PlanMove, type Replacement, type OwnerPlan, type InputJob, type BlockerTarget, type Upcoming } from "../upcomingWork";
 import "../styles/upcoming-work.css";
 
-export function UpcomingWork({ room, refresh, name, team, jobs, open, owner, revision, candidates, onLoaded }: {
+export function UpcomingWork({ room, refresh, name, team, jobs, open, openTodo, owner, revision, candidates, onLoaded }: {
+  openTodo: (slug:string, item:string, title:string) => boolean;
   onLoaded: () => void;
   revision: number; candidates: (department: string) => Replacement[];
   owner: boolean;
@@ -27,12 +28,51 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, owner, rev
   const [move, setMove] = useState<PlanMove>();
   const [saving, save] = useState(false);
   const [message, notify] = useState("");
+  const [opening, setOpening] = useState("");
+  const lookup = useRef<AbortController | null>(null);
+  const visit = useRef(openTodo);
+  useLayoutEffect(() => { visit.current = openTodo; });
+  useLayoutEffect(() => {
+    setOpening("");
+    return () => {
+      lookup.current?.abort();
+      lookup.current = null;
+    };
+  },[room,owner,refresh,revision,selected,collapsed,query,filter,result]);
   const url = "/api/v1/rooms/" + encodeURIComponent(room) + "/upcoming-work";
   const valid = !!selected && owner && currentPlan(items,selected);
   const roster = selected && move ? candidates(selected.department) : [];
   const options = roster.filter(row => row.id !== selected?.worker);
   const canMove = selected && move && validPlanMove(selected,move,revision,options);
   const close = () => { if (!saving) {select(undefined); setMove(undefined);} };
+  async function showTodo(plan: OwnerPlan) {
+    if (!owner || selected || saving || !currentPlan(items,plan) || plan.reason !== "todo_pending") return;
+    lookup.current?.abort();
+    const controller = new AbortController();
+    lookup.current = controller;
+    notify("");
+    setOpening(plan.reference);
+    try {
+      const data = await request<OwnerTodo>(url + "/todo", {
+        method:"POST", cache:"no-store", signal:controller.signal,
+        headers:{"X-Hakengaisya-Owner":"board"}, body:JSON.stringify({reference:plan.reference,revision}),
+      });
+      if (controller.signal.aborted || document.querySelector("dialog[open]")) return;
+      if (!currentTodo(data,room,plan,revision) || !visit.current(data.room,data.item,plan.todo_title)) {
+        throw new Error("Todo unavailable");
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        notify("This Todo is no longer available. Check the current plan.");
+        reload(n => n + 1);
+      }
+    } finally {
+      if (lookup.current === controller) {
+        lookup.current = null;
+        setOpening("");
+      }
+    }
+  }
   async function confirm() {
     if (!selected || !valid || saving || (move && !canMove)) return;
     save(true);
@@ -118,6 +158,7 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, owner, rev
       <Clock3 size={16}/><strong>Upcoming work</strong><small>{ready} ready · {items.length - ready} held</small>
       <ChevronDown size={15} />
     </button>
+    {message && <p role="status">{message}</p>}
     {!collapsed && <>
       {(items.length > 1 || active) && <div className="upcoming-filters">
         <label className="upcoming-search">
@@ -162,6 +203,11 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, owner, rev
             {target && <button type="button" className="upcoming-task" onClick={() => open(target)}>
               Open {target.id}<ArrowDownRight size={13} aria-hidden="true"/>
             </button>}
+            {action && item.reason === "todo_pending" && !action.owner_held && !action.lead_held &&
+              <button type="button" className="upcoming-task" disabled={saving || opening === action.reference}
+                onClick={() => void showTodo(action)}>
+                {opening === action.reference ? "Checking Todo…" : "Open current Todo"}<ArrowDownRight size={13} aria-hidden/>
+              </button>}
             {retired && <div className="upcoming-inputs">
               {retired.links.map(link => <button key={link.target.id} type="button" className="upcoming-task"
                 onClick={() => open(link.target)}>
@@ -185,7 +231,6 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, owner, rev
           </div>
         </div>;
       })}
-      {message && <p role="status">{message}</p>}
       <p>Prepared briefs only. This view does not assign tasks or start clients.</p>
     </>}
     {selected && <Dialog title={move ? "Change employee" : selected.owner_held ? "Release your pause?" : "Pause this plan?"} close={close}>

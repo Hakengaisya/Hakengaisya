@@ -45,19 +45,42 @@ func (h *Handlers) OwnerUpcoming(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"owner_held": *in.Hold})
 }
 
-func (h *Handlers) CompareOwnerPlan(w http.ResponseWriter, r *http.Request) {
+type ownerPlanQuery struct {
+	Reference string `json:"reference"`
+	Revision  int64  `json:"revision"`
+}
+
+func (h *Handlers) readOwnerPlan(w http.ResponseWriter, r *http.Request) (ownerPlanQuery, bool) {
+	var in ownerPlanQuery
 	if !h.meta.TokenRequired || h.meta.AllowNonLoopback || !localBoardRequest(r, false) {
 		denied(w)
-		return
-	}
-	var in struct {
-		Reference string `json:"reference"`
-		Revision  int64  `json:"revision"`
+		return in, false
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF || len(in.Reference) != 64 || in.Revision < 1 {
 		writeAPIError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Choose a current plan and board revision.", "")
+		return in, false
+	}
+	return in, true
+}
+
+func (h *Handlers) CurrentOwnerTodo(w http.ResponseWriter, r *http.Request) {
+	in, ok := h.readOwnerPlan(w, r)
+	if !ok {
+		return
+	}
+	target, err := h.svc.CurrentOwnerTodo(r.Context(), r.PathValue("slug"), in.Reference, in.Revision)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, target)
+}
+
+func (h *Handlers) CompareOwnerPlan(w http.ResponseWriter, r *http.Request) {
+	in, ok := h.readOwnerPlan(w, r)
+	if !ok {
 		return
 	}
 	report, err := h.svc.CompareOwnerPlan(r.Context(), r.PathValue("slug"), in.Reference, in.Revision)

@@ -131,9 +131,9 @@ func TestPreparedWorkViewerAcrossBoardAndTopology(t *testing.T) {
 	call := func(handler http.Handler, token, method, header, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		url := ownerURL
-		if method == "compare" {
+		if method == "compare" || method == "todo" {
+			url = strings.TrimSuffix(url, "/owner") + "/" + method
 			method = http.MethodPost
-			url = strings.TrimSuffix(url, "/owner") + "/compare"
 		}
 		req := httptest.NewRequest(method, url, strings.NewReader(body))
 		req.RemoteAddr = "127.0.0.1:38412"
@@ -196,6 +196,73 @@ func TestPreparedWorkViewerAcrossBoardAndTopology(t *testing.T) {
 			t.Fatalf("owner comparison exposed %q", hidden)
 		}
 	}
+	if res := call(secure, owner, "todo", header, string(request)); res.Code < 400 {
+		t.Fatal("resolved empty Todo list")
+	}
+	entries, err := svc.UpdateRoadmap(viewer, todo, []domain.RoadmapChange{
+		{Op: "add", Title: new("Closed"), Status: new(domain.RoadmapDone)},
+		{Op: "add", Title: new("Same title")}, {Op: "add", Title: new("Same title")},
+	})
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("pending Todo: %+v %v", entries, err)
+	}
+	for _, key := range []string{planner, peer, worker, ""} {
+		if res := call(secure, key, "todo", header, string(request)); res.Code < 400 {
+			t.Fatal("non-owner read pending item")
+		}
+	}
+	if call(shared, owner, "todo", header, string(request)).Code < 400 ||
+		call(secure, owner, "todo", "", string(request)).Code < 400 ||
+		call(embedded, "fixture-extension", "todo", header, string(request)).Code < 400 ||
+		call(secure, owner, "todo", header, string(request)+"{}").Code != 400 {
+		t.Fatal("unsafe Todo lookup")
+	}
+	verify := func(id string) {
+		t.Helper()
+		res := call(secure, owner, "todo", header, string(request))
+		want := domain.OwnerTodo{Project: "general", Reference: target.Reference, Revision: view.Revision, Room: todo, Item: id}
+		var got domain.OwnerTodo
+		var fields map[string]any
+		if res.Code != 200 || res.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(res.Body.Bytes(), &got) != nil ||
+			json.Unmarshal(res.Body.Bytes(), &fields) != nil || len(fields) != 5 || got != want {
+			t.Fatalf("wrong Todo: %d %+v", res.Code, got)
+		}
+		if raw, _ := json.Marshal(ownerList()); strings.Contains(string(raw), id) {
+			t.Fatal("owner preview included Todo IDs")
+		}
+	}
+	verify(entries[1].ID)
+	for _, path := range []string{"rooms/general/upcoming-work", "work-topology?server_id=home"} {
+		for _, key := range []string{owner, planner} {
+			req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/"+path, nil)
+			req.Header.Set("Authorization", "Bearer "+key)
+			res := httptest.NewRecorder()
+			secure.ServeHTTP(res, req)
+			if res.Code != 200 || !strings.Contains(res.Body.String(), "todo_pending") ||
+				strings.Contains(res.Body.String(), entries[1].ID) || strings.Contains(res.Body.String(), entries[1].Title) {
+				t.Fatal("shared preview did not keep the pending item private")
+			}
+		}
+	}
+	if _, err := svc.UpdateRoom(ctx, todo, domain.UpdateRoomInput{Paused: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if res := call(secure, owner, "todo", header, string(request)); res.Code < 400 {
+		t.Fatal("paused list exposed a pending item")
+	}
+	if _, err := svc.UpdateRoom(ctx, todo, domain.UpdateRoomInput{Paused: new(false)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpdateRoadmap(viewer, todo, []domain.RoadmapChange{{Op: "update", ID: entries[1].ID, Status: new(domain.RoadmapDone)}}); err != nil {
+		t.Fatal(err)
+	}
+	verify(entries[2].ID)
+	if _, err = svc.CurrentOwnerTodo(viewer, "general", target.Reference, view.Revision); err == nil {
+		t.Fatal("planner used local owner lookup")
+	}
+	if _, err = svc.CurrentOwnerTodo(ctx, "general", target.Reference, view.Revision+1); err == nil {
+		t.Fatal("stale board returned a Todo")
+	}
 	edit := `{"reference":"` + target.Reference + `","hold":true}`
 	for _, verb := range []string{"GET", "POST"} {
 		for _, key := range []string{planner, peer, worker} {
@@ -223,6 +290,9 @@ func TestPreparedWorkViewerAcrossBoardAndTopology(t *testing.T) {
 	}
 	if r := call(secure, owner, "compare", header, string(request)); r.Code < 400 {
 		t.Fatal("stale reference read succeeded after pause")
+	}
+	if res := call(secure, owner, "todo", header, string(request)); res.Code < 400 {
+		t.Fatal("stale reference returned a Todo")
 	}
 	updated := ownerList()
 	if !updated.OwnerHeld || updated.Reference == target.Reference || updated.Reason != "owner_held" {

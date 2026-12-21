@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockerTarget, currentBlocker, filterPlans, retiredPlan, trackWorkJump, currentPlan, describePlan, ownerPlan, validPlanMove, type Upcoming } from "../src/upcomingWork.ts";
+import { blockerTarget, currentBlocker, currentTodo, filterPlans, retiredPlan, trackWorkJump, currentPlan, describePlan, ownerPlan, validPlanMove, type Upcoming } from "../src/upcomingWork.ts";
 
 function lateQueue(plans = true, tasks = false) {
   const calls: unknown[] = [];
@@ -105,6 +105,20 @@ test("plan filters match visible labels across fields while keeping source order
   assert.equal(filterPlans(rows,"All","T3",{...labels,target:()=>undefined}).length,0);
   assert.equal(filterPlans([first],"All","aaaaaaaa",labels).length,0);
   assert.equal(currentPlan(rows,second),true);
+});
+
+test("a Todo lookup must identify the current project, plan, board and valid destination", () => {
+  const plan = {...draft,reason:"todo_pending",reference:"a".repeat(64),lead_held:false,owner_held:false,
+    source_title:"Catalog",todo_title:"Print"};
+  const target = {project:"home",reference:plan.reference,revision:3,room:"print-2",item:"rm_0123456789abc"};
+  assert.equal(currentTodo(target,"home",plan,3),true);
+  for (const change of [{reference:"other"},{project:"another"},{revision:4},{room:"home"},{room:"../print"},
+    {room:""},{item:"rm_abc"},{item:"T5"},{item:"rm_0123456789abc."}]) {
+    assert.equal(currentTodo({...target,...change},"home",plan,3),false);
+  }
+  for (const change of [{owner_held:true},{lead_held:true},{reason:"ready"},{reason:"source_changed"}]) {
+    assert.equal(currentTodo(target,"home",{...plan,...change},3),false);
+  }
 });
 
 test("owner confirmation requires the same visible version and both hold states", () => {

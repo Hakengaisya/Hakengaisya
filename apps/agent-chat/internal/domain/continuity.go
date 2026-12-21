@@ -70,14 +70,16 @@ type UpcomingWork struct {
 // PlanSummary is private to the planner's current MCP seat.
 type PlanSummary struct {
 	UpcomingWork
-	PlanID      string `json:"plan_id"`
-	SourceRoom  string `json:"source_room"`
-	Item        string `json:"item"`
-	TodoRoom    string `json:"todo_room"`
-	Held        bool   `json:"held,omitempty"`
-	OwnerHeld   bool   `json:"owner_held,omitempty"`
-	SourceTitle string `json:"-"`
-	TodoTitle   string `json:"-"`
+	PlanID        string `json:"plan_id"`
+	SourceRoom    string `json:"source_room"`
+	Item          string `json:"item"`
+	TodoRoom      string `json:"todo_room"`
+	Held          bool   `json:"held,omitempty"`
+	OwnerHeld     bool   `json:"owner_held,omitempty"`
+	SourceTitle   string `json:"-"`
+	TodoTitle     string `json:"-"`
+	PendingTodo   string `json:"-"`
+	BoardRevision int64  `json:"-"`
 }
 
 type OwnerUpcoming struct {
@@ -87,6 +89,14 @@ type OwnerUpcoming struct {
 	LeadHeld    bool   `json:"lead_held"`
 	SourceTitle string `json:"source_title"`
 	TodoTitle   string `json:"todo_title"`
+}
+
+type OwnerTodo struct {
+	Project   string `json:"project"`
+	Reference string `json:"reference"`
+	Revision  int64  `json:"revision"`
+	Room      string `json:"room"`
+	Item      string `json:"item"`
 }
 
 type PlanEvidence struct {

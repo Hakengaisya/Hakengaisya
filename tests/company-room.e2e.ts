@@ -2873,6 +2873,66 @@ test('only the local owner controls the owner pause and it does not clear a lead
   assert.equal(items[0].source.id, other.id);
 });
 
+test('only the local owner resolves a pending Todo by current position and exact plan', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const { lead, worker, todo, prepare } = await continuationProject(hub);
+  const header = 'X-Hakengaisya-Owner',
+    owner = 'local-company-owner';
+  const endpoint = 'rooms/general/upcoming-work';
+  const update = async (changes: object[]) =>
+    (await lead.tool('update_roadmap', { room: todo, changes })).items;
+  const [a, b] = await update([
+    { op: 'add', title: 'Proof' },
+    { op: 'add', title: 'Proof' },
+  ]);
+  await lead.tool('continue_work', prepare);
+  const list = async () =>
+    (
+      await hub.request<{ items: { reference: string; reason: string }[] }>(
+        `${endpoint}/owner`,
+        'GET',
+        undefined,
+        owner,
+        header,
+      )
+    ).items[0];
+  const current = await list();
+  const { reference } = current;
+  const before = await hub.owner();
+  const revision = before.revision;
+  const query = (key = owner, patch: object = {}) =>
+    hub.request(`${endpoint}/todo`, 'POST', { reference, revision, ...patch }, key, header);
+  const result = (item: string) => ({ project: 'general', reference, revision, room: todo, item });
+  assert.deepEqual(await query(), result(a.id));
+  for (const key of [lead.token, worker.token]) await assert.rejects(query(key));
+  for (const bad of [
+    { revision: revision + 1 },
+    { reference: 'b'.repeat(64) },
+    { item: a.id },
+    { room: todo },
+  ])
+    await assert.rejects(query(owner, bad));
+  await update([
+    {
+      op: 'move',
+      id: b.id,
+      phase: '',
+      before_id: a.id,
+      expected_order: [a.id, b.id],
+      expected_updated_at: b.updated_at,
+    },
+  ]);
+  assert.deepEqual(await query(), result(b.id));
+  assert.deepEqual(await list(), current);
+  await update([{ op: 'update', id: b.id, status: 'done' }]);
+  assert.deepEqual(await query(), result(a.id));
+  await update([{ op: 'update', id: a.id, status: 'done' }]);
+  await assert.rejects(query());
+  assert.equal((await list()).reason, 'ready');
+  assert.equal((await hub.owner()).revision, revision);
+});
+
 test('holding one prepared delivery survives restart and leaves its sibling eligible', {
   timeout: 30000,
 }, async (t) => {

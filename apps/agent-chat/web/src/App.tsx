@@ -1855,6 +1855,7 @@ export const App: React.FC = () => {
             room={activeRoom}
             rooms={rooms}
             openChat={openChatMessage}
+            openChecklist={visitRoadmap}
             refresh={boardRefresh + replyRefresh}
             focus={taskFocus}
             focusBlocker={setTaskFocus}

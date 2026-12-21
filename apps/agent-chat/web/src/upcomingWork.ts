@@ -10,6 +10,16 @@ export function ownerPlan(item: Upcoming): item is OwnerPlan {
     typeof row.source_title === "string" && typeof row.todo_title === "string";
 }
 
+export type OwnerTodo = { project:string; reference:string; revision:number; room:string; item:string };
+
+export function currentTodo(target: OwnerTodo, room: string, plan: OwnerPlan, revision: number) {
+  return target?.project === room && target.reference === plan.reference && target.revision === revision &&
+    plan.reason === "todo_pending" && !plan.lead_held && !plan.owner_held &&
+    Number.isSafeInteger(revision) && revision > 0 &&
+    typeof target.room === "string" && /^[a-z0-9][a-z0-9-]{0,47}$/.test(target.room) && target.room !== room &&
+    typeof target.item === "string" && /^rm_[0-9abcdefghjkmnpqrstvwxyz]{13}$/.test(target.item);
+}
+
 export type Replacement = { id: string; label: string; blocked?: string };
 export type PlanMove = { revision: number; worker?: Replacement };
 

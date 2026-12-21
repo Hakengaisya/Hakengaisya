@@ -203,6 +203,7 @@ const executing = (job: Task) => ["assigned", "working", "stopping"].includes(jo
 export function CompanyDesk({
   rooms,
   openChat,
+  openChecklist,
   room,
   refresh,
   focus: target,
@@ -221,6 +222,7 @@ export function CompanyDesk({
   room: Room;
   rooms: Room[];
   openChat: (slug: string, seq?: number) => void;
+  openChecklist: (slug: string, id: string) => void;
   refresh: number;
   focus?: string | BlockerTarget;
   focusBlocker: (target?: BlockerTarget) => void;
@@ -1269,6 +1271,12 @@ export function CompanyDesk({
             <UpcomingWork owner={owner} key={JSON.stringify([room.slug,owner,self?.id,self?.seats,self?.work])}
               room={room.slug} refresh={refresh + retry + (view?.revision ?? 0)} name={name}
               onLoaded={() => pendingJump.current?.settle("plans")}
+              openTodo={(slug,item,title) => {
+                if (!rooms.some(r => r.slug === slug && r.server_id === room.server_id && r.channel_type === "roadmap" &&
+                  r.title === title && !r.archived && !r.paused)) return false;
+                openChecklist(slug,item);
+                return true;
+              }}
               jobs={jobs} open={next => { setNotice(""); focusBlocker(next); }}
               revision={view?.revision ?? 0} candidates={department => {
                 const group = teams.find(t => t.id === department);

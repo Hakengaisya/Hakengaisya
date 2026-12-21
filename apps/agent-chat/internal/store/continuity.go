@@ -489,6 +489,7 @@ type WorkPlanPreview struct {
 	Reason      string
 	SourceTitle string
 	TodoTitle   string
+	PendingTodo string
 }
 
 // The owner sees the project queue. A planner sees only their own plans while all three seats remain valid.
@@ -513,7 +514,8 @@ func (s *Store) VisibleWorkPlans(ctx context.Context, project string, revision i
        OR EXISTS(SELECT 1 FROM roadmap_messages WHERE item_id=p.source_id)
        OR EXISTS(SELECT 1 FROM roadmap_task_links WHERE item_id=p.source_id AND round=p.round)
        OR EXISTS(SELECT 1 FROM roadmap_routes WHERE (source_id=p.source_id AND round=p.round) OR target_id=p.source_id),
-       EXISTS(SELECT 1 FROM roadmap_items WHERE room_slug=p.todo_room AND archived_at='' AND status<>'done'),
+       COALESCE((SELECT id FROM roadmap_items WHERE room_slug=p.todo_room AND archived_at='' AND status<>'done'
+         ORDER BY position, id LIMIT 1),''),
        (SELECT count(*) FROM roadmap_items WHERE room_slug=p.todo_room),
        EXISTS(SELECT 1 FROM rooms c WHERE c.slug IN (i.room_slug,p.todo_room) AND
         (c.paused OR c.archived OR c.channel_type<>'roadmap' OR (c.max_auto_turns>0 AND c.auto_turns_used>=c.max_auto_turns))),
@@ -534,7 +536,8 @@ func (s *Store) VisibleWorkPlans(ctx context.Context, project string, revision i
 	var out []WorkPlanPreview
 	for rows.Next() {
 		var raw, accessID, role, stamp, sourceTitle, todoTitle string
-		var changed, pending, held bool
+		var changed, held bool
+		var pending string
 		var size, grants int
 		if err = rows.Scan(&raw, &accessID, &role, &stamp, &sourceTitle, &todoTitle, &changed, &pending, &size, &held, &grants); err != nil {
 			return nil, err
@@ -555,8 +558,9 @@ func (s *Store) VisibleWorkPlans(ctx context.Context, project string, revision i
 			row.Reason = "checklist_held"
 		case changed || !parseTime(stamp).Equal(parseTime(p.ExpectedUpdatedAt)):
 			row.Reason = "source_changed"
-		case pending:
+		case pending != "":
 			row.Reason = "todo_pending"
+			row.PendingTodo = pending
 		case size >= domain.MaxRoadmapItems:
 			row.Reason = "todo_full"
 		}

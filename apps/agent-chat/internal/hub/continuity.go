@@ -634,6 +634,24 @@ func (s *Service) OwnerUpcoming(ctx context.Context, slug string) ([]domain.Owne
 	return out, nil
 }
 
+func (s *Service) CurrentOwnerTodo(ctx context.Context, slug, reference string, revision int64) (domain.OwnerTodo, error) {
+	var empty domain.OwnerTodo
+	if domain.Scope(ctx) != nil || revision < 1 || len(reference) != 64 {
+		return empty, planProblem("Use the local owner's board.")
+	}
+	rows, err := s.visiblePlanSummaries(ctx, slug)
+	if err != nil {
+		return empty, err
+	}
+	for _, row := range rows {
+		if row.Reason == "todo_pending" && row.PendingTodo != "" && row.BoardRevision == revision &&
+			ownerPlanReference(slug, row) == reference {
+			return domain.OwnerTodo{Project: slug, Reference: reference, Revision: revision, Room: row.TodoRoom, Item: row.PendingTodo}, nil
+		}
+	}
+	return empty, planProblem("The plan or Todo list changed. Refresh Upcoming work.")
+}
+
 func (s *Service) SetOwnerPlanHold(ctx context.Context, slug, reference string, hold bool) error {
 	return s.changeOwnerPlan(ctx, slug, reference, func(row domain.PlanSummary) error {
 		return s.store.SetOwnerPlanHold(ctx, slug, row, hold)
@@ -776,6 +794,7 @@ func (s *Service) planSummariesForBoard(ctx context.Context, room domain.Room, v
 		out = append(out, domain.PlanSummary{
 			UpcomingWork: item, PlanID: p.PlanID, SourceRoom: p.SourceRoom, Item: p.Item, TodoRoom: p.TodoRoom,
 			Held: p.Held, OwnerHeld: p.OwnerHeld, SourceTitle: row.SourceTitle, TodoTitle: row.TodoTitle,
+			PendingTodo: row.PendingTodo, BoardRevision: view.Revision,
 		})
 	}
 	return out, nil
