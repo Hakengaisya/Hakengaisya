@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockerTarget, currentBlocker, trackWorkJump, currentPlan, describePlan, ownerPlan, validPlanMove } from "../src/upcomingWork.ts";
+import { blockerTarget, currentBlocker, filterPlans, trackWorkJump, currentPlan, describePlan, ownerPlan, validPlanMove, type Upcoming } from "../src/upcomingWork.ts";
 
 function lateQueue(plans = true, tasks = false) {
   const calls: unknown[] = [];
@@ -81,6 +81,31 @@ test("a late plan list respects scrolling, changed focus, open forms and expired
 
 const draft = { title:"Layout", department:"D1", worker:"W", task:"T3", listening:true, reason:"matching_task" };
 const held = { id:"T3", state:"review", version:3, department:"D1" };
+
+test("plan filters match visible labels across fields while keeping source order and identity", () => {
+  const first = {...draft, reference:"a".repeat(64), lead_held:false, owner_held:false,
+    source_title:"Spring catalog",todo_title:"Print queue"};
+  const second = {...first,reference:"b".repeat(64),source_title:"Summer catalog",reason:"ready"};
+  const rows = [first,second,{...draft,title:"Spine",reason:"other",listening:false}];
+  const labels = {team:() => "Editorial",name:() => "Alex",owner:true,
+    target:(item:Upcoming) => blockerTarget("print",item,[held])};
+  const hits = (query:string) => filterPlans(rows,"All",query,labels);
+  assert.deepEqual(hits("  EDITORIAL alex  LaYouT  ").map(row => row.item),[first,second]);
+  assert.deepEqual(hits("matching task T3").map(row => row.item),[first]);
+  assert.deepEqual(hits("listening").map(row => row.item),[first,second]);
+  assert.equal(hits("Ｓｐｒｉｎｇ queue")[0]?.reference,"aaaaaaaa");
+  assert.equal(hits("bbbbbbbb")[0]?.action,second);
+  assert.equal(hits("b".repeat(9)).length,0);
+  assert.equal(hits("hidden").length,0);
+  assert.deepEqual(filterPlans(rows,"Held","",labels).map(r => r.index),[0,2]);
+  assert.deepEqual(filterPlans(rows,"Ready","summer",labels).map(r => r.index),[1]);
+  assert.deepEqual(filterPlans(rows,"Ready","spring",labels),[]);
+  assert.equal(filterPlans(rows,"All","queue",{...labels,owner:false}).length,0);
+  assert.equal(filterPlans(rows,"All","aaaaaaaa",{...labels,owner:false}).length,0);
+  assert.equal(filterPlans(rows,"All","T3",{...labels,target:()=>undefined}).length,0);
+  assert.equal(filterPlans([first],"All","aaaaaaaa",labels).length,0);
+  assert.equal(currentPlan(rows,second),true);
+});
 
 test("owner confirmation requires the same visible version and both hold states", () => {
   const row = {...draft, reference:"a".repeat(64), lead_held:true,owner_held:false,source_title:"Export",todo_title:"Todo"};

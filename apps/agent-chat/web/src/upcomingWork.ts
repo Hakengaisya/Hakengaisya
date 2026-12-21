@@ -115,6 +115,33 @@ export function trackWorkJump(panel: HTMLElement, card: HTMLElement, pending: { 
   };
 }
 
+export type PlanFilter = "All" | "Ready" | "Held";
+
+export function filterPlans(items: Upcoming[], filter: PlanFilter, query: string, labels: {
+  team: (id:string) => string; name: (id:string) => string; owner: boolean;
+  target: (item: Upcoming) => BlockerTarget | undefined;
+}) {
+  const terms = query.trim().normalize("NFKC").toLowerCase().split(/\s+/).filter(Boolean);
+  const counts = new Map<string,number>();
+  const identity = (item: Upcoming) => JSON.stringify([item.department,item.worker,item.title]);
+  for (const item of items) counts.set(identity(item),(counts.get(identity(item)) ?? 0)+1);
+  return items.flatMap((item,index) => {
+    const {label, hint, ready} = describePlan(item);
+    if (filter !== "All" && (filter === "Ready") !== ready) return [];
+    const team = labels.team(item.department);
+    const worker = labels.name(item.worker);
+    const target = labels.target(item);
+    const action = labels.owner && ownerPlan(item) ? item : undefined;
+    const reference = action && (counts.get(identity(item)) ?? 0) > 1 ? action.reference.slice(0,8) : "";
+    if (terms.length) {
+      const text = [item.title,team,worker,label,target?.id,item.listening ? "Listening" : "",
+        action?.source_title,action?.todo_title,reference].join(" ").normalize("NFKC").toLowerCase();
+      if (!terms.every(term => text.includes(term))) return [];
+    }
+    return [{item,index,team,worker,target,action,reference,label,hint,ready}];
+  });
+}
+
 export function describePlan(item: Upcoming) {
   const [label, hint] = reasons.get(item.reason) ?? ["Check required","Refresh Work and check the department lead's inbox."];
   return { label, hint, ready: item.reason === "ready" };

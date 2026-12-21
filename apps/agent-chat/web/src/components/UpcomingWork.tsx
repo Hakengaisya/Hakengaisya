@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useState } from "react";
-import { ArrowDownRight, ChevronDown, Clock3, Pause, Play, Radio, UserRoundCog } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowDownRight, ChevronDown, Clock3, Pause, Play, Radio, Search, UserRoundCog, X } from "lucide-react";
 import { request } from "../api/client";
 import { Dialog } from "./Workspace";
 import { PlanComparison } from "./AssignmentEvidence";
-import { blockerTarget, currentPlan, describePlan, ownerPlan, validPlanMove, type PlanMove, type Replacement, type OwnerPlan, type BlockerTask, type BlockerTarget, type Upcoming } from "../upcomingWork";
+import { blockerTarget, currentPlan, describePlan, filterPlans, validPlanMove, type PlanFilter, type PlanMove, type Replacement, type OwnerPlan, type BlockerTask, type BlockerTarget, type Upcoming } from "../upcomingWork";
 import "../styles/upcoming-work.css";
 
 export function UpcomingWork({ room, refresh, name, team, jobs, open, owner, revision, candidates, onLoaded }: {
@@ -18,6 +18,9 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, owner, rev
   const loaded = result !== undefined;
   useLayoutEffect(() => { if (loaded) onLoaded(); }, [loaded]);
   const [collapsed, toggle] = useState(false);
+  const [query, search] = useState("");
+  const [filter, setFilter] = useState<PlanFilter>("All");
+  const input = useRef<HTMLInputElement>(null);
   const [error, fail] = useState(false);
   const [tick, reload] = useState(0);
   const [selected, select] = useState<OwnerPlan>();
@@ -96,14 +99,19 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, owner, rev
     });
     return () => controller.abort();
   },[url,owner,refresh,tick]);
+  useEffect(() => {
+    if (loaded && !items.length) { search(""); setFilter("All"); }
+  },[loaded,items.length]);
   if (!loaded) return <span hidden data-upcoming-loading/>;
   if (error) return <button className="upcoming-retry" type="button" onClick={() => reload(n => n + 1)}>
     Upcoming work unavailable · Retry
   </button>;
   if (!items.length && !selected) return message ? <p className="company-notice" role="status">{message}</p> : null;
-  const actionRows = new Map<string,number>();
-  const identity = (item: Upcoming) => JSON.stringify([item.department,item.worker,item.title]);
-  for (const item of items) actionRows.set(identity(item),(actionRows.get(identity(item)) ?? 0)+1);
+  const active = filter !== "All" || !!query;
+  const rows = collapsed ? [] : filterPlans(items,filter,query,{
+    name,team,owner,target:item => blockerTarget(room,item,jobs),
+  });
+  const reset = () => { search(""); setFilter("All"); input.current?.focus(); };
   const ready = items.filter(t => describePlan(t).ready).length;
   return <section className="upcoming-work" aria-label="Upcoming work">
     <button type="button" aria-expanded={!collapsed} onClick={() => toggle(!collapsed)}>
@@ -111,17 +119,42 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, owner, rev
       <ChevronDown size={15} />
     </button>
     {!collapsed && <>
-      {items.map((item,i) => {
-        const { label, hint, ready } = describePlan(item);
-        const target = blockerTarget(room, item, jobs);
-        const action = owner && ownerPlan(item) ? item : undefined;
-        return <div className="upcoming-row" key={action?.reference ?? i}>
+      {(items.length > 1 || active) && <div className="upcoming-filters">
+        <label className="upcoming-search">
+          <Search size={15} aria-hidden/>
+          <input ref={input} type="search" aria-label="Search upcoming work"
+            placeholder="Find a plan, employee or team" value={query}
+            onChange={event => search(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === "Escape" && active && !event.nativeEvent.isComposing) {
+                event.stopPropagation();
+                event.preventDefault();
+                reset();
+              }
+            }}/>
+        </label>
+        <div role="group" aria-label="Plan readiness">
+          {(["All","Ready","Held"] as const).map(value =>
+            <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>
+              {value}
+            </button>)}
+        </div>
+        <small role="status" aria-atomic="true">{rows.length} of {items.length}</small>
+        <button type="button" className="upcoming-reset" aria-label="Clear plan filters"
+          disabled={!active} onClick={reset} title="Clear plan filters">
+          <X size={16} aria-hidden/>
+        </button>
+      </div>}
+      {!rows.length && items.length > 0 && <p className="upcoming-empty">
+        No plans match these filters. <button type="button" onClick={reset}>Show all plans</button>
+      </p>}
+      {rows.map(({item,index,team:department,worker,target,action,reference,label,hint,ready}) => {
+        return <div className="upcoming-row" key={action?.reference ?? index}>
           <div>
-            <small>{team(item.department)} · {name(item.worker)}</small>
+            <small>{department} · {worker}</small>
             <strong>{item.title}</strong>
             {action && <small className="upcoming-origin">{action.source_title} → {action.todo_title}</small>}
-            {action && (actionRows.get(identity(item)) ?? 0) > 1 &&
-              <small>Reference {action.reference.slice(0,8)}</small>}
+            {reference && <small>Reference {reference}</small>}
             {item.listening && <small className="upcoming-listener"><Radio size={13}/> Listening</small>}
           </div>
           <div>
