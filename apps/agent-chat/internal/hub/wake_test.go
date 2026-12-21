@@ -576,13 +576,17 @@ func TestCodexThreadStoreConflictExhaustedEmitsFriendlyErrorAndRecoversOnMCPClos
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
-	t.Cleanup(func() { _ = st.Close() })
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close recovery store: %v", err)
+		}
+	})
 
 	var mu sync.Mutex
 	writerLocked := true
 	activeSessions := map[string]bool{"sess_active_writer": true}
 	attempts := 0
-	recovered := make(chan int, 1)
+	recovered := make(chan context.Context, 1)
 
 	svc := NewService(
 		st,
@@ -599,13 +603,14 @@ func TestCodexThreadStoreConflictExhaustedEmitsFriendlyErrorAndRecoversOnMCPClos
 					return errors.New("exit status 1: 2026-12-13T07:45:25Z ERROR codex_core::session: Failed to create session: thread-store conflict: thread 01a26e44-d008-77a3-8091-0609a8c74ca7 already has an active writer")
 				}
 				select {
-				case recovered <- curAttempt:
+				case recovered <- rCtx:
 				default:
 				}
 				return nil
 			}, nil
 		}),
 	)
+	t.Cleanup(svc.CloseWakeWorkers)
 	svc.SetActiveSessionsProvider(func() map[string]bool {
 		mu.Lock()
 		defer mu.Unlock()
@@ -633,7 +638,8 @@ func TestCodexThreadStoreConflictExhaustedEmitsFriendlyErrorAndRecoversOnMCPClos
 	if _, err := svc.SetStatus(ctx, "general", joined.Member.MemberID, domain.StatusIdle); err != nil {
 		t.Fatalf("set idle: %v", err)
 	}
-	if _, err := svc.PostHumanMessage(ctx, "general", "Haku", "@Codex-Busy ping", domain.KindChat, nil, nil, "", "", nil); err != nil {
+	posted, err := svc.PostHumanMessage(ctx, "general", "Haku", "@Codex-Busy ping", domain.KindChat, nil, nil, "", "", nil)
+	if err != nil || posted.Message == nil {
 		t.Fatalf("post message: %v", err)
 	}
 
@@ -669,7 +675,18 @@ waitFailLoop:
 	}
 
 	select {
-	case <-recovered:
+	case attempt := <-recovered:
+		// launchResume cancels the attempt after saving its result and checking pending rooms.
+		select {
+		case <-attempt.Done():
+		case <-time.After(5 * time.Second):
+			t.Fatal("recovered wake did not finish before teardown")
+		}
+		rows, err := st.PendingWakes(ctx)
+		if err != nil || len(rows) != 1 || rows[0].MemberID != joined.Member.MemberID ||
+			rows[0].Seq != posted.Message.Seq || rows[0].State != store.WakeAttemptFinished {
+			t.Fatalf("missing final recovery receipt: %+v, %v", rows, err)
+		}
 	case <-time.After(2 * time.Second):
 		t.Fatalf("expected deferred pending wake to recover automatically after MCP writer closed")
 	}
