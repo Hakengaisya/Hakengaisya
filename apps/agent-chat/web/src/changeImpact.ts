@@ -15,6 +15,19 @@ export function validImpact(data: ImpactReport, target: ImpactTarget) {
       (plan.lead_held === undefined || typeof plan.lead_held === "boolean"));
 }
 
+export interface GoalImpactReport {
+  room:string; goal:number; revision:number;
+  plans:{title:string; department:string; goal:number; owner_held?:boolean; lead_held?:boolean}[];
+}
+
+export function validGoalImpact(data:GoalImpactReport,room:string,goal:number,revision:number) {
+  return data?.room === room && data.goal === goal && data.revision === revision &&
+    Array.isArray(data.plans) && data.plans.every(p => p && typeof p.title === "string" && !!p.title &&
+      typeof p.department === "string" && !!p.department && Number.isSafeInteger(p.goal) && p.goal > 0 && p.goal <= goal &&
+      (p.owner_held === undefined || typeof p.owner_held === "boolean") &&
+      (p.lead_held === undefined || typeof p.lead_held === "boolean"));
+}
+
 interface Brief {
   id: string;
   version: number;

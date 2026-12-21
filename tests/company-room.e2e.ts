@@ -2873,6 +2873,111 @@ test('only the local owner controls the owner pause and it does not clear a lead
   assert.equal(items[0].source.id, other.id);
 });
 
+test('a goal impact preview distinguishes current and earlier plans without rewriting paused work', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const { lead, worker, source, todo, prepare } = await continuationProject(hub);
+  const peer = await hub.invite('Other lead');
+  const plans = () => lead.tool('continue_work', { op: 'plans', member_id: lead.member });
+  const initial = await lead.tool('continue_work', { ...prepare, writes: ['private-path'] });
+  const task = await lead.act({
+    op: 'create',
+    title: 'Existing',
+    department: prepare.department,
+    worker: worker.member,
+    acceptance: 'Checked',
+    writes: [],
+  });
+  const active = task.board.jobs[0];
+  const changeGoal = async (version: number) =>
+    hub.owner({
+      op: 'revise_goal',
+      goal: {
+        version,
+        objective: `Edition ${version + 1}`,
+        reason: 'Updated scope',
+        constraints: [],
+        criteria: [],
+        decisions: [],
+      },
+    });
+  await changeGoal(1);
+  const dept = (
+    await lead.act({ op: 'department', title: 'Copy', member: lead.member, capacity: 1 })
+  ).receipt?.id;
+  assert.ok(dept);
+  const input = (
+    await lead.tool('update_roadmap', {
+      room: source,
+      changes: [{ op: 'add', title: 'Private copy notes' }],
+    })
+  ).items[1];
+  const second = await lead.tool('continue_work', {
+    ...prepare,
+    item: input.id,
+    expected_updated_at: input.updated_at,
+    department: dept,
+    worker: lead.member,
+  });
+  await lead.tool('continue_work', { op: 'hold', plan_id: second.plan_id, member_id: lead.member });
+  const owner = 'local-company-owner',
+    header = 'X-Hakengaisya-Owner';
+  const endpoint = 'rooms/general/upcoming-work';
+  const controls = await hub.request<{ items: { reference: string }[] }>(
+    `${endpoint}/owner`,
+    'GET',
+    undefined,
+    owner,
+    header,
+  );
+  await hub.request(
+    `${endpoint}/owner`,
+    'POST',
+    { reference: controls.items[1].reference, hold: true },
+    owner,
+    header,
+  );
+  const prior = await plans();
+  const { revision } = await hub.owner();
+  const path = `${endpoint}?impact=goal&version=2&revision=${revision}`;
+  const read = (query = path) => hub.request(query, 'GET', undefined, owner, header);
+  const report = await read();
+  assert.deepEqual(report, {
+    room: 'general',
+    goal: 2,
+    revision,
+    plans: [
+      { title: prepare.title, department: prepare.department, goal: 1 },
+      { title: prepare.title, department: dept, goal: 2, owner_held: true, lead_held: true },
+    ],
+  });
+  for (const text of [
+    prepare.details,
+    prepare.acceptance,
+    initial.plan_id,
+    second.plan_id,
+    'private-path',
+    input.id,
+    input.title,
+    lead.member,
+    worker.member,
+  ]) {
+    assert.ok(!JSON.stringify(report).includes(text));
+  }
+  for (const key of [lead.token, worker.token, peer.token, owner])
+    await assert.rejects(hub.request(path, 'GET', undefined, key));
+  await assert.rejects(read(path.replace('version=2', 'version=1')));
+  await assert.rejects(read(`${path}&version=3`));
+  assert.deepEqual(await plans(), prior);
+  assert.equal((await hub.owner()).revision, revision);
+  await changeGoal(2);
+  await assert.rejects(read());
+  const updated = await plans();
+  assert.deepEqual(updated.plans, prior.plans);
+  assert.deepEqual((await hub.owner()).board.jobs[0], active);
+  assert.equal((await lead.tool('read_roadmap', { room: todo })).items.length, 0);
+});
+
 test('impact includes each visible pending plan once and leaves downstream work alone', async (t) => {
   const hub = await launch(':memory:');
   t.after(() => hub.stop());

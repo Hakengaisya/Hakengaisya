@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { History } from "lucide-react";
 
 export interface Goal {
@@ -36,7 +36,7 @@ export function takeGoal(form: FormData, version: number) {
   };
 }
 
-export function GoalFields({ goal, task }: { goal?: Goal; task?: string }) {
+export function GoalFields({ goal, task, impact }: { goal?: Goal; task?: string; impact?: ReactNode }) {
   const [include, setInclude] = useState(false);
   return (
     <div className="goal-fields">
@@ -57,8 +57,9 @@ export function GoalFields({ goal, task }: { goal?: Goal; task?: string }) {
               <p className="company-note">
                 {task
                   ? "This revision redirects " + task + " and applies to new work. All other tasks keep their original briefs."
-                  : "Applies to new work. To redirect a current assignment, open Change task and update its project goal there."}
+                  : "Applies to new work. Current tasks keep their original briefs."}
               </p>
+              {impact}
             </>
           )}
           <p className="company-note">Enter one item per line. Leads use these details to write task briefs.</p>

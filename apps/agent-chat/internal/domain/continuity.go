@@ -91,6 +91,21 @@ type OwnerUpcoming struct {
 	TodoTitle   string `json:"todo_title"`
 }
 
+type GoalPlan struct {
+	Title      string `json:"title"`
+	Department string `json:"department"`
+	Goal       int    `json:"goal"`
+	OwnerHeld  bool   `json:"owner_held,omitempty"`
+	LeadHeld   bool   `json:"lead_held,omitempty"`
+}
+
+type GoalImpact struct {
+	Room     string     `json:"room"`
+	Goal     int        `json:"goal"`
+	Revision int64      `json:"revision"`
+	Plans    []GoalPlan `json:"plans"`
+}
+
 type AffectedPlan struct {
 	Title     string `json:"title"`
 	Worker    string `json:"worker"`

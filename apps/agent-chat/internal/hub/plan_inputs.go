@@ -7,6 +7,59 @@ import (
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
+// The local owner can check every department before updating the project goal.
+func (s *Service) GoalImpact(ctx context.Context, slug string, goal int, revision int64) (domain.GoalImpact, error) {
+	var empty domain.GoalImpact
+	if domain.Scope(ctx) != nil {
+		return empty, domain.NewError(domain.ErrPermissionDenied, "Use the local owner's board.", "")
+	}
+	room, err := s.store.GetRoom(ctx, slug)
+	if err != nil {
+		return empty, err
+	}
+	if err = checkWorkChannel(room); err != nil {
+		return empty, err
+	}
+	stale := planProblem("The project changed. Reopen the goal before saving.")
+	if room.Archived || revision < 1 || goal < 1 {
+		return empty, stale
+	}
+	view, err := s.store.Company(ctx, room.Slug)
+	if err != nil {
+		return empty, err
+	}
+	if view.Revision != revision {
+		return empty, stale
+	}
+	var board taskBoard
+	if err = json.Unmarshal(view.Board, &board); err != nil {
+		return empty, err
+	}
+	if max(1, len(board.Goals)) != goal {
+		return empty, stale
+	}
+	plans, err := s.store.VisibleWorkPlans(ctx, room.Slug, revision)
+	if err != nil {
+		return empty, err
+	}
+	report := domain.GoalImpact{Room: room.Slug, Revision: revision, Goal: goal, Plans: []domain.GoalPlan{}}
+	for _, row := range plans {
+		p := row.Plan
+		if p.Room != room.Slug || p.GoalVersion > goal || p.GoalVersion < 1 {
+			return empty, stale
+		}
+		report.Plans = append(report.Plans, domain.GoalPlan{Title: p.Title, Department: p.Department, Goal: p.GoalVersion, OwnerHeld: p.OwnerHeld, LeadHeld: p.Held})
+	}
+	current, err := s.store.Company(ctx, room.Slug)
+	if err != nil {
+		return empty, err
+	}
+	if current.Revision != revision {
+		return empty, stale
+	}
+	return report, nil
+}
+
 // PlanImpact returns only the same department's visible briefs, once per plan.
 func (s *Service) PlanImpact(ctx context.Context, slug, task string, version int, revision int64) (domain.PlanImpact, error) {
 	var empty domain.PlanImpact

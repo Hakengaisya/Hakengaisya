@@ -22,7 +22,7 @@ import { TaskWait, useTaskList } from "./TaskWait";
 import { WorkComparison } from "./WorkComparison";
 import { matchesAssignment, matchesSeats, staffLabels, type AssignmentIntent, type SeatIntent, type TopologyIntent } from "../workTopology";
 import { UpcomingWork } from "./UpcomingWork";
-import { PlanImpact } from "./PlanImpact";
+import { GoalImpact, PlanImpact } from "./PlanImpact";
 import { currentBlocker, trackWorkJump, type BlockerTarget } from "../upcomingWork";
 import { currentWait, type ListedJob } from "../taskWait";
 import "../styles/company.css";
@@ -435,7 +435,7 @@ export function CompanyDesk({
   };
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!draft || busy || followError || staleReturn || staleCancel || staleRevision || staleAssignment || staleSeats || invalidPlacement || invalidWorker ||
+    if (!draft || busy || followError || staleGoal || staleReturn || staleCancel || staleRevision || staleAssignment || staleSeats || invalidPlacement || invalidWorker ||
         op === "review_capacity" ||
         (op === "assign" && !worker)) return;
     const form = new FormData(e.currentTarget);
@@ -569,6 +569,7 @@ export function CompanyDesk({
   const staleSeats = !!draft?.seatIntent && !currentSeatAction(draft.seatIntent,selectedTeam);
   const staleAssignment = op === "assign" && !!draft?.fromTopology && (!selectedTeam || !mayAssign(selectedTeam) ||
     !matchesAssignment(draft.fromTopology,room.server_id,room.slug,currentJob,board?.goal_version ?? 1));
+  const staleGoal = op === "revise_goal" && (!owner || !board || (board.goal_version ?? 1) !== draft?.goalVersion);
   const staleCancel = op === "cancel" && (!currentJob || !selectedTeam || currentJob.version !== draft?.job?.version ||
     currentJob.state !== draft.job.state || currentJob.department !== selectedTeam.id ||
     !teamAccess(access,owner || selectedTeam.lead === actor,false).revise || !proposalTaskActions(board?.disputes,currentJob).cancel);
@@ -583,6 +584,11 @@ export function CompanyDesk({
     (currentJob.goal_version ?? 1) !== (draft.job.goal_version ?? 1)
       ? "This assignment changed. Reopen the task before sending."
       : followUpBlocker(followTarget, followHeld);
+  const goalImpact = owner && view && draft?.goal && !staleGoal && !staleRevision &&
+    (op === "revise" || op === "revise_goal") ?
+    <GoalImpact key={JSON.stringify([room.slug,view.revision,draft.goal.version,refresh,retry])}
+      room={room.slug} revision={view.revision} version={draft.goal.version}
+      team={id=>teams.find(t=>t.id === id)?.name ?? "Former team"}/> : undefined;
   const affected = draft?.job && (op === "revise" || op === "cancel")
     ? changeImpact(jobs, draft.job.id) : [];
   const requiredReview = reviewRequirements(owner, op, draft?.job?.review_policy);
@@ -1370,6 +1376,7 @@ export function CompanyDesk({
               <small>Goal v{draft.job.goal_version ?? 1} · {draft.job.acceptance}</small>
               <small>The employee receives the assignment and starts work separately.</small>
             </div>}
+            {staleGoal && <div role="alert" className="company-error">The project goal changed. Reopen it to review the current version.</div>}
             {staleCancel && <div role="alert" className="company-error">This task changed. Reopen the current task before cancelling.</div>}
             {staleReturn && <div role="alert" className="company-error">This review or your access changed. Reopen the current task before returning it.</div>}
             {staleRevision && <div role="alert" className="company-error">This assignment or its goal changed. Reopen the task before saving.</div>}
@@ -1453,9 +1460,9 @@ export function CompanyDesk({
                 <GoalFields />
               </details>
             )}
-            {owner && op === "revise_goal" && draft.goal && <GoalFields goal={draft.goal} />}
+            {owner && op === "revise_goal" && draft.goal && <GoalFields goal={draft.goal} impact={goalImpact} />}
             {owner && op === "revise" && draft.goal && draft.job && (
-              <GoalFields goal={draft.goal} task={draft.job.id} />
+              <GoalFields goal={draft.goal} task={draft.job.id} impact={goalImpact} />
             )}
             {op === "department" && (
               <label>
@@ -1859,7 +1866,7 @@ export function CompanyDesk({
                 className={
                   op === "cancel" || op === "remove_department" ? "btn btn-danger" : "btn btn-primary"
                 }
-                disabled={busy || readonly || !!followError || staleReturn || staleCancel || staleRevision || staleAssignment || staleSeats || invalidPlacement || invalidWorker ||
+                disabled={busy || readonly || !!followError || staleGoal || staleReturn || staleCancel || staleRevision || staleAssignment || staleSeats || invalidPlacement || invalidWorker ||
                   (op === "assign" && !worker) || (locked && op !== "stopped")}
               >
                 {busy ? "Saving…" : labels[draft.op]}

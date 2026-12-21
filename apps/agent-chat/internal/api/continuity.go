@@ -129,6 +129,19 @@ func (h *Handlers) planImpact(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Select a current task and board revision.", "")
 		return
 	}
+	if q.Get("impact") == "goal" {
+		if domain.Scope(r.Context()) != nil || r.Context().Value(ownerContextKey{}) != true {
+			denied(w)
+			return
+		}
+		report, err := h.svc.GoalImpact(r.Context(), r.PathValue("slug"), version, revision)
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, report)
+		return
+	}
 	report, err := h.svc.PlanImpact(r.Context(), r.PathValue("slug"), q.Get("impact"), version, revision)
 	if err != nil {
 		writeDomainError(w, err)

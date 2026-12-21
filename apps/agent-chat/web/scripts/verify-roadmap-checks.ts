@@ -1,8 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { changeImpact, latestReplacement, validImpact } from "../src/changeImpact.ts";
+import { changeImpact, latestReplacement, validGoalImpact, validImpact } from "../src/changeImpact.ts";
 import { deliverySteps, itemProgress, parseChecks, toggleCheck } from "../src/roadmapChecks.ts";
 import type { RoadmapItem } from "../src/types/domain.ts";
+
+test("goal impact rejects stale boards, unknown goals and invalid plan data", () => {
+  const row={goal:2,title:"Front cover",department:"D2",lead_held:true,owner_held:true};
+  const report={room:"print",goal:2,revision:7,plans:[row,{...row,goal:1}]};
+  assert.equal(validGoalImpact(report,"print",2,7),true);
+  for(const patch of [{goal:1},{room:"other"},{revision:6}])
+    assert.equal(validGoalImpact({...report,...patch},"print",2,7),false);
+  for(const patch of [{goal:3},{goal:0},{goal:1.5},{title:""},{department:""}])
+    assert.equal(validGoalImpact({...report,plans:[{...row,...patch}]},"print",2,7),false);
+});
 
 test("upcoming impact belongs to one exact task version and rejects broken routes", () => {
   const target={room:"print",task:"T4",version:2,department:"D1",revision:7};
