@@ -45,6 +45,29 @@ func (h *Handlers) OwnerUpcoming(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"owner_held": *in.Hold})
 }
 
+func (h *Handlers) ReassignOwnerPlan(w http.ResponseWriter, r *http.Request) {
+	if !h.meta.TokenRequired || h.meta.AllowNonLoopback || !localBoardRequest(r, false) {
+		denied(w)
+		return
+	}
+	var in struct {
+		Reference string `json:"reference"`
+		Worker    string `json:"worker"`
+		Revision  int64  `json:"revision"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF || len(in.Reference) != 64 || in.Worker == "" || in.Revision < 1 {
+		writeAPIError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Choose a current plan and a different employee.", "")
+		return
+	}
+	if err := h.svc.ReassignOwnerPlan(r.Context(), r.PathValue("slug"), in.Reference, in.Worker, in.Revision); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"worker": in.Worker})
+}
+
 func (h *Handlers) UpcomingWork(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !h.hasWorkViewer(r) {

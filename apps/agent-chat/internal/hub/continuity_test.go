@@ -246,6 +246,89 @@ func TestReassignDoesNotReviveWithdrawnPlan(t *testing.T) {
 	}
 }
 
+func TestOwnerPlanReassignmentUsesCurrentRevisionAndRoles(t *testing.T) {
+	h, ctx, b, _, target := reassignFixture(t)
+	owner := context.Background()
+	load := func() domain.OwnerUpcoming {
+		t.Helper()
+		plans, err := h.svc.OwnerUpcoming(owner, b.Room)
+		if err != nil || len(plans) != 1 {
+			t.Fatal("expected exactly one plan")
+		}
+		return plans[0]
+	}
+	initial := load()
+	before, err := h.st.Company(owner, b.Room)
+	if err != nil {
+		t.Fatal(err)
+	}
+	move := func(who context.Context, project string, rev int64, worker string) error {
+		return h.svc.ReassignOwnerPlan(who, project, initial.Reference, worker, rev)
+	}
+	if move(ctx, b.Room, before.Revision, target) == nil || move(owner, "general", before.Revision, target) == nil ||
+		move(owner, b.Room, before.Revision-1, target) == nil || move(owner, b.Room, before.Revision, b.Worker) == nil {
+		t.Fatal("foreign, stale or unchanged employee accepted")
+	}
+	roles := []string{domain.WorkReview}
+	if _, err = h.svc.SaveGroup(owner, "", domain.AccessGroup{ServerID: "home", Tag: domain.Tag{Name: "Review only"}, Work: &roles, AccessIDs: []string{domain.Scope(ctx).ID}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if move(owner, b.Room, before.Revision, target) == nil {
+		t.Fatal("lost planner roles did not stop reassignment")
+	}
+	if got := load(); got.Reference != initial.Reference || got.Worker != b.Worker {
+		t.Fatal("rejected action changed the plan")
+	}
+}
+
+func TestOwnerReassignmentAndAdvanceCommitOneVersion(t *testing.T) {
+	h, ctx, b, _, target := reassignFixture(t)
+	owner := context.Background()
+	plans, err := h.svc.OwnerUpcoming(owner, b.Room)
+	if err != nil || len(plans) != 1 {
+		t.Fatal("missing upcoming work")
+	}
+	view, err := h.st.Company(owner, b.Room)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	edit := make(chan error, 1)
+	run := make(chan error, 1)
+	go func() {
+		<-start
+		edit <- h.svc.ReassignOwnerPlan(owner, b.Room, plans[0].Reference, target, view.Revision)
+	}()
+	go func() {
+		<-start
+		_, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", true)
+		run <- err
+	}()
+	close(start)
+	changed, advance := <-edit, <-run
+	want := b.Worker
+	if changed == nil {
+		want = target
+		if advance != nil {
+			_, advance = h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", true)
+		}
+	}
+	if advance != nil {
+		t.Fatal(advance)
+	}
+	jobs, err := h.svc.Tasks(owner, "home")
+	if err != nil || len(jobs) != 1 || jobs[0].Worker != want {
+		t.Fatalf("conflicting assignment: %+v %v", jobs, err)
+	}
+	todo, err := h.svc.Roadmap(owner, b.TodoRoom)
+	if err != nil || len(todo) != 1 || len(todo[0].Tasks) != 1 || todo[0].Tasks[0].ID != jobs[0].ID {
+		t.Fatal("unexpected links")
+	}
+	if err = h.svc.ReassignOwnerPlan(owner, b.Room, plans[0].Reference, target, view.Revision); err == nil {
+		t.Fatal("changed consumed plan")
+	}
+}
+
 func TestOwnerAndPlannerPausesAreIndependent(t *testing.T) {
 	h, ctx, b, id, worker := reassignFixture(t)
 	owner := context.Background()

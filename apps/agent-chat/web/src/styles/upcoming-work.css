@@ -33,11 +33,13 @@
 }
 .upcoming-row .upcoming-task:hover { text-decoration: underline; }
 .upcoming-row .upcoming-task:focus-visible { outline: 2px solid var(--signal-accent); outline-offset: 2px; }
-.upcoming-pause {
+.upcoming-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.upcoming-confirm > strong { overflow-wrap: anywhere; font-size: 14px; }
+.upcoming-confirm select { max-width: 100%; width: 100%; min-width: 0; }
+.upcoming-actions button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-top: 7px;
   border: 1px solid var(--hairline-strong);
   border-radius: 6px;
   background: var(--room-chrome);
@@ -47,8 +49,9 @@
   font-weight: 550;
 }
 .upcoming-origin { display: block; margin: 4px 0; }
-.upcoming-pause:hover { color: var(--ink-primary); background: var(--soft); }
-.upcoming-pause:focus-visible { outline: 2px solid var(--signal-accent); outline-offset: 2px; }
+.upcoming-actions .upcoming-reassign { color: var(--signal-accent); }
+.upcoming-actions button:hover { color: var(--ink-primary); background: var(--soft); }
+.upcoming-actions button:focus-visible { outline: 2px solid var(--signal-accent); outline-offset: 2px; }
 .upcoming-subject {
   display: grid; gap: 5px; background: var(--room-chrome);
   border: 1px solid var(--hairline); border-radius: 9px;
@@ -61,5 +64,5 @@
   .upcoming-row { grid-template-columns: minmax(0,1fr); gap: 7px; }
   .upcoming-row .upcoming-task { min-height: 32px; padding-inline: 10px; }
   .upcoming-work > button { flex-wrap: wrap; }
-  .upcoming-pause { min-height: 34px; }
+  .upcoming-actions button { min-height: 34px; }
 }

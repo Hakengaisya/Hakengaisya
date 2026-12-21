@@ -248,6 +248,76 @@ func (s *Store) EditWorkPlan(ctx context.Context, project, session, previous, wo
 	return p.PlanID, nil
 }
 
+// The local owner can redirect work without borrowing the planner's session.
+// The next dispatch still requires the planner to have live access.
+func (s *Store) ReassignOwnerPlan(ctx context.Context, project string, row domain.PlanSummary, worker string, revision int64,
+	check func(domain.PreparedWork, json.RawMessage, domain.Member, map[string][]string) error) error {
+	if domain.Scope(ctx) != nil || worker == "" || row.Worker == worker || row.PlanID == "" || revision <= 0 {
+		return badInput("Choose a different employee for the current plan.")
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var raw, board, stamp string
+	err = tx.QueryRowContext(ctx, `SELECT p.brief,c.board,i.updated_at FROM prepared_work p
+ JOIN company_rooms c ON c.room_slug=p.project
+ JOIN rooms r ON r.slug=p.project
+ JOIN roadmap_items i ON i.id=p.source_id
+ JOIN rooms dst ON dst.slug=p.todo_room AND dst.server_id=r.server_id
+ JOIN rooms src ON src.slug=i.room_slug AND src.server_id=r.server_id
+ JOIN workspace_access a ON a.id=p.access_id AND a.server_id=r.server_id
+ WHERE p.project=? AND p.plan_id=? AND c.revision=? AND i.title=? AND dst.title=?
+ AND i.status='pending' AND i.archived_at='' AND i.rework_count=p.round
+ AND src.channel_type='roadmap' AND dst.channel_type='roadmap'
+ AND NOT EXISTS (SELECT 1 FROM rooms x WHERE x.slug IN (p.project,p.todo_room,i.room_slug)
+  AND (x.paused OR x.archived OR (x.max_auto_turns>0 AND x.auto_turns_used>=x.max_auto_turns)))
+ AND NOT EXISTS(SELECT 1 FROM roadmap_routes WHERE (source_id=i.id AND round=i.rework_count) OR target_id=i.id)
+ AND NOT EXISTS(SELECT 1 FROM roadmap_task_links WHERE item_id=i.id AND round=i.rework_count)
+ AND NOT EXISTS(SELECT 1 FROM roadmap_messages WHERE item_id=i.id)
+ AND (SELECT COUNT(*) FROM workspace_seats s JOIN rooms y ON y.slug=s.room_slug AND y.server_id=a.server_id
+  JOIN members m ON m.member_id=s.member_id AND m.room_slug=y.slug
+  WHERE s.access_id=a.id AND s.room_slug IN (p.project,p.todo_room,i.room_slug) AND m.removed=0 AND m.muted=0
+  AND (s.room_slug<>p.project OR s.member_id=json_extract(p.brief,'$.member_id'))
+  AND (y.min_role='worker' OR (y.min_role='lead' AND a.role='lead')))=3`,
+		project, row.PlanID, revision, row.SourceTitle, row.TodoTitle).Scan(&raw, &board, &stamp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return companyConflict()
+	}
+	if err != nil {
+		return err
+	}
+	var p domain.PreparedWork
+	if err = json.Unmarshal([]byte(raw), &p); err != nil {
+		return err
+	}
+	if p.Room != project || p.PlanID != row.PlanID || p.Worker != row.Worker || !parseTime(stamp).Equal(parseTime(p.ExpectedUpdatedAt)) {
+		return companyConflict()
+	}
+	seats, err := companySeats(ctx, tx, project)
+	if err != nil {
+		return err
+	}
+	if roles := seats.work[p.MemberID]; !slices.Contains(roles, domain.WorkPlan) || !slices.Contains(roles, domain.WorkDispatch) {
+		return badInput("The lead's work roles changed.")
+	}
+	member, err := scanMember(tx.QueryRowContext(ctx, "SELECT "+memberSelectCols+" FROM members WHERE room_slug=? AND member_id=?", project, worker))
+	if errors.Is(err, sql.ErrNoRows) {
+		return badInput("Select a current employee.")
+	}
+	if err != nil {
+		return err
+	}
+	p.Worker = worker
+	if err = check(p, json.RawMessage(board), member, seats.work); err != nil {
+		return err
+	}
+	return savePlanEdit(ctx, tx, &p, raw, "owner-worker:"+worker)
+}
+
 // The owner's pause is independent of the planner's hold, connection and work permissions.
 func (s *Store) SetOwnerPlanHold(ctx context.Context, project string, row domain.PlanSummary, hold bool) error {
 	id := row.PlanID

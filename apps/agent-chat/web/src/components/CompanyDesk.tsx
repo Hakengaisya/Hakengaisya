@@ -1250,6 +1250,14 @@ export function CompanyDesk({
             <UpcomingWork owner={owner} key={JSON.stringify([room.slug,owner,self?.id,self?.seats,self?.work])}
               room={room.slug} refresh={refresh + retry + (view?.revision ?? 0)} name={name}
               jobs={jobs} open={next => { setNotice(""); focusBlocker(next); }}
+              revision={view?.revision ?? 0} candidates={department => {
+                const group = teams.find(t => t.id === department);
+                if (!group) return [];
+                return [...new Set([group.lead,...group.staff])].filter(Boolean).map(id => ({
+                  id, label:name(id), blocked: !up(id) ? unavailableReason(id) :
+                    !executable(id) ? "No execution access" : isBusy(id) ? "Busy" : undefined,
+                }));
+              }}
               team={id => teams.find(t => t.id === id)?.name ?? "Former team"} />
           )}
           {teams.length === 0 && (

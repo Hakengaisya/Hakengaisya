@@ -607,6 +607,18 @@ func (s *Service) OwnerUpcoming(ctx context.Context, slug string) ([]domain.Owne
 }
 
 func (s *Service) SetOwnerPlanHold(ctx context.Context, slug, reference string, hold bool) error {
+	return s.changeOwnerPlan(ctx, slug, reference, func(row domain.PlanSummary) error {
+		return s.store.SetOwnerPlanHold(ctx, slug, row, hold)
+	})
+}
+
+func (s *Service) ReassignOwnerPlan(ctx context.Context, slug, reference, worker string, revision int64) error {
+	return s.changeOwnerPlan(ctx, slug, reference, func(row domain.PlanSummary) error {
+		return s.store.ReassignOwnerPlan(ctx, slug, row, worker, revision, checkPlanReassignment)
+	})
+}
+
+func (s *Service) changeOwnerPlan(ctx context.Context, slug, reference string, change func(domain.PlanSummary) error) error {
 	if domain.Scope(ctx) != nil {
 		return planProblem("Use the local owner's board.")
 	}
@@ -618,7 +630,7 @@ func (s *Service) SetOwnerPlanHold(ctx context.Context, slug, reference string, 
 		if ownerPlanReference(slug, row) != reference {
 			continue
 		}
-		if err = s.store.SetOwnerPlanHold(ctx, slug, row, hold); err != nil {
+		if err = change(row); err != nil {
 			return err
 		}
 		s.emitPlanChange(ctx, slug)

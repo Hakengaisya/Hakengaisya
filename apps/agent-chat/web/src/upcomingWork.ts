@@ -10,6 +10,17 @@ export function ownerPlan(item: Upcoming): item is OwnerPlan {
     typeof row.source_title === "string" && typeof row.todo_title === "string";
 }
 
+export type Replacement = { id: string; label: string; blocked?: string };
+export type PlanMove = { revision: number; worker?: Replacement };
+
+export function validPlanMove(plan: OwnerPlan, move: PlanMove, current: number, candidates: Replacement[]) {
+  const chosen = move.worker;
+  if (!chosen || chosen.blocked || chosen.id === plan.worker || !chosen.id || !Number.isSafeInteger(current) ||
+      current < 1 || move.revision !== current) return false;
+  const matches = candidates.filter(c => c.id === chosen.id);
+  return matches.length === 1 && matches[0]?.label === chosen.label && !matches[0].blocked;
+}
+
 export function currentPlan(items: Upcoming[], selection: OwnerPlan) {
   const found = items.filter(ownerPlan).filter(item => item.reference === selection.reference);
   return found.length === 1 && found[0]?.owner_held === selection.owner_held &&

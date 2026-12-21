@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockerTarget, currentBlocker, currentPlan, describePlan, ownerPlan } from "../src/upcomingWork.ts";
+import { blockerTarget, currentBlocker, currentPlan, describePlan, ownerPlan, validPlanMove } from "../src/upcomingWork.ts";
 
 const draft = { title:"Layout", department:"D1", worker:"W", task:"T3", listening:true, reason:"matching_task" };
 const held = { id:"T3", state:"review", version:3, department:"D1" };
@@ -18,6 +18,20 @@ test("owner confirmation requires the same visible version and both hold states"
     assert.equal(currentPlan([{...row,...change}],row),false);
   }
   assert.equal(describePlan({...row,reason:"owner_held"}).label,"Paused by owner");
+});
+
+test("changing a planned employee requires a current choice and exact board", () => {
+  const row = {...draft,reference:"a".repeat(64),owner_held:true,lead_held:true,source_title:"Copy",todo_title:"Todo"};
+  const worker = {id:"V",label:"Robin · abcd12"};
+  const choice = {revision:8,worker};
+  assert.equal(validPlanMove(row,choice,8,[worker]),true);
+  assert.equal(validPlanMove(row,{revision:8},8,[worker]),false);
+  assert.equal(validPlanMove(row,choice,9,[worker]),false);
+  assert.equal(validPlanMove(row,choice,8,[worker,worker]),false);
+  assert.equal(validPlanMove({...row,worker:"V"},choice,8,[worker]),false);
+  for (const delta of [{id:"V2"},{label:"Robin"},{blocked:"Busy"},{blocked:"Offline"}]) {
+    assert.equal(validPlanMove(row,choice,8,[{...worker,...delta}]),false);
+  }
 });
 
 test("an upcoming hold opens only an eligible task in the current channel", () => {

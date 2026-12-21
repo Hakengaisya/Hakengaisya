@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { ArrowDownRight, ChevronDown, Clock3, Pause, Play, Radio } from "lucide-react";
+import { ArrowDownRight, ChevronDown, Clock3, Pause, Play, Radio, UserRoundCog } from "lucide-react";
 import { request } from "../api/client";
 import { Dialog } from "./Workspace";
-import { blockerTarget, currentPlan, describePlan, ownerPlan, type OwnerPlan, type BlockerTask, type BlockerTarget, type Upcoming } from "../upcomingWork";
+import { blockerTarget, currentPlan, describePlan, ownerPlan, validPlanMove, type PlanMove, type Replacement, type OwnerPlan, type BlockerTask, type BlockerTarget, type Upcoming } from "../upcomingWork";
 import "../styles/upcoming-work.css";
 
-export function UpcomingWork({ room, refresh, name, team, jobs, open, owner }: {
+export function UpcomingWork({ room, refresh, name, team, jobs, open, owner, revision, candidates }: {
+  revision: number; candidates: (department: string) => Replacement[];
   owner: boolean;
   jobs: readonly BlockerTask[]; open: (target: BlockerTarget) => void;
   room: string; refresh: number; name: (id: string) => string; team: (id: string) => string;
@@ -15,26 +16,40 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, owner }: {
   const [error, fail] = useState(false);
   const [tick, reload] = useState(0);
   const [selected, select] = useState<OwnerPlan>();
+  const [move, setMove] = useState<PlanMove>();
   const [saving, save] = useState(false);
   const [message, notify] = useState("");
   const url = "/api/v1/rooms/" + encodeURIComponent(room) + "/upcoming-work";
   const valid = !!selected && owner && currentPlan(items,selected);
-  const close = () => { if (!saving) select(undefined); };
-  async function changePause() {
-    if (!selected || !valid || saving) return;
+  const options = selected && move ? candidates(selected.department).filter(row => row.id !== selected.worker) : [];
+  const canMove = selected && move && validPlanMove(selected,move,revision,options);
+  const close = () => { if (!saving) {select(undefined); setMove(undefined);} };
+  async function confirm() {
+    if (!selected || !valid || saving || (move && !canMove)) return;
     save(true);
     notify("");
     try {
-      const result = await request<{owner_held:boolean}>(url + "/owner", {
-        method:"POST", headers:{"X-Hakengaisya-Owner":"board"},
-        body:JSON.stringify({reference:selected.reference, hold:!selected.owner_held}),
-      });
-      if (result?.owner_held !== !selected.owner_held) throw new Error("Unconfirmed change");
-      notify(selected.owner_held ? "Owner pause released." : "Plan paused.");
+      const reference = selected.reference;
+      const headers = {"X-Hakengaisya-Owner":"board"};
+      if (move?.worker) {
+        const worker = move.worker.id;
+        const result = await request<{worker:string}>(url + "/reassign", {
+          method:"POST", headers, body:JSON.stringify({reference,worker,revision:move.revision}),
+        });
+        if (result?.worker !== worker) throw new Error("Unconfirmed change");
+        notify("Planned employee changed to " + move.worker.label + ".");
+      } else {
+        const result = await request<{owner_held:boolean}>(url + "/owner", {
+          method:"POST", headers, body:JSON.stringify({reference,hold:!selected.owner_held}),
+        });
+        if (result?.owner_held !== !selected.owner_held) throw new Error("Unconfirmed change");
+        notify(selected.owner_held ? "Owner pause released." : "Plan paused.");
+      }
     } catch {
       notify("Could not confirm this change. Check the latest plan before trying again.");
     } finally {
       select(undefined);
+      setMove(undefined);
       save(false);
       reload(n => n + 1);
     }
@@ -70,6 +85,7 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, owner }: {
       if (controller.signal.aborted) return;
       setItems([]);
       select(undefined);
+      setMove(undefined);
       fail(true);
     });
     return () => controller.abort();
@@ -107,19 +123,26 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, owner }: {
               Open {target.id}<ArrowDownRight size={13} aria-hidden="true"/>
             </button>}
             <p>{hint}</p>
-            {action && <button className="upcoming-pause" type="button" disabled={saving}
-              aria-label={`${action.owner_held ? "Release pause" : "Pause plan"} · ${item.title} · ${action.source_title} · ${team(item.department)} · ${name(item.worker)} · ${action.reference.slice(0,8)}`}
-              onClick={() => {notify(""); select(action);}}>
-              {action.owner_held ? <Play size={13} aria-hidden/> : <Pause size={13} aria-hidden/>}
-              {action.owner_held ? "Release pause" : "Pause plan"}
-            </button>}
+            {action && <div className="upcoming-actions">
+              <button className="upcoming-reassign" type="button" disabled={saving}
+                aria-label={`Change employee · ${item.title} · ${action.source_title} · ${name(item.worker)} · ${action.reference.slice(0,8)}`}
+                onClick={() => {notify(""); select(action); setMove({revision});}}>
+                <UserRoundCog size={14} aria-hidden/>Change employee
+              </button>
+              <button className="upcoming-pause" type="button" disabled={saving}
+                aria-label={`${action.owner_held ? "Release pause" : "Pause plan"} · ${item.title} · ${action.source_title} · ${team(item.department)} · ${name(item.worker)} · ${action.reference.slice(0,8)}`}
+                onClick={() => {notify(""); setMove(undefined); select(action);}}>
+                {action.owner_held ? <Play size={13} aria-hidden/> : <Pause size={13} aria-hidden/>}
+                {action.owner_held ? "Release pause" : "Pause plan"}
+              </button>
+            </div>}
           </div>
         </div>;
       })}
       {message && <p role="status">{message}</p>}
       <p>Prepared briefs only. This view does not assign tasks or start clients.</p>
     </>}
-    {selected && <Dialog title={selected.owner_held ? "Release your pause?" : "Pause this plan?"} close={close}>
+    {selected && <Dialog title={move ? "Change employee" : selected.owner_held ? "Release your pause?" : "Pause this plan?"} close={close}>
       <div className="ws-fields upcoming-confirm">
         <div className="upcoming-subject">
           <small>{team(selected.department)} · {name(selected.worker)}</small>
@@ -127,14 +150,30 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, owner }: {
           <small>{selected.source_title} → {selected.todo_title}</small>
           <small>Reference {selected.reference.slice(0,8)}</small>
         </div>
-        {!valid && !saving ? <p role="alert">This plan changed or was dispatched. Check the current list.</p> :
+        {(!valid || (move && move.revision !== revision)) && !saving ?
+          <p role="alert">This plan or the board changed. Check the current list.</p> : move ? <>
+          <label>New employee
+            <select className="input" value={canMove ? move.worker?.id : ""} disabled={saving}
+              onChange={event => setMove({...move,worker:options.find(c=>c.id===event.target.value)})}>
+              <option value="">Choose a team member</option>
+              {options.map(row => <option key={row.id} value={row.id} disabled={!!row.blocked}>
+                {row.label}{row.blocked ? " · " + row.blocked : ""}
+              </option>)}
+            </select>
+          </label>
+          {move.worker && !canMove && <p role="alert">The selected employee changed or is no longer available.</p>}
+          {!options.some(row=>!row.blocked) && <p>No other employee in this department is available.</p>}
+          {canMove && <strong>{name(selected.worker)} → {move.worker?.label}</strong>}
+          <p>{selected.owner_held || selected.lead_held ? "This plan will stay paused. " : ""}
+            The change keeps the same scope and queue position. It does not start work.</p>
+        </> :
           <p>{!selected.owner_held ? "This plan will wait for you. Other work can still move ahead." :
             selected.lead_held ? "The lead’s pause will stay in place." :
             "The next work check can assign this delivery if all other requirements are met."}</p>}
         <footer>
           <button type="button" className="secondary" onClick={close} disabled={saving}>Back</button>
-          <button type="button" className="primary" onClick={() => void changePause()} disabled={saving || !valid}>
-            {saving ? "Saving…" : selected.owner_held ? "Release pause" : "Pause plan"}
+          <button type="button" className="primary" onClick={() => void confirm()} disabled={saving || !valid || (!!move && !canMove)}>
+            {saving ? "Saving…" : move ? "Confirm change" : selected.owner_held ? "Release pause" : "Pause plan"}
           </button>
         </footer>
       </div>
