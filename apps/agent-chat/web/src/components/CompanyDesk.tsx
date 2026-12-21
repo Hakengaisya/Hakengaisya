@@ -320,8 +320,10 @@ export function CompanyDesk({
       node.open = true;
       const group = node.parentElement?.closest("details");
       if (group) group.open = true;
+      if (blocker) node.querySelector<HTMLElement>(":scope > summary")?.focus({preventScroll:true});
+    } else if (blocker) {
+      node.focus({preventScroll:true});
     }
-    if (blocker) node.focus({preventScroll:true});
     node.scrollIntoView({ block: blocker || node.matches(".dept") ? "start" : "nearest" });
     const plans = !!panel.querySelector("[data-upcoming-loading]");
     if (!plans && !waitingForTasks) return;
