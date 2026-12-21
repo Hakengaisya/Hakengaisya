@@ -43,6 +43,35 @@ func (s *Service) PreparedInputs(ctx context.Context, slug, id, session, planID 
 	return empty, planProblem("Choose a current plan you manage in this channel.")
 }
 
+func (s *Service) ReplacePlanInput(ctx context.Context, slug, id, session, planID, retired, replacement string, revision int64) (domain.Continuation, error) {
+	var out domain.Continuation
+	if _, err := s.plannerAccess(ctx, slug, id, session); err != nil {
+		return out, err
+	}
+	next, err := s.store.ReplacePlanInput(ctx, slug, session, planID, retired, replacement, revision, checkInputReplacement)
+	if err != nil {
+		return out, err
+	}
+	s.emitPlanChange(ctx, slug)
+	return domain.Continuation{Room: slug, PlanID: next, Action: "input_replaced"}, nil
+}
+
+func checkInputReplacement(plan domain.PreparedWork, raw json.RawMessage, retired, replacement string) error {
+	var board taskBoard
+	if err := json.Unmarshal(raw, &board); err != nil {
+		return err
+	}
+	if !leadCanAssign(&board, plan.WorkBrief) || plan.GoalVersion != max(1, len(board.Goals)) {
+		return planProblem("Check the current department, employee and project goal.")
+	}
+	for _, input := range planInputRows(&board, plan.WorkBrief) {
+		if input.ID == retired && input.Replacement != nil && input.Replacement.ID == replacement {
+			return nil
+		}
+	}
+	return planProblem("Check the current inputs and choose the verified successor of a cancelled task.")
+}
+
 func planInputStatus(board *taskBoard, index int) string {
 	input := &board.Jobs[index]
 	switch input.State {

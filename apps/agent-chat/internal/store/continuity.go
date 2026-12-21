@@ -173,12 +173,11 @@ func (s *Store) WorkPlans(ctx context.Context, project string) ([]domain.Prepare
 	return plans, rows.Err()
 }
 
-// EditWorkPlan validates one saved brief against the board and roles in the same transaction.
-// The callback checks policy without starting work or calling the store.
-func (s *Store) EditWorkPlan(ctx context.Context, project, session, previous, worker string, hold *bool,
-	check func(domain.PreparedWork, json.RawMessage, domain.Member, map[string][]string) error) (string, error) {
+// Keep access checks, the exact board revision and the edited plan in one transaction.
+func (s *Store) editPlannerBrief(ctx context.Context, project, session, previous string,
+	edit func(*sql.Tx, *domain.PreparedWork, json.RawMessage, int64, map[string][]string) (string, error)) (string, error) {
 	a := domain.Scope(ctx)
-	if a == nil || !a.May(domain.WorkPlan) || !a.May(domain.WorkDispatch) || !a.Writable[project] || previous == "" || (worker == "") == (hold == nil) {
+	if a == nil || !a.May(domain.WorkPlan) || !a.May(domain.WorkDispatch) || !a.Writable[project] || previous == "" {
 		return "", badInput("Select your own prepared delivery and a single change.")
 	}
 	s.writeMu.Lock()
@@ -189,9 +188,10 @@ func (s *Store) EditWorkPlan(ctx context.Context, project, session, previous, wo
 	}
 	defer tx.Rollback()
 	var raw, board string
-	err = tx.QueryRowContext(ctx, `SELECT p.brief, c.board FROM prepared_work p
+	var revision int64
+	err = tx.QueryRowContext(ctx, `SELECT p.brief, c.board, c.revision FROM prepared_work p
  JOIN company_rooms c ON c.room_slug=p.project
- WHERE p.project=? AND p.plan_id=? AND p.access_id=?`, project, previous, a.ID).Scan(&raw, &board)
+ WHERE p.project=? AND p.plan_id=? AND p.access_id=?`, project, previous, a.ID).Scan(&raw, &board, &revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", badInput("Plan changed or already dispatched. Refresh your plans.")
 	}
@@ -215,37 +215,68 @@ func (s *Store) EditWorkPlan(ctx context.Context, project, session, previous, wo
 	if roles := seats.work[p.MemberID]; !slices.Contains(roles, domain.WorkPlan) || !slices.Contains(roles, domain.WorkDispatch) {
 		return "", badInput("The planner's work roles changed.")
 	}
-	var member domain.Member
-	change := worker
-	if hold != nil {
-		if p.Held == *hold {
-			return "", badInput("The plan is already in that state. Refresh your plans.")
-		}
-		p.Held = *hold
-		change = "resume"
-		if p.Held {
-			change = "hold"
-		}
-	} else {
-		member, err = scanMember(tx.QueryRowContext(ctx, "SELECT "+memberSelectCols+" FROM members WHERE room_slug=? AND member_id=?", project, worker))
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", badInput("Select a current employee in this department.")
-		}
-		if err != nil {
-			return "", err
-		}
-		if p.Worker == worker {
-			return "", badInput("Choose a different employee.")
-		}
-		p.Worker = worker
-	}
-	if err = check(p, json.RawMessage(board), member, seats.work); err != nil {
+	change, err := edit(tx, &p, json.RawMessage(board), revision, seats.work)
+	if err != nil {
 		return "", err
 	}
 	if err = savePlanEdit(ctx, tx, &p, raw, change); err != nil {
 		return "", err
 	}
 	return p.PlanID, nil
+}
+
+func (s *Store) EditWorkPlan(ctx context.Context, project, session, previous, worker string, hold *bool,
+	check func(domain.PreparedWork, json.RawMessage, domain.Member, map[string][]string) error) (string, error) {
+	if (worker == "") == (hold == nil) {
+		return "", badInput("Select a single change.")
+	}
+	return s.editPlannerBrief(ctx, project, session, previous, func(tx *sql.Tx, p *domain.PreparedWork, board json.RawMessage, _ int64, roles map[string][]string) (string, error) {
+		var member domain.Member
+		var err error
+		change := worker
+		if hold != nil {
+			if p.Held == *hold {
+				return "", badInput("The plan is already in that state. Refresh your plans.")
+			}
+			p.Held = *hold
+			change = "resume"
+			if p.Held {
+				change = "hold"
+			}
+		} else {
+			member, err = scanMember(tx.QueryRowContext(ctx, "SELECT "+memberSelectCols+" FROM members WHERE room_slug=? AND member_id=?", project, worker))
+			if errors.Is(err, sql.ErrNoRows) {
+				return "", badInput("Select a current employee in this department.")
+			}
+			if err != nil {
+				return "", err
+			}
+			if p.Worker == worker {
+				return "", badInput("Choose a different employee.")
+			}
+			p.Worker = worker
+		}
+		return change, check(*p, board, member, roles)
+	})
+}
+
+func (s *Store) ReplacePlanInput(ctx context.Context, project, session, previous, retired, replacement string, revision int64,
+	check func(domain.PreparedWork, json.RawMessage, string, string) error) (string, error) {
+	return s.editPlannerBrief(ctx, project, session, previous, func(_ *sql.Tx, p *domain.PreparedWork, board json.RawMessage, current int64, _ map[string][]string) (string, error) {
+		if revision < 1 || revision != current {
+			return "", companyConflict()
+		}
+		i := slices.Index(p.DependsOn, retired)
+		if retired == "" || replacement == "" || i < 0 || slices.Contains(p.DependsOn, replacement) {
+			return "", badInput("Choose a retired prerequisite and its distinct replacement.")
+		}
+		if err := check(*p, board, retired, replacement); err != nil {
+			return "", err
+		}
+		p.DependsOn[i] = replacement
+		slices.Sort(p.DependsOn)
+		return "input:" + retired + ":" + replacement, nil
+	})
 }
 
 // The local owner can redirect work without borrowing the planner's session.

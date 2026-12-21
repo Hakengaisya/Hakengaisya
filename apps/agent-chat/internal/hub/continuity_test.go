@@ -624,6 +624,119 @@ func TestPreparedConstraintsKeepTheAuthorizedOrder(t *testing.T) {
 	}
 }
 
+func TestReplacePlanInputKeepsBothHoldsAndOnlyOneEditWins(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	owner := context.Background()
+	act := func(op, id, title string) string {
+		t.Helper()
+		change := map[string]any{"op": op, "department": b.Department, "title": title, "acceptance": "Pass", "writes": []string{}}
+		if id != "" {
+			change["id"] = id
+			change["version"] = 1
+		}
+		raw, _ := json.Marshal(change)
+		v, err := h.svc.CompanyAction(ctx, b.Room, b.MemberID, "lead", false, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Receipt.ID
+	}
+	old := act("create", "", "Master")
+	other := act("create", "", "Cover")
+	b.DependsOn = []string{old, other}
+	b.Constraints = []string{"Check each page", "Keep numbering"}
+	b.Requirements = &domain.WorkRequirements{TaskType: "testing", Difficulty: "complex"}
+	plan, err := h.svc.PrepareWork(ctx, b, "lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.svc.SetPlanHold(ctx, b.Room, b.MemberID, "lead", plan.PlanID, true); err != nil {
+		t.Fatal(err)
+	}
+	controls, err := h.svc.OwnerUpcoming(owner, b.Room)
+	if err != nil || len(controls) != 1 {
+		t.Fatalf("owner view: %v", err)
+	}
+	if err = h.svc.SetOwnerPlanHold(owner, b.Room, controls[0].Reference, true); err != nil {
+		t.Fatal(err)
+	}
+	act("revise", old, "New master")
+	read := func() domain.PreparedWork {
+		t.Helper()
+		rows, err := h.st.WorkPlans(ctx, b.Room)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("plan: %v", err)
+		}
+		return rows[0]
+	}
+	prior := read()
+	report, err := h.svc.PreparedInputs(ctx, b.Room, b.MemberID, "lead", prior.PlanID)
+	if err != nil || len(report.Inputs) != 2 || report.Inputs[0].Replacement == nil || !prior.OwnerHeld || !prior.Held {
+		t.Fatalf("setup failed: %+v %v", report, err)
+	}
+	next := report.Inputs[0].Replacement.ID
+	change := func(session, original, replacement string, rev int64) (domain.Continuation, error) {
+		return h.svc.ReplacePlanInput(ctx, b.Room, b.MemberID, session, prior.PlanID, original, replacement, rev)
+	}
+	for _, bad := range []struct {
+		session, old, next string
+		rev                int64
+	}{
+		{"stale", old, next, report.Revision}, {"lead", old, next, report.Revision + 1}, {"lead", old, other, report.Revision},
+		{"lead", other, next, report.Revision}, {"lead", old, "T999", report.Revision}, {"lead", next, old, report.Revision},
+	} {
+		if _, err := change(bad.session, bad.old, bad.next, bad.rev); err == nil {
+			t.Fatalf("invalid change %+v", bad)
+		}
+	}
+	if _, err = h.svc.UpdateRoom(owner, b.SourceRoom, domain.UpdateRoomInput{Paused: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = change("lead", old, next, report.Revision); err == nil {
+		t.Fatal("edited while source paused")
+	}
+	if _, err = h.svc.UpdateRoom(owner, b.SourceRoom, domain.UpdateRoomInput{Paused: new(false)}); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(prior, read()) {
+		t.Fatal("rejected edit changed a plan")
+	}
+	start := make(chan struct{})
+	done := make(chan string, 2)
+	for range 2 {
+		go func() {
+			<-start
+			out, err := change("lead", old, next, report.Revision)
+			if err != nil {
+				done <- ""
+				return
+			}
+			done <- out.PlanID
+		}()
+	}
+	close(start)
+	a, z := <-done, <-done
+	if (a == "") == (z == "") {
+		t.Fatalf("expected one winner: %q %q", a, z)
+	}
+	latest := read()
+	if latest.PlanID == prior.PlanID || latest.PlanID != a+z {
+		t.Fatal("missing fresh plan ID")
+	}
+	prior.PlanID = latest.PlanID
+	prior.DependsOn = []string{other, next}
+	slices.Sort(prior.DependsOn)
+	if !reflect.DeepEqual(prior, latest) {
+		t.Fatal("edit changed another input, pause, employee or work scope")
+	}
+	if v, err := h.st.Company(ctx, b.Room); err != nil || v.Revision != report.Revision {
+		t.Fatal("edited the project")
+	}
+	if todo, err := h.svc.Roadmap(ctx, b.TodoRoom); err != nil || len(todo) != 0 {
+		t.Fatal("created a Todo")
+	}
+}
+
 func TestPlanInputsRequireCurrentChecklistAccess(t *testing.T) {
 	h, ctx, b := workPlanFixture(t)
 	saved, err := h.svc.PrepareWork(ctx, b, "lead")

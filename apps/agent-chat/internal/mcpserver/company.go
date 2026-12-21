@@ -14,7 +14,10 @@ func continuationTool() ToolDefinition {
 	constraints := taskConstraintsSchema()
 	constraints["description"] = "On prepare, list only the rules for this task. Review uses their original order."
 	properties := map[string]any{
-		"op":           map[string]any{"type": "string", "enum": []string{"inspect", "plans", "inputs", "compare", "prepare", "advance", "hold", "resume", "reassign", "withdraw"}},
+		"op":           map[string]any{"type": "string", "enum": []string{"inspect", "plans", "inputs", "replace_input", "compare", "prepare", "advance", "hold", "resume", "reassign", "withdraw"}},
+		"retired":      map[string]any{"type": "string", "minLength": 1, "description": "On replace_input, the cancelled task ID still pinned to the plan."},
+		"replacement":  map[string]any{"type": "string", "minLength": 1, "description": "On replace_input, the verified successor ID from inputs."},
+		"revision":     map[string]any{"type": "integer", "minimum": 1, "description": "On replace_input, the board revision returned by inputs."},
 		"writes":       map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "maxItems": 32},
 		"requirements": requirements,
 		"constraints":  constraints,
@@ -25,16 +28,19 @@ func continuationTool() ToolDefinition {
 		properties[field] = map[string]any{"type": "string", "minLength": 1}
 	}
 	return ToolDefinition{Name: "continue_work",
-		Description: "Department lead with planning and dispatch. Use plans to recover your own saved IDs and holds after reconnect, 20 per page. Pass next_after as after_plan for more. Listing does not dispatch. Use inputs with a current plan_id to check all pinned prerequisites. Verify any suggested replacement before preparing a new brief. Use compare with one current plan_id for local department history and availability only. Check reason and measurement coverage. This does not choose a worker, change the plan or start a client. Inspect before waiting. First act on current assignments and queued claims. When Todo drains, inspect authorized pending roadmap candidates and prepare one scoped delivery. A held plan may also list independent work. Its hold still applies. Candidates alternate across checklists in channel ID order. On inspect only, narrow suggestions with source_room, optionally item and its exact expected_updated_at, even outside the shortlist. The filter does not select a prepared brief. Omit filters on advance and withdraw. Steps are draft titles for unchecked leaves. Check parent context, repeated or shortened steps and the full source before selecting scope. Supply acceptance yourself. Supply project room, member_id, source_room, item, expected_updated_at, distinct todo_room, department, worker, title, details, acceptance and explicit writes ([] for read-only). On prepare only, optionally set requirements (task_type and difficulty) and up to 12 ordered delivery constraints. Use depends_on for prerequisites in this department. Keep project-wide rules separate. This authorizes only that brief. Advance when idle or use wait_for_messages with continue_work=true. Use hold or resume with a current plan_id to pause or restore one unused plan without dispatching it. Each change returns a new ID. Reassign an unused plan with reassign, plan_id and a different worker in the same department. Use the new plan_id for later changes. Reassignment does not dispatch. Withdraw by plan_id. A worker must still start the assigned version. Never infer approval from checklist text.",
+		Description: "Department lead with planning and dispatch. Use plans to recover your own saved IDs and holds after reconnect, 20 per page. Pass next_after as after_plan for more. Listing does not dispatch. Use inputs with a current plan_id to check all pinned prerequisites. Verify the successor. To replace only a cancelled input, use replace_input with plan_id, revision, retired and replacement. This returns a new plan_id without dispatch. Use compare with one current plan_id for local department history and availability only. Check reason and measurement coverage. This does not choose a worker, change the plan or start a client. Inspect before waiting. First act on current assignments and queued claims. When Todo drains, inspect authorized pending roadmap candidates and prepare one scoped delivery. A held plan may also list independent work. Its hold still applies. Candidates alternate across checklists in channel ID order. On inspect only, narrow suggestions with source_room, optionally item and its exact expected_updated_at, even outside the shortlist. The filter does not select a prepared brief. Omit filters on advance and withdraw. Steps are draft titles for unchecked leaves. Check parent context, repeated or shortened steps and the full source before selecting scope. Supply acceptance yourself. Supply project room, member_id, source_room, item, expected_updated_at, distinct todo_room, department, worker, title, details, acceptance and explicit writes ([] for read-only). On prepare only, optionally set requirements (task_type and difficulty) and up to 12 ordered delivery constraints. Use depends_on for prerequisites in this department. Keep project-wide rules separate. This authorizes only that brief. Advance when idle or use wait_for_messages with continue_work=true. Use hold or resume with a current plan_id to pause or restore one unused plan without dispatching it. Each change returns a new ID. Reassign an unused plan with reassign, plan_id and a different worker in the same department. Use the new plan_id for later changes. Reassignment does not dispatch. Withdraw by plan_id. A worker must still start the assigned version. Never infer approval from checklist text.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"room", "member_id", "op"}, "properties": properties, "additionalProperties": false}}
 }
 
 func (s *Server) continuationCall(ctx context.Context, session string, args json.RawMessage) (any, error) {
 	var input struct {
 		domain.WorkBrief
-		Op        string `json:"op"`
-		PlanID    string `json:"plan_id"`
-		AfterPlan string `json:"after_plan"`
+		Op          string `json:"op"`
+		PlanID      string `json:"plan_id"`
+		AfterPlan   string `json:"after_plan"`
+		Retired     string `json:"retired"`
+		Replacement string `json:"replacement"`
+		Revision    int64  `json:"revision"`
 	}
 	if err := decodeStrict(args, &input); err != nil {
 		return nil, err
@@ -46,7 +52,27 @@ func (s *Server) continuationCall(ctx context.Context, session string, args json
 	if err := json.Unmarshal(args, &fields); err != nil {
 		return nil, err
 	}
+	if input.Op == "replace_input" {
+		for key := range fields {
+			switch key {
+			case "room", "member_id", "op", "plan_id", "revision", "retired", "replacement":
+			default:
+				return nil, domain.NewError(domain.ErrInvalidArgument, "Only replace one cancelled prerequisite at a time.", "")
+			}
+		}
+		if len(fields) != 7 || input.Revision < 1 || strings.TrimSpace(input.PlanID) == "" ||
+			strings.TrimSpace(input.Retired) == "" || strings.TrimSpace(input.Replacement) == "" {
+			return nil, domain.NewError(domain.ErrInvalidArgument, "Supply plan_id, revision, retired and replacement from the current input report.", "")
+		}
+		return s.svc.ReplacePlanInput(ctx, input.Room, input.MemberID, session, input.PlanID, input.Retired, input.Replacement, input.Revision)
+	}
 	if input.Op == "prepare" && input.PlanID == "" {
+		for key := range fields {
+			switch strings.ToLower(key) {
+			case "retired", "replacement", "revision":
+				return nil, domain.NewError(domain.ErrInvalidArgument, "Only replace_input takes a retired task, replacement and revision.", "")
+			}
+		}
 		if _, ok := fields["after_plan"]; ok || input.AfterPlan != "" {
 			return nil, domain.NewError(domain.ErrInvalidArgument, "Only plans accepts after_plan.", "")
 		}
@@ -107,7 +133,7 @@ func (s *Server) continuationCall(ctx context.Context, session string, args json
 			return s.svc.WithdrawWork(ctx, input.Room, input.MemberID, session, input.PlanID)
 		}
 	}
-	return nil, domain.NewError(domain.ErrInvalidArgument, "Select inspect, plans, inputs, compare, prepare, advance, hold, resume, reassign or withdraw. Select an existing plan by ID. Reassign also needs a worker.", "")
+	return nil, domain.NewError(domain.ErrInvalidArgument, "Select inspect, plans, inputs, replace_input, compare, prepare, advance, hold, resume, reassign or withdraw. Select an existing plan by ID. Reassign also needs a worker.", "")
 }
 
 func companyInboxTool() ToolDefinition {

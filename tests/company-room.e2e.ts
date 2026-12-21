@@ -3591,15 +3591,34 @@ test('prepared dependencies wait for acceptance, preserve retired references and
   );
   assert.deepEqual(await lead.tool('continue_work', { op: 'plans', member_id: lead.member }), held);
   assert.equal((await hub.owner()).revision, retired.revision);
-  await lead.tool('continue_work', {
-    op: 'withdraw',
-    member_id: lead.member,
-    plan_id: original.plan_id,
-  });
-  await assert.rejects(lead.tool('continue_work', draft));
-  await assert.rejects(lead.tool('continue_work', inputs));
-  const next = await lead.tool('continue_work', { ...draft, depends_on: [fresh] });
-  assert.notEqual(next.plan_id, original.plan_id);
+  const repair = {
+    ...inputs,
+    op: 'replace_input',
+    retired: input,
+    replacement: fresh,
+    revision: retired.revision,
+  };
+  for (const invalid of [
+    { retired: fresh },
+    { replacement: input },
+    { replacement: 'T999' },
+    { plan_id: 'missing' },
+    { replacement: null },
+    { revision: 0 },
+    { revision: retired.revision - 1 },
+    { revision: undefined },
+    { revision: String(retired.revision) },
+    { depends_on: [] },
+    { worker: worker.member },
+    { after_plan: original.plan_id },
+    { hold: false },
+  ])
+    await assert.rejects(lead.tool('continue_work', { ...repair, ...invalid }));
+  for (const seat of [worker, otherLead])
+    await assert.rejects(seat.tool('continue_work', { ...repair, member_id: seat.member }));
+  for (const key of ['retired', 'replacement', 'revision'])
+    await assert.rejects(lead.tool('continue_work', { ...draft, [key]: null }));
+  assert.deepEqual(await lead.tool('continue_work', inputs), retired);
   const other = (
     await lead.tool('update_roadmap', {
       room: source,
@@ -3613,6 +3632,18 @@ test('prepared dependencies wait for acceptance, preserve retired references and
     item: other.id,
     expected_updated_at: other.updated_at,
   });
+  const next = await lead.tool('continue_work', repair);
+  assert.equal(next.action, 'input_replaced');
+  assert.notEqual(next.plan_id, original.plan_id);
+  await assert.rejects(lead.tool('continue_work', repair));
+  await assert.rejects(lead.tool('continue_work', inputs));
+  await assert.rejects(lead.tool('continue_work', draft));
+  assert.equal(
+    (await lead.tool('continue_work', { ...draft, depends_on: [fresh] })).plan_id,
+    next.plan_id,
+  );
+  assert.equal((await hub.owner()).revision, retired.revision);
+  assert.equal((await lead.tool('read_roadmap', { room: todo })).items.length, 0);
   await hub.stop();
   hub = await launch(db);
   const planner = await hub.join('Planner', lead.token);

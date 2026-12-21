@@ -38,8 +38,36 @@ func TestPlanInputRowsStayPinnedAcrossReplacementAndStop(t *testing.T) {
 	if strings.Contains(string(raw), "private proof") || brief.DependsOn[0] != "T1" {
 		t.Fatal("a result escaped or a prerequisite changed")
 	}
+	brief.MemberID, brief.Worker = "lead", "staff"
+	if err := json.Unmarshal([]byte(`{"departments":[{"id":"D1","lead":"lead","staff":["staff"]}]}`), &board); err != nil {
+		t.Fatal(err)
+	}
+	allowed := func() bool {
+		t.Helper()
+		data, err := json.Marshal(&board)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return checkInputReplacement(domain.PreparedWork{WorkBrief: brief, GoalVersion: 1}, data, "T1", "T3") == nil
+	}
+	if !allowed() {
+		t.Fatal("a verified successor must remain selectable when a different input still needs attention")
+	}
+	board.Departments[0].Lead = "changed"
+	if allowed() {
+		t.Fatal("former planner retained authority")
+	}
+	board.Departments[0].Lead = "lead"
+	board.Goals = []json.RawMessage{json.RawMessage("{}"), json.RawMessage("{}")}
+	if allowed() {
+		t.Fatal("stale goal accepted")
+	}
+	board.Goals = nil
 	next := &board.Jobs[2]
 	next.State = "stopping"
+	if allowed() {
+		t.Fatal("stopping successor accepted")
+	}
 	held := planInputRows(&board, brief)[0]
 	if held.Stopping == nil || held.Stopping.ID != "T3" || held.Replacement != nil || held.ID != "T1" {
 		t.Fatal("a stopping successor was suggested")
@@ -58,6 +86,9 @@ func TestPlanInputRowsStayPinnedAcrossReplacementAndStop(t *testing.T) {
 		},
 	} {
 		change()
+		if allowed() {
+			t.Fatal("unverified successor accepted")
+		}
 		if row := planInputRows(&board, brief)[0]; row.Replacement != nil || row.Stopping != nil {
 			t.Fatalf("unverified successor: %+v", row)
 		}
