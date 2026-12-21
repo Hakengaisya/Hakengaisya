@@ -90,6 +90,9 @@ func TestPublishVersionWithDirectoryLock(t *testing.T) {
 			want := []time.Duration{50 * time.Millisecond, 100 * time.Millisecond}
 			if mode == "persistent" {
 				want = append(want, 200*time.Millisecond, 400*time.Millisecond, 800*time.Millisecond)
+				for range 5 {
+					want = append(want, 1500*time.Millisecond)
+				}
 			}
 			if !slices.Equal(delays, want) {
 				t.Fatalf("unexpected waits %v, err=%v", delays, err)
@@ -121,6 +124,58 @@ func TestPublishVersionWithDirectoryLock(t *testing.T) {
 			}
 			if mode == "payload changed" && !strings.Contains(err.Error(), "verification") {
 				t.Fatal("unexpected error", err)
+			}
+		})
+	}
+}
+
+func TestPublishVersionAfterSlowUnlock(t *testing.T) {
+	dir, dest, id := stagedFixture(t)
+	release := holdStagingDirectory(t, dir)
+	started := time.Now()
+	err := publishWithRetry(dir, dest, id, func(wait time.Duration) {
+		time.Sleep(wait)
+		if time.Since(started) >= 2100*time.Millisecond {
+			release()
+		}
+	})
+	if err != nil {
+		t.Fatalf("failed to recover after %v: %v", time.Since(started), err)
+	}
+	if err = verifyPayload(dest, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPublishVersionStopsAtDeadline(t *testing.T) {
+	for _, phase := range []string{"before wait", "after wait", "after verification"} {
+		t.Run(phase, func(t *testing.T) {
+			dir, dest, id := stagedFixture(t)
+			release := holdStagingDirectory(t, dir)
+			start := time.Now()
+			checks, waits := 0, 0
+			now := func() time.Time {
+				checks++
+				if phase == "before wait" && checks > 1 {
+					return start.Add(publishWindow - time.Millisecond)
+				}
+				if phase == "after wait" && waits > 0 || phase == "after verification" && checks > 3 {
+					return start.Add(publishWindow)
+				}
+				return start
+			}
+			err := publishWithClock(dir, dest, id, func(time.Duration) {
+				waits++
+				release()
+			}, now)
+			if err == nil || waits > 1 || (phase == "before wait") != (waits == 0) {
+				t.Fatalf("unexpected attempt: %d waits, %v", waits, err)
+			}
+			if _, e := os.Stat(dest); !os.IsNotExist(e) {
+				t.Fatal("late move created destination")
+			}
+			if e := verifyPayload(dir, id); e != nil {
+				t.Fatal(e)
 			}
 		})
 	}

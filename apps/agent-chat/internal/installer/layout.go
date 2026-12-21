@@ -24,6 +24,7 @@ import (
 const activeFile = "active-version"
 const previousFile = "previous-version"
 const privateNode = "node.exe"
+const privateNodeTimeout = 20 * time.Second
 
 func installRoot(home string) (string, error) {
 	if runtime.GOOS != "windows" {
@@ -277,7 +278,7 @@ func verifyRuntime(dir string) error {
 		cmd := exec.CommandContext(ctx, node, "-p", "process.versions.node")
 		cmd.Env = []string{"SystemRoot=" + os.Getenv("SystemRoot"), "TEMP=" + os.TempDir()}
 		return cmd.Output()
-	}, 8*time.Second); err != nil {
+	}, privateNodeTimeout); err != nil {
 		return err
 	}
 

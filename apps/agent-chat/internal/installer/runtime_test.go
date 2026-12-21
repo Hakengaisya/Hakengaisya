@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -48,6 +49,33 @@ func TestPrivateRuntimeProcessFailure(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPrivateRuntimeColdStartBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		err := verifyPrivateNode(func(ctx context.Context) ([]byte, error) {
+			time.Sleep(10 * time.Second)
+			return []byte("24.13.0"), ctx.Err()
+		}, privateNodeTimeout)
+		if err != nil || time.Since(started) != 10*time.Second {
+			t.Fatalf("slow valid runtime: %v", err)
+		}
+		started = time.Now()
+		calls := 0
+		err = verifyPrivateNode(func(ctx context.Context) ([]byte, error) {
+			calls++
+			if calls == 1 {
+				time.Sleep(9 * time.Second)
+				return nil, errors.New("temporary startup failure")
+			}
+			<-ctx.Done()
+			return []byte("24.13.0"), nil
+		}, privateNodeTimeout)
+		if err == nil || !strings.Contains(err.Error(), "timed out") || calls != 2 || time.Since(started) != 20*time.Second {
+			t.Fatalf("probe budget restarted: %v after %v (%d calls)", err, time.Since(started), calls)
+		}
+	})
 }
 
 func TestPrivateRuntimeDeadline(t *testing.T) {

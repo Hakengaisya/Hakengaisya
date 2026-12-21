@@ -15,9 +15,9 @@ Open `Hakengaisya-Setup.exe` on Windows x64. The offline package includes the we
 
 ### Private runtime checks
 
-The installer verifies the bundle files and starts its own Node executable to check the version. A compatible runtime reports a stable release in the 24.x series at or above 24.13.0. A startup failure, invalid response, incompatible version and timeout have separate diagnostics. A failed process can be retried once within the eight-second probe budget. An incompatible or malformed version fails immediately. The application version check has its own eight-second limit.
+The installer verifies the bundle files and starts its own Node executable to check the version. A compatible runtime reports a stable release in the 24.x series at or above 24.13.0. A startup failure, invalid response, incompatible version and timeout have separate diagnostics. The private Node probe has a 20-second deadline shared by both attempts. A process failure can be retried once. A timeout ends the check. An incompatible or malformed version fails immediately. The application version check has its own eight-second limit.
 
-A temporary Windows file lock can delay the move from staging into the versions folder. The installer waits briefly and checks the staged files again before each retry. It stops after five retries or when another installation has already created the destination. The current version remains selected until the new installation is ready.
+A temporary Windows file lock can delay the move from staging into the versions folder. The installer waits briefly and checks the staged files again before each retry. It allows up to ten retries over a ten-second window, including time spent rechecking files. A check already in progress can finish after that deadline, but no further move is attempted. It stops if another installation creates the destination. The current version remains selected until the new installation is ready.
 
 If repair fails, keep the previous build and check whether the failure occurred while verifying the staged bundle or the repaired installation. Use the complete official package for a missing or damaged runtime.
 

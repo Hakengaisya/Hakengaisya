@@ -72,7 +72,7 @@ Use two servers with identically named connections. Submit a task in one, take a
 
 In a temporary profile, install the built package. Remove its private Node executable, repair from the same package and verify the version ID stays the same. Check a corrupt active pointer, a second version, rollback and rejection of a broken runtime. Move the original download and launch the installed copy. The test retries a temporarily locked source directory for a bounded period and checks both paths after the move.
 
-Hold a disposable staging directory open without delete sharing. Release it during the retry window and verify the entire version arrives. Repeat with a persistent lock, a competing destination and modified staged contents. Failures must leave the original version selected. Never test against a live installation.
+Hold a disposable staging directory open without delete sharing. Keep it locked beyond the first five delays, then release it during the retry window and verify the entire version arrives. Check that a slow payload read cannot trigger a late move. Simulate a ten-second Node cold start and a stalled retry. The two attempts share one 20-second probe budget. Repeat with a persistent lock, a competing destination and modified staged contents. Failures must leave the original version selected. Never test against a live installation.
 
 ## D10 · Preview invitation changes
 
