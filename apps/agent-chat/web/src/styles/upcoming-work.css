@@ -59,6 +59,8 @@
   color: var(--signal-accent);
   background: var(--signal-accent-soft);
 }
+.upcoming-inputs { display: flex; gap: 6px; flex-wrap: wrap; margin-block: 6px; }
+.upcoming-inputs .upcoming-task { margin-left: 0; }
 .upcoming-row .upcoming-task:hover { text-decoration: underline; }
 .upcoming-row .upcoming-task:focus-visible { outline: 2px solid var(--signal-accent); outline-offset: 2px; }
 .upcoming-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; }

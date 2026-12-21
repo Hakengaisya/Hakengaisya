@@ -3,14 +3,14 @@ import { ArrowDownRight, ChevronDown, Clock3, Pause, Play, Radio, Search, UserRo
 import { request } from "../api/client";
 import { Dialog } from "./Workspace";
 import { PlanComparison } from "./AssignmentEvidence";
-import { blockerTarget, currentPlan, describePlan, filterPlans, validPlanMove, type PlanFilter, type PlanMove, type Replacement, type OwnerPlan, type BlockerTask, type BlockerTarget, type Upcoming } from "../upcomingWork";
+import { blockerTarget, currentPlan, describePlan, filterPlans, retiredPlan, validPlanMove, type PlanFilter, type PlanMove, type Replacement, type OwnerPlan, type InputJob, type BlockerTarget, type Upcoming } from "../upcomingWork";
 import "../styles/upcoming-work.css";
 
 export function UpcomingWork({ room, refresh, name, team, jobs, open, owner, revision, candidates, onLoaded }: {
   onLoaded: () => void;
   revision: number; candidates: (department: string) => Replacement[];
   owner: boolean;
-  jobs: readonly BlockerTask[]; open: (target: BlockerTarget) => void;
+  jobs: readonly InputJob[]; open: (target: BlockerTarget) => void;
   room: string; refresh: number; name: (id: string) => string; team: (id: string) => string;
 }) {
   const [result, setItems] = useState<Upcoming[]>();
@@ -109,7 +109,7 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, owner, rev
   if (!items.length && !selected) return message ? <p className="company-notice" role="status">{message}</p> : null;
   const active = filter !== "All" || !!query;
   const rows = collapsed ? [] : filterPlans(items,filter,query,{
-    name,team,owner,target:item => blockerTarget(room,item,jobs),
+    name,team,owner,target:item => blockerTarget(room,item,jobs),retired:item => retiredPlan(room,item,jobs),
   });
   const reset = () => { search(""); setFilter("All"); input.current?.focus(); };
   const ready = items.filter(t => describePlan(t).ready).length;
@@ -148,7 +148,7 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, owner, rev
       {!rows.length && items.length > 0 && <p className="upcoming-empty">
         No plans match these filters. <button type="button" onClick={reset}>Show all plans</button>
       </p>}
-      {rows.map(({item,index,team:department,worker,target,action,reference,label,hint,ready}) => {
+      {rows.map(({item,index,team:department,worker,target,retired,action,reference,label,hint,ready}) => {
         return <div className="upcoming-row" key={action?.reference ?? index}>
           <div>
             <small>{department} · {worker}</small>
@@ -162,6 +162,12 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, owner, rev
             {target && <button type="button" className="upcoming-task" onClick={() => open(target)}>
               Open {target.id}<ArrowDownRight size={13} aria-hidden="true"/>
             </button>}
+            {retired && <div className="upcoming-inputs">
+              {retired.links.map(link => <button key={link.target.id} type="button" className="upcoming-task"
+                onClick={() => open(link.target)}>
+                {link.label} {link.target.id}<ArrowDownRight size={13} aria-hidden/>
+              </button>)}
+            </div>}
             <p>{hint}</p>
             {action && <div className="upcoming-actions">
               <button className="upcoming-reassign" type="button" disabled={saving}

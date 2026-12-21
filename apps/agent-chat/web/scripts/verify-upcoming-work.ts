@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockerTarget, currentBlocker, filterPlans, trackWorkJump, currentPlan, describePlan, ownerPlan, validPlanMove, type Upcoming } from "../src/upcomingWork.ts";
+import { blockerTarget, currentBlocker, filterPlans, retiredPlan, trackWorkJump, currentPlan, describePlan, ownerPlan, validPlanMove, type Upcoming } from "../src/upcomingWork.ts";
 
 function lateQueue(plans = true, tasks = false) {
   const calls: unknown[] = [];
@@ -175,6 +175,37 @@ test("a prepared prerequisite opens only its active input in the same department
   const retired = {...dependent,reason:"input_retired"};
   assert.equal(blockerTarget("print",retired,[held]),undefined);
   assert.equal(describePlan(retired).label,"Input unavailable");
+});
+
+test("a retired plan offers only verified original, successor and stopping links", () => {
+  const row = {...draft,reason:"input_retired"};
+  const old = {...held,state:"cancelled",superseded_by:"T9"};
+  const middle = {...held,id:"T9",state:"cancelled",supersedes:{id:"T3"},superseded_by:"T13"};
+  const next = {...held,id:"T13",supersedes:{id:"T9"}};
+  const jobs = [old,middle,next];
+  const report = retiredPlan("print",row,jobs)!;
+  assert.deepEqual(report.links.map(link => [link.label,link.target.id]),[["Cancelled","T3"],["Replacement","T13"]]);
+  const selection = report.links[1]!.target;
+  assert.equal(currentBlocker("print",selection,jobs),true);
+  assert.equal(currentBlocker("elsewhere",selection,jobs),false);
+  assert.equal(currentBlocker("print",selection,[old,next]),false);
+  assert.equal(currentBlocker("print",selection,[old,middle,{...next,version:4}]),false);
+  const stopped = {...next,state:"stopping"};
+  assert.equal(currentBlocker("print",selection,[old,middle,stopped]),false);
+  assert.deepEqual(retiredPlan("print",row,[old,middle,stopped])?.links.map(l=>l.label),["Cancelled","Stopping"]);
+  assert.equal(retiredPlan("print",row,[{...old,state:"stopping"}])?.links[0]?.label,"Stopping");
+  assert.equal(retiredPlan("print",row,[{...old,superseded_by:undefined}])?.links.length,1);
+  assert.equal(retiredPlan("print",row,[old,middle,{...next,state:"accepted",result:"ok"}])?.links.length,2);
+  for (const invalid of [
+    [held], [old], [old,middle], [old,old,middle,next], [old,middle,next,next],
+    [old,middle,{...next,dispute:"X1"}], [old,middle,{...next,state:"accepted"}],
+    [old,middle,{...next,version:0}], [old,middle,{...next,supersedes:{id:"T7"}}],
+    [old,{...middle,department:"other"},next], [{...old,dispute:"X1"},middle,next],
+    [{...old,supersedes:{id:"T9"}},{...middle,superseded_by:"T3"}],
+  ]) assert.equal(retiredPlan("print",row,invalid),undefined);
+  const labels = {owner:false,team:()=>"Production",name:()=>"Morgan",target:()=>undefined,retired:()=>report};
+  assert.equal(filterPlans([row],"Held","Replacement T13",labels).length,1);
+  assert.equal(filterPlans([row],"Held","T9",labels).length,0);
 });
 
 test("incoming briefs separate readiness from listening and start authority", () => {

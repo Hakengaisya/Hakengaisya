@@ -48,13 +48,57 @@ const reasons = new Map<string, [string,string]>([
   ["worker_unavailable", ["Employee unavailable", "Check whether the seat is offline, muted or limited to chat."]],
   ["brief_text_invalid", ["Brief needs editing", "Withdraw this brief and prepare it again with a valid title, acceptance and write paths."]],
   ["input_pending", ["Waiting for input", "This brief can proceed after all required deliveries are accepted."]],
-  ["input_retired", ["Input unavailable", "Check the original input and prepare a new brief before using a replacement."]],
+  ["input_retired", ["Input unavailable", "The original lead needs to check this prerequisite before the plan can proceed."]],
   ["matching_task", ["Matching task open", "Check the existing task or pending replacement. Other ready briefs can proceed."]],
   ["write_conflict", ["Write scope in use", "Wait for the existing task to release the overlapping paths."]],
 ]);
 
 export type BlockerTask = { id: string; version: number; state: string; department: string };
-export type BlockerTarget = BlockerTask & { room: string };
+export type InputJob = BlockerTask & {
+  superseded_by?: string; supersedes?: {id:string}; dispute?: string; result?: string;
+};
+export type BlockerTarget = BlockerTask & { room: string; retiredInput?: string };
+
+type InputLink = { target: BlockerTarget; label: string };
+type RetiredPlan = { links: InputLink[]; hint: string };
+
+export function retiredPlan(room: string, item: Pick<Upcoming,"department"|"reason"|"task">, jobs: readonly InputJob[]): RetiredPlan | undefined {
+  if (item.reason !== "input_retired" || !item.task || !room) return;
+  const byID = new Map<string,InputJob | undefined>();
+  for (const job of jobs) byID.set(job.id,byID.has(job.id) ? undefined : job);
+  const get = (id: string) => {
+    const task = byID.get(id);
+    if (task && /^T[1-9]\d*$/.test(id) && task.department === item.department && !task.dispute &&
+      Number.isSafeInteger(task.version) && task.version > 0) return task;
+    return undefined;
+  };
+  const link = ({id,version,department,state}:InputJob,label:string): InputLink => ({
+    target:{room,id,version,department,state,retiredInput:item.task}, label,
+  });
+  const original = get(item.task);
+  if (!original || (original.state !== "cancelled" && original.state !== "stopping")) return;
+  const links: InputLink[] = [];
+  const seen = new Set<string>();
+  let current = original;
+  if (original.state === "cancelled") links.push(link(original,"Cancelled"));
+  while (current.state === "cancelled") {
+    if (seen.has(current.id)) return;
+    seen.add(current.id);
+    if (!current.superseded_by) {
+      return {links,hint:"No replacement is linked. The original lead needs to review this plan."};
+    }
+    const next = get(current.superseded_by);
+    if (!next || next.supersedes?.id !== current.id) return;
+    current = next;
+  }
+  if (current.state === "stopping") {
+    return {links:[...links,link(current,"Stopping")],hint:"Wait for the employee to confirm the stop before checking for a replacement."};
+  }
+  if (!["queued","assigned","working","review","accepted"].includes(current.state) ||
+      (current.state === "accepted" && !current.result)) return;
+  return {links:[...links,link(current,"Replacement")],
+    hint:"The original lead must confirm the replacement. This plan still points to " + original.id + "."};
+}
 
 export function blockerTarget(room: string, item: Upcoming, jobs: readonly BlockerTask[]): BlockerTarget | undefined {
   if (!room || !item.task || !/^T[1-9]\d*$/.test(item.task)) return;
@@ -74,7 +118,11 @@ export function blockerTarget(room: string, item: Upcoming, jobs: readonly Block
   return { room, id, version, state, department };
 }
 
-export function currentBlocker(room: string, target: BlockerTarget, jobs: readonly BlockerTask[]) {
+export function currentBlocker(room: string, target: BlockerTarget, jobs: readonly InputJob[]) {
+  if (target.retiredInput) {
+    const source = {department:target.department,reason:"input_retired",task:target.retiredInput};
+    if (!retiredPlan(room,source,jobs)?.links.some(link => link.target.id === target.id)) return false;
+  }
   const matches = jobs.filter(job => job.id === target.id);
   const job = matches[0];
   return room === target.room && matches.length === 1 && !!job && job.version === target.version &&
@@ -120,6 +168,7 @@ export type PlanFilter = "All" | "Ready" | "Held";
 export function filterPlans(items: Upcoming[], filter: PlanFilter, query: string, labels: {
   team: (id:string) => string; name: (id:string) => string; owner: boolean;
   target: (item: Upcoming) => BlockerTarget | undefined;
+  retired?: (item: Upcoming) => RetiredPlan | undefined;
 }) {
   const terms = query.trim().normalize("NFKC").toLowerCase().split(/\s+/).filter(Boolean);
   const counts = new Map<string,number>();
@@ -131,14 +180,15 @@ export function filterPlans(items: Upcoming[], filter: PlanFilter, query: string
     const team = labels.team(item.department);
     const worker = labels.name(item.worker);
     const target = labels.target(item);
+    const retired = labels.retired?.(item);
     const action = labels.owner && ownerPlan(item) ? item : undefined;
     const reference = action && (counts.get(identity(item)) ?? 0) > 1 ? action.reference.slice(0,8) : "";
     if (terms.length) {
-      const text = [item.title,team,worker,label,target?.id,item.listening ? "Listening" : "",
+      const text = [item.title,team,worker,label,target?.id,...(retired?.links.map(l => l.label+" "+l.target.id) ?? []),item.listening ? "Listening" : "",
         action?.source_title,action?.todo_title,reference].join(" ").normalize("NFKC").toLowerCase();
       if (!terms.every(term => text.includes(term))) return [];
     }
-    return [{item,index,team,worker,target,action,reference,label,hint,ready}];
+    return [{item,index,team,worker,target,retired,action,reference,label,hint:retired?.hint ?? hint,ready}];
   });
 }
 
