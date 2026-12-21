@@ -2699,6 +2699,185 @@ test('reconfirming a reviewed brief updates only its goal and still needs both r
   assert.deepEqual(await list(planner), [before[1]]);
 });
 
+test('an owner goal and input revision requires explicit joint confirmation before later delivery', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-goal-inputs-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const { lead, worker, prepare, todo, wait } = await continuationProject(hub);
+  const create = async (title: string) => {
+    const id = (
+      await lead.act({
+        op: 'create',
+        title,
+        department: prepare.department,
+        worker: worker.member,
+        acceptance: 'Pass',
+        writes: [],
+      })
+    ).receipt?.id;
+    assert.ok(id);
+    await worker.act({ op: 'start', id, version: 1 });
+    await worker.act({ op: 'submit', id, version: 2, result: title, evidence: 'Proof' });
+    return id;
+  };
+  const stable = await create('Cover');
+  await lead.act({ op: 'accept', id: stable, version: 3, note: 'Done', evidence: 'Verified' });
+  const retired = await create('Old index');
+  const plan = await lead.tool('continue_work', {
+    ...prepare,
+    depends_on: [retired, stable],
+    writes: ['proof'],
+    constraints: ['No omissions'],
+  });
+  await lead.tool('continue_work', { op: 'hold', member_id: lead.member, plan_id: plan.plan_id });
+  const endpoint = 'rooms/general/upcoming-work/owner';
+  const pause = async (hold: boolean) => {
+    const local = 'local-company-owner',
+      header = 'X-Hakengaisya-Owner';
+    const rows = await hub.request<{ items: { reference: string }[] }>(
+      endpoint,
+      'GET',
+      undefined,
+      local,
+      header,
+    );
+    await hub.request(
+      endpoint,
+      'POST',
+      { reference: rows.items[0].reference, hold },
+      local,
+      header,
+    );
+  };
+  await pause(true);
+  const update = await hub.owner({
+    op: 'revise',
+    id: retired,
+    version: 3,
+    title: 'Current index',
+    department: prepare.department,
+    worker: worker.member,
+    acceptance: 'Pass',
+    writes: [],
+    goal: {
+      version: 1,
+      objective: 'New layout',
+      reason: 'New audience',
+      constraints: [],
+      criteria: [],
+      decisions: [],
+    },
+  });
+  const replacement = update.board.jobs.at(-1)?.id;
+  assert.ok(replacement && replacement !== retired);
+  const list = async (seat: Pick<typeof lead, 'tool' | 'member'>) =>
+    (await seat.tool('continue_work', { op: 'plans', member_id: seat.member })).plans;
+  const before = await list(lead);
+  const reviewed = await lead.tool('continue_work', {
+    op: 'brief',
+    member_id: lead.member,
+    plan_id: before[0].plan_id,
+  });
+  const pair = { retired, replacement };
+  const request = { op: 'confirm_goal', member_id: lead.member, reviewed, input_changes: [pair] };
+  for (const invalid of [
+    undefined,
+    [],
+    null,
+    [null],
+    [{}],
+    [pair, pair],
+    [{ ...pair, worker: worker.member }],
+    [{ retired, replacement: stable }],
+    [{ retired: stable, replacement }],
+    Array(13).fill(pair),
+  ]) {
+    await assert.rejects(lead.tool('continue_work', { ...request, input_changes: invalid }));
+  }
+  await assert.rejects(
+    lead.tool('continue_work', {
+      ...request,
+      reviewed: { ...reviewed, brief: { ...reviewed.brief, writes: [] } },
+    }),
+  );
+  await assert.rejects(lead.tool('continue_work', { ...prepare, input_changes: null }));
+  await assert.rejects(
+    lead.tool('continue_work', {
+      op: 'replace_input',
+      member_id: lead.member,
+      plan_id: reviewed.plan_id,
+      revision: reviewed.revision,
+      ...pair,
+    }),
+  );
+  await assert.rejects(worker.tool('continue_work', { ...request, member_id: worker.member }));
+  assert.deepEqual(await list(lead), before);
+  const winners = await Promise.allSettled([
+    lead.tool('continue_work', request),
+    lead.tool('continue_work', request),
+  ]);
+  assert.equal(winners.filter((r) => r.status === 'fulfilled').length, 1);
+  const after = (await list(lead))[0];
+  assert.notEqual(after.plan_id, reviewed.plan_id);
+  assert.deepEqual(
+    await lead.tool('continue_work', {
+      op: 'brief',
+      member_id: lead.member,
+      plan_id: after.plan_id,
+    }),
+    {
+      ...reviewed,
+      plan_id: after.plan_id,
+      goal_version: 2,
+      brief: { ...reviewed.brief, depends_on: [stable, replacement].sort() },
+    },
+  );
+  assert.equal((await hub.owner()).revision, update.revision);
+  await hub.stop();
+  hub = await launch(db);
+  const planner = await hub.join('Planner', lead.token);
+  const producer = await hub.join('Reviewer', worker.token);
+  assert.deepEqual((await list(planner))[0], after);
+  assert.equal((await wait(planner, true)).continuation.reason, 'owner_held');
+  await pause(false);
+  const held = (await list(planner))[0];
+  assert.equal(held.reason, 'plan_held');
+  await planner.tool('continue_work', {
+    op: 'resume',
+    member_id: planner.member,
+    plan_id: held.plan_id,
+  });
+  const blocked = (await wait(planner, true)).continuation;
+  assert.equal(blocked.reason, 'input_pending');
+  assert.equal(blocked.task, replacement);
+  assert.equal((await planner.tool('read_roadmap', { room: todo })).items.length, 0);
+  await producer.act({ op: 'start', id: replacement, version: 1 });
+  await producer.act({
+    op: 'submit',
+    id: replacement,
+    version: 2,
+    result: 'Correct pages',
+    evidence: 'Proof',
+  });
+  await planner.act({
+    op: 'accept',
+    id: replacement,
+    version: 3,
+    note: 'Done',
+    evidence: 'Verified',
+  });
+  const job = (await wait(planner, true)).continuation;
+  assert.equal(job.action, 'assigned');
+  const started = await producer.act({ op: 'start', id: job.task, version: 1 });
+  const accepted = started.dispatch?.inputs.find((i) => i.id === 'accepted_inputs')?.external as {
+    task: string;
+  }[];
+  assert.deepEqual(accepted.map((i) => i.task).sort(), [stable, replacement].sort());
+  assert.equal((await planner.tool('read_roadmap', { room: todo })).items.length, 1);
+});
+
 test('the current planner and local owner compare the same evidence with separate handles', {
   timeout: 30000,
 }, async (t) => {

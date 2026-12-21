@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"slices"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
@@ -230,6 +231,38 @@ func (s *Service) ReplacePlanInput(ctx context.Context, slug, id, session, planI
 	}
 	s.emitPlanChange(ctx, slug)
 	return domain.Continuation{Room: slug, PlanID: next, Action: "input_replaced"}, nil
+}
+
+// Work on a copy so a rejected set of replacements cannot partly update the plan.
+func confirmInputChanges(board *taskBoard, brief domain.WorkBrief, changes []domain.PlanInputChange) ([]string, error) {
+	if len(changes) > len(brief.DependsOn) || len(changes) > 12 {
+		return nil, planProblem("Check the saved input list.")
+	}
+	rows := planInputRows(board, brief)
+	updated := slices.Clone(brief.DependsOn)
+	byID := make(map[string]string, len(changes))
+	for _, change := range changes {
+		if change.Retired == "" || change.Replacement == "" || byID[change.Retired] != "" {
+			return nil, planProblem("Choose each retired input exactly once.")
+		}
+		byID[change.Retired] = change.Replacement
+	}
+	for i, row := range rows {
+		id, ok := byID[row.ID]
+		if !ok {
+			continue
+		}
+		if row.Replacement == nil || row.Replacement.ID != id || slices.Contains(updated, id) {
+			return nil, planProblem("Check the verified successors and keep each prerequisite distinct.")
+		}
+		updated[i] = id
+		delete(byID, row.ID)
+	}
+	if len(byID) != 0 {
+		return nil, planProblem("Only replace a saved prerequisite.")
+	}
+	slices.Sort(updated)
+	return updated, nil
 }
 
 func checkInputReplacement(plan domain.PreparedWork, raw json.RawMessage, retired, replacement string) error {

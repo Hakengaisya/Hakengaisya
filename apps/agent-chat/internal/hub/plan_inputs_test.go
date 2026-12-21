@@ -2,11 +2,55 @@ package hub
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
+
+func TestGoalConfirmationRequiresEveryRetiredInputAndPreservesTheOriginal(t *testing.T) {
+	board := json.RawMessage(`{"goals":[{},{}],"departments":[{"id":"D1","lead":"L","staff":["W"]}],"jobs":[
+		{"id":"T1","version":4,"state":"cancelled","department":"D1","superseded_by":"T4"},
+		{"id":"T2","version":4,"state":"accepted","department":"D1","result":"Cover"},
+		{"id":"T3","version":2,"state":"cancelled","department":"D1","superseded_by":"T6"},
+		{"id":"T4","version":2,"state":"cancelled","department":"D1","supersedes":{"id":"T1"},"superseded_by":"T5"},
+		{"id":"T5","version":3,"state":"review","department":"D1","supersedes":{"id":"T4"}},
+		{"id":"T6","version":1,"state":"assigned","department":"D1","supersedes":{"id":"T3"}}
+	]}`)
+	plan := domain.PreparedWork{WorkBrief: domain.WorkBrief{MemberID: "L", Worker: "W", Department: "D1",
+		DependsOn: []string{"T1", "T2", "T3"}, Title: "Check content", Acceptance: "Approved", Writes: []string{}}, GoalVersion: 1}
+	first := domain.PlanInputChange{Retired: "T1", Replacement: "T5"}
+	second := domain.PlanInputChange{Retired: "T3", Replacement: "T6"}
+	for _, bad := range [][]domain.PlanInputChange{
+		nil, {first}, {second}, {first, first}, {first, second, second}, {first, {Retired: "T3", Replacement: "T5"}},
+		{{Retired: "T1", Replacement: "T4"}, second}, {{Retired: "T2", Replacement: "T5"}, second},
+		{{Retired: "T1", Replacement: "T2"}, second}, {first, second, {Retired: "T9", Replacement: "T10"}},
+	} {
+		if _, err := checkGoalConfirmation(plan, board, 2, bad); err == nil {
+			t.Fatalf("accepted invalid set: %+v", bad)
+		}
+	}
+	for _, valid := range [][]domain.PlanInputChange{{second, first}, {first, second}} {
+		got, err := checkGoalConfirmation(plan, board, 2, valid)
+		if err != nil || !slices.Equal(got, []string{"T2", "T5", "T6"}) {
+			t.Fatalf("bad new inputs: %+v %v", got, err)
+		}
+		for _, invalid := range []string{
+			strings.Replace(string(board), `"state":"review"`, `"state":"stopping"`, 1),
+			strings.Replace(string(board), `"state":"review","department":"D1"`, `"state":"review","department":"D2"`, 1),
+			strings.Replace(string(board), `"state":"assigned"`, `"state":"accepted"`, 1),
+			strings.Replace(string(board), `"state":"assigned"`, `"state":"assigned","dispute":"X1"`, 1),
+		} {
+			if _, err := checkGoalConfirmation(plan, json.RawMessage(invalid), 2, valid); err == nil {
+				t.Fatal("unavailable successor accepted")
+			}
+		}
+	}
+	if !slices.Equal(plan.DependsOn, []string{"T1", "T2", "T3"}) {
+		t.Fatal("mutated the original plan")
+	}
+}
 
 func TestPlanDependenciesOnlyFollowPendingWorkInOneTeam(t *testing.T) {
 	var board taskBoard

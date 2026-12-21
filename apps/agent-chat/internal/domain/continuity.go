@@ -146,6 +146,11 @@ type PlanEvidence struct {
 	Members      []SeatEvidence   `json:"members"`
 }
 
+type PlanInputChange struct {
+	Retired     string `json:"retired"`
+	Replacement string `json:"replacement"`
+}
+
 type PlanInputTask struct {
 	ID      string `json:"id"`
 	Version int    `json:"version,omitempty"`

@@ -262,18 +262,24 @@ func (s *Store) EditWorkPlan(ctx context.Context, project, session, previous, wo
 	})
 }
 
-// Reconfirm exactly the brief the lead reviewed. Never replace stored fields with request data.
-func (s *Store) ConfirmPlanGoal(ctx context.Context, session string, reviewed domain.SavedBrief,
-	check func(domain.PreparedWork, json.RawMessage, int) error) (string, error) {
+// Keep the saved scope. Only approved successor IDs and the current goal may change.
+func (s *Store) ConfirmPlanGoal(ctx context.Context, session string, reviewed domain.SavedBrief, changes []domain.PlanInputChange,
+	check func(domain.PreparedWork, json.RawMessage, int, []domain.PlanInputChange) ([]string, error)) (string, error) {
 	return s.editPlannerBrief(ctx, reviewed.Brief.Room, session, reviewed.PlanID, func(_ *sql.Tx, p *domain.PreparedWork, board json.RawMessage, revision int64, _ map[string][]string) (string, error) {
 		if !reflect.DeepEqual(p.Snapshot(revision, reviewed.CurrentGoal), reviewed) {
 			return "", badInput("The plan or board changed. Read the saved brief again.")
 		}
-		if err := check(*p, board, reviewed.CurrentGoal); err != nil {
+		inputs, err := check(*p, board, reviewed.CurrentGoal, changes)
+		if err != nil {
 			return "", err
 		}
+		p.DependsOn = inputs
 		p.GoalVersion = reviewed.CurrentGoal
-		return "goal:" + strconv.Itoa(p.GoalVersion), nil
+		change := "goal:" + strconv.Itoa(p.GoalVersion)
+		if len(changes) > 0 {
+			change += ":inputs:" + strings.Join(p.DependsOn, ",")
+		}
+		return change, nil
 	})
 }
 

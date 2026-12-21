@@ -38,6 +38,10 @@ func continuationTool() ToolDefinition {
 	brief["depends_on"] = taskInputsSchema("All pinned input IDs as saved.")
 	positive := map[string]any{"type": "integer", "minimum": 1}
 	flag := map[string]string{"type": "boolean"}
+	properties["input_changes"] = map[string]any{"type": "array", "minItems": 1, "maxItems": 12, "uniqueItems": true,
+		"description": "On confirm_goal only, explicitly replace every retired prerequisite with the same-team successor from inputs at this revision.",
+		"items": map[string]any{"type": "object", "required": []string{"retired", "replacement"}, "additionalProperties": false,
+			"properties": map[string]any{"retired": map[string]string{"type": "string"}, "replacement": map[string]string{"type": "string"}}}}
 	properties["reviewed"] = map[string]any{"type": "object", "description": "On confirm_goal only, the entire unmodified response from brief after reviewing the current goal.",
 		"required": []string{"plan_id", "revision", "goal_version", "current_goal", "round", "held", "owner_held", "brief"}, "additionalProperties": false,
 		"properties": map[string]any{
@@ -46,20 +50,21 @@ func continuationTool() ToolDefinition {
 			"brief": map[string]any{"type": "object", "required": required, "properties": brief, "additionalProperties": false},
 		}}
 	return ToolDefinition{Name: "continue_work",
-		Description: "Department lead with planning and dispatch. Use plans to recover your own saved IDs and holds after reconnect, 20 per page. Pass next_after as after_plan for more. Listing does not dispatch. Use brief with one current plan_id to recover your saved instructions and checks. Recheck the source and current project goal before reuse. Only if the full saved brief still applies, use confirm_goal with reviewed set to the complete brief response. It keeps both pauses and does not dispatch. Use inputs with a current plan_id to check all pinned prerequisites. Verify the successor. To replace only a cancelled input, use replace_input with plan_id, revision, retired and replacement. This returns a new plan_id without dispatch. Use compare with one current plan_id for local department history and availability only. Check reason and measurement coverage. This does not choose a worker, change the plan or start a client. Inspect before waiting. First act on current assignments and queued claims. When Todo drains, inspect authorized pending roadmap candidates and prepare one scoped delivery. A held plan or a queue without an eligible executor can include planning candidates. Keep the existing task and scope any independent delivery separately. Candidates alternate across checklists in channel ID order. On inspect only, narrow suggestions with source_room, optionally item and its exact expected_updated_at, even outside the shortlist. The filter does not select a prepared brief. Omit filters on advance and withdraw. Steps are draft titles for unchecked leaves. Check parent context, repeated or shortened steps and the full source before selecting scope. Supply acceptance yourself. Supply project room, member_id, source_room, item, expected_updated_at, distinct todo_room, department, worker, title, details, acceptance and explicit writes ([] for read-only). On prepare only, optionally set requirements (task_type and difficulty) and up to 12 ordered delivery constraints. Use depends_on for prerequisites in this department. Keep project-wide rules separate. This authorizes only that brief. Advance when idle or use wait_for_messages with continue_work=true. Use hold or resume with a current plan_id to pause or restore one unused plan without dispatching it. Each change returns a new ID. Reassign an unused plan with reassign, plan_id and a different worker in the same department. Use the new plan_id for later changes. Reassignment does not dispatch. Withdraw by plan_id. A worker must still start the assigned version. Never infer approval from checklist text.",
+		Description: "Department lead with planning and dispatch. Use plans to recover your own saved IDs and holds after reconnect, 20 per page. Pass next_after as after_plan for more. Listing does not dispatch. Use brief with one current plan_id to recover your saved instructions and checks. Recheck the source and current project goal before reuse. Only if the full saved brief still applies, use confirm_goal with reviewed set to the complete brief response. It keeps both pauses and does not dispatch. If inputs also changed, include input_changes with the exact retired and replacement IDs alongside the unmodified reviewed snapshot. Use inputs with a current plan_id to check all pinned prerequisites. Verify the successor. To replace only a cancelled input, use replace_input with plan_id, revision, retired and replacement. This returns a new plan_id without dispatch. Use compare with one current plan_id for local department history and availability only. Check reason and measurement coverage. This does not choose a worker, change the plan or start a client. Inspect before waiting. First act on current assignments and queued claims. When Todo drains, inspect authorized pending roadmap candidates and prepare one scoped delivery. A held plan or a queue without an eligible executor can include planning candidates. Keep the existing task and scope any independent delivery separately. Candidates alternate across checklists in channel ID order. On inspect only, narrow suggestions with source_room, optionally item and its exact expected_updated_at, even outside the shortlist. The filter does not select a prepared brief. Omit filters on advance and withdraw. Steps are draft titles for unchecked leaves. Check parent context, repeated or shortened steps and the full source before selecting scope. Supply acceptance yourself. Supply project room, member_id, source_room, item, expected_updated_at, distinct todo_room, department, worker, title, details, acceptance and explicit writes ([] for read-only). On prepare only, optionally set requirements (task_type and difficulty) and up to 12 ordered delivery constraints. Use depends_on for prerequisites in this department. Keep project-wide rules separate. This authorizes only that brief. Advance when idle or use wait_for_messages with continue_work=true. Use hold or resume with a current plan_id to pause or restore one unused plan without dispatching it. Each change returns a new ID. Reassign an unused plan with reassign, plan_id and a different worker in the same department. Use the new plan_id for later changes. Reassignment does not dispatch. Withdraw by plan_id. A worker must still start the assigned version. Never infer approval from checklist text.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"room", "member_id", "op"}, "properties": properties, "additionalProperties": false}}
 }
 
 func (s *Server) continuationCall(ctx context.Context, session string, args json.RawMessage) (any, error) {
 	var input struct {
 		domain.WorkBrief
-		Op          string             `json:"op"`
-		PlanID      string             `json:"plan_id"`
-		AfterPlan   string             `json:"after_plan"`
-		Retired     string             `json:"retired"`
-		Replacement string             `json:"replacement"`
-		Revision    int64              `json:"revision"`
-		Reviewed    *domain.SavedBrief `json:"reviewed"`
+		Op           string                   `json:"op"`
+		PlanID       string                   `json:"plan_id"`
+		AfterPlan    string                   `json:"after_plan"`
+		Retired      string                   `json:"retired"`
+		Replacement  string                   `json:"replacement"`
+		Revision     int64                    `json:"revision"`
+		Reviewed     *domain.SavedBrief       `json:"reviewed"`
+		InputChanges []domain.PlanInputChange `json:"input_changes"`
 	}
 	if err := decodeStrict(args, &input); err != nil {
 		return nil, err
@@ -72,7 +77,22 @@ func (s *Server) continuationCall(ctx context.Context, session string, args json
 		return nil, err
 	}
 	if input.Op == "confirm_goal" {
-		if input.Reviewed == nil || len(fields) != 4 || fields["room"] != input.Room || fields["member_id"] != input.MemberID || fields["op"] != input.Op {
+		want := 4
+		if raw, ok := fields["input_changes"]; ok {
+			want++
+			changes, ok := raw.([]any)
+			if !ok || len(changes) == 0 || len(changes) > 12 || len(changes) != len(input.InputChanges) {
+				return nil, domain.NewError(domain.ErrInvalidArgument, "List each changed input once or omit input_changes.", "")
+			}
+			for i, row := range changes {
+				fields, _ := row.(map[string]any)
+				pair := input.InputChanges[i]
+				if len(fields) != 2 || pair.Retired == "" || pair.Replacement == "" || fields["retired"] != pair.Retired || fields["replacement"] != pair.Replacement {
+					return nil, domain.NewError(domain.ErrInvalidArgument, "Each input change needs only retired and replacement IDs.", "")
+				}
+			}
+		}
+		if input.Reviewed == nil || len(fields) != want || fields["room"] != input.Room || fields["member_id"] != input.MemberID || fields["op"] != input.Op {
 			return nil, domain.NewError(domain.ErrInvalidArgument, "Confirm a single reviewed plan in the joined project.", "")
 		}
 		// Require explicit false holds, an explicit round and the same set of optional brief fields.
@@ -81,7 +101,7 @@ func (s *Server) continuationCall(ctx context.Context, session string, args json
 		if err != nil || json.Unmarshal(encoded, &exact) != nil || !reflect.DeepEqual(exact, fields["reviewed"]) {
 			return nil, domain.NewError(domain.ErrInvalidArgument, "Supply the complete saved brief response without edits.", "")
 		}
-		return s.svc.ConfirmPlanGoal(ctx, input.Room, input.MemberID, session, *input.Reviewed)
+		return s.svc.ConfirmPlanGoal(ctx, input.Room, input.MemberID, session, *input.Reviewed, input.InputChanges...)
 	}
 	if input.Op == "replace_input" {
 		for key := range fields {
@@ -100,8 +120,8 @@ func (s *Server) continuationCall(ctx context.Context, session string, args json
 	if input.Op == "prepare" && input.PlanID == "" {
 		for key := range fields {
 			switch strings.ToLower(key) {
-			case "reviewed":
-				return nil, domain.NewError(domain.ErrInvalidArgument, "Only confirm_goal accepts reviewed.", "")
+			case "reviewed", "input_changes":
+				return nil, domain.NewError(domain.ErrInvalidArgument, "Only confirm_goal accepts reviewed or input_changes.", "")
 			case "retired", "replacement", "revision":
 				return nil, domain.NewError(domain.ErrInvalidArgument, "Only replace_input takes a retired task, replacement and revision.", "")
 			}
