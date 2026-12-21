@@ -9,6 +9,8 @@
 .personal-follow > div { flex: 1 1 250px; min-width: 0; display: grid; gap: 3px; overflow-wrap: anywhere; }
 .personal-follow small, .personal-follow span { color: var(--ink-tertiary); font-size: 12px; }
 .personal-follow span[data-unread="true"] { color: var(--gold); }
+.personal-follow .follow-sender b { color: var(--ink-secondary); font-weight: 550; }
+.personal-follow button:focus-visible { outline: 2px solid var(--signal-accent); outline-offset: 2px; border-radius: 5px; }
 .task-link {
   display: flex;
   align-items: center;

@@ -152,6 +152,7 @@ Hold a disposable staging directory open without delete sharing. Release it duri
 1. Send a follow-up before start, then start and add 13 more. Mark all read, restart the disposable Hub and rejoin. Check that the assigned worker receives 12 oldest references with a continuation flag. The board retains the three recent items and a separate list of outstanding references.
 2. Check that an unrelated message or another employee's reply does not clear the target's question. A direct visible answer clears it. Recall the answer and verify that the reminder returns. Verify no chat body, new wake or dispatch change.
 3. Expand older questions on a narrow screen. Stop or replace the assignment and verify the new worker and unrelated teams get no old requests.
+4. Have the owner and a lead ask about the same task. Add a namesake for that lead. Filter by the lead's suffix and then by project owner. Remove the namesake and verify the refreshed label. Check that listing the references does not mark messages read. Use the keyboard to open the correct message in each channel.
 
 ## D08 · Compare employees before assignment
 

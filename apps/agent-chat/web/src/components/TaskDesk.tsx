@@ -142,11 +142,11 @@ export function TaskDesk({
     server.id, JSON.stringify([server.id, self?.id, self?.role, self?.seats, self?.work, self?.writable]),
     JSON.stringify([roomKey, revision, retry]), true, true,
   );
-  const { tasks, cards } = useMemo(() => {
+  const { tasks, cards, labels } = useMemo(() => {
     const rows = list?.decisions ?? [];
-    if (!list?.seatNames) return {tasks:list?.tasks, cards:rows};
+    if (!list?.seatNames) return {tasks:list?.tasks, cards:rows, labels:undefined};
     const labels = new Map(Object.entries(list.seatNames).map(([room,roster]) => [room,staffLabels(Object.entries(roster))]));
-    return {tasks:list.tasks && taskLabels(list.tasks,labels), cards:decisionLabelsBySeat(rows,labels)};
+    return {tasks:list.tasks && taskLabels(list.tasks,labels), cards:decisionLabelsBySeat(rows,labels), labels};
   }, [list]);
   const decisions = visibleDecisions(cards, names, channel, search);
   const error = list?.error;
@@ -173,7 +173,7 @@ export function TaskDesk({
   };
   const visible = matches.filter((t) => inFilter(t, activeFilter));
   const personal = activeFilter === "For you";
-  const follow = personalQuestions(list?.questions ?? [],tasks ?? [],names,self?.seats,channel,search);
+  const follow = personalQuestions(list?.questions ?? [],tasks ?? [],names,self?.seats,channel,search,labels);
   const showQuestions = (activeFilter === "Open" || personal) && follow.length > 0;
   const showDecisions = (activeFilter === "Open" || personal) && decisions.length > 0;
   const canCreate =

@@ -18,6 +18,23 @@ test("a personal queue retains same-number messages in separate channels, unread
   assert.equal(show("","secret").length,0);
 });
 
+test("follow-up sender names are searchable within the current channel only", () => {
+  const labels = new Map([["a",new Map([["manager","Rory · 103456"]])],["b",new Map([["manager","Robin"]])]]);
+  const owner = {...later,sender:"human_a"};
+  const missing = {...ref,seq:11,sender:"never_show_this"};
+  const show = (query:string) => personalQuestions([ref,elsewhere,owner,missing],tasks,names,seats,"",query,labels);
+  assert.deepEqual(show("103456").map(r=>[r.room,r.from]),[["a","Rory · 103456"]]);
+  assert.deepEqual(show("robin").map(r=>[r.room,r.from]),[["b","Robin"]]);
+  assert.deepEqual(show("owner").map(r=>r.seq),[9]);
+  assert.equal(show("never_show_this").length,0);
+  assert.equal(show("#11")[0].from,"Sender unavailable");
+  assert.equal(personalQuestions([{...ref,sender:"human_b"}],tasks,names,seats,"","",labels)[0].from,"Sender unavailable");
+  labels.delete("a");
+  assert.equal(show("103456").length,0);
+  assert.equal(show("owner")[0].from,"Project owner");
+  assert.equal(show("unavailable").length,2);
+});
+
 test("no seat, unrelated employee, expired version or stopped task yields no personal question", () => {
   const show = (q: TaskQuestion, job = ticket) => personalQuestions([q],[job],names,seats,"","");
   assert.equal(personalQuestions([ref],tasks,names,undefined,"","").length,0);
