@@ -392,6 +392,22 @@ export function upcomingRows(project: Project, model: Model) {
   });
 }
 
+type PlannedDelivery = ReturnType<typeof upcomingRows>[number] & { project: Project };
+
+export function plansByEmployee(projects: Project[], model: Model) {
+  const groups = new Map<string,PlannedDelivery[]>();
+  for (const project of projects) {
+    for (const row of upcomingRows(project,model)) {
+      const person = model.lookup(project,row.item.worker);
+      if (!person) continue;
+      const list = groups.get(person.id) ?? [];
+      list.push({...row,project});
+      groups.set(person.id,list);
+    }
+  }
+  return groups;
+}
+
 export function accountForOtherChannels(current: Model, visible: Model) {
   const all = new Map(visible.people.map(person => [person.id,person]));
   for (const row of current.people) {

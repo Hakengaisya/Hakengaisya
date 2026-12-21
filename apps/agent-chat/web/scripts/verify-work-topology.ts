@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accountForOtherChannels, ahead, deliveryMatches, listenerState, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, matchesAssignment, matchesSeats, pendingFollowUp, queuedIntent, releaseIntent, reportingLine, revisionIntent, seatIntent, sourceLinks, staffCapacity, staffIntent, staffLabels, summarize, upcomingRows, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
+import { accountForOtherChannels, ahead, deliveryMatches, listenerState, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, matchesAssignment, matchesSeats, pendingFollowUp, plansByEmployee, queuedIntent, releaseIntent, reportingLine, revisionIntent, seatIntent, sourceLinks, staffCapacity, staffIntent, staffLabels, summarize, upcomingRows, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
 
 function seat(room: string, extra: Partial<Seat> = {}): Seat {
   return { room, member_id: room + "-member", status: "online", listener_active: true,
@@ -17,6 +17,26 @@ function inspect(rooms: Project[], seats = rooms.map(r => seat(r.room))) {
   return summarize({ server_id:"home", rooms, people:[{id:"one",name:"Person",seats}] },
     w => w.reason === "worker_idle");
 }
+
+test("people keep planned work separate from live assignments across projects", () => {
+  const a = room("layout");
+  const b = room("proof", task("T1",{state:"working",worker:"proof-member"}));
+  const brief = {title:"Publication", department:"D1", worker:"layout-member", reason:"ready", listening:true};
+  a.upcoming = [brief,{...brief,reason:"input_pending",task:"T5"},{...brief,worker:"retired"}];
+  const all = inspect([a,b]);
+  const rows = plansByEmployee([a,b],all).get("one")!;
+  assert.equal(rows.length,2);
+  assert.equal(rows[0].reservedElsewhere,true);
+  assert.equal(rows[1].item.task,"T5");
+  assert.equal(all.people[0].execution.length,1);
+  assert.equal(all.people[0].state,"working");
+  assert.equal(plansByEmployee([b],all).size,0);
+  const selected = inspect([a]);
+  accountForOtherChannels(selected,all);
+  assert.equal(plansByEmployee([a],selected).get("one")?.[0].reservedElsewhere,true);
+  a.upcoming = [];
+  assert.equal(plansByEmployee([a],selected).size,0);
+});
 
 test("upcoming work uses local seats and departments without reserving an employee", () => {
   const a = room("catalog");
@@ -37,6 +57,12 @@ test("upcoming work uses local seats and departments without reserving an employ
   assert.equal(model.jobs.length,0);
   assert.equal(staffCapacity(a,team,model).reserved,0);
   assert.equal(staffCapacity(a,team,model).available,1);
+  const byPerson = plansByEmployee([a,b],model);
+  assert.equal(byPerson.get("one")?.length,1);
+  assert.equal(byPerson.get("one")?.[0].project,a);
+  assert.equal(byPerson.get("two")?.[0].project,b);
+  assert.equal(byPerson.get("two")?.[0].ready,false);
+  assert.equal(plansByEmployee([b],model).has("one"),false);
   assert.deepEqual(upcomingRows(room("private"),model),[]);
   assert.deepEqual(upcomingRows({...a,upcoming:undefined},model),[]);
 });

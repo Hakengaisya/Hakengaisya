@@ -146,6 +146,12 @@
 .wt-name, .wt-work, .wt-work > span { display: grid; gap: 3px; }
 .wt-name { flex: 0 1 28%; }
 .wt-work { flex: 1; color: var(--ink-secondary); line-height: 1.45; }
+.wt-person .wt-plan-count { display: flex; align-items: center; gap: 6px; color: var(--ink-secondary); }
+.wt-plan-count svg { color: var(--signal-accent); flex: none; }
+.wt-person-plans .wt-detail-item { gap: 5px; }
+.wt-person-plans > small { display: block; margin-bottom: 8px; }
+.wt-person-plans [data-ready] { font-size: 12px; font-weight: 550; color: var(--gold); }
+.wt-person-plans [data-ready="true"] { color: var(--mint); }
 .wt-person > svg { color: var(--ink-tertiary); flex: none; }
 .wt-map-tools { flex-wrap: wrap; color: var(--ink-tertiary); font-size: 12px; padding: 7px 12px; }
 .wt-map-tools span { display: inline-flex; align-items: center; gap: 5px; }

@@ -10,7 +10,7 @@ import { workRoles } from "../workRoles";
 import { blockerTarget, describePlan, type BlockerTarget } from "../upcomingWork";
 import type { Server } from "../types/domain";
 import {
-  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, listenerState, pendingFollowUp, queuedIntent, releaseIntent, reportingLine, revisionIntent, seatIntent, seatKey, sourceLinks, staffCapacity, staffIntent, statusText, summarize, taskState, upcomingRows, waitLinks, wakeReceipt,
+  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, listenerState, pendingFollowUp, plansByEmployee, queuedIntent, releaseIntent, reportingLine, revisionIntent, seatIntent, seatKey, sourceLinks, staffCapacity, staffIntent, statusText, summarize, taskState, upcomingRows, waitLinks, wakeReceipt,
   type Department, type Employee, type Job, type Model, type Project, type TopologyIntent, type Snapshot, type State, type TopologyTarget,
 } from "../workTopology";
 import "../styles/work-topology.css";
@@ -258,7 +258,8 @@ function TaskMap({ project, model, jobs, pick, selected }: Plot) {
   </>;
 }
 
-function Inspector({ model, data, channel, selected, pick, openWork, openMessage, openChecklist, owner }: {
+function Inspector({ model, data, channel, selected, pick, openWork, openMessage, openChecklist, owner, employeePlans }: {
+  employeePlans: ReturnType<typeof plansByEmployee>;
   channel: string;
   openChecklist: Props["openChecklist"];
   openMessage: Props["openMessage"];
@@ -266,6 +267,7 @@ function Inspector({ model, data, channel, selected, pick, openWork, openMessage
   model: Model; data: Snapshot; selected: string; pick: PickNode; openWork: Props["openWork"];
 }) {
   const person = model.people.find(row => personKey(row) === selected);
+  const plans = person ? employeePlans.get(person.id) ?? [] : [];
   const job = model.jobs.find(j => taskKey(j) === selected);
   const room = job?.project ?? data.rooms.find(p => roomKey(p) === selected ||
     p.departments.some(d => teamKey(p,d) === selected));
@@ -327,6 +329,24 @@ function Inspector({ model, data, channel, selected, pick, openWork, openMessage
       {section("Execution", person.execution)}
       {section("Awaiting review", person.submitted)}
       {section("Reviews due", person.reviews)}
+      {plans.length > 0 && <section className="wt-person-plans" aria-label="Upcoming work">
+        <h4>Upcoming work · {plans.length}</h4>
+        <small>Planned work does not reserve a seat.</small>
+        {plans.map(({project, item, team, ready, reservedElsewhere}, i) => {
+          const {label, hint} = describePlan(item);
+          const target = blockerTarget(project.room,item,project.tasks);
+          return <div className="wt-detail-item" key={i}>
+            <small>{project.title} · {team}</small>
+            <strong>{item.title}</strong>
+            <span data-ready={ready && !reservedElsewhere}>{ready && reservedElsewhere ? "Ready here" : label}</span>
+            {reservedElsewhere && <small>Reserved in another channel</small>}
+            <button type="button" title={hint} onClick={() => openWork(project.room,target)}
+              aria-label={`${target ? "Open " + target.id : "Open board"} in Work · ${project.title} · ${item.title}`}>
+              {target ? "Open " + target.id + " in Work" : "Open in Work"}<ArrowUpRight size={14}/>
+            </button>
+          </div>;
+        })}
+      </section>}
       <h4>Channel seats · {person.seats.length}</h4>
       {person.seats.map(s => {
         const p = data.rooms.find(r => r.room === s.room);
@@ -582,8 +602,15 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openCheck
     model.name(j.project,j.task.reviewer),j.task.wait?.on_name ?? "",reason(j));
   const waiting = open.filter(j => waitLinks(j.task).question && matchesJob(j));
   const earlier = open.filter(j => earlierGoal(j.project,j.task) && matchesJob(j));
+  const employeePlans = useMemo(() => plansByEmployee(
+    data.rooms.filter(p => !channel || p.room === channel), model
+  ), [model, data.rooms, channel]);
   const visible = people.filter(p => deliveryMatches(p.seats,channel,delivery) && (!filter || p.state === filter) &&
-    (match(model.personName(p,channel), statusText[p.state]) || [...p.execution,...p.submitted,...p.reviews].some(j => (!channel || j.project.room === channel) && matchesJob(j)) ||
+    (match(model.personName(p,channel), statusText[p.state]) ||
+      employeePlans.get(p.id)?.some(({item, team, worker, ready, reservedElsewhere}) =>
+        match(item.title,item.department,team,worker,ready ? "ready" : "held",describePlan(item).label,
+          item.task ?? "",reservedElsewhere ? "Reserved in another channel" : "")) ||
+      [...p.execution,...p.submitted,...p.reviews].some(j => (!channel || j.project.room === channel) && matchesJob(j)) ||
       projects.some(r => p.seats.some(s => s.room === r.room && (match(r.title, r.room, model.name(r,s.member_id)) ||
         r.departments.some(d => (d.lead === s.member_id || d.staff.includes(s.member_id)) && match(d.name)))))));
   const upcoming = projects.map(p => ({
@@ -683,8 +710,10 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openCheck
             {earlier.length} {earlier.length === 1 ? "task on an earlier goal" : "tasks on earlier goals"}
           </button>}
           <small>{view === "tasks" ? "Includes linked inputs" : "Availability across visible channels"}</small></div>
-        {view === "people" ? visible.map(p =>
-          <button key={p.id} className="wt-person" onClick={() => choose(personKey(p))} aria-pressed={selected === personKey(p)}>
+        {view === "people" ? visible.map(p => {
+          const plans = employeePlans.get(p.id) ?? [];
+          const ready = plans.filter(row => row.ready).length;
+          return <button key={p.id} className="wt-person" onClick={() => choose(personKey(p))} aria-pressed={selected === personKey(p)}>
             <span className="wt-symbol">{Array.from(p.name)[0]}</span>
             <span className="wt-name"><strong>{model.personName(p,channel)}</strong><small>{p.seats.length} {p.seats.length === 1 ? "channel" : "channels"}
               {deliveryMatches(p.seats,channel,"listening") && " · Listening"}</small>
@@ -695,11 +724,13 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openCheck
               {p.execution.map(j => <span key={jobKey(j)}>{j.project.title} · {j.task.id} {j.task.title}
                 {j.blocked && <small>{reason(j)}</small>}</span>)}
               {p.submitted.length > 0 && <small>{p.submitted.length} submitted for review</small>}
-              {p.reviews.length > 0 && <small>{p.reviews.length} reviews due</small>}
-              {!p.execution.length && !p.submitted.length && !p.reviews.length && <small>{p.reservedElsewhere ? "Reserved outside this view" : "No open assignments"}</small>}
+              {p.reviews.length > 0 && <small>{p.reviews.length} {p.reviews.length === 1 ? "review" : "reviews"} due</small>}
+              {plans.length > 0 && <small className="wt-plan-count"><Clock3 size={13} aria-hidden/>Upcoming · {ready} ready · {plans.length - ready} held</small>}
+              {!p.execution.length && !p.submitted.length && !p.reviews.length && !plans.length && <small>{p.reservedElsewhere ? "Reserved outside this view" : "No open assignments"}</small>}
             </span>
             <Badge state={p.state} /><ChevronRight size={15} />
-          </button>) : plots.map(({project:p, jobs, briefs}) => {
+          </button>;
+        }) : plots.map(({project:p, jobs, briefs}) => {
             const props = { project:p, model, jobs, pick:choose, selected };
             const n = jobs.filter(j => !closed(j.task)).length;
             return <section className="wt-room" key={p.room} aria-label={p.title}>
@@ -720,7 +751,7 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openCheck
           {(filter || search || channel || delivery || attention) && <button onClick={() => {setSearch(""); setChannel(""); setFilter(""); setDelivery(""); setAttention("");pick("");}}>Clear filters</button>}
         </div>}
       </div>
-      <Inspector key={selected} channel={channel} openChecklist={openChecklist} openMessage={openMessage} owner={owner} model={model} data={data} selected={selected} pick={choose}
+      <Inspector key={selected} employeePlans={employeePlans} channel={channel} openChecklist={openChecklist} openMessage={openMessage} owner={owner} model={model} data={data} selected={selected} pick={choose}
         openWork={(room,id,change) => openWork(room,id,change && {...change,project,channel})} />
     </div>
   </div>;
