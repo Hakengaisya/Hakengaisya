@@ -75,7 +75,7 @@ For a new MCP brief, pass the current `company_board.board.goal_version` in `goa
 
 ### Redirecting a task while other teams continue
 
-Open **Work**, choose **Change task** and check the current task version, acceptance criterion and writable paths. The form shows how many other assignments are in progress. The new criterion and proposed paths appear beside the running task while the employee stops. A replacement cannot start until the worker or owner verifies that writes have stopped.
+Open **Work**, choose **Change task** and check the current task version, acceptance criterion and writable paths. The form shows how many other assignments are in progress. **Change task** and **Cancel task** also show the upcoming plans you can see in this department. **Direct input** marks a plan that names this task. **Through** identifies a later task the plan needs. Each plan appears once even if several paths reach it. Matching titles remain separate. These previews preserve pauses and do not rewrite dependencies. The new criterion and proposed paths appear beside the running task while the employee stops. A replacement cannot start until the worker or owner verifies that writes have stopped.
 
 Expand **Replaces** on the new task to see the previous goal, check, paths, person requesting the change and stop receipt. A queued assignment can be replaced immediately and has no stop receipt. The original stays under **Cancelled tasks**. A handoff from another department keeps its accepted source separate from the task it replaces.
 

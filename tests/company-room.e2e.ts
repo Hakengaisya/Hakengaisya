@@ -2873,6 +2873,120 @@ test('only the local owner controls the owner pause and it does not clear a lead
   assert.equal(items[0].source.id, other.id);
 });
 
+test('impact includes each visible pending plan once and leaves downstream work alone', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const { lead, worker, source, prepare, todo } = await continuationProject(hub);
+  const peer = await hub.invite('Other lead');
+  await lead.act({ op: 'department', title: 'Sales', member: peer.member, capacity: 1 });
+  const create = async (title: string, depends_on: string[] = []) => {
+    const id = (
+      await lead.act({
+        op: 'create',
+        department: prepare.department,
+        title,
+        acceptance: 'Task check',
+        writes: [],
+        depends_on,
+      })
+    ).receipt?.id;
+    assert.ok(id);
+    return id;
+  };
+  const root = await create('First proof');
+  const left = await create('Pages', [root]);
+  const right = await create('Cover', [root]);
+  const last = await create('Assemble', [left, right]);
+  const unrelated = await create('Not affected');
+  const entries = (
+    await lead.tool('update_roadmap', {
+      room: source,
+      changes: [
+        { op: 'add', title: 'Another' },
+        { op: 'add', title: 'Independent' },
+      ],
+    })
+  ).items;
+  const direct = await lead.tool('continue_work', {
+    ...prepare,
+    depends_on: [last, root],
+    writes: ['private-path'],
+  });
+  const indirect = await lead.tool('continue_work', {
+    ...prepare,
+    item: entries[1].id,
+    expected_updated_at: entries[1].updated_at,
+    depends_on: [left, right, last],
+  });
+  await lead.tool('continue_work', {
+    ...prepare,
+    item: entries[2].id,
+    expected_updated_at: entries[2].updated_at,
+    title: 'Other plan',
+    depends_on: [unrelated],
+  });
+  await lead.tool('continue_work', {
+    op: 'hold',
+    member_id: lead.member,
+    plan_id: indirect.plan_id,
+  });
+  const board = await hub.owner();
+  const read = () => lead.tool('continue_work', { op: 'plans', member_id: lead.member });
+  const plans = await read();
+  const header = 'X-Hakengaisya-Owner';
+  const local = 'local-company-owner';
+  const query = (task: string, revision = board.revision) =>
+    `rooms/general/upcoming-work?impact=${task}&version=1&revision=${revision}`;
+  const report = (task: string) =>
+    hub.request<{ plans: { title: string; depth: number; via: string; lead_held?: boolean }[] }>(
+      query(task),
+      'GET',
+      undefined,
+      local,
+      header,
+    );
+  const preview = await report(root);
+  assert.deepEqual(preview.plans, [
+    { title: prepare.title, worker: worker.member, depth: 1, via: root },
+    { title: prepare.title, worker: worker.member, depth: 2, via: left, lead_held: true },
+  ]);
+  assert.deepEqual(await hub.request(query(root), 'GET', undefined, lead.token), preview);
+  for (const hidden of [
+    prepare.details,
+    prepare.acceptance,
+    direct.plan_id,
+    indirect.plan_id,
+    'private-path',
+    'Other plan',
+    'source_room',
+    'todo_room',
+    'session_id',
+  ]) {
+    assert.ok(!JSON.stringify(preview).includes(hidden));
+  }
+  for (const key of [peer.token, worker.token, local])
+    await assert.rejects(hub.request(query(root), 'GET', undefined, key));
+  for (const route of [
+    `${query(root)}&version=1`,
+    `${query(root)}&other=unexpected`,
+    query(root, board.revision + 1),
+    query(root).replace('version=1', 'version=2'),
+  ]) {
+    await assert.rejects(hub.request(route, 'GET', undefined, local, header));
+  }
+  assert.deepEqual(await read(), plans);
+  assert.equal((await hub.owner()).revision, board.revision);
+  assert.equal((await lead.tool('read_roadmap', { room: todo })).items.length, 0);
+  await lead.act({ op: 'cancel', id: root, version: 1, note: 'Retire proof' });
+  await assert.rejects(report(root));
+  const after = await read();
+  assert.deepEqual(
+    after.plans.map((p: { plan_id: string }) => p.plan_id),
+    plans.plans.map((p: { plan_id: string }) => p.plan_id),
+  );
+  assert.equal(after.plans[1].held, true);
+});
+
 test('only the local owner resolves a pending Todo by current position and exact plan', async (t) => {
   const hub = await launch(':memory:');
   t.after(() => hub.stop());

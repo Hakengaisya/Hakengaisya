@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
@@ -114,10 +116,35 @@ func (h *Handlers) ReassignOwnerPlan(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"worker": in.Worker})
 }
 
+func (h *Handlers) planImpact(w http.ResponseWriter, r *http.Request) {
+	if h.meta.AllowNonLoopback || !localBoardRequest(r, domain.Scope(r.Context()) != nil) {
+		denied(w)
+		return
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	version, vErr := strconv.Atoi(q.Get("version"))
+	revision, rErr := strconv.ParseInt(q.Get("revision"), 10, 64)
+	if err != nil || len(q) != 3 || len(q["impact"]) != 1 || len(q["version"]) != 1 || len(q["revision"]) != 1 ||
+		q.Get("impact") == "" || vErr != nil || version < 1 || rErr != nil || revision < 1 {
+		writeAPIError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Select a current task and board revision.", "")
+		return
+	}
+	report, err := h.svc.PlanImpact(r.Context(), r.PathValue("slug"), q.Get("impact"), version, revision)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}
+
 func (h *Handlers) UpcomingWork(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !h.hasWorkViewer(r) {
 		denied(w)
+		return
+	}
+	if r.URL.Query().Has("impact") {
+		h.planImpact(w, r)
 		return
 	}
 	result, err := h.svc.UpcomingWork(r.Context(), r.PathValue("slug"))

@@ -7,6 +7,107 @@ import (
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
+// PlanImpact returns only the same department's visible briefs, once per plan.
+func (s *Service) PlanImpact(ctx context.Context, slug, task string, version int, revision int64) (domain.PlanImpact, error) {
+	var empty domain.PlanImpact
+	room, err := s.store.GetRoom(ctx, slug)
+	if err != nil {
+		return empty, err
+	}
+	a := domain.Scope(ctx)
+	denied := domain.NewError(domain.ErrPermissionDenied, "Use a project and department you manage.", "")
+	if checkWorkChannel(room) != nil || !canPreviewWork(a, room) {
+		return empty, denied
+	}
+	view, err := s.store.Company(ctx, room.Slug)
+	if err != nil {
+		return empty, err
+	}
+	stale := planProblem("The task or board changed. Reopen the task.")
+	if revision < 1 || revision != view.Revision || task == "" || version < 1 {
+		return empty, stale
+	}
+	var board taskBoard
+	if err := json.Unmarshal(view.Board, &board); err != nil {
+		return empty, err
+	}
+	var team string
+	for _, job := range board.Jobs {
+		if job.ID != task {
+			continue
+		}
+		if team != "" || job.Version != version || job.Dispute != "" || closedTask(job.State) || job.State == "stopping" {
+			return empty, stale
+		}
+		team = job.Department
+	}
+	lead, _, found := board.department(team)
+	if team == "" || !found || lead == "" {
+		return empty, stale
+	}
+	if a != nil && a.Seats[room.Slug] != lead {
+		return empty, denied
+	}
+	plans, err := s.store.VisibleWorkPlans(ctx, room.Slug, revision)
+	if err != nil {
+		return empty, err
+	}
+	depth := planDependencies(&board, team, task)
+	report := domain.PlanImpact{Room: room.Slug, Department: team, Task: task, Version: version, Revision: revision, Plans: []domain.AffectedPlan{}}
+	for _, row := range plans {
+		p := row.Plan
+		if p.Department != team || p.MemberID != lead || p.Room != room.Slug {
+			continue
+		}
+		item := domain.AffectedPlan{Title: p.Title, Worker: p.Worker, OwnerHeld: p.OwnerHeld, LeadHeld: p.Held}
+		for _, id := range p.DependsOn {
+			if d := depth[id]; d > 0 && (item.Depth == 0 || d < item.Depth) {
+				item.Via, item.Depth = id, d
+			}
+		}
+		if item.Depth > 0 {
+			report.Plans = append(report.Plans, item)
+		}
+	}
+	current, err := s.store.Company(ctx, room.Slug)
+	if err != nil {
+		return empty, err
+	}
+	if current.Revision != revision {
+		return empty, stale
+	}
+	if err = s.recheckPlanViewer(ctx); err != nil {
+		return empty, err
+	}
+	return report, nil
+}
+
+// Count edges from the selected task to a brief. A direct prerequisite has depth one.
+func planDependencies(board *taskBoard, team, task string) map[string]int {
+	children := map[string][]string{}
+	for _, j := range board.Jobs {
+		if j.Department != team || j.Dispute != "" || j.State != "queued" {
+			continue
+		}
+		for _, input := range j.DependsOn {
+			children[input] = append(children[input], j.ID)
+		}
+	}
+	depth := map[string]int{task: 1}
+	queue := []string{task}
+	for len(queue) > 0 {
+		parent := queue[0]
+		queue = queue[1:]
+		for _, id := range children[parent] {
+			if depth[id] == 0 {
+				depth[id] = depth[parent] + 1
+				queue = append(queue, id)
+			}
+		}
+	}
+	return depth
+}
+
 // PreparedInputs keeps planning details out of the shared queue and ordinary inbox.
 func (s *Service) PreparedInputs(ctx context.Context, slug, id, session, planID string) (domain.PlanInputs, error) {
 	var empty domain.PlanInputs

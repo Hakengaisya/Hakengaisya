@@ -719,14 +719,21 @@ func (s *Service) visiblePlanSummaries(ctx context.Context, slug string) ([]doma
 	if err != nil {
 		return nil, err
 	}
-	if a != nil {
+	if err := s.recheckPlanViewer(ctx); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Service) recheckPlanViewer(ctx context.Context) error {
+	if a := domain.Scope(ctx); a != nil {
 		fresh, err := s.ResolveAccess(ctx, a.Digest)
 		if err != nil || fresh.ID != a.ID || fresh.ServerID != a.ServerID || fresh.Role != a.Role || !maps.Equal(fresh.Seats, a.Seats) ||
 			!maps.Equal(fresh.Writable, a.Writable) || !slices.Equal(fresh.Work, a.Work) {
-			return nil, domain.NewError(domain.ErrPermissionDenied, "Your project access changed.", "")
+			return domain.NewError(domain.ErrPermissionDenied, "Your project access changed.", "")
 		}
 	}
-	return out, nil
+	return nil
 }
 
 func (s *Service) upcomingForBoard(ctx context.Context, room domain.Room, view domain.CompanyView, board *taskBoard, members []domain.Member) ([]domain.UpcomingWork, error) {

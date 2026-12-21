@@ -737,6 +737,58 @@ func TestReplacePlanInputKeepsBothHoldsAndOnlyOneEditWins(t *testing.T) {
 	}
 }
 
+func TestPlanImpactRechecksThePlannerAndChecklistGrants(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	owner := context.Background()
+	body, _ := json.Marshal(map[string]any{"op": "create", "department": b.Department, "title": "Source", "acceptance": "Verify", "writes": []string{}})
+	task, err := h.svc.CompanyAction(ctx, b.Room, b.MemberID, "lead", false, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.DependsOn = []string{task.Receipt.ID}
+	p, err := h.svc.PrepareWork(ctx, b, "lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.svc.SetPlanHold(ctx, b.Room, b.MemberID, "lead", p.PlanID, true); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := h.svc.OwnerUpcoming(owner, b.Room)
+	if err != nil || len(rows) != 1 {
+		t.Fatal("missing upcoming plan")
+	}
+	if err = h.svc.SetOwnerPlanHold(owner, b.Room, rows[0].Reference, true); err != nil {
+		t.Fatal(err)
+	}
+	read := func(who context.Context) (domain.PlanImpact, error) {
+		return h.svc.PlanImpact(who, b.Room, task.Receipt.ID, task.Receipt.Version, task.Revision)
+	}
+	before := h.member(b.Room, b.MemberID)
+	for _, who := range []context.Context{owner, ctx} {
+		report, err := read(who)
+		if err != nil || len(report.Plans) != 1 || !report.Plans[0].LeadHeld || !report.Plans[0].OwnerHeld {
+			t.Fatalf("visible pauses: %+v %v", report, err)
+		}
+	}
+	after := h.member(b.Room, b.MemberID)
+	if after.LastReadSeq != before.LastReadSeq || after.LastDeliveredSeq != before.LastDeliveredSeq {
+		t.Fatal("preview moved chat position")
+	}
+	a := domain.Scope(ctx)
+	h.grant(a.ID, "Planner", "lead", b.Room, b.TodoRoom)
+	if _, err = read(ctx); err == nil {
+		t.Fatal("stale grant exposed a plan")
+	}
+	fresh, err := h.svc.ResolveAccess(owner, a.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := read(domain.WithAccess(owner, fresh))
+	if err != nil || len(report.Plans) != 0 {
+		t.Fatalf("missing source grant: %+v %v", report, err)
+	}
+}
+
 func TestPlanInputsRequireCurrentChecklistAccess(t *testing.T) {
 	h, ctx, b := workPlanFixture(t)
 	saved, err := h.svc.PrepareWork(ctx, b, "lead")

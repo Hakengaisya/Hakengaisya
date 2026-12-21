@@ -8,6 +8,27 @@ import (
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
 
+func TestPlanDependenciesOnlyFollowPendingWorkInOneTeam(t *testing.T) {
+	var board taskBoard
+	if err := json.Unmarshal([]byte(`{"jobs":[
+		{"id":"T1","department":"D1","state":"queued","depends_on":["T4"]},
+		{"id":"T2","department":"D1","state":"queued","depends_on":["T1"]},
+		{"id":"T3","department":"D1","state":"queued","depends_on":["T1"]},
+		{"id":"T4","department":"D1","state":"queued","depends_on":["T2","T3"]},
+		{"id":"T5","department":"D2","state":"queued","depends_on":["T1"]},
+		{"id":"T6","department":"D1","state":"queued","dispute":"X1","depends_on":["T2"]},
+		{"id":"T7","department":"D1","state":"cancelled","depends_on":["T1"]},
+		{"id":"T8","department":"D1","state":"queued","depends_on":["T7"]},
+		{"id":"T9","department":"D1","state":"accepted","depends_on":["T1"]}
+	]}`), &board); err != nil {
+		t.Fatal(err)
+	}
+	path := planDependencies(&board, "D1", "T1")
+	if len(path) != 4 || path["T1"] != 1 || path["T2"] != 2 || path["T3"] != 2 || path["T4"] != 3 {
+		t.Fatalf("unexpected dependency closure: %v", path)
+	}
+}
+
 func TestPlanInputRowsStayPinnedAcrossReplacementAndStop(t *testing.T) {
 	var board taskBoard
 	if err := json.Unmarshal([]byte(`{"jobs":[

@@ -22,6 +22,7 @@ import { TaskWait, useTaskList } from "./TaskWait";
 import { WorkComparison } from "./WorkComparison";
 import { matchesAssignment, matchesSeats, staffLabels, type AssignmentIntent, type SeatIntent, type TopologyIntent } from "../workTopology";
 import { UpcomingWork } from "./UpcomingWork";
+import { PlanImpact } from "./PlanImpact";
 import { currentBlocker, trackWorkJump, type BlockerTarget } from "../upcomingWork";
 import { currentWait, type ListedJob } from "../taskWait";
 import "../styles/company.css";
@@ -434,7 +435,7 @@ export function CompanyDesk({
   };
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!draft || busy || followError || staleReturn || staleRevision || staleAssignment || staleSeats || invalidPlacement || invalidWorker ||
+    if (!draft || busy || followError || staleReturn || staleCancel || staleRevision || staleAssignment || staleSeats || invalidPlacement || invalidWorker ||
         op === "review_capacity" ||
         (op === "assign" && !worker)) return;
     const form = new FormData(e.currentTarget);
@@ -568,6 +569,9 @@ export function CompanyDesk({
   const staleSeats = !!draft?.seatIntent && !currentSeatAction(draft.seatIntent,selectedTeam);
   const staleAssignment = op === "assign" && !!draft?.fromTopology && (!selectedTeam || !mayAssign(selectedTeam) ||
     !matchesAssignment(draft.fromTopology,room.server_id,room.slug,currentJob,board?.goal_version ?? 1));
+  const staleCancel = op === "cancel" && (!currentJob || !selectedTeam || currentJob.version !== draft?.job?.version ||
+    currentJob.state !== draft.job.state || currentJob.department !== selectedTeam.id ||
+    !teamAccess(access,owner || selectedTeam.lead === actor,false).revise || !proposalTaskActions(board?.disputes,currentJob).cancel);
   const staleRevision = op === "revise" && (!currentJob || !selectedTeam || currentJob.version !== draft?.job?.version ||
     currentJob.worker !== draft.job.worker || currentJob.state !== draft.job.state || currentJob.department !== selectedTeam.id ||
     (board?.goal_version ?? 1) !== draft.goalVersion || !teamAccess(access,owner || selectedTeam.lead === actor,false).revise ||
@@ -1366,6 +1370,7 @@ export function CompanyDesk({
               <small>Goal v{draft.job.goal_version ?? 1} · {draft.job.acceptance}</small>
               <small>The employee receives the assignment and starts work separately.</small>
             </div>}
+            {staleCancel && <div role="alert" className="company-error">This task changed. Reopen the current task before cancelling.</div>}
             {staleReturn && <div role="alert" className="company-error">This review or your access changed. Reopen the current task before returning it.</div>}
             {staleRevision && <div role="alert" className="company-error">This assignment or its goal changed. Reopen the task before saving.</div>}
             {op === "open" && !owner && (
@@ -1798,6 +1803,12 @@ export function CompanyDesk({
                 <p>Other tasks currently working · {jobs.filter(j => j.id !== draft.job?.id && j.state === "working").length}</p>
               </div>
             )}
+            {(op === "cancel" || op === "revise") && draft.job && !draft.job.dispute &&
+              view && !staleRevision && !staleCancel && (owner || (access.plan && access.dispatch && selectedTeam?.lead === actor)) && (
+              <PlanImpact key={JSON.stringify([room.slug,owner,actor,draft.job.id,draft.job.version,view.revision,refresh,retry])}
+                room={room.slug} task={draft.job.id} version={draft.job.version} revision={view.revision}
+                department={draft.job.department} owner={owner} name={name}/>
+            )}
             {affected.length > 0 && (
               <div className="task-change task-impact">
                 <strong>Dependent tasks · {affected.length}</strong>
@@ -1848,7 +1859,7 @@ export function CompanyDesk({
                 className={
                   op === "cancel" || op === "remove_department" ? "btn btn-danger" : "btn btn-primary"
                 }
-                disabled={busy || readonly || !!followError || staleReturn || staleRevision || staleAssignment || staleSeats || invalidPlacement || invalidWorker ||
+                disabled={busy || readonly || !!followError || staleReturn || staleCancel || staleRevision || staleAssignment || staleSeats || invalidPlacement || invalidWorker ||
                   (op === "assign" && !worker) || (locked && op !== "stopped")}
               >
                 {busy ? "Saving…" : labels[draft.op]}

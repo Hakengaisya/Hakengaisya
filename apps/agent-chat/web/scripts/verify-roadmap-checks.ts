@@ -1,8 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { changeImpact, latestReplacement } from "../src/changeImpact.ts";
+import { changeImpact, latestReplacement, validImpact } from "../src/changeImpact.ts";
 import { deliverySteps, itemProgress, parseChecks, toggleCheck } from "../src/roadmapChecks.ts";
 import type { RoadmapItem } from "../src/types/domain.ts";
+
+test("upcoming impact belongs to one exact task version and rejects broken routes", () => {
+  const target={room:"print",task:"T4",version:2,department:"D1",revision:7};
+  const plan={title:"Proof",worker:"A",depth:1,via:"T4"};
+  const report={...target,plans:[plan,{...plan,depth:2,via:"T7",lead_held:true}]};
+  assert.equal(validImpact(report,target),true);
+  assert.equal(validImpact({...report,plans:[]},target),true);
+  for(const patch of [{task:"T5"},{version:1},{room:"other"},{revision:8},{department:"D2"}]){
+    assert.equal(validImpact({...report,...patch},target),false);
+  }
+  for(const patch of [{worker:""},{title:""},{depth:0},{depth:2},{via:"T3"},{via:"T0",depth:2}]){
+    assert.equal(validImpact({...target,plans:[{...plan,...patch}]},target),false);
+  }
+});
 
 test("delivery drafts keep hierarchy, duplicates and source lines separate from fenced examples", () => {
   const item = { status:"pending",details:"Private discussion\r\n[ ] Print\r\n  - [ ] Index\r\n  [x] Done\n~~~\n[ ] Sample\n~~~\n[X] Closed\n  [ ] Child\n[ ] Online\n\t[ ] Index\n\t[ ] Publish" } as RoadmapItem;

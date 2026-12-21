@@ -91,6 +91,24 @@ type OwnerUpcoming struct {
 	TodoTitle   string `json:"todo_title"`
 }
 
+type AffectedPlan struct {
+	Title     string `json:"title"`
+	Worker    string `json:"worker"`
+	Via       string `json:"via"`
+	Depth     int    `json:"depth"`
+	OwnerHeld bool   `json:"owner_held,omitempty"`
+	LeadHeld  bool   `json:"lead_held,omitempty"`
+}
+
+type PlanImpact struct {
+	Room       string         `json:"room"`
+	Task       string         `json:"task"`
+	Version    int            `json:"version"`
+	Revision   int64          `json:"revision"`
+	Department string         `json:"department"`
+	Plans      []AffectedPlan `json:"plans"`
+}
+
 type OwnerTodo struct {
 	Project   string `json:"project"`
 	Reference string `json:"reference"`
