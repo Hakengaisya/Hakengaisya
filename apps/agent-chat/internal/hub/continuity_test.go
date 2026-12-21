@@ -789,6 +789,188 @@ func TestPlanImpactRechecksThePlannerAndChecklistGrants(t *testing.T) {
 	}
 }
 
+func TestConfirmGoalRequiresExactReviewAndKeepsBothPauses(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	owner := context.Background()
+	body, _ := json.Marshal(map[string]any{"op": "create", "department": b.Department, "title": "Proof", "acceptance": "Checked", "writes": []string{}})
+	input, err := h.svc.CompanyAction(ctx, b.Room, b.MemberID, "lead", false, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.DependsOn = []string{input.Receipt.ID}
+	b.Requirements = &domain.WorkRequirements{TaskType: "testing", Difficulty: "complex"}
+	b.Constraints = []string{"Check the cover", "Review the index"}
+	saved, err := h.svc.PrepareWork(ctx, b, "lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.svc.SetPlanHold(ctx, b.Room, b.MemberID, "lead", saved.PlanID, true); err != nil {
+		t.Fatal(err)
+	}
+	controls, err := h.svc.OwnerUpcoming(owner, b.Room)
+	if err != nil || len(controls) != 1 {
+		t.Fatal("owner view")
+	}
+	if err = h.svc.SetOwnerPlanHold(owner, b.Room, controls[0].Reference, true); err != nil {
+		t.Fatal(err)
+	}
+	review := func() domain.SavedBrief {
+		t.Helper()
+		page, err := h.svc.ListPreparedWork(ctx, b.Room, b.MemberID, "lead", "")
+		if err != nil || len(page.Plans) != 1 {
+			t.Fatalf("plans: %v", err)
+		}
+		data, err := h.svc.PreparedBrief(ctx, b.Room, b.MemberID, "lead", page.Plans[0].PlanID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	confirm := func(data domain.SavedBrief) (domain.Continuation, error) {
+		return h.svc.ConfirmPlanGoal(ctx, b.Room, b.MemberID, "lead", data)
+	}
+	if _, err = confirm(review()); err == nil {
+		t.Fatal("confirmed a current plan")
+	}
+	change := func(version int, title string) {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]any{"op": "revise_goal", "goal": map[string]any{"version": version,
+			"objective": title, "criteria": []string{}, "constraints": []string{}, "decisions": []string{}, "reason": "New audience"}})
+		if _, err := h.svc.CompanyAction(owner, b.Room, "", "", true, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change(1, "Edition 2")
+	old := review()
+	change(2, "Edition 3")
+	if _, err = confirm(old); err == nil {
+		t.Fatal("a concurrent goal was ignored")
+	}
+	current := review()
+	if _, err = h.svc.ConfirmPlanGoal(owner, b.Room, b.MemberID, "lead", current); err == nil {
+		t.Fatal("unscoped change")
+	}
+	if _, err = h.svc.ConfirmPlanGoal(ctx, b.Room, b.MemberID, "stale", current); err == nil {
+		t.Fatal("old session")
+	}
+	for _, alter := range []func(*domain.SavedBrief){
+		func(x *domain.SavedBrief) { x.Revision++ },
+		func(x *domain.SavedBrief) { x.CurrentGoal++ },
+		func(x *domain.SavedBrief) { x.GoalVersion++ },
+		func(x *domain.SavedBrief) { x.Round++ },
+		func(x *domain.SavedBrief) { x.OwnerHeld = false },
+		func(x *domain.SavedBrief) { x.Held = false },
+		func(x *domain.SavedBrief) { x.Brief.Writes = []string{"other"} },
+		func(x *domain.SavedBrief) { x.Brief.DependsOn = nil },
+		func(x *domain.SavedBrief) { x.Brief.Requirements = nil },
+		func(x *domain.SavedBrief) { x.Brief.Constraints = []string{"Review the index", "Check the cover"} },
+		func(x *domain.SavedBrief) { x.Brief.Details = "Changed" },
+		func(x *domain.SavedBrief) { x.Brief.Worker = b.MemberID },
+	} {
+		data := current
+		alter(&data)
+		if _, err := confirm(data); err == nil {
+			t.Fatalf("edited brief accepted: %+v", data)
+		}
+	}
+	if !reflect.DeepEqual(current, review()) {
+		t.Fatal("rejected confirmation altered the original")
+	}
+	before := h.member(b.Room, b.MemberID)
+	results := make(chan string, 2)
+	start := make(chan struct{})
+	for range 2 {
+		go func() {
+			<-start
+			out, err := confirm(current)
+			if err != nil {
+				results <- ""
+				return
+			}
+			results <- out.PlanID
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if (first == "") == (second == "") {
+		t.Fatal("expected one winner")
+	}
+	after := review()
+	if after.PlanID == current.PlanID || after.PlanID != first+second || after.GoalVersion != 3 || !after.Held || !after.OwnerHeld {
+		t.Fatalf("confirmed: %+v", after)
+	}
+	current.PlanID = after.PlanID
+	current.GoalVersion = 3
+	if !reflect.DeepEqual(current, after) {
+		t.Fatal("unrelated plan fields changed")
+	}
+	cursor := h.member(b.Room, b.MemberID)
+	if cursor.LastReadSeq != before.LastReadSeq || cursor.LastDeliveredSeq != before.LastDeliveredSeq {
+		t.Fatal("confirmation moved chat")
+	}
+	if items, err := h.svc.Roadmap(ctx, b.TodoRoom); err != nil || len(items) > 0 {
+		t.Fatal("confirmation created work")
+	}
+}
+
+func TestConfirmGoalRejectsChangedSourceRetiredInputAndLostTeam(t *testing.T) {
+	for _, scenario := range []string{"source", "input", "team", "role", "checklist"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, ctx, b := workPlanFixture(t)
+			owner := context.Background()
+			act := func(change map[string]any) string {
+				t.Helper()
+				raw, _ := json.Marshal(change)
+				view, err := h.svc.CompanyAction(ctx, b.Room, b.MemberID, "lead", false, raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return view.Receipt.ID
+			}
+			if scenario == "input" {
+				b.DependsOn = []string{act(map[string]any{"op": "create", "department": b.Department, "title": "Proof", "acceptance": "Checked", "writes": []string{}})}
+			}
+			saved, err := h.svc.PrepareWork(ctx, b, "lead")
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw := json.RawMessage(`{"op":"revise_goal","goal":{"version":1,"objective":"New edition","reason":"New readers","criteria":[],"constraints":[],"decisions":[]}}`)
+			if _, err = h.svc.CompanyAction(owner, b.Room, "", "", true, raw); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "input" {
+				act(map[string]any{"op": "cancel", "id": b.DependsOn[0], "version": 1, "note": "Withdraw proof"})
+			}
+			if scenario == "team" {
+				act(map[string]any{"op": "release", "department": b.Department, "member": b.Worker})
+			}
+			data, err := h.svc.PreparedBrief(ctx, b.Room, b.MemberID, "lead", saved.PlanID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "source":
+				if _, err = h.svc.UpdateRoadmap(ctx, b.SourceRoom, []domain.RoadmapChange{{Op: "update", ID: b.Item, Details: new("Change the source")}}); err != nil {
+					t.Fatal(err)
+				}
+			case "role":
+				roles := []string{domain.WorkPlan}
+				if _, err = h.svc.SaveGroup(owner, "", domain.AccessGroup{ServerID: "home", Tag: domain.Tag{Name: "Planning"}, Work: &roles, AccessIDs: []string{domain.Scope(ctx).ID}}, false); err != nil {
+					t.Fatal(err)
+				}
+			case "checklist":
+				h.grant(domain.Scope(ctx).ID, "Planner", "lead", b.Room, b.TodoRoom)
+			}
+			if _, err = h.svc.ConfirmPlanGoal(ctx, b.Room, b.MemberID, "lead", data); err == nil {
+				t.Fatal("invalid confirmation accepted")
+			}
+			if items, err := h.svc.Roadmap(owner, b.TodoRoom); err != nil || len(items) != 0 {
+				t.Fatal("unexpected Todo")
+			}
+		})
+	}
+}
+
 func TestSavedBriefIsPrivateToOneCurrentJoinedPlanner(t *testing.T) {
 	h, ctx, b := workPlanFixture(t)
 	body, _ := json.Marshal(map[string]any{"op": "create", "title": "Earlier proof", "department": b.Department, "acceptance": "Check", "writes": []string{}})

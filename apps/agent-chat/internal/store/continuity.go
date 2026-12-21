@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -257,6 +259,21 @@ func (s *Store) EditWorkPlan(ctx context.Context, project, session, previous, wo
 			p.Worker = worker
 		}
 		return change, check(*p, board, member, roles)
+	})
+}
+
+// Reconfirm exactly the brief the lead reviewed. Never replace stored fields with request data.
+func (s *Store) ConfirmPlanGoal(ctx context.Context, session string, reviewed domain.SavedBrief,
+	check func(domain.PreparedWork, json.RawMessage, int) error) (string, error) {
+	return s.editPlannerBrief(ctx, reviewed.Brief.Room, session, reviewed.PlanID, func(_ *sql.Tx, p *domain.PreparedWork, board json.RawMessage, revision int64, _ map[string][]string) (string, error) {
+		if !reflect.DeepEqual(p.Snapshot(revision, reviewed.CurrentGoal), reviewed) {
+			return "", badInput("The plan or board changed. Read the saved brief again.")
+		}
+		if err := check(*p, board, reviewed.CurrentGoal); err != nil {
+			return "", err
+		}
+		p.GoalVersion = reviewed.CurrentGoal
+		return "goal:" + strconv.Itoa(p.GoalVersion), nil
 	})
 }
 

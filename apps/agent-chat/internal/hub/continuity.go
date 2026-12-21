@@ -245,6 +245,40 @@ func (s *Service) emitPlanChange(ctx context.Context, slug string) {
 	}
 }
 
+func (s *Service) ConfirmPlanGoal(ctx context.Context, room, id, session string, reviewed domain.SavedBrief) (domain.Continuation, error) {
+	var empty domain.Continuation
+	if reviewed.Brief.Room != room || reviewed.Brief.MemberID != id || reviewed.Brief.Writes == nil ||
+		reviewed.GoalVersion < 1 || reviewed.CurrentGoal <= reviewed.GoalVersion || reviewed.Revision < 1 {
+		return empty, planProblem("Review one unchanged brief against a newer project goal.")
+	}
+	if _, err := s.plannerAccess(ctx, room, id, session); err != nil {
+		return empty, err
+	}
+	next, err := s.store.ConfirmPlanGoal(ctx, session, reviewed, checkGoalConfirmation)
+	if err != nil {
+		return empty, err
+	}
+	s.emitPlanChange(ctx, room)
+	return domain.Continuation{Room: room, Action: "goal_confirmed", PlanID: next}, nil
+}
+
+func checkGoalConfirmation(p domain.PreparedWork, raw json.RawMessage, goal int) error {
+	var board taskBoard
+	if err := json.Unmarshal(raw, &board); err != nil {
+		return err
+	}
+	if p.GoalVersion >= goal || goal != max(1, len(board.Goals)) || !leadCanAssign(&board, p.WorkBrief) {
+		return planProblem("Recheck the goal, department and intended employee.")
+	}
+	if !deliverableText(p.WorkBrief) || p.Requirements != nil && !p.Requirements.Valid() {
+		return planProblem("Review the brief and prepare valid scope before dispatch.")
+	}
+	if reason, _ := preparedInputHold(&board, p.WorkBrief); reason == "input_retired" {
+		return planProblem("Review the retired prerequisites and prepare an updated brief.")
+	}
+	return nil
+}
+
 func (s *Service) ReassignWork(ctx context.Context, room, id, session, planID, worker string) (domain.Continuation, error) {
 	out := domain.Continuation{Room: room, Action: "reassigned"}
 	if _, _, err := s.planningSeat(ctx, room, id, session); err != nil {

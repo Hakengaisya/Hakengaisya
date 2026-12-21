@@ -206,11 +206,7 @@ func (s *Service) PreparedBrief(ctx context.Context, slug, id, session, planID s
 	if err != nil {
 		return domain.SavedBrief{}, err
 	}
-	p := snapshot.plan
-	return domain.SavedBrief{
-		PlanID: p.PlanID, Revision: snapshot.revision, Round: p.Round, GoalVersion: p.GoalVersion,
-		CurrentGoal: max(1, len(snapshot.board.Goals)), Held: p.Held, OwnerHeld: p.OwnerHeld, Brief: p.WorkBrief,
-	}, nil
+	return snapshot.plan.Snapshot(snapshot.revision, max(1, len(snapshot.board.Goals))), nil
 }
 
 // PreparedInputs keeps planning details out of the shared queue and ordinary inbox.

@@ -2567,6 +2567,138 @@ test('a reconnected planner recovers and withdraws a specific held brief without
   assert.deepEqual((await read()).plans, []);
 });
 
+test('reconfirming a reviewed brief updates only its goal and still needs both releases', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-confirm-goal-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const { lead, worker, prepare, source, todo, wait } = await continuationProject(hub);
+  const peer = await hub.invite('Other lead');
+  await lead.act({ op: 'department', member: peer.member, title: 'Other', capacity: 1 });
+  const other = (
+    await lead.tool('update_roadmap', {
+      room: source,
+      changes: [{ op: 'add', title: 'Other source' }],
+    })
+  ).items[1];
+  const first = await lead.tool('continue_work', prepare);
+  const second = await lead.tool('continue_work', {
+    ...prepare,
+    title: 'Other delivery',
+    item: other.id,
+    expected_updated_at: other.updated_at,
+  });
+  const controls = 'rooms/general/upcoming-work/owner';
+  const header = 'X-Hakengaisya-Owner',
+    owner = 'local-company-owner';
+  const setPause = async (hold: boolean) => {
+    const current = (
+      await hub.request<{ items: { reference: string }[] }>(
+        controls,
+        'GET',
+        undefined,
+        owner,
+        header,
+      )
+    ).items[0];
+    return hub.request(controls, 'POST', { reference: current.reference, hold }, owner, header);
+  };
+  await lead.tool('continue_work', { op: 'hold', member_id: lead.member, plan_id: first.plan_id });
+  await setPause(true);
+  await hub.owner({
+    op: 'revise_goal',
+    goal: {
+      version: 1,
+      objective: 'New edition',
+      reason: 'New language',
+      constraints: [],
+      criteria: [],
+      decisions: [],
+    },
+  });
+  const list = async (seat: typeof lead | Pick<typeof lead, 'tool' | 'member'>) =>
+    (await seat.tool('continue_work', { op: 'plans', member_id: seat.member })).plans;
+  const before = await list(lead);
+  const reviewed = await lead.tool('continue_work', {
+    op: 'brief',
+    member_id: lead.member,
+    plan_id: before[0].plan_id,
+  });
+  assert.equal(reviewed.goal_version, 1);
+  assert.equal(reviewed.current_goal, 2);
+  const request = { op: 'confirm_goal', member_id: lead.member, reviewed };
+  for (const otherSeat of [peer, worker])
+    await assert.rejects(
+      otherSeat.tool('continue_work', { ...request, member_id: otherSeat.member }),
+    );
+  for (const patch of [
+    { held: false },
+    { owner_held: undefined },
+    { round: undefined },
+    { revision: reviewed.revision - 1 },
+    { current_goal: 1 },
+    { plan_id: second.plan_id },
+    { goal_version: 2 },
+    { brief: { ...reviewed.brief, writes: null } },
+    { brief: { ...reviewed.brief, details: 'Changed' } },
+    { brief: { ...reviewed.brief, constraints: null } },
+    { extra: false },
+  ])
+    await assert.rejects(
+      lead.tool('continue_work', { ...request, reviewed: { ...reviewed, ...patch } }),
+    );
+  await assert.rejects(lead.tool('continue_work', { ...request, worker: worker.member }));
+  await assert.rejects(lead.tool('continue_work', { ...prepare, reviewed }));
+  await hub.request(`rooms/${todo}`, 'PATCH', { paused: true });
+  await assert.rejects(lead.tool('continue_work', request));
+  await hub.request(`rooms/${todo}`, 'PATCH', { paused: false });
+  assert.deepEqual(await list(lead), before);
+  const done = await lead.tool('continue_work', request);
+  assert.equal(done.action, 'goal_confirmed');
+  assert.notEqual(done.plan_id, reviewed.plan_id);
+  await assert.rejects(lead.tool('continue_work', request));
+  assert.equal((await hub.owner()).revision, reviewed.revision);
+  const after = await list(lead);
+  assert.equal(after[0].plan_id, done.plan_id);
+  assert.deepEqual(after[1], before[1]);
+  assert.deepEqual(
+    await lead.tool('continue_work', {
+      op: 'brief',
+      member_id: lead.member,
+      plan_id: done.plan_id,
+    }),
+    {
+      ...reviewed,
+      plan_id: done.plan_id,
+      goal_version: 2,
+    },
+  );
+  await hub.stop();
+  hub = await launch(db);
+  const planner = await hub.join('Planner', lead.token);
+  const employee = await hub.join('Reviewer', worker.token);
+  assert.deepEqual(await list(planner), after);
+  assert.equal((await wait(planner, true)).continuation.reason, 'owner_held');
+  await setPause(false);
+  assert.equal((await wait(planner, true)).continuation.reason, 'plan_held');
+  assert.equal((await planner.tool('read_roadmap', { room: todo })).items.length, 0);
+  const plan = (await list(planner))[0];
+  await planner.tool('continue_work', {
+    op: 'resume',
+    member_id: planner.member,
+    plan_id: plan.plan_id,
+  });
+  const assigned = (await wait(planner, true)).continuation;
+  assert.equal(assigned.action, 'assigned');
+  const job = (await hub.owner()).board.jobs.find((j) => j.id === assigned.task);
+  assert.equal(job?.goal_version, 2);
+  assert.equal(job?.worker, employee.member);
+  assert.equal(job?.state, 'assigned');
+  assert.equal((await planner.tool('read_roadmap', { room: todo })).items.length, 1);
+  assert.deepEqual(await list(planner), [before[1]]);
+});
+
 test('the current planner and local owner compare the same evidence with separate handles', {
   timeout: 30000,
 }, async (t) => {

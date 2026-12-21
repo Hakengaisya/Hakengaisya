@@ -171,6 +171,11 @@ type SavedBrief struct {
 	Brief       WorkBrief `json:"brief"`
 }
 
+func (p PreparedWork) Snapshot(revision int64, currentGoal int) SavedBrief {
+	return SavedBrief{PlanID: p.PlanID, Revision: revision, GoalVersion: p.GoalVersion, CurrentGoal: currentGoal,
+		Round: p.Round, Held: p.Held, OwnerHeld: p.OwnerHeld, Brief: p.WorkBrief}
+}
+
 type PlanInputs struct {
 	Room       string      `json:"room"`
 	PlanID     string      `json:"plan_id"`
