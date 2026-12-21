@@ -2380,6 +2380,114 @@ async function continuationProject(hub: Awaited<ReturnType<typeof launch>>) {
   return { lead, worker, source, todo, blockedList, item, prepare, wait };
 }
 
+test('a reconnected planner recovers and withdraws a specific held brief without advancing the queue', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-plans-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const { lead, worker, source, todo, prepare, item, wait } = await continuationProject(hub);
+  const other = await hub.invite('Other planner');
+  await lead.act({ op: 'department', member: other.member, title: 'Packaging', capacity: 1 });
+  const second = (
+    await lead.tool('update_roadmap', {
+      room: source,
+      changes: [{ op: 'add', title: 'Other index' }],
+    })
+  ).items[1];
+  const first = await lead.tool('continue_work', prepare);
+  const later = await lead.tool('continue_work', {
+    ...prepare,
+    item: second.id,
+    expected_updated_at: second.updated_at,
+    writes: ['private/file'],
+    constraints: ['Private check'],
+  });
+  await lead.tool('update_roadmap', {
+    room: source,
+    changes: [{ op: 'update', id: second.id, title: 'Revised index' }],
+  });
+  const before = await hub.owner();
+  await hub.stop();
+  hub = await launch(db);
+  const employee = await hub.join('Reviewer', worker.token);
+  const planner = await hub.join('Planner', lead.token);
+  const unrelated = await hub.join('Other planner', other.token);
+  const read = (extra: object = {}) =>
+    planner.tool('continue_work', { op: 'plans', member_id: planner.member, ...extra });
+  const preview = async () =>
+    hub.request('rooms/general/upcoming-work', 'GET', undefined, lead.token);
+  const snapshot = await preview();
+  const plans = await read();
+  type Summary = {
+    plan_id: string;
+    source_room: string;
+    item: string;
+    todo_room: string;
+    reason: string;
+    title: string;
+    worker: string;
+  };
+  assert.deepEqual(
+    plans.plans.map((p: Summary) => [
+      p.plan_id,
+      p.source_room,
+      p.item,
+      p.todo_room,
+      p.title,
+      p.worker,
+      p.reason,
+    ]),
+    [
+      [first.plan_id, source, item.id, todo, prepare.title, employee.member, 'ready'],
+      [later.plan_id, source, second.id, todo, prepare.title, employee.member, 'source_changed'],
+    ],
+  );
+  assert.deepEqual((await read({ after_plan: first.plan_id })).plans, [plans.plans[1]]);
+  assert.doesNotMatch(
+    JSON.stringify(plans),
+    /private\/file|Private check|conversation_ref|session_id|acceptance|constraints|details|writes/,
+  );
+  assert.doesNotMatch(JSON.stringify(snapshot), /plan_id|source_room|todo_room|private\/file/);
+  await assert.rejects(employee.tool('continue_work', { op: 'plans', member_id: employee.member }));
+  assert.deepEqual(
+    (await unrelated.tool('continue_work', { op: 'plans', member_id: unrelated.member })).plans,
+    [],
+  );
+  for (const invalid of [
+    { item: second.id },
+    { plan_id: first.plan_id },
+    { after_plan: ' ' },
+    { after_plan: 'plan_missing' },
+    { writes: [] },
+  ]) {
+    await assert.rejects(read(invalid));
+  }
+  await assert.rejects(planner.tool('continue_work', { ...prepare, after_plan: first.plan_id }));
+  await assert.rejects(
+    planner.tool('continue_work', {
+      op: 'advance',
+      member_id: planner.member,
+      after_plan: first.plan_id,
+    }),
+  );
+  assert.deepEqual(await read(), plans);
+  assert.deepEqual(await preview(), snapshot);
+  assert.equal((await hub.owner()).revision, before.revision);
+  assert.deepEqual((await planner.tool('read_roadmap', { room: todo })).items, []);
+  await planner.tool('continue_work', {
+    op: 'withdraw',
+    member_id: planner.member,
+    plan_id: plans.plans[1].plan_id,
+  });
+  assert.deepEqual((await read()).plans, [plans.plans[0]]);
+  await assert.rejects(read({ after_plan: later.plan_id }));
+  const next = (await wait(planner, true)).continuation;
+  assert.equal(next.plan_id, first.plan_id);
+  assert.equal(next.action, 'assigned');
+  assert.deepEqual((await read()).plans, []);
+});
+
 test('a lead can inspect a checklist and a specific item outside the quiet shortlist', {
   timeout: 30000,
 }, async (t) => {

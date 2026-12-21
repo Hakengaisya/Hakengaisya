@@ -205,6 +205,7 @@ Hold a disposable staging directory open without delete sharing. Release it duri
 12. Fill a disposable Todo list with 499 completed rows. Check that the list can still take one delivery. At 500 rows a pending entry comes first. Once every entry is complete, verify the full list holds its plan, another list can advance and all completed rows remain intact across restart.
 13. Compare paths using the same lowercasing as the controller. Test dotted capital I, final and nonfinal Greek sigma, and combining marks. An equivalent path must hold a duplicate task or an overlapping directory. Check that a distinct spelling still dispatches, an original review remains unchanged and the worker sees the exact requested paths.
 14. Reject blank controller labels and acceptance text above 500 UTF-16 units before saving. Verify a valid boundary delivery after restart. Load an older brief that exceeds the limit, check its hold in Work and verify that the next independent plan still dispatches without rewriting the older one.
+15. Make two same-title plans, edit the second source and reconnect as the original lead. List plans and withdraw only the affected ID. Verify that the first entry is still next and the board has not advanced. Repeat with 21 plans and a withdrawn cursor. Check a different lead, a worker and a lead who lost source access. Work and topology must still omit plan IDs and checklist references.
 
 ## D04 · Project views
 

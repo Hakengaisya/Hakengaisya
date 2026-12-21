@@ -424,7 +424,47 @@ func canPreviewWork(a *domain.Access, room domain.Room) bool {
 	return !room.Archived && (a == nil || a.Writable[room.Slug] && a.CanWrite(room) && a.May(domain.WorkPlan) && a.May(domain.WorkDispatch))
 }
 
+func (s *Service) ListPreparedWork(ctx context.Context, room, id, session, after string) (domain.PlanPage, error) {
+	var page domain.PlanPage
+	if _, _, err := s.planningSeat(ctx, room, id, session); err != nil {
+		return page, err
+	}
+	rows, err := s.visiblePlanSummaries(ctx, room)
+	if err != nil {
+		return page, err
+	}
+	if after != "" {
+		i := slices.IndexFunc(rows, func(r domain.PlanSummary) bool { return r.PlanID == after })
+		if i < 0 {
+			return page, planProblem("The plan list changed. Restart without after_plan.")
+		}
+		rows = rows[i+1:]
+	}
+	const limit = 20
+	if len(rows) > limit {
+		page.NextAfter = rows[limit-1].PlanID
+		rows = rows[:limit]
+	}
+	page.Room, page.Plans = room, rows
+	return page, nil
+}
+
+func publicUpcoming(rows []domain.PlanSummary, err error) ([]domain.UpcomingWork, error) {
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.UpcomingWork, len(rows))
+	for i, row := range rows {
+		out[i] = row.UpcomingWork
+	}
+	return out, nil
+}
+
 func (s *Service) UpcomingWork(ctx context.Context, slug string) ([]domain.UpcomingWork, error) {
+	return publicUpcoming(s.visiblePlanSummaries(ctx, slug))
+}
+
+func (s *Service) visiblePlanSummaries(ctx context.Context, slug string) ([]domain.PlanSummary, error) {
 	room, err := s.store.GetRoom(ctx, slug)
 	if err != nil {
 		return nil, err
@@ -450,7 +490,7 @@ func (s *Service) UpcomingWork(ctx context.Context, slug string) ([]domain.Upcom
 	if err != nil {
 		return nil, err
 	}
-	out, err := s.upcomingForBoard(ctx, room, view, &board, members)
+	out, err := s.planSummariesForBoard(ctx, room, view, &board, members)
 	if err != nil {
 		return nil, err
 	}
@@ -465,19 +505,23 @@ func (s *Service) UpcomingWork(ctx context.Context, slug string) ([]domain.Upcom
 }
 
 func (s *Service) upcomingForBoard(ctx context.Context, room domain.Room, view domain.CompanyView, board *taskBoard, members []domain.Member) ([]domain.UpcomingWork, error) {
+	return publicUpcoming(s.planSummariesForBoard(ctx, room, view, board, members))
+}
+
+func (s *Service) planSummariesForBoard(ctx context.Context, room domain.Room, view domain.CompanyView, board *taskBoard, members []domain.Member) ([]domain.PlanSummary, error) {
 	a := domain.Scope(ctx)
 	plans, err := s.store.VisibleWorkPlans(ctx, room.Slug, view.Revision)
 	if err != nil {
 		return nil, err
 	}
 	if len(plans) == 0 {
-		return []domain.UpcomingWork{}, nil
+		return []domain.PlanSummary{}, nil
 	}
 	roster := map[string]domain.Member{}
 	for _, m := range members {
 		roster[m.MemberID] = s.withListener(m)
 	}
-	out := []domain.UpcomingWork{}
+	out := make([]domain.PlanSummary, 0, len(plans))
 	for _, row := range plans {
 		p := row.Plan
 		lead, _, found := board.department(p.Department)
@@ -512,7 +556,7 @@ func (s *Service) upcomingForBoard(ctx context.Context, room domain.Room, view d
 				}
 			}
 		}
-		out = append(out, item)
+		out = append(out, domain.PlanSummary{UpcomingWork: item, PlanID: p.PlanID, SourceRoom: p.SourceRoom, Item: p.Item, TodoRoom: p.TodoRoom})
 	}
 	return out, nil
 }

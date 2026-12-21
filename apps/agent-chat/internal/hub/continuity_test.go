@@ -600,6 +600,77 @@ func TestContinuationDraftsOnlyOpenStepsOfEligibleItems(t *testing.T) {
 	}
 }
 
+func TestListPreparedWorkPagesOnlyCurrentPlannerBriefs(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	owner := context.Background()
+	changes := make([]domain.RoadmapChange, 20)
+	for i := range changes {
+		changes[i] = domain.RoadmapChange{Op: "add", Title: new("Another source")}
+	}
+	items, err := h.svc.UpdateRoadmap(ctx, b.SourceRoom, changes)
+	if err != nil || len(items) != 21 {
+		t.Fatalf("sources: %v (%d)", err, len(items))
+	}
+	var ids []string
+	for _, item := range items {
+		b.Item = item.ID
+		b.ExpectedUpdatedAt = item.UpdatedAt.Format(time.RFC3339Nano)
+		out, err := h.svc.PrepareWork(ctx, b, "lead")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, out.PlanID)
+	}
+	before := h.member(b.Room, b.MemberID)
+	list := func(after string) domain.PlanPage {
+		t.Helper()
+		page, err := h.svc.ListPreparedWork(ctx, b.Room, b.MemberID, "lead", after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	first := list("")
+	if first.NextAfter != ids[19] || len(first.Plans) != 20 || first.Room != b.Room {
+		t.Fatal("missing page boundary")
+	}
+	second := list(first.NextAfter)
+	if len(second.Plans) != 1 || second.NextAfter != "" {
+		t.Fatal("unexpected last page")
+	}
+	all := append(slices.Clone(first.Plans), second.Plans...)
+	for i, r := range all {
+		if r.PlanID != ids[i] || r.Item != items[i].ID || r.Title != b.Title || r.Reason != "ready" || r.SourceRoom != b.SourceRoom || r.TodoRoom != b.TodoRoom {
+			t.Fatalf("wrong plan at %d: %+v", i, r)
+		}
+	}
+	raw, _ := json.Marshal(all)
+	for _, hidden := range []string{b.Details, b.Acceptance, b.Writes[0], "session_id", "conversation_ref", "constraints", "requirements"} {
+		if strings.Contains(string(raw), hidden) {
+			t.Fatalf("plan summary included %q", hidden)
+		}
+	}
+	after := h.member(b.Room, b.MemberID)
+	if after.LastReadSeq != before.LastReadSeq || after.LastDeliveredSeq != before.LastDeliveredSeq {
+		t.Fatal("plan listing moved chat cursors")
+	}
+	if _, err := h.svc.ListPreparedWork(owner, b.Room, b.MemberID, "lead", ""); err == nil {
+		t.Fatal("owner read a private planner page")
+	}
+	if _, err := h.svc.ListPreparedWork(ctx, b.Room, b.MemberID, "other", ""); err == nil {
+		t.Fatal("stale session read the plans")
+	}
+	if _, err := h.svc.WithdrawWork(ctx, b.Room, b.MemberID, "lead", first.NextAfter); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.ListPreparedWork(ctx, b.Room, b.MemberID, "lead", first.NextAfter); err == nil {
+		t.Fatal("stale cursor restarted pagination")
+	}
+	if refreshed := list(""); len(refreshed.Plans) != 20 || refreshed.NextAfter != "" || refreshed.Plans[19].PlanID != ids[20] {
+		t.Fatal("withdrawal affected the wrong plan")
+	}
+}
+
 func TestUpcomingWorkIsScopedAndNeverAdvances(t *testing.T) {
 	h, ctx, b := workPlanFixture(t)
 	owner := context.Background()
@@ -685,6 +756,9 @@ func TestUpcomingWorkIsScopedAndNeverAdvances(t *testing.T) {
 	if _, err = h.svc.UpcomingWork(ctx, b.Room); err == nil {
 		t.Fatal("old invitation still works")
 	}
+	if _, err = h.svc.ListPreparedWork(ctx, b.Room, b.MemberID, "lead", ""); err == nil {
+		t.Fatal("old invitation still listed plan IDs")
+	}
 	if _, err = h.svc.WorkTopology(ctx, "home"); err == nil {
 		t.Fatal("old invitation still reads topology")
 	}
@@ -697,6 +771,9 @@ func TestUpcomingWorkIsScopedAndNeverAdvances(t *testing.T) {
 	}
 	if len(preview(domain.WithAccess(owner, fresh))) != 0 {
 		t.Fatal("topology disclosed a plan after source access loss")
+	}
+	if page, err := h.svc.ListPreparedWork(domain.WithAccess(owner, fresh), b.Room, b.MemberID, "lead", ""); err != nil || len(page.Plans) != 0 {
+		t.Fatalf("plan page after losing source: %+v %v", page, err)
 	}
 	check(owner, "planner_access")
 }

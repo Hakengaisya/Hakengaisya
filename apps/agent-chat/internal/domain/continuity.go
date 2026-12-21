@@ -64,6 +64,21 @@ type UpcomingWork struct {
 	Listening  bool   `json:"listening"`
 }
 
+// PlanSummary is private to the planner's current MCP seat.
+type PlanSummary struct {
+	UpcomingWork
+	PlanID     string `json:"plan_id"`
+	SourceRoom string `json:"source_room"`
+	Item       string `json:"item"`
+	TodoRoom   string `json:"todo_room"`
+}
+
+type PlanPage struct {
+	Room      string        `json:"room"`
+	Plans     []PlanSummary `json:"plans"`
+	NextAfter string        `json:"next_after,omitempty"`
+}
+
 type Continuation struct {
 	Room       string          `json:"room"`
 	Action     string          `json:"action"`
