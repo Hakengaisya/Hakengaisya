@@ -32,6 +32,7 @@ import { changeImpact, latestReplacement } from "../changeImpact";
 import { RequirementsForm, requirementsLabel, readRequirements, type TaskRequirements } from "./TaskRequirements";
 import {
   ReviewHistory,
+  FailedCheck,
   ReviewMeter,
   Reviewers,
   PolicyForm,
@@ -118,7 +119,7 @@ function TaskChange({ previous, name }: { previous?: Task; name: (id: string) =>
       {change && <p>Changed by {name(change.actor)} · Board revision {change.revision}</p>}
       <p>Previous goal · {previous.title}</p>
       <p>Previous check · {previous.acceptance}</p>
-      {previous.constraints?.map(rule => <p key={rule}>Previous constraint · {rule}</p>)}
+      {previous.constraints?.map((rule,i) => <p key={rule}>Previous constraint {i+1} · {rule}</p>)}
       <p>Previous writes · {previous.writes.join(", ") || "Read only"}</p>
       {receipt && <p>Stop confirmed by {name(receipt.actor)} · Board revision {receipt.revision} · {receipt.evidence}</p>}
     </>
@@ -433,7 +434,7 @@ export function CompanyDesk({
   };
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!draft || busy || followError || staleRevision || staleAssignment || staleSeats || invalidPlacement || invalidWorker ||
+    if (!draft || busy || followError || staleReturn || staleRevision || staleAssignment || staleSeats || invalidPlacement || invalidWorker ||
         op === "review_capacity" ||
         (op === "assign" && !worker)) return;
     const form = new FormData(e.currentTarget);
@@ -585,6 +586,11 @@ export function CompanyDesk({
   const peerSignoff = (j: Task) =>
     j.review_policy?.mode === "cross_review" && board?.director === j.worker;
   const canReview = (id: string) => up(id) && (view?.review_seats?.includes(id) ?? true);
+  const staleReturn = op === "return" && (!currentJob || !selectedTeam || currentJob.state !== "review" ||
+    currentJob.version !== draft?.job?.version || currentJob.review_revision !== draft.job.review_revision ||
+    currentJob.department !== selectedTeam.id || currentJob.worker !== draft.job.worker ||
+    peerSignoff(currentJob) || !actor || actor === currentJob.worker || actor !== (currentJob.reviewer ?? selectedTeam.lead) ||
+    (!owner && !canReview(actor)));
   const reviewerKey = (id: string) => {
     const seat = employees.find((m) => m.member_id === id);
     return JSON.stringify([seat?.client_type.trim().toLowerCase(), seat?.conversation_ref?.trim().toLowerCase() || id]);
@@ -833,7 +839,9 @@ export function CompanyDesk({
                 {!!j.constraints?.length && (
                   <div>
                     <dt>Constraints</dt>
-                    <dd>{j.constraints.map((rule) => <div key={rule}>{rule}</div>)}</dd>
+                    <dd><ol className="task-constraints">
+                      {j.constraints.map(rule => <li key={rule}>{rule}</li>)}
+                    </ol></dd>
                   </div>
                 )}
                 {j.result && (
@@ -920,7 +928,7 @@ export function CompanyDesk({
                   <p>Next · Goal v{j.replacement.goal_version ?? 1} · {j.replacement.title}</p>
                   <p>New check · {j.replacement.acceptance}</p>
                   {j.replacement.requirements && <p>{requirementsLabel(j.replacement.requirements)}</p>}
-                  {j.replacement.constraints?.map(rule => <p key={rule}>New constraint · {rule}</p>)}
+                  {j.replacement.constraints?.map((rule,i) => <p key={rule}>New constraint {i+1} · {rule}</p>)}
                   <p>Proposed writes · {j.replacement.writes.join(", ") || "Read only"}</p>
                 </div>
               )}
@@ -1358,6 +1366,7 @@ export function CompanyDesk({
               <small>Goal v{draft.job.goal_version ?? 1} · {draft.job.acceptance}</small>
               <small>The employee receives the assignment and starts work separately.</small>
             </div>}
+            {staleReturn && <div role="alert" className="company-error">This review or your access changed. Reopen the current task before returning it.</div>}
             {staleRevision && <div role="alert" className="company-error">This assignment or its goal changed. Reopen the task before saving.</div>}
             {op === "open" && !owner && (
               <p className="company-note">You will direct this project from your current seat.</p>
@@ -1741,19 +1750,16 @@ export function CompanyDesk({
             )}
             {(op === "vote" || op === "accept" || op === "return") && (
               <>
-                <p className="company-note">
-                  Check {draft.job?.acceptance} against {draft.job?.result} · {draft.job?.evidence}
-                </p>
-                {op === "return" && !!draft.job?.constraints?.length && (
-                  <label>
-                    Failed check
-                    <select name="failed_constraint" className="input" defaultValue="">
-                      <option value="">Acceptance · {draft.job.acceptance}</option>
-                      {draft.job.constraints.map((rule, index) => (
-                        <option value={index} key={index}>Constraint {index + 1} · {rule}</option>
-                      ))}
-                    </select>
-                  </label>
+                {op === "return" && draft.job?.constraints?.length ? (
+                  <>
+                    <p className="company-note">Submitted · {draft.job.result} · {draft.job.evidence}</p>
+                    <FailedCheck key={draft.job.id + "-" + draft.job.version}
+                      acceptance={draft.job.acceptance} rules={draft.job.constraints}/>
+                  </>
+                ) : (
+                  <p className="company-note">
+                    Check {draft.job?.acceptance} against {draft.job?.result} · {draft.job?.evidence}
+                  </p>
                 )}
                 <label>
                   Review note{requiredReview.note ? "" : " (optional)"}
@@ -1842,7 +1848,7 @@ export function CompanyDesk({
                 className={
                   op === "cancel" || op === "remove_department" ? "btn btn-danger" : "btn btn-primary"
                 }
-                disabled={busy || readonly || !!followError || staleRevision || staleAssignment || staleSeats || invalidPlacement || invalidWorker ||
+                disabled={busy || readonly || !!followError || staleReturn || staleRevision || staleAssignment || staleSeats || invalidPlacement || invalidWorker ||
                   (op === "assign" && !worker) || (locked && op !== "stopped")}
               >
                 {busy ? "Saving…" : labels[draft.op]}

@@ -272,7 +272,7 @@ For MCP, use `depends_on` with an array of local task IDs on `create` or `revise
 
 ### Returning work with a failed check
 
-Choose **Return** in Work. When a task has constraints, select the failed check from the original brief. Record the observed failure and how to reproduce it. The Work policy checks the submitted task, goal version, paths, requirements, output reference and submission evidence against the recorded dispatch and result. It cannot decide whether the referenced artifact actually satisfies the requirement. The independent reviewer still checks that artifact.
+Choose **Return** in Work. When a task has constraints, select the failed check from the original brief. The preview shows the full wording and the same number as the task card. Choose **Acceptance** to return against the general acceptance check. If the version or reviewer changes, reopen the current task. Record the observed failure and how to reproduce it. The Work policy checks the submitted task, goal version, paths, requirements, output reference and submission evidence against the recorded dispatch and result. It cannot decide whether the referenced artifact actually satisfies the requirement. The independent reviewer still checks that artifact.
 
 A return requeues the same task. Its next assignee receives the last correction, including the exact failed criterion, previous result reference and reviewer evidence. Under **Review history**, the owner and Leads can compare the old submission, peer votes and evidence with the later review. Worker board responses omit the full history. Channel messages still follow normal channel visibility. A prior rejection never grants merge permission.
 

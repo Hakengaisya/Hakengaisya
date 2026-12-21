@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Check, CircleCheck, CircleUserRound, ClipboardCheck, LockKeyhole, Users } from "lucide-react";
 import { getClientVisual, type Member } from "../types/domain";
 import "../styles/peer-review.css";
@@ -87,6 +87,26 @@ export function ReviewHistory({ item, name }: {
     </div>
   );
 }
+export function FailedCheck({ acceptance, rules }: { acceptance: string; rules: string[] }) {
+  const [choice, choose] = useState("");
+  const description = useId();
+  const index = choice === "" ? -1 : Number(choice);
+  return <div className="failed-check">
+    <label>
+      Failed check
+      <select name="failed_constraint" className="input" value={choice} aria-describedby={description}
+        onChange={event => choose(event.target.value)}>
+        <option value="">Acceptance · {acceptance}</option>
+        {rules.map((rule, i) => <option value={i} key={i}>Constraint {i+1} · {rule}</option>)}
+      </select>
+    </label>
+    <div className="failed-preview" id={description} aria-live="polite" aria-atomic="true">
+      <strong>{index === -1 ? "Acceptance" : "Constraint " + (index + 1)}</strong>
+      <p>{index === -1 ? acceptance : rules[index]}</p>
+    </div>
+  </div>;
+}
+
 export function reviewRequirements(owner: boolean, decision: string | undefined, policy?: ReviewPolicy) {
   const accept = owner && decision === "accept";
   return {

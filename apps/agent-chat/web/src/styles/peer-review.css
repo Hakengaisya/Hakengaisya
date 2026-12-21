@@ -35,6 +35,22 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.task-constraints { margin: 0; padding-left: 1.65em; list-style: decimal; }
+.task-constraints li + li { margin-top: 4px; }
+.task-constraints li::marker { color: var(--ink-tertiary); font-variant-numeric: tabular-nums; }
+.failed-check { min-width: 0; display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; }
+.failed-check label, .failed-check select { min-width: 0; }
+.failed-preview {
+  padding: 10px 12px;
+  border-left: 2px solid var(--signal-accent);
+  border-radius: 6px;
+  background: var(--room-canvas);
+  line-height: 1.5;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.failed-preview strong { color: var(--signal-accent); font-size: 12px; display: block; margin-bottom: 4px; }
 .delivery-facts code {
   background: var(--room-well);
   color: var(--ink-primary);
