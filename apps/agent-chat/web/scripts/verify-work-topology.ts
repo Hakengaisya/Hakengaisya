@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accountForOtherChannels, ahead, deliveryMatches, listenerState, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, matchesAssignment, matchesSeats, pendingFollowUp, plansByEmployee, queuedIntent, releaseIntent, reportingLine, revisionIntent, seatIntent, sourceLinks, staffCapacity, staffIntent, staffLabels, summarize, upcomingRows, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
+import { accountForOtherChannels, ahead, deliveryMatches, listenerState, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, matchesAssignment, matchesSeats, pendingFollowUp, plansByEmployee, queuedIntent, releaseIntent, reportingLine, reservationLabel, revisionIntent, seatIntent, sourceLinks, staffCapacity, staffIntent, staffLabels, summarize, upcomingRows, waitLinks, wakeReceipt, type Project, type Seat, type Task } from "../src/workTopology.ts";
 
 function seat(room: string, extra: Partial<Seat> = {}): Seat {
   return { room, member_id: room + "-member", status: "online", listener_active: true,
@@ -27,6 +27,7 @@ test("people keep planned work separate from live assignments across projects", 
   const rows = plansByEmployee([a,b],all).get("one")!;
   assert.equal(rows.length,2);
   assert.equal(rows[0].reservedElsewhere,true);
+  assert.equal(reservationLabel(all.people[0],rows),"Reserved in another channel");
   assert.equal(rows[1].item.task,"T5");
   assert.equal(all.people[0].execution.length,1);
   assert.equal(all.people[0].state,"working");
@@ -34,8 +35,14 @@ test("people keep planned work separate from live assignments across projects", 
   const selected = inspect([a]);
   accountForOtherChannels(selected,all);
   assert.equal(plansByEmployee([a],selected).get("one")?.[0].reservedElsewhere,true);
+  assert.equal(reservationLabel(selected.people[0],plansByEmployee([a],selected).get("one")),"Reserved outside this view");
   a.upcoming = [];
   assert.equal(plansByEmployee([a],selected).size,0);
+  assert.equal(reservationLabel(selected.people[0]),"Reserved outside this view");
+  const fresh = inspect([a]);
+  accountForOtherChannels(fresh,inspect([a,room("proof")]));
+  assert.equal(reservationLabel(fresh.people[0]),"");
+  assert.equal(fresh.people[0].state,"idle");
 });
 
 test("upcoming work uses local seats and departments without reserving an employee", () => {

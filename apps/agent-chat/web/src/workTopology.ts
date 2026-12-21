@@ -408,6 +408,11 @@ export function plansByEmployee(projects: Project[], model: Model) {
   return groups;
 }
 
+export function reservationLabel(person: Employee, plans: readonly PlannedDelivery[] = []) {
+  if (person.reservedElsewhere) return "Reserved outside this view";
+  return plans.some(row => row.reservedElsewhere) ? "Reserved in another channel" : "";
+}
+
 export function accountForOtherChannels(current: Model, visible: Model) {
   const all = new Map(visible.people.map(person => [person.id,person]));
   for (const row of current.people) {

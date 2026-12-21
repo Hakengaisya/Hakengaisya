@@ -10,7 +10,7 @@ import { workRoles } from "../workRoles";
 import { blockerTarget, describePlan, type BlockerTarget } from "../upcomingWork";
 import type { Server } from "../types/domain";
 import {
-  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, listenerState, pendingFollowUp, plansByEmployee, queuedIntent, releaseIntent, reportingLine, revisionIntent, seatIntent, seatKey, sourceLinks, staffCapacity, staffIntent, statusText, summarize, taskState, upcomingRows, waitLinks, wakeReceipt,
+  accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, listenerState, pendingFollowUp, plansByEmployee, queuedIntent, releaseIntent, reportingLine, reservationLabel, revisionIntent, seatIntent, seatKey, sourceLinks, staffCapacity, staffIntent, statusText, summarize, taskState, upcomingRows, waitLinks, wakeReceipt,
   type Department, type Employee, type Job, type Model, type Project, type TopologyIntent, type Snapshot, type State, type TopologyTarget,
 } from "../workTopology";
 import "../styles/work-topology.css";
@@ -606,7 +606,7 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openCheck
     data.rooms.filter(p => !channel || p.room === channel), model
   ), [model, data.rooms, channel]);
   const visible = people.filter(p => deliveryMatches(p.seats,channel,delivery) && (!filter || p.state === filter) &&
-    (match(model.personName(p,channel), statusText[p.state]) ||
+    (match(model.personName(p,channel), statusText[p.state], reservationLabel(p,employeePlans.get(p.id))) ||
       employeePlans.get(p.id)?.some(({item, team, worker, ready, reservedElsewhere}) =>
         match(item.title,item.department,team,worker,ready ? "ready" : "held",describePlan(item).label,
           item.task ?? "",reservedElsewhere ? "Reserved in another channel" : "")) ||
@@ -713,6 +713,7 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openCheck
         {view === "people" ? visible.map(p => {
           const plans = employeePlans.get(p.id) ?? [];
           const ready = plans.filter(row => row.ready).length;
+          const reservation = reservationLabel(p,plans);
           return <button key={p.id} className="wt-person" onClick={() => choose(personKey(p))} aria-pressed={selected === personKey(p)}>
             <span className="wt-symbol">{Array.from(p.name)[0]}</span>
             <span className="wt-name"><strong>{model.personName(p,channel)}</strong><small>{p.seats.length} {p.seats.length === 1 ? "channel" : "channels"}
@@ -725,8 +726,9 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openCheck
                 {j.blocked && <small>{reason(j)}</small>}</span>)}
               {p.submitted.length > 0 && <small>{p.submitted.length} submitted for review</small>}
               {p.reviews.length > 0 && <small>{p.reviews.length} {p.reviews.length === 1 ? "review" : "reviews"} due</small>}
-              {plans.length > 0 && <small className="wt-plan-count"><Clock3 size={13} aria-hidden/>Upcoming · {ready} ready · {plans.length - ready} held</small>}
-              {!p.execution.length && !p.submitted.length && !p.reviews.length && !plans.length && <small>{p.reservedElsewhere ? "Reserved outside this view" : "No open assignments"}</small>}
+              {plans.length > 0 && <small className="wt-plan-count"><Clock3 size={13} aria-hidden/>Upcoming · {ready} ready{ready > 0 && reservation ? " here" : ""} · {plans.length - ready} held</small>}
+              {reservation && <small className="wt-person-reserved">{reservation}</small>}
+              {!reservation && !p.execution.length && !p.submitted.length && !p.reviews.length && !plans.length && <small>No open assignments</small>}
             </span>
             <Badge state={p.state} /><ChevronRight size={15} />
           </button>;
