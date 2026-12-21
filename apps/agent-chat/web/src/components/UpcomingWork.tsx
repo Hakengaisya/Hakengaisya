@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, Clock3, Radio } from "lucide-react";
+import { ArrowDownRight, ChevronDown, Clock3, Radio } from "lucide-react";
 import { request } from "../api/client";
-import { describePlan, type Upcoming } from "../upcomingWork";
+import { blockerTarget, describePlan, type BlockerTask, type BlockerTarget, type Upcoming } from "../upcomingWork";
 import "../styles/upcoming-work.css";
 
-export function UpcomingWork({ room, refresh, name, team }: {
+export function UpcomingWork({ room, refresh, name, team, jobs, open }: {
+  jobs: readonly BlockerTask[]; open: (target: BlockerTarget) => void;
   room: string; refresh: number; name: (id: string) => string; team: (id: string) => string;
 }) {
   const [items, setItems] = useState<Upcoming[]>([]);
@@ -50,6 +51,7 @@ export function UpcomingWork({ room, refresh, name, team }: {
     {!collapsed && <>
       {items.map((item,i) => {
         const { label, hint, ready } = describePlan(item);
+        const target = blockerTarget(room, item, jobs);
         return <div className="upcoming-row" key={i}>
           <div>
             <small>{team(item.department)} · {name(item.worker)}</small>
@@ -57,7 +59,10 @@ export function UpcomingWork({ room, refresh, name, team }: {
             {item.listening && <small className="upcoming-listener"><Radio size={13}/> Listening</small>}
           </div>
           <div>
-            <span data-ready={ready}>{label}</span>{item.task && <small> · {item.task}</small>}
+            <span data-ready={ready}>{label}</span>
+            {target && <button type="button" className="upcoming-task" onClick={() => open(target)}>
+              Open {target.id}<ArrowDownRight size={13} aria-hidden="true"/>
+            </button>}
             <p>{hint}</p>
           </div>
         </div>;

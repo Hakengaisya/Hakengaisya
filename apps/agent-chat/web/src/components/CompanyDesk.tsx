@@ -22,6 +22,7 @@ import { TaskWait, useTaskList } from "./TaskWait";
 import { WorkComparison } from "./WorkComparison";
 import { matchesAssignment, matchesSeats, staffLabels, type AssignmentIntent, type SeatIntent, type TopologyIntent } from "../workTopology";
 import { UpcomingWork } from "./UpcomingWork";
+import { currentBlocker, type BlockerTarget } from "../upcomingWork";
 import { currentWait, type ListedJob } from "../taskWait";
 import "../styles/company.css";
 import { TaskFollowUps, followUpBlocker, sessionLabel, type FollowUp } from "./TaskFollowUp";
@@ -204,7 +205,8 @@ export function CompanyDesk({
   openChat,
   room,
   refresh,
-  focus,
+  focus: target,
+  focusBlocker,
   change,
   clearChange,
   returnToTopology,
@@ -220,7 +222,8 @@ export function CompanyDesk({
   rooms: Room[];
   openChat: (slug: string, seq?: number) => void;
   refresh: number;
-  focus?: string;
+  focus?: string | BlockerTarget;
+  focusBlocker: (target?: BlockerTarget) => void;
   change?: TopologyIntent;
   clearChange: () => void;
   returnToTopology: (id: string, receipt?: string) => void;
@@ -266,6 +269,15 @@ export function CompanyDesk({
     if (!draft) dialog.current?.close();
   }, [draft]);
   const board = view?.board;
+  const blocker = typeof target === "object" ? target : undefined;
+  const focus = typeof target === "string" ? target :
+    blocker && board && currentBlocker(room.slug, blocker, board.jobs) ? blocker.id : undefined;
+  useEffect(() => {
+    if (blocker && view && !focus) {
+      setNotice("The linked task changed or is unavailable. Check Upcoming work again.");
+      focusBlocker(undefined);
+    }
+  }, [blocker,view,focus,focusBlocker]);
   useEffect(() => {
     if (!focus || !board || !show) return;
     const node = document.querySelector<HTMLElement>(".company-desk [data-focused=true]");
@@ -274,8 +286,9 @@ export function CompanyDesk({
       const group = node.parentElement?.closest("details");
       if (group) group.open = true;
     }
-    node?.scrollIntoView({ block: "nearest" });
-  }, [focus, !!board, show]);
+    if (blocker) node?.focus({preventScroll:true});
+    node?.scrollIntoView({ block: blocker ? "start" : "nearest" });
+  }, [focus, !!board, show, blocker]);
   const employees = members.filter((m) => !m.is_human && !m.removed);
   const labelsBySeat = staffLabels(employees.map(m => [m.member_id,m.display_name] as const));
   const name = (id: string) =>
@@ -326,6 +339,7 @@ export function CompanyDesk({
     );
   const begin = (f: Form) => {
     if (readonly || (locked && f.op !== "stopped")) return;
+    if (blocker) focusBlocker(undefined);
     setParent(director ? "" : (myTeams[0]?.id ?? ""));
     const previous = f.op === "revise" && access.dispatch && f.job?.worker;
     setWorker(previous && up(previous) && executable(previous) ? previous : "");
@@ -764,7 +778,10 @@ export function CompanyDesk({
         {work
           .filter((j) => j.state !== "cancelled")
           .map((j) => (
-            <div className="company-job" key={j.id} data-focused={j.id === focus}>
+            <div className="company-job" key={j.id} data-focused={j.id === focus}
+              tabIndex={blocker && j.id === focus ? -1 : undefined}
+              role={blocker && j.id === focus ? "group" : undefined}
+              aria-label={blocker && j.id === focus ? j.id + " · " + j.title : undefined}>
               <div className="company-row">
                 <span className="mono company-id">{j.id} · Goal v{j.goal_version ?? 1}</span>
                 <strong>{j.title}</strong>
@@ -1232,6 +1249,7 @@ export function CompanyDesk({
           {!room.archived && (owner || (access.plan && access.dispatch && myTeams.length > 0)) && (
             <UpcomingWork key={JSON.stringify([room.slug,self?.id,self?.seats,self?.work])}
               room={room.slug} refresh={refresh + retry + (view?.revision ?? 0)} name={name}
+              jobs={jobs} open={next => { setNotice(""); focusBlocker(next); }}
               team={id => teams.find(t => t.id === id)?.name ?? "Former team"} />
           )}
           {teams.length === 0 && (

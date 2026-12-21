@@ -22,6 +22,33 @@ const reasons = new Map<string, [string,string]>([
   ["write_conflict", ["Write scope in use", "Wait for the existing task to release the overlapping paths."]],
 ]);
 
+export type BlockerTask = { id: string; version: number; state: string; department: string };
+export type BlockerTarget = BlockerTask & { room: string };
+
+export function blockerTarget(room: string, item: Upcoming, jobs: readonly BlockerTask[]): BlockerTarget | undefined {
+  if (!room || !item.task || !/^T[1-9]\d*$/.test(item.task)) return;
+  const matches = jobs.filter(job => job.id === item.task);
+  if (matches.length !== 1) return;
+  const task = matches[0];
+  if (!task || !Number.isSafeInteger(task.version) || task.version < 1) return;
+  const { id, version, state, department } = task;
+  const executing = ["assigned", "working", "stopping"].includes(state);
+  const reserved = executing || state === "review";
+  const linked = (item.reason === "planner_busy" && executing) ||
+    (item.reason === "queued" && state === "queued") ||
+    (item.reason === "matching_task" && department === item.department && (reserved || state === "queued")) ||
+    (item.reason === "write_conflict" && reserved);
+  if (!linked) return;
+  return { room, id, version, state, department };
+}
+
+export function currentBlocker(room: string, target: BlockerTarget, jobs: readonly BlockerTask[]) {
+  const matches = jobs.filter(job => job.id === target.id);
+  const job = matches[0];
+  return room === target.room && matches.length === 1 && !!job && job.version === target.version &&
+    job.department === target.department && job.state === target.state;
+}
+
 export function describePlan(item: Upcoming) {
   const [label, hint] = reasons.get(item.reason) ?? ["Check required","Refresh Work and check the department lead's inbox."];
   return { label, hint, ready: item.reason === "ready" };

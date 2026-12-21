@@ -357,6 +357,8 @@ For an interrupted worker, request a manual wake. Verify the first request and f
 
 Open **Tasks** as a project owner or Lead and select **Blocked**. Expand a task to inspect the current step, the person responsible, a suggested next action and the most recent available notice. **Open in Work** shows the same explanation on a matching assignment. Ordinary waits, including a busy turn or a pending resume, remain in **Open**. A notice marked read is a channel cursor, separate from any response or acceptance.
 
+Prepare work held by a matching task. Give a second channel the same task number. As the owner and lead, open the hold from Work and from the reporting tree. Verify the correct task receives keyboard focus, the chat cursor stays still within the channel and no action opens. Change the task before the destination loads and check for a stale link notice. Repeat with a ready row and a missing reference.
+
 1. Start a task, let the turn end without a submission and check that Work identifies the idle worker. Leave a draft open while pausing the channel. The explanation should change and the draft should survive.
 2. Reconnect, mark the seat offline and check the next action. Open the notice. Check the room and sequence, including a second project with the same task ID. A version or assignee change must hide the earlier explanation.
 3. Check the employee view independently. No wait details, blocked filter or supervisor-only refresh should appear. Loading the view and refreshing it must not send a message, resume a session or change an assignment.

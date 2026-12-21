@@ -1,6 +1,33 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { describePlan } from "../src/upcomingWork.ts";
+import { blockerTarget, currentBlocker, describePlan } from "../src/upcomingWork.ts";
+
+const draft = { title:"Layout", department:"D1", worker:"W", task:"T3", listening:true, reason:"matching_task" };
+const held = { id:"T3", state:"review", version:3, department:"D1" };
+
+test("an upcoming hold opens only an eligible task in the current channel", () => {
+  const link = blockerTarget("print",draft,[held]);
+  assert.deepEqual(link,{room:"print", ...held});
+  assert.ok(link);
+  assert.equal(currentBlocker("print",link,[held]),true);
+  assert.equal(currentBlocker("other",link,[held]),false);
+  assert.equal(currentBlocker("print",link,[held,held]),false);
+  for (const change of [{version:4},{state:"accepted"},{department:"D2"},{id:"T7"}]) {
+    assert.equal(currentBlocker("print",link,[{...held,...change}]),false);
+  }
+  assert.equal(blockerTarget("print",draft,[]),undefined);
+  assert.equal(blockerTarget("print",draft,[held,held]),undefined);
+  for (const change of [{id:"D1"},{version:0},{state:"cancelled"},{state:"accepted"},{department:"D2"}]) {
+    assert.equal(blockerTarget("print",draft,[{...held,...change}]),undefined);
+  }
+  for (const reason of ["todo_pending","ready","unknown","planner_busy","queued"]) {
+    assert.equal(blockerTarget("print",{...draft,reason},[held]),undefined);
+  }
+  for (const [reason,state] of [["queued","queued"],["planner_busy","working"],["write_conflict","stopping"]]) {
+    const job = {...held,department:"D2",state};
+    assert.deepEqual(blockerTarget("print",{...draft,reason},[job]),{room:"print",...job});
+  }
+});
 
 const plan = { title:"Review proof", worker:"W", department:"D1", listening:true, reason:"ready" };
 test("incoming briefs separate readiness from listening and start authority", () => {

@@ -7,7 +7,7 @@ import { request } from "../api/client";
 import { waitDescription } from "../taskWait";
 import { messageAge } from "../messageTime";
 import { workRoles } from "../workRoles";
-import { describePlan } from "../upcomingWork";
+import { blockerTarget, describePlan, type BlockerTarget } from "../upcomingWork";
 import type { Server } from "../types/domain";
 import {
   accountForOtherChannels, ahead, box, closed, deliveryMatches, dependencies, earlierGoal, followUpIntent, handoffTeams, jobKey, listenerState, pendingFollowUp, queuedIntent, releaseIntent, reportingLine, revisionIntent, seatIntent, seatKey, sourceLinks, staffCapacity, staffIntent, statusText, summarize, taskState, upcomingRows, waitLinks, wakeReceipt,
@@ -25,7 +25,7 @@ type Props = {
   openHistory: (project: string) => void;
   owner: boolean;
   server: Server; revision: number; refresh: RefObject<(() => void) | undefined>;
-  nav: () => void; close: () => void; openWork: (room: string, id?: string, change?: TopologyIntent) => void;
+  nav: () => void; close: () => void; openWork: (room: string, id?: string | BlockerTarget, change?: TopologyIntent) => void;
 };
 
 function useTopology({ server, revision, refresh }: Props) {
@@ -134,8 +134,8 @@ type Plot = {
   project: Project; model: Model; jobs: Job[]; pick: PickNode; selected: string;
 };
 
-function PreparedList({ room, rows, openWork }: {
-  room: string; rows: ReturnType<typeof upcomingRows>; openWork: Props["openWork"];
+function PreparedList({ project, rows, openWork }: {
+  project: Project; rows: ReturnType<typeof upcomingRows>; openWork: Props["openWork"];
 }) {
   if (!rows.length) return null;
   const ready = rows.filter(row => row.ready).length;
@@ -145,12 +145,13 @@ function PreparedList({ room, rows, openWork }: {
     </div>
     {rows.map(({item, team, worker, ready, reservedElsewhere}, index) => {
       const { label, hint } = describePlan(item);
-      return <button key={index} onClick={() => openWork(room)} title={hint}>
+      const target = blockerTarget(project.room, item, project.tasks);
+      return <button key={index} onClick={() => openWork(project.room, target)} title={hint}>
         <span><strong>{item.title}</strong><small>{team} · {worker}</small>
           {reservedElsewhere && <small className="wt-reserved">Reserved in another channel</small>}
         </span>
         <span data-ready={ready && !reservedElsewhere}>{ready && reservedElsewhere ? "Ready here" : label}{item.task && " · " + item.task}</span>
-        <ArrowUpRight size={15} /><span className="wt-sr">Open in Work</span>
+        <ArrowUpRight size={15} /><span className="wt-sr">{target ? "Open " + target.id + " in Work" : "Open in Work"}</span>
       </button>;
     })}
   </section>;
@@ -709,7 +710,7 @@ function TopologyBody({ data: snapshot, target, openWork, openMessage, openCheck
                 {p.held && <small data-state="blocked">On hold</small>}
                 <small>{n} open</small><ChevronRight size={15} />
               </button>
-              <PreparedList room={p.room} rows={briefs} openWork={openWork} />
+              <PreparedList project={p} rows={briefs} openWork={openWork} />
               {!plansOnly && (view === "teams" ? <ReportingTree {...props} /> : <TaskMap {...props} />)}
               {view === "teams" && !briefs.length && !p.director && !p.departments.length && !n && <small className="project-no-work">No active board in this channel</small>}
             </section>;

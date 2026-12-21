@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { TopologyIntent, TopologyTarget } from "./workTopology";
+import type { BlockerTarget } from "./upcomingWork";
 import { mergeMessages, missingAfter, timelineAuthors, upsertMessage, type Author } from "./timeline";
 import {
   APIError,
@@ -226,7 +227,7 @@ export const App: React.FC = () => {
   const [historyProject, setHistoryProject] = useState("");
   const [usageProject, setUsageProject] = useState("");
   const showServerPage = workspacePage !== null;
-  const [taskFocus, setTaskFocus] = useState<string>();
+  const [taskFocus, setTaskFocus] = useState<string | BlockerTarget>();
   const [taskChange, setTaskChange] = useState<TopologyIntent>();
   const [topologyTarget, setTopologyTarget] = useState<TopologyTarget>();
   useEffect(() => {
@@ -1076,7 +1077,7 @@ export const App: React.FC = () => {
     setSearchResults(null);
     setDecisionTarget(seq ? { slug, seq } : undefined);
   };
-  const openProjectTask = (slug: string, id?: string, change?: TopologyIntent) => {
+  const openProjectTask = (slug: string, id?: string | BlockerTarget, change?: TopologyIntent) => {
     if (!rooms.some((r) => r.slug === slug && !r.archived)) {
       notify("This channel is unavailable.");
       return;
@@ -1856,6 +1857,7 @@ export const App: React.FC = () => {
             openChat={openChatMessage}
             refresh={boardRefresh + replyRefresh}
             focus={taskFocus}
+            focusBlocker={setTaskFocus}
             change={loadedRoom === activeSlug ? taskChange : undefined}
             clearChange={() => setTaskChange(undefined)}
             returnToTopology={(id,receipt) => {
