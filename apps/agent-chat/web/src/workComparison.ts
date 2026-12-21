@@ -100,9 +100,28 @@ export function compareWording(before: string, after: string) {
   return {left,right};
 }
 
-export type WorkPair = ReturnType<typeof diffValues> & {
+type FieldValue = { value: string; changed: boolean; rule?: { position: number; other?: number } };
+
+export type WorkPair = {
+  left: FieldValue[]; right: FieldValue[]; changed: boolean;
   label: string; empty: string; paths: boolean; wording?: ReturnType<typeof compareWording>;
 };
+
+// A review identifies a failed rule by its position in the dispatched brief.
+function compareRules(left: string[], right: string[]): WorkPair {
+  function side(lines: string[], other: string[]): FieldValue[] {
+    return lines.map((value,i) => {
+      const same = other[i] === value;
+      const index = same ? i : other.indexOf(value);
+      return {value,changed:!same,rule:{position:i+1,other:index<0 ? undefined : index+1}};
+    });
+  }
+  return {
+    label:"Constraints",empty:"None",paths:false,
+    changed:left.length !== right.length || left.some((value,i) => value !== right[i]),
+    left:side(left,right),right:side(right,left),
+  };
+}
 
 export function compareWork(choice: Comparison, person: (id: string) => string, team: (id: string) => string) {
   const { previous: a, current: b } = choice;
@@ -129,7 +148,7 @@ export function compareWork(choice: Comparison, person: (id: string) => string, 
   const type = (t: WorkRecord) => t.requirements && [t.requirements.task_type, t.requirements.difficulty].join(" · ");
   if (a.requirements || b.requirements) text("Work type", type(a), type(b), "Unknown");
   if (a.depends_on?.length || b.depends_on?.length) add("Inputs", a.depends_on ?? [], b.depends_on ?? []);
-  if (a.constraints?.length || b.constraints?.length) add("Constraints", a.constraints ?? [], b.constraints ?? []);
+  if (a.constraints?.length || b.constraints?.length) rows.push(compareRules(a.constraints ?? [],b.constraints ?? []));
   add("Write scope",a.writes,b.writes,"Read only",true);
   if (a.result || b.result) prose("Delivery", a.result, b.result, "No delivery recorded");
   if (a.evidence || b.evidence) prose("Evidence", a.evidence, b.evidence, "No evidence recorded");

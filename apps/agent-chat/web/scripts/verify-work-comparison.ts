@@ -78,6 +78,41 @@ test("missing, unaccepted or unrelated sources never produce a comparison", () =
   assert.deepEqual(taskComparisons(target,[{...original,department:"B"},{...old,department:"C"}]),[]);
 });
 
+test("review positions remain visible in changes-only even when only rule order changed", () => {
+  const left = ["Cover", "Index", "Signatures"];
+  const right = ["Index", "Cover", "Signatures"];
+  const previous = ticket("T7",{constraints:left,writes:["src/a","src/b"],depends_on:["T1","T2"]});
+  const current = ticket("T8",{constraints:right,writes:["src/b","src/a"],depends_on:["T2","T1"]});
+  for (const kind of ["revision","pending","handoff"] as const) {
+    const rows=compareWork({kind,previous,current,originalVersion:1},x=>x,x=>x);
+    assert.deepEqual(rows.filter(row=>row.changed).map(row=>row.label),["Constraints"]);
+    const pair=rows.find(row=>row.label==="Constraints")!;
+    assert.deepEqual(pair.left.map(r=>r.value),left);
+    assert.deepEqual(pair.right.map(r=>r.value),right);
+    for (const values of [pair.left,pair.right]) {
+      assert.deepEqual(values.map(r=>r.changed),[true,true,false]);
+      assert.deepEqual(values.map(r=>r.rule?.position),[1,2,3]);
+      assert.deepEqual(values.map(r=>r.rule?.other),[2,1,3]);
+    }
+  }
+});
+
+test("added and removed constraints keep exact text and their displayed numbers", () => {
+  const same = "Check  layout\nincluding cover";
+  function compare(left:string[],right:string[]) {
+    return compareWork({kind:"revision",previous:ticket("T4",{constraints:left}),current:ticket("T6",{constraints:right}),
+      originalVersion:2},x=>x,x=>x).find(row=>row.label==="Constraints")!;
+  }
+  assert.equal(compare([same],[same]).changed,false);
+  assert.equal(compare([same],[]).changed,true);
+  assert.equal(compare([],[same]).changed,true);
+  const diff=compare([same,"Check index"],["Check photos",same,"Check Index"]);
+  assert.deepEqual(diff.left.map(r=>r.rule?.other),[2,undefined]);
+  assert.deepEqual(diff.right.map(r=>r.rule?.other),[undefined,1,undefined]);
+  assert.equal(diff.left[0]?.value,same);
+  assert.equal(diff.right[1]?.value,same);
+});
+
 test("write comparisons normalize separators, case and order but keep actual differences", () => {
   assert.equal(diffValues(["src/a","src/b/"],["SRC\\b","src/A"],true).changed,false);
   const diff = diffValues(["a","b"],["a","c"],true);

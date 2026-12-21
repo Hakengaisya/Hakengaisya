@@ -174,6 +174,7 @@ Hold a disposable staging directory open without delete sharing. Keep it locked 
 2. Revise a working task. Check the proposed change while the employee is stopping. Confirm the stop and ensure that the old view closes, the replacement appears and the new comparison includes the stop evidence.
 3. Check the field filter and Escape on desktop and a narrow viewport. Switching channels or replacing a task must not reuse a previous selection. No local files, external page, command or credentials are needed to show a comparison.
 4. Change two words in a long objective and one number in an acceptance check. Confirm only those edits are marked and both texts retain all spaces and punctuation. Toggle **Highlight edits** and **Changes only** independently. Check repeated words, multiline values, unbroken scripts and an oversized record. Confirm the task version, acceptance, identity and path checks are unaffected.
+5. Swap two rules and leave a third in place. Review a pending change, a replacement and a handoff. With **Changes only** enabled, check the number and movement of each swapped rule. The unchanged rule keeps its number without a movement label. Add and remove a rule, try a long line at 375 px and verify that reordering file paths or inputs alone still leaves those fields unchanged.
 
 ## D54 · Model directory
 

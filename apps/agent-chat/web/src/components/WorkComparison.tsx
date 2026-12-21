@@ -41,7 +41,7 @@ function ComparisonDialog({ choice, teams, name, close, server, room, self }: Pi
         {summary(current, current.version, after)}
       </div>
       <div className="wc-tools">
-        <span>{changed.length} of {rows.length} fields differ</span>
+        <span>{changed.length} of {rows.length} fields changed</span>
         <div>
           {changed.some(row => row.wording) && <button type="button" aria-pressed={highlight}
             onClick={() => setHighlight(!highlight)}>Highlight edits</button>}
@@ -55,8 +55,13 @@ function ComparisonDialog({ choice, teams, name, close, server, room, self }: Pi
           <div className="wc-pair">
             {(["left","right"] as const).map(side => <div key={side} className="wc-value" data-side={side}>
               <small>{side === "left" ? before : after}</small>
-              {row[side].length ? row[side].map(({ value,changed },i) =>
+              {row[side].length ? row[side].map(({ value,changed,rule },i) =>
                 <div key={i} data-changed={changed} className={row.paths ? "mono" : ""}>
+                  {rule && <span className="wc-rule">Constraint {rule.position}
+                    {changed && <span>{rule.other
+                      ? (side === "left" ? "Moved to " : "Moved from ") + rule.other
+                      : side === "left" ? "Removed" : "Added"}</span>}
+                  </span>}
                   {row.paths && changed && <b aria-hidden="true">{side === "left" ? "−" : "+"}</b>}
                   {highlight && row.wording ? row.wording[side].map((part,n) => !part.changed ? part.value :
                     side === "left" ? <del key={n}>{part.value}</del> : <ins key={n}>{part.value}</ins>) : value}

@@ -50,6 +50,12 @@
 .wc-value[data-side="left"] { --color: var(--gold); }
 .wc-value[data-side="right"] { --color: var(--mint); }
 .wc-value [data-changed="true"] { background: color-mix(in srgb,var(--color) 9%, transparent); border-left: 2px solid var(--color); }
+.wc-rule {
+  display: flex; gap: 4px 10px; flex-wrap: wrap; align-items: baseline;
+  margin-bottom: 3px; font-size: 11px; font-weight: 550; font-variant-numeric: tabular-nums;
+  color: var(--ink-tertiary);
+}
+.wc-rule > span { color: var(--color); font-weight: 650; }
 .wc-value :is(del,ins) {
   color: var(--ink-primary);
   background: color-mix(in srgb,var(--color) 25%,transparent);
