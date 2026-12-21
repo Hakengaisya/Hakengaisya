@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import {
   ArrowRightLeft,
   BriefcaseBusiness,
@@ -22,7 +22,7 @@ import { TaskWait, useTaskList } from "./TaskWait";
 import { WorkComparison } from "./WorkComparison";
 import { matchesAssignment, matchesSeats, staffLabels, type AssignmentIntent, type SeatIntent, type TopologyIntent } from "../workTopology";
 import { UpcomingWork } from "./UpcomingWork";
-import { currentBlocker, type BlockerTarget } from "../upcomingWork";
+import { currentBlocker, trackWorkJump, type BlockerTarget } from "../upcomingWork";
 import { currentWait, type ListedJob } from "../taskWait";
 import "../styles/company.css";
 import { TaskFollowUps, followUpBlocker, sessionLabel, type FollowUp } from "./TaskFollowUp";
@@ -278,16 +278,28 @@ export function CompanyDesk({
       focusBlocker(undefined);
     }
   }, [blocker,view,focus,focusBlocker]);
-  useEffect(() => {
-    if (!focus || !board || !show) return;
-    const node = document.querySelector<HTMLElement>(".company-desk [data-focused=true]");
+  const scrollPanel = useRef<HTMLDivElement>(null);
+  const pendingJump = useRef<ReturnType<typeof trackWorkJump> | null>(null);
+  useLayoutEffect(() => () => pendingJump.current?.cancel(), [view?.revision]);
+  useLayoutEffect(() => {
+    const panel = scrollPanel.current;
+    if (!focus || !board || !show || !panel) return;
+    const node = panel.querySelector<HTMLElement>("[data-focused=true]");
+    if (!node) return;
     if (node instanceof HTMLDetailsElement) {
       node.open = true;
       const group = node.parentElement?.closest("details");
       if (group) group.open = true;
     }
-    if (blocker) node?.focus({preventScroll:true});
-    node?.scrollIntoView({ block: blocker ? "start" : "nearest" });
+    if (blocker) node.focus({preventScroll:true});
+    node.scrollIntoView({ block: blocker || node.matches(".dept") ? "start" : "nearest" });
+    if (!panel.querySelector("[data-upcoming-loading]")) return;
+    const jump = trackWorkJump(panel,node);
+    pendingJump.current = jump;
+    return () => {
+      jump.cancel();
+      pendingJump.current = null;
+    };
   }, [focus, !!board, show, blocker]);
   const employees = members.filter((m) => !m.is_human && !m.removed);
   const labelsBySeat = staffLabels(employees.map(m => [m.member_id,m.display_name] as const));
@@ -1205,7 +1217,7 @@ export function CompanyDesk({
         </div>
       )}
       {show && board && (
-        <div className="company-scroll">
+        <div className="company-scroll" ref={scrollPanel}>
           <div className="company-row company-director">
             <FolderKanban size={15} />
             <span className="company-title">
@@ -1249,6 +1261,7 @@ export function CompanyDesk({
           {!room.archived && (owner || (access.plan && access.dispatch && myTeams.length > 0)) && (
             <UpcomingWork owner={owner} key={JSON.stringify([room.slug,owner,self?.id,self?.seats,self?.work])}
               room={room.slug} refresh={refresh + retry + (view?.revision ?? 0)} name={name}
+              onLoaded={() => pendingJump.current?.settle()}
               jobs={jobs} open={next => { setNotice(""); focusBlocker(next); }}
               revision={view?.revision ?? 0} candidates={department => {
                 const group = teams.find(t => t.id === department);

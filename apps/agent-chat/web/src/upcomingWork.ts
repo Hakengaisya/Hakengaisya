@@ -81,6 +81,29 @@ export function currentBlocker(room: string, target: BlockerTarget, jobs: readon
     job.department === target.department && job.state === target.state;
 }
 
+// The first queue result can insert a full screen above the linked card.
+export function trackWorkJump(panel: HTMLElement, card: HTMLElement) {
+  const initial = panel.scrollTop;
+  const active = card.ownerDocument.activeElement;
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  for (const event of ["wheel", "pointerdown", "touchstart", "keydown"]) {
+    panel.addEventListener(event, cancel, { capture:true, passive:true, signal:controller.signal });
+  }
+  return {
+    cancel,
+    settle() {
+      if (controller.signal.aborted) return;
+      cancel();
+      if (panel.scrollTop !== initial || !panel.contains(card) || card.dataset.focused !== "true" ||
+        card.ownerDocument.activeElement !== active || card.ownerDocument.querySelector("dialog[open]")) return;
+      const viewport = panel.getBoundingClientRect();
+      const top = card.getBoundingClientRect().top;
+      if (top < viewport.top || top + 48 > viewport.bottom) card.scrollIntoView({block:"start"});
+    },
+  };
+}
+
 export function describePlan(item: Upcoming) {
   const [label, hint] = reasons.get(item.reason) ?? ["Check required","Refresh Work and check the department lead's inbox."];
   return { label, hint, ready: item.reason === "ready" };

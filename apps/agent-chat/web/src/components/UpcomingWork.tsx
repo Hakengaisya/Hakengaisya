@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { ArrowDownRight, ChevronDown, Clock3, Pause, Play, Radio, UserRoundCog } from "lucide-react";
 import { request } from "../api/client";
 import { Dialog } from "./Workspace";
@@ -6,13 +6,17 @@ import { PlanComparison } from "./AssignmentEvidence";
 import { blockerTarget, currentPlan, describePlan, ownerPlan, validPlanMove, type PlanMove, type Replacement, type OwnerPlan, type BlockerTask, type BlockerTarget, type Upcoming } from "../upcomingWork";
 import "../styles/upcoming-work.css";
 
-export function UpcomingWork({ room, refresh, name, team, jobs, open, owner, revision, candidates }: {
+export function UpcomingWork({ room, refresh, name, team, jobs, open, owner, revision, candidates, onLoaded }: {
+  onLoaded: () => void;
   revision: number; candidates: (department: string) => Replacement[];
   owner: boolean;
   jobs: readonly BlockerTask[]; open: (target: BlockerTarget) => void;
   room: string; refresh: number; name: (id: string) => string; team: (id: string) => string;
 }) {
-  const [items, setItems] = useState<Upcoming[]>([]);
+  const [result, setItems] = useState<Upcoming[]>();
+  const items = result ?? [];
+  const loaded = result !== undefined;
+  useLayoutEffect(() => { if (loaded) onLoaded(); }, [loaded]);
   const [collapsed, toggle] = useState(false);
   const [error, fail] = useState(false);
   const [tick, reload] = useState(0);
@@ -92,6 +96,7 @@ export function UpcomingWork({ room, refresh, name, team, jobs, open, owner, rev
     });
     return () => controller.abort();
   },[url,owner,refresh,tick]);
+  if (!loaded) return <span hidden data-upcoming-loading/>;
   if (error) return <button className="upcoming-retry" type="button" onClick={() => reload(n => n + 1)}>
     Upcoming work unavailable · Retry
   </button>;

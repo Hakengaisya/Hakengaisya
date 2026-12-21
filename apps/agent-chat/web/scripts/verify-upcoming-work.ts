@@ -1,6 +1,51 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockerTarget, currentBlocker, currentPlan, describePlan, ownerPlan, validPlanMove } from "../src/upcomingWork.ts";
+import { blockerTarget, currentBlocker, trackWorkJump, currentPlan, describePlan, ownerPlan, validPlanMove } from "../src/upcomingWork.ts";
+
+function lateQueue() {
+  const calls: unknown[] = [];
+  const doc = { activeElement:{}, querySelector:(): object | null => null };
+  const card = { ownerDocument:doc, dataset:{focused:"true"},
+    getBoundingClientRect:() => ({top:1350}), scrollIntoView:(opt:unknown) => calls.push(opt) };
+  const panel = Object.assign(new EventTarget(), { scrollTop:0, contains:(el:unknown) => el === card,
+    getBoundingClientRect:() => ({top:90,bottom:770}) });
+  const jump = trackWorkJump(panel as unknown as HTMLElement,card as unknown as HTMLElement);
+  return { panel,card,doc,jump,calls };
+}
+
+test("late plans bring the linked header back once without taking focus", () => {
+  const {jump,calls} = lateQueue();
+  jump.settle();
+  jump.settle();
+  assert.deepEqual(calls,[{block:"start"}]);
+  const seen = lateQueue();
+  seen.card.getBoundingClientRect = () => ({top:130});
+  seen.jump.settle();
+  assert.deepEqual(seen.calls,[]);
+  const clipped = lateQueue();
+  clipped.card.getBoundingClientRect = () => ({top:757});
+  clipped.jump.settle();
+  assert.equal(clipped.calls.length,1);
+});
+
+test("a late plan list respects scrolling, changed focus, open forms and expired targets", () => {
+  const changes: ((f: ReturnType<typeof lateQueue>) => void)[] = [
+    f => { f.panel.scrollTop = 40; },
+    f => { f.doc.activeElement = {}; },
+    f => { f.doc.querySelector = () => ({}); },
+    f => { f.panel.contains = () => false; },
+    f => { f.card.dataset.focused = "false"; },
+    f => f.jump.cancel(),
+    ...["wheel","pointerdown","touchstart","keydown"].map(type =>
+      (f: ReturnType<typeof lateQueue>) => f.panel.dispatchEvent(new Event(type))),
+  ];
+  for (const change of changes) {
+    const f = lateQueue();
+    change(f);
+    f.jump.settle();
+    assert.deepEqual(f.calls,[]);
+  }
+});
 
 const draft = { title:"Layout", department:"D1", worker:"W", task:"T3", listening:true, reason:"matching_task" };
 const held = { id:"T3", state:"review", version:3, department:"D1" };
