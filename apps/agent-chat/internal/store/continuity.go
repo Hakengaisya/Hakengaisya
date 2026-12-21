@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +24,11 @@ CREATE TABLE IF NOT EXISTS prepared_work(
     UNIQUE(source_id,round)
 );
 CREATE INDEX IF NOT EXISTS work_plan_owner ON prepared_work(access_id,project);
+CREATE TABLE IF NOT EXISTS withdrawn_work(
+    source_id TEXT NOT NULL REFERENCES roadmap_items(id) ON DELETE CASCADE,
+    round INTEGER NOT NULL,
+    PRIMARY KEY(source_id,round)
+);
 `
 
 func verifyWorkBrief(ctx context.Context, tx *sql.Tx, p domain.PreparedWork, session string) (string, error) {
@@ -82,33 +88,58 @@ func (s *Store) CheckPrepared(ctx context.Context, p domain.PreparedWork, sessio
 	return "", count >= domain.MaxRoadmapItems, err
 }
 
-func (s *Store) PrepareWork(ctx context.Context, p domain.PreparedWork, session string) error {
+func (s *Store) PrepareWork(ctx context.Context, p domain.PreparedWork, session string) (string, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer tx.Rollback()
 	if _, err = verifyWorkBrief(ctx, tx, p, session); err != nil {
-		return err
+		return "", err
+	}
+	a := domain.Scope(ctx)
+	var id, prior string
+	err = tx.QueryRowContext(ctx, "SELECT plan_id,brief FROM prepared_work WHERE source_id=? AND round=? AND access_id=?", p.Item, p.Round, a.ID).Scan(&id, &prior)
+	if err == nil {
+		// An exact retry keeps the most recent ID, including a deliberate reassignment.
+		p.PlanID = id
+		raw, err := json.Marshal(p)
+		if err != nil {
+			return "", err
+		}
+		if string(raw) != prior {
+			return "", badInput("A brief already exists for this round. Withdraw it before changing scope.")
+		}
+		return id, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	var retired bool
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM withdrawn_work WHERE source_id=? AND round=?)", p.Item, p.Round).Scan(&retired); err != nil {
+		return "", err
+	}
+	if retired {
+		p.PlanID = "plan_" + domain.KeyHash(domain.NewID("plan") + "\n" + p.PlanID)[:32]
 	}
 	raw, err := json.Marshal(p)
 	if err != nil {
-		return err
+		return "", err
 	}
-	a := domain.Scope(ctx)
 	res, err := tx.ExecContext(ctx, `INSERT INTO prepared_work(plan_id,access_id,project,source_id,round,todo_room,brief)
-        VALUES(?,?,?,?,?,?,?) ON CONFLICT(source_id,round) DO UPDATE SET brief=excluded.brief
-        WHERE prepared_work.plan_id=excluded.plan_id AND prepared_work.access_id=excluded.access_id
-        AND prepared_work.brief=excluded.brief`, p.PlanID, a.ID, p.Room, p.Item, p.Round, p.TodoRoom, string(raw))
+        VALUES(?,?,?,?,?,?,?) ON CONFLICT(source_id,round) DO NOTHING`, p.PlanID, a.ID, p.Room, p.Item, p.Round, p.TodoRoom, string(raw))
 	if err != nil {
-		return err
+		return "", err
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
-		return badInput("A brief already exists for this round. Withdraw it before changing scope.")
+		return "", badInput("A brief already exists for this round. Withdraw it before changing scope.")
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return "", err
+	}
+	return p.PlanID, nil
 }
 
 func (s *Store) WorkPlans(ctx context.Context, project string) ([]domain.PreparedWork, error) {
@@ -138,6 +169,82 @@ func (s *Store) WorkPlans(ctx context.Context, project string) ([]domain.Prepare
 	return plans, rows.Err()
 }
 
+// ReassignWorkPlan validates the exact saved brief against one live board and roster.
+// The callback only checks policy. No external work runs while the write lock is held.
+func (s *Store) ReassignWorkPlan(ctx context.Context, project, session, previous, worker string,
+	check func(domain.PreparedWork, json.RawMessage, domain.Member, map[string][]string) error) (string, error) {
+	a := domain.Scope(ctx)
+	if a == nil || !a.May(domain.WorkPlan) || !a.May(domain.WorkDispatch) || !a.Writable[project] || previous == "" || worker == "" {
+		return "", badInput("Select your own prepared delivery and its next employee.")
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var raw, board string
+	err = tx.QueryRowContext(ctx, `SELECT p.brief, c.board FROM prepared_work p
+ JOIN company_rooms c ON c.room_slug=p.project
+ WHERE p.project=? AND p.plan_id=? AND p.access_id=?`, project, previous, a.ID).Scan(&raw, &board)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", badInput("Plan changed or already dispatched. Refresh your plans.")
+	}
+	if err != nil {
+		return "", err
+	}
+	var p domain.PreparedWork
+	if err = json.Unmarshal([]byte(raw), &p); err != nil {
+		return "", err
+	}
+	if p.PlanID != previous || p.Room != project || p.MemberID != a.Seats[project] || !a.Writable[p.SourceRoom] || !a.Writable[p.TodoRoom] {
+		return "", badInput("Refresh your plans and checklist permissions.")
+	}
+	if _, err = verifyWorkBrief(ctx, tx, p, session); err != nil {
+		return "", err
+	}
+	seats, err := companySeats(ctx, tx, project)
+	if err != nil {
+		return "", err
+	}
+	if roles := seats.work[p.MemberID]; !slices.Contains(roles, domain.WorkPlan) || !slices.Contains(roles, domain.WorkDispatch) {
+		return "", badInput("The planner's work roles changed.")
+	}
+	member, err := scanMember(tx.QueryRowContext(ctx, "SELECT "+memberSelectCols+" FROM members WHERE room_slug=? AND member_id=?", project, worker))
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", badInput("Select a current employee in this department.")
+	}
+	if err != nil {
+		return "", err
+	}
+	if p.Worker == worker {
+		return "", badInput("Choose a different employee.")
+	}
+	p.Worker = worker
+	if err = check(p, json.RawMessage(board), member, seats.work); err != nil {
+		return "", err
+	}
+	// Chain the new ID to the prior version so changing back cannot revive an old action.
+	p.PlanID = "plan_" + domain.KeyHash(previous + "\n" + worker)[:32]
+	updated, err := json.Marshal(p)
+	if err != nil {
+		return "", err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE prepared_work SET plan_id=?,brief=?
+ WHERE plan_id=? AND project=? AND access_id=? AND brief=?`, p.PlanID, string(updated), previous, project, a.ID, raw)
+	if err != nil {
+		return "", err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return "", companyConflict()
+	}
+	if err = tx.Commit(); err != nil {
+		return "", err
+	}
+	return p.PlanID, nil
+}
+
 func (s *Store) WithdrawWorkPlan(ctx context.Context, project, id string) error {
 	a := domain.Scope(ctx)
 	if a == nil || !a.Writable[project] || strings.TrimSpace(id) == "" {
@@ -145,14 +252,24 @@ func (s *Store) WithdrawWorkPlan(ctx context.Context, project, id string) error 
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	result, err := s.writer.ExecContext(ctx, `DELETE FROM prepared_work WHERE plan_id=? AND project=? AND access_id=?`, id, project, a.ID)
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Recreating identical work must not revive a stale withdrawal or reassignment.
+	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO withdrawn_work(source_id,round)
+ SELECT source_id,round FROM prepared_work WHERE plan_id=? AND project=? AND access_id=?`, id, project, a.ID); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM prepared_work WHERE plan_id=? AND project=? AND access_id=?`, id, project, a.ID)
 	if err != nil {
 		return err
 	}
 	if n, _ := result.RowsAffected(); n != 1 {
 		return badInput("Refresh the list of prepared work.")
 	}
-	return nil
+	return tx.Commit()
 }
 
 // This runs inside the existing Work event transaction, after policy and roster checks.

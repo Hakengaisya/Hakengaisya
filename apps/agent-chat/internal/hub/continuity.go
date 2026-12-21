@@ -214,7 +214,7 @@ func (s *Service) PrepareWork(ctx context.Context, b domain.WorkBrief, session s
 	p := domain.PreparedWork{WorkBrief: b, Round: items[index].ReworkCount, GoalVersion: max(1, len(board.Goals))}
 	raw, _ := json.Marshal(p)
 	p.PlanID = "plan_" + domain.KeyHash(string(raw))[:32]
-	if err = s.store.PrepareWork(ctx, p, session); err != nil {
+	if p.PlanID, err = s.store.PrepareWork(ctx, p, session); err != nil {
 		return result, err
 	}
 	result.PlanID = p.PlanID
@@ -226,6 +226,40 @@ func (s *Service) emitPlanChange(ctx context.Context, slug string) {
 	if view, err := s.store.Company(ctx, slug); err == nil {
 		s.emit("company.updated", slug, map[string]any{"revision": view.Revision})
 	}
+}
+
+func (s *Service) ReassignWork(ctx context.Context, room, id, session, planID, worker string) (domain.Continuation, error) {
+	out := domain.Continuation{Room: room, Action: "reassigned"}
+	if _, _, err := s.planningSeat(ctx, room, id, session); err != nil {
+		return out, err
+	}
+	next, err := s.store.ReassignWorkPlan(ctx, room, session, planID, worker, checkPlanReassignment)
+	if err != nil {
+		return out, err
+	}
+	out.PlanID = next
+	s.emitPlanChange(ctx, room)
+	return out, nil
+}
+
+func checkPlanReassignment(p domain.PreparedWork, raw json.RawMessage, worker domain.Member, roles map[string][]string) error {
+	var tb taskBoard
+	if err := json.Unmarshal(raw, &tb); err != nil {
+		return err
+	}
+	if !leadCanAssign(&tb, p.WorkBrief) || p.GoalVersion != max(1, len(tb.Goals)) {
+		return planProblem("Check the current department, employee and project goal.")
+	}
+	if !deliverableText(p.WorkBrief) {
+		return planProblem("Correct the brief before changing the employee.")
+	}
+	if reason, _ := preparedInputHold(&tb, p.WorkBrief); reason == "input_retired" {
+		return planProblem("Choose a current prerequisite before changing the employee.")
+	}
+	if hold := employeeHold(&tb, p.Worker, worker, roles); hold != "" {
+		return planProblem("Choose an available employee with execution access.")
+	}
+	return nil
 }
 
 func (s *Service) WithdrawWork(ctx context.Context, room, id, session, planID string) (domain.Continuation, error) {
@@ -427,6 +461,19 @@ func matchingDelivery(tb *taskBoard, p domain.PreparedWork) string {
 	return ""
 }
 
+func employeeHold(tb *taskBoard, id string, worker domain.Member, roles map[string][]string) string {
+	if tb.occupiedSeats()[id] {
+		return "worker_busy"
+	}
+	if worker.MemberID != id || worker.IsHuman || worker.Removed || worker.Muted || worker.Status == domain.StatusOffline || managedClient(worker.ClientType) {
+		return "worker_unavailable"
+	}
+	if assigned, ok := roles[id]; ok && !slices.Contains(assigned, domain.WorkExecute) {
+		return "worker_missing_execute"
+	}
+	return ""
+}
+
 func workerHold(tb *taskBoard, p domain.PreparedWork, worker domain.Member, roles map[string][]string) (string, string) {
 	if !deliverableText(p.WorkBrief) {
 		return "brief_text_invalid", ""
@@ -434,14 +481,8 @@ func workerHold(tb *taskBoard, p domain.PreparedWork, worker domain.Member, role
 	if reason, task := preparedInputHold(tb, p.WorkBrief); reason != "" {
 		return reason, task
 	}
-	if tb.occupiedSeats()[p.Worker] {
-		return "worker_busy", ""
-	}
-	if worker.MemberID != p.Worker || worker.IsHuman || worker.Removed || worker.Muted || worker.Status == domain.StatusOffline || managedClient(worker.ClientType) {
-		return "worker_unavailable", ""
-	}
-	if assigned, ok := roles[p.Worker]; ok && !slices.Contains(assigned, domain.WorkExecute) {
-		return "worker_missing_execute", ""
+	if hold := employeeHold(tb, p.Worker, worker, roles); hold != "" {
+		return hold, ""
 	}
 	if id := matchingDelivery(tb, p); id != "" {
 		return "matching_task", id

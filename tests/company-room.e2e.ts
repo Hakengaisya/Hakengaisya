@@ -2500,6 +2500,132 @@ test('a reconnected planner recovers and withdraws a specific held brief without
   assert.deepEqual((await read()).plans, []);
 });
 
+test('a planner redirects an unused brief without moving its queue position or starting work', {
+  timeout: 30000,
+}, async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-reassign-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const { lead, worker, prepare, source, todo, wait } = await continuationProject(hub);
+  const second = await hub.invite('Replacement', 'worker');
+  const outsider = await hub.invite('Different employee', 'worker');
+  const peer = await hub.invite('Other lead');
+  const department = prepare.department;
+  await hub.owner({ op: 'capacity', department, capacity: 2, version: 0 });
+  await lead.act({ op: 'staff', department, member: second.member });
+  await lead.act({ op: 'department', title: 'Independent', member: peer.member, capacity: 1 });
+  const checked = await lead.act({
+    op: 'create',
+    department,
+    worker: worker.member,
+    title: 'Base proof',
+    acceptance: 'Ready',
+    writes: [],
+  });
+  const input = checked.receipt?.id;
+  assert.ok(input);
+  await worker.act({ op: 'start', id: input, version: 1 });
+  await worker.act({ op: 'submit', id: input, version: 2, result: 'Catalog', evidence: 'Totals' });
+  const brief = {
+    ...prepare,
+    depends_on: [input],
+    writes: ['layout'],
+    constraints: ['Keep signatures'],
+    requirements: { task_type: 'testing', difficulty: 'routine' },
+  };
+  const first = await lead.tool('continue_work', brief);
+  const other = (
+    await lead.tool('update_roadmap', {
+      room: source,
+      changes: [{ op: 'add', title: 'Second delivery' }],
+    })
+  ).items[1];
+  const next = await lead.tool('continue_work', {
+    ...prepare,
+    title: 'Later',
+    item: other.id,
+    expected_updated_at: other.updated_at,
+  });
+  const change = {
+    op: 'reassign',
+    member_id: lead.member,
+    plan_id: first.plan_id,
+    worker: second.member,
+  };
+  const move = (extra: object = {}) => lead.tool('continue_work', { ...change, ...extra });
+  await assert.rejects(peer.tool('continue_work', { ...change, member_id: peer.member }));
+  await assert.rejects(second.tool('continue_work', { ...change, member_id: second.member }));
+  for (const invalid of [
+    { worker: worker.member },
+    { worker: outsider.member },
+    { worker: '' },
+    { plan_id: '' },
+    { writes: [] },
+    { department },
+    { title: 'Other' },
+    { constraints: [] },
+    { depends_on: [] },
+    { after_plan: first.plan_id },
+  ]) {
+    await assert.rejects(move(invalid));
+  }
+  const access = (
+    await hub.request<{ self: { id: string } }>('directory', 'GET', undefined, second.token)
+  ).self.id;
+  const restricted = await hub.request<{ id: string; revision: number }>('groups', 'POST', {
+    server_id: 'home',
+    name: 'Review only',
+    color: 'green',
+    access_ids: [access],
+    work: ['review'],
+  });
+  await assert.rejects(move());
+  await hub.request(`groups/${restricted.id}`, 'PATCH', { ...restricted, work: ['execute'] });
+  await worker.tool('set_status', { member_id: worker.member, status: 'offline' });
+  const before = await hub.owner();
+  const moved = await move();
+  assert.equal(moved.action, 'reassigned');
+  assert.notEqual(moved.plan_id, first.plan_id);
+  await assert.rejects(move());
+  assert.equal(
+    (await lead.tool('continue_work', { ...brief, worker: second.member })).plan_id,
+    moved.plan_id,
+  );
+  assert.equal((await hub.owner()).revision, before.revision);
+  const held = (await lead.tool('continue_work', { op: 'plans', member_id: lead.member })).plans;
+  assert.deepEqual(
+    held.map((p: { plan_id: string; worker: string; reason: string }) => [
+      p.plan_id,
+      p.worker,
+      p.reason,
+    ]),
+    [
+      [moved.plan_id, second.member, 'input_pending'],
+      [next.plan_id, worker.member, 'worker_unavailable'],
+    ],
+  );
+  assert.deepEqual((await lead.tool('read_roadmap', { room: todo })).items, []);
+  await hub.stop();
+  hub = await launch(db);
+  const planner = await hub.join('Planner', lead.token);
+  const replacement = await hub.join('Replacement', second.token);
+  await planner.act({ op: 'accept', id: input, version: 3, note: 'OK', evidence: 'Verified' });
+  const run = (await wait(planner, true)).continuation;
+  assert.equal(run.plan_id, moved.plan_id);
+  assert.equal(run.action, 'assigned');
+  const offer = (await replacement.inbox()).items.find((v: { id: string }) => v.id === run.task);
+  assert.deepEqual(offer.depends_on, [input]);
+  assert.deepEqual(offer.requirements, brief.requirements);
+  const active = await replacement.act({ op: 'start', id: run.task, version: offer.version });
+  assert.deepEqual(active.dispatch?.writes, brief.writes);
+  assert.deepEqual(active.dispatch?.constraints, brief.constraints);
+  await assert.rejects(
+    planner.tool('continue_work', { ...change, plan_id: moved.plan_id, worker: worker.member }),
+  );
+  assert.equal((await planner.tool('read_roadmap', { room: todo })).items.length, 1);
+  assert.equal((await hub.owner()).board.jobs.length, 2);
+});
+
 test('a lead can inspect a checklist and a specific item outside the quiet shortlist', {
   timeout: 30000,
 }, async (t) => {

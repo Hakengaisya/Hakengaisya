@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -62,6 +63,173 @@ func workPlanFixture(t *testing.T) (*channelHub, context.Context, domain.WorkBri
 	return h, ctx, domain.WorkBrief{Room: "delivery", MemberID: actor, SourceRoom: source, TodoRoom: todo, Item: items[0].ID,
 		ExpectedUpdatedAt: items[0].UpdatedAt.Format(time.RFC3339Nano), Department: "D2", Worker: employee,
 		Title: "Verify the proof", Details: "Compare the public proof with the manuscript.", Acceptance: "No missing pages.", Writes: []string{"proof.txt"}}
+}
+
+func reassignFixture(t *testing.T) (*channelHub, context.Context, domain.WorkBrief, string, string) {
+	t.Helper()
+	h, ctx, b := workPlanFixture(t)
+	other, a := h.grant("", "Backup", "worker", b.Room)
+	if _, err := h.svc.JoinRoom(other, domain.JoinRoomInput{Room: b.Room, AgentName: "Backup", MCPSessionID: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	target := a.Seats[b.Room]
+	raw, _ := json.Marshal(map[string]any{"op": "staff", "department": b.Department, "member": target})
+	if _, err := h.svc.CompanyAction(ctx, b.Room, b.MemberID, "lead", false, raw); err != nil {
+		t.Fatal(err)
+	}
+	b.Constraints = []string{"Keep approval marks"}
+	b.Requirements = &domain.WorkRequirements{TaskType: "testing", Difficulty: "routine"}
+	plan, err := h.svc.PrepareWork(ctx, b, "lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h, ctx, b, plan.PlanID, target
+}
+
+func TestReassignPreparedWorkChangesOnlyItsWorker(t *testing.T) {
+	h, ctx, b, id, target := reassignFixture(t)
+	second := b
+	items, err := h.svc.UpdateRoadmap(ctx, b.SourceRoom, []domain.RoadmapChange{{Op: "add", Title: new("Additional pages")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.Item, second.Title, second.ExpectedUpdatedAt = items[1].ID, "Second", items[1].UpdatedAt.Format(time.RFC3339Nano)
+	if _, err = h.svc.PrepareWork(ctx, second, "lead"); err != nil {
+		t.Fatal(err)
+	}
+	read := func() []domain.PreparedWork {
+		t.Helper()
+		plans, err := h.st.WorkPlans(ctx, b.Room)
+		if err != nil || len(plans) != 2 {
+			t.Fatalf("plans: %v", err)
+		}
+		return plans
+	}
+	old := read()
+	before := h.member(b.Room, b.MemberID)
+	move := func(plan, worker string) (domain.Continuation, error) {
+		return h.svc.ReassignWork(ctx, b.Room, b.MemberID, "lead", plan, worker)
+	}
+	if _, err := move(id, b.Worker); err == nil {
+		t.Fatal("same employee accepted")
+	}
+	if _, err := h.svc.ReassignWork(ctx, b.Room, b.MemberID, "other", id, target); err == nil {
+		t.Fatal("stale session changed worker")
+	}
+	if _, err := move(id, "unrelated"); err == nil {
+		t.Fatal("unrelated worker accepted")
+	}
+	if _, err := h.svc.UpdateRoom(context.Background(), b.SourceRoom, domain.UpdateRoomInput{Paused: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := move(id, target); err == nil {
+		t.Fatal("edited held source")
+	}
+	if _, err := h.svc.UpdateRoom(context.Background(), b.SourceRoom, domain.UpdateRoomInput{Paused: new(false)}); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := move(id, target)
+	if err != nil || moved.PlanID == id || moved.Action != "reassigned" {
+		t.Fatalf("move: %+v %v", moved, err)
+	}
+	old[0].PlanID, old[0].Worker = moved.PlanID, target
+	if !reflect.DeepEqual(read(), old) {
+		t.Fatal("scope or plan order changed")
+	}
+	if _, err := move(id, target); err == nil {
+		t.Fatal("stale move applied twice")
+	}
+	if _, err := h.svc.WithdrawWork(ctx, b.Room, b.MemberID, "lead", id); err == nil {
+		t.Fatal("retired plan ID still valid")
+	}
+	back, err := move(moved.PlanID, b.Worker)
+	if err != nil || back.PlanID == id || back.PlanID == moved.PlanID {
+		t.Fatalf("move back revived an old plan: %+v %v", back, err)
+	}
+	if _, err := move(id, target); err == nil {
+		t.Fatal("old ID revived after moving back")
+	}
+	if list, err := h.svc.Roadmap(ctx, b.TodoRoom); err != nil || len(list) != 0 {
+		t.Fatal("reassignment dispatched work")
+	}
+	after := h.member(b.Room, b.MemberID)
+	if before.LastReadSeq != after.LastReadSeq || before.LastDeliveredSeq != after.LastDeliveredSeq {
+		t.Fatal("move advanced chat")
+	}
+}
+
+func TestReassignDoesNotReviveWithdrawnPlan(t *testing.T) {
+	h, ctx, b, original, target := reassignFixture(t)
+	move := func(id string) (domain.Continuation, error) {
+		return h.svc.ReassignWork(ctx, b.Room, b.MemberID, "lead", id, target)
+	}
+	first, err := move(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.svc.WithdrawWork(ctx, b.Room, b.MemberID, "lead", first.PlanID); err != nil {
+		t.Fatal(err)
+	}
+	again, err := h.svc.PrepareWork(ctx, b, "lead")
+	if err != nil || again.PlanID == original {
+		t.Fatalf("recreated stale ID: %v", err)
+	}
+	if _, err = move(original); err == nil {
+		t.Fatal("stale edit hit recreated plan")
+	}
+	if replay, err := h.svc.PrepareWork(ctx, b, "lead"); err != nil || replay.PlanID != again.PlanID {
+		t.Fatalf("prepare retry created another version: %v", err)
+	}
+	second, err := move(again.PlanID)
+	if err != nil || second.PlanID == first.PlanID {
+		t.Fatalf("move revived withdrawn ID: %v", err)
+	}
+	if _, err = h.svc.WithdrawWork(ctx, b.Room, b.MemberID, "lead", first.PlanID); err == nil {
+		t.Fatal("old withdrawal affected recreated plan")
+	}
+}
+
+func TestReassignAndAdvanceNeverDispatchSupersededPlan(t *testing.T) {
+	h, ctx, b, id, target := reassignFixture(t)
+	start := make(chan struct{})
+	type result struct {
+		step domain.Continuation
+		err  error
+	}
+	moved, advanced := make(chan result, 1), make(chan result, 1)
+	go func() {
+		<-start
+		step, err := h.svc.ReassignWork(ctx, b.Room, b.MemberID, "lead", id, target)
+		moved <- result{step, err}
+	}()
+	go func() {
+		<-start
+		step, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", true)
+		advanced <- result{step, err}
+	}()
+	close(start)
+	edit, run := <-moved, <-advanced
+	want := b.Worker
+	if edit.err == nil {
+		want = target
+		if run.err != nil || run.step.Action != "assigned" {
+			run.step, run.err = h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", true)
+		}
+	}
+	if run.err != nil || run.step.Action != "assigned" {
+		t.Fatalf("no assignment: %+v", run)
+	}
+	rows, err := h.svc.Tasks(ctx, "home")
+	if err != nil || len(rows) != 1 || rows[0].Worker != want || rows[0].ID != run.step.Task {
+		t.Fatalf("wrong employee after race: %+v %v", rows, err)
+	}
+	todo, err := h.svc.Roadmap(ctx, b.TodoRoom)
+	if err != nil || len(todo) != 1 || len(todo[0].Tasks) != 1 || todo[0].Tasks[0].ID != rows[0].ID {
+		t.Fatalf("conflicting Todo: %+v %v", todo, err)
+	}
+	if _, err := h.svc.ReassignWork(ctx, b.Room, b.MemberID, "lead", run.step.PlanID, b.Worker); err == nil {
+		t.Fatal("changed dispatched plan")
+	}
 }
 
 func TestPreparedConstraintsKeepTheAuthorizedOrder(t *testing.T) {
@@ -929,7 +1097,7 @@ func TestContinuationSkipsLegacyUndeliverableText(t *testing.T) {
 		t.Fatal(err)
 	}
 	old.PlanID = "plan_" + domain.KeyHash(string(raw))[:32]
-	if err = h.st.PrepareWork(ctx, old, "lead"); err != nil {
+	if _, err = h.st.PrepareWork(ctx, old, "lead"); err != nil {
 		t.Fatal(err)
 	}
 	check := func(reason string) {
