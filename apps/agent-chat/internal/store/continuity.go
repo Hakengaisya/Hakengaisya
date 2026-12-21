@@ -104,7 +104,11 @@ func (s *Store) PrepareWork(ctx context.Context, p domain.PreparedWork, session 
 	err = tx.QueryRowContext(ctx, "SELECT plan_id,brief FROM prepared_work WHERE source_id=? AND round=? AND access_id=?", p.Item, p.Round, a.ID).Scan(&id, &prior)
 	if err == nil {
 		// An exact retry keeps the most recent ID, including a deliberate reassignment.
-		p.PlanID = id
+		var saved domain.PreparedWork
+		if err = json.Unmarshal([]byte(prior), &saved); err != nil {
+			return "", err
+		}
+		p.PlanID, p.Held = id, saved.Held
 		raw, err := json.Marshal(p)
 		if err != nil {
 			return "", err
@@ -169,13 +173,13 @@ func (s *Store) WorkPlans(ctx context.Context, project string) ([]domain.Prepare
 	return plans, rows.Err()
 }
 
-// ReassignWorkPlan validates the exact saved brief against one live board and roster.
-// The callback only checks policy. No external work runs while the write lock is held.
-func (s *Store) ReassignWorkPlan(ctx context.Context, project, session, previous, worker string,
+// EditWorkPlan validates one saved brief against the board and roles in the same transaction.
+// The callback checks policy without starting work or calling the store.
+func (s *Store) EditWorkPlan(ctx context.Context, project, session, previous, worker string, hold *bool,
 	check func(domain.PreparedWork, json.RawMessage, domain.Member, map[string][]string) error) (string, error) {
 	a := domain.Scope(ctx)
-	if a == nil || !a.May(domain.WorkPlan) || !a.May(domain.WorkDispatch) || !a.Writable[project] || previous == "" || worker == "" {
-		return "", badInput("Select your own prepared delivery and its next employee.")
+	if a == nil || !a.May(domain.WorkPlan) || !a.May(domain.WorkDispatch) || !a.Writable[project] || previous == "" || (worker == "") == (hold == nil) {
+		return "", badInput("Select your own prepared delivery and a single change.")
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -211,22 +215,35 @@ func (s *Store) ReassignWorkPlan(ctx context.Context, project, session, previous
 	if roles := seats.work[p.MemberID]; !slices.Contains(roles, domain.WorkPlan) || !slices.Contains(roles, domain.WorkDispatch) {
 		return "", badInput("The planner's work roles changed.")
 	}
-	member, err := scanMember(tx.QueryRowContext(ctx, "SELECT "+memberSelectCols+" FROM members WHERE room_slug=? AND member_id=?", project, worker))
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", badInput("Select a current employee in this department.")
+	var member domain.Member
+	change := worker
+	if hold != nil {
+		if p.Held == *hold {
+			return "", badInput("The plan is already in that state. Refresh your plans.")
+		}
+		p.Held = *hold
+		change = "resume"
+		if p.Held {
+			change = "hold"
+		}
+	} else {
+		member, err = scanMember(tx.QueryRowContext(ctx, "SELECT "+memberSelectCols+" FROM members WHERE room_slug=? AND member_id=?", project, worker))
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", badInput("Select a current employee in this department.")
+		}
+		if err != nil {
+			return "", err
+		}
+		if p.Worker == worker {
+			return "", badInput("Choose a different employee.")
+		}
+		p.Worker = worker
 	}
-	if err != nil {
-		return "", err
-	}
-	if p.Worker == worker {
-		return "", badInput("Choose a different employee.")
-	}
-	p.Worker = worker
 	if err = check(p, json.RawMessage(board), member, seats.work); err != nil {
 		return "", err
 	}
 	// Chain the new ID to the prior version so changing back cannot revive an old action.
-	p.PlanID = "plan_" + domain.KeyHash(previous + "\n" + worker)[:32]
+	p.PlanID = "plan_" + domain.KeyHash(previous + "\n" + change)[:32]
 	updated, err := json.Marshal(p)
 	if err != nil {
 		return "", err
@@ -275,7 +292,7 @@ func (s *Store) WithdrawWorkPlan(ctx context.Context, project, id string) error 
 // This runs inside the existing Work event transaction, after policy and roster checks.
 func commitContinuation(ctx context.Context, tx *sql.Tx, slug string, c *domain.CompanyCommit) error {
 	p := *c.Source.Prepared
-	if p.Room != slug || c.MemberBoard || c.Runner || c.Source.Room != p.TodoRoom {
+	if p.Held || p.Room != slug || c.MemberBoard || c.Runner || c.Source.Room != p.TodoRoom {
 		return companyConflict()
 	}
 	actor, err := verifyWorkBrief(ctx, tx, p, c.Session)

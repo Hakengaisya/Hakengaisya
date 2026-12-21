@@ -246,6 +246,96 @@ func TestReassignDoesNotReviveWithdrawnPlan(t *testing.T) {
 	}
 }
 
+func TestHoldCompetesWithAdvanceWithoutPartialDelivery(t *testing.T) {
+	h, ctx, b, id, _ := reassignFixture(t)
+	start := make(chan struct{})
+	type result struct {
+		step domain.Continuation
+		err  error
+	}
+	held, advanced := make(chan result, 1), make(chan result, 1)
+	go func() {
+		<-start
+		step, err := h.svc.SetPlanHold(ctx, b.Room, b.MemberID, "lead", id, true)
+		held <- result{step, err}
+	}()
+	go func() {
+		<-start
+		step, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", true)
+		advanced <- result{step, err}
+	}()
+	close(start)
+	hold, run := <-held, <-advanced
+	plans, err := h.st.WorkPlans(ctx, b.Room)
+	if err != nil {
+		t.Fatal(err)
+	}
+	todo, err := h.svc.Roadmap(ctx, b.TodoRoom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := h.svc.Tasks(ctx, "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hold.err == nil {
+		if len(plans) != 1 || !plans[0].Held || plans[0].PlanID != hold.step.PlanID || len(todo) != 0 || len(tasks) != 0 || run.step.Action == "assigned" {
+			t.Fatalf("dispatch leaked past a pause: %+v %+v", hold, run)
+		}
+		return
+	}
+	if run.err != nil || run.step.Action != "assigned" || len(plans) != 0 || len(todo) != 1 || len(tasks) != 1 || run.step.Task != tasks[0].ID {
+		t.Fatalf("missing assignment after losing pause: %+v %+v", hold, run)
+	}
+}
+
+func TestPlanHoldPreservesBriefAcrossEdits(t *testing.T) {
+	h, ctx, b, id, worker := reassignFixture(t)
+	set := func(plan string, hold bool) (domain.Continuation, error) {
+		return h.svc.SetPlanHold(ctx, b.Room, b.MemberID, "lead", plan, hold)
+	}
+	if _, err := set(id, false); err == nil {
+		t.Fatal("resumed an active plan")
+	}
+	if _, err := h.svc.SetPlanHold(ctx, b.Room, b.MemberID, "other", id, true); err == nil {
+		t.Fatal("wrong session changed plan")
+	}
+	block, err := set(id, true)
+	if err != nil || block.PlanID == id || block.Reason != "plan_held" {
+		t.Fatalf("hold: %+v %v", block, err)
+	}
+	if _, err = set(block.PlanID, true); err == nil {
+		t.Fatal("double hold accepted")
+	}
+	replay, err := h.svc.PrepareWork(ctx, b, "lead")
+	if err != nil || replay.PlanID != block.PlanID {
+		t.Fatalf("prepare changed hold: %+v %v", replay, err)
+	}
+	if _, err = set(id, false); err == nil {
+		t.Fatal("stale plan resumed")
+	}
+	moved, err := h.svc.ReassignWork(ctx, b.Room, b.MemberID, "lead", block.PlanID, worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = set(block.PlanID, false); err == nil {
+		t.Fatal("retired hold ID resumed changed plan")
+	}
+	next, err := h.svc.ContinueWork(ctx, b.Room, b.MemberID, "lead", true)
+	if err != nil || next.PlanID != moved.PlanID || next.Reason != "plan_held" {
+		t.Fatalf("lost pause: %+v %v", next, err)
+	}
+	plan, err := h.svc.SetPlanHold(ctx, b.Room, b.MemberID, "lead", moved.PlanID, false)
+	if err != nil || plan.PlanID == moved.PlanID || plan.PlanID == id || plan.Action != "resumed" {
+		t.Fatalf("resume: %+v %v", plan, err)
+	}
+	b.Worker = worker
+	stored, err := h.st.WorkPlans(ctx, b.Room)
+	if err != nil || len(stored) != 1 || stored[0].Held || !reflect.DeepEqual(stored[0].WorkBrief, b) {
+		t.Fatal("hold edited delivery scope")
+	}
+}
+
 func TestReassignAndAdvanceNeverDispatchSupersededPlan(t *testing.T) {
 	h, ctx, b, id, target := reassignFixture(t)
 	start := make(chan struct{})

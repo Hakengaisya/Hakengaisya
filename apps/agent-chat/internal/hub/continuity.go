@@ -233,13 +233,45 @@ func (s *Service) ReassignWork(ctx context.Context, room, id, session, planID, w
 	if _, _, err := s.planningSeat(ctx, room, id, session); err != nil {
 		return out, err
 	}
-	next, err := s.store.ReassignWorkPlan(ctx, room, session, planID, worker, checkPlanReassignment)
+	next, err := s.store.EditWorkPlan(ctx, room, session, planID, worker, nil, checkPlanReassignment)
 	if err != nil {
 		return out, err
 	}
 	out.PlanID = next
 	s.emitPlanChange(ctx, room)
 	return out, nil
+}
+
+func (s *Service) SetPlanHold(ctx context.Context, room, id, session, planID string, hold bool) (domain.Continuation, error) {
+	var out domain.Continuation
+	if _, _, err := s.planningSeat(ctx, room, id, session); err != nil {
+		return out, err
+	}
+	next, err := s.store.EditWorkPlan(ctx, room, session, planID, "", &hold, checkPlanHold)
+	if err != nil {
+		return out, err
+	}
+	out = domain.Continuation{Room: room, PlanID: next, Action: "resumed"}
+	if hold {
+		out.Action, out.Reason = "held", "plan_held"
+	}
+	s.emitPlanChange(ctx, room)
+	return out, nil
+}
+
+func checkPlanHold(p domain.PreparedWork, raw json.RawMessage, _ domain.Member, _ map[string][]string) error {
+	var board taskBoard
+	if err := json.Unmarshal(raw, &board); err != nil {
+		return err
+	}
+	lead, _, found := board.department(p.Department)
+	if !found || lead != p.MemberID {
+		return planProblem("Check the current department lead.")
+	}
+	if !p.Held && (!leadCanAssign(&board, p.WorkBrief) || p.GoalVersion != max(1, len(board.Goals))) {
+		return planProblem("Check the department, employee and current goal before resuming.")
+	}
+	return nil
 }
 
 func checkPlanReassignment(p domain.PreparedWork, raw json.RawMessage, worker domain.Member, roles map[string][]string) error {
@@ -628,6 +660,8 @@ func (s *Service) planSummariesForBoard(ctx context.Context, room domain.Room, v
 			item.Reason = "channel_held"
 		case row.Reason == "planner_access" || !slices.Contains(roles, domain.WorkPlan) || !slices.Contains(roles, domain.WorkDispatch):
 			item.Reason = "planner_access"
+		case p.Held:
+			item.Reason = "plan_held"
 		case !leadCanAssign(board, p.WorkBrief) || p.GoalVersion != max(1, len(board.Goals)):
 			item.Reason = "scope_changed"
 		case planning.MemberID == "" || planning.Muted || planning.Status == domain.StatusOffline || planning.MCPSessionID == "":
@@ -647,13 +681,17 @@ func (s *Service) planSummariesForBoard(ctx context.Context, room domain.Room, v
 				}
 			}
 		}
-		out = append(out, domain.PlanSummary{UpcomingWork: item, PlanID: p.PlanID, SourceRoom: p.SourceRoom, Item: p.Item, TodoRoom: p.TodoRoom})
+		out = append(out, domain.PlanSummary{UpcomingWork: item, PlanID: p.PlanID, SourceRoom: p.SourceRoom, Item: p.Item, TodoRoom: p.TodoRoom, Held: p.Held})
 	}
 	return out, nil
 }
 
 func (s *Service) tryPrepared(ctx context.Context, tb *taskBoard, p domain.PreparedWork, session string, advance bool) (domain.Continuation, error) {
 	result := domain.Continuation{Room: p.Room, PlanID: p.PlanID, Action: "held", Reason: "scope_changed"}
+	if p.Held {
+		result.Reason = "plan_held"
+		return result, nil
+	}
 	if !leadCanAssign(tb, p.WorkBrief) || p.GoalVersion != max(1, len(tb.Goals)) {
 		return result, nil
 	}

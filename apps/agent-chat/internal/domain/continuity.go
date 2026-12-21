@@ -43,6 +43,7 @@ type PreparedWork struct {
 	Round       int    `json:"round"`
 	GoalVersion int    `json:"goal_version"`
 	PlanID      string `json:"plan_id"`
+	Held        bool   `json:"held,omitempty"`
 }
 
 type PlanCandidate struct {
@@ -72,6 +73,7 @@ type PlanSummary struct {
 	SourceRoom string `json:"source_room"`
 	Item       string `json:"item"`
 	TodoRoom   string `json:"todo_room"`
+	Held       bool   `json:"held,omitempty"`
 }
 
 type PlanEvidence struct {

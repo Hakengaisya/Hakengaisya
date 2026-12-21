@@ -54,6 +54,10 @@ test("incoming briefs separate readiness from listening and start authority", ()
     assert.equal(description.ready,false);
     assert.ok(description.hint);
   }
+  const paused = {...plan,reason:"plan_held"};
+  assert.equal(describePlan(paused).label,"Paused by lead");
+  assert.equal(describePlan(paused).ready,false);
+  assert.equal(blockerTarget("print",{...paused,task:held.id},[held]),undefined);
   const invalid = describePlan({...plan,reason:"brief_text_invalid"});
   assert.equal(invalid.ready,false);
   assert.equal(invalid.label,"Brief needs editing");

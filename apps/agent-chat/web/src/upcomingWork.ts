@@ -7,6 +7,7 @@ const reasons = new Map<string, [string,string]>([
   ["planner_offline", ["Lead disconnected", "The department lead needs to rejoin from the current work session."]],
   ["planner_access", ["Lead access changed", "Check the lead's project and checklist permissions."]],
   ["planner_busy", ["Lead busy", "Finish or redirect the lead's current assignment."]],
+  ["plan_held", ["Paused by lead", "Only this plan is paused. Its lead can resume it when ready."]],
   ["channel_held", ["Project on hold", "Check the project pause and turn limit."]],
   ["checklist_held", ["Checklist on hold", "Check both lists for a pause or a turn limit."]],
   ["scope_changed", ["Scope changed", "Check the goal and reporting line before preparing another brief."]],
