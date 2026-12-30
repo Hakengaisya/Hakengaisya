@@ -79,7 +79,9 @@ func verifyWatchDelivery(t *testing.T, svc *Service, member domain.Member, outco
 }
 
 func TestForegroundWaitProtectsSeatWhileSessionSnapshotIsPending(t *testing.T) {
-	svc, ctx, m := watchFixture(t, WithPresenceTimeouts(time.Nanosecond, 2*time.Nanosecond))
+	svc, ctx, m := watchFixture(t)
+	// Move both cutoffs past the heartbeat independently of system clock resolution.
+	svc.idleAfter, svc.offlineAfter = -time.Second, -time.Second
 	var pending <-chan channelOutcome
 	svc.SetActiveSessionsProvider(func() map[string]bool {
 		pending = waitUntilArmed(t, svc, ctx, m)
@@ -148,7 +150,7 @@ func TestForegroundWaitClosesWithGrantAndSkipsDeliberateDepartures(t *testing.T)
 			case "offline":
 				_, err = svc.SetStatus(ctx, "general", m.MemberID, domain.StatusOffline)
 			case "timeout":
-				_, err = svc.store.ReapStaleMembers(owner, nil, nil, time.Nanosecond, 2*time.Nanosecond)
+				_, err = svc.store.ReapStaleMembers(owner, nil, nil, -time.Second, -time.Second)
 			case "mcp":
 				svc.DisconnectMCPSession(owner, "editor")
 			}

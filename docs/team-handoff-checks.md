@@ -49,6 +49,7 @@ Use a disposable project for the first run. Give each participant a separate, sc
 1. In an isolated Hub, start a wait while the presence check is collecting active sessions. The current waiter must remain listening. Disconnect the editor while that wait is active. Verify the next directed message arrives and the read marker stays unchanged.
 2. Close the editor connection between single-channel polls. Repeat after a stale timeout. Use the current invitation to wait by member ID and display name. Verify delivery from the saved read cursor without copying an expired session or launching another process.
 3. Repeat after a deliberate offline request, departure and access removal. Verify the excluded seat stays out, a sibling channel still receives its own messages and stale grants cannot revive a seat. Record client processing separately from Hub delivery.
+4. Let a standalone CLI seat time out. Start a single-room CLI wait by name and by ID. Verify that only the unread message arrives and the same seat retains its binding. Check custom references, managed workers and MCP requests separately. None can claim the standalone CLI recovery path.
 
 ## D54 · Preview access removal
 

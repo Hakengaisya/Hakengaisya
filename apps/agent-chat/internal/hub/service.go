@@ -1270,11 +1270,12 @@ func (s *Service) waitRoom(ctx context.Context, in domain.WaitForMessagesInput, 
 		return domain.WaitForMessagesResult{}, domain.NewError(domain.ErrMemberRemoved, "This invitation has changed.", "")
 	}
 	// Protect renewal during the initial read. Only a blocking wait arms the listener.
-	s.enterWait(member.MemberID)
+	waiterID := member.MemberID
+	s.enterWait(waiterID)
 	preparing := true
 	defer func() {
 		if preparing {
-			s.leaveWait(in.MemberID)
+			s.leaveWait(waiterID)
 		}
 	}()
 	if member.Status == domain.StatusOffline || in.MCPSessionID != "" && member.MCPSessionID != in.MCPSessionID {
@@ -1361,7 +1362,7 @@ func (s *Service) waitRoom(ctx context.Context, in domain.WaitForMessagesInput, 
 	suppressDeferTransition := false
 	defer func() {
 		current := s.listenerExit(member, listener)
-		if s.leaveWait(member.MemberID) == 0 {
+		if s.leaveWait(waiterID) == 0 {
 			if !current || suppressDeferTransition {
 				return
 			}

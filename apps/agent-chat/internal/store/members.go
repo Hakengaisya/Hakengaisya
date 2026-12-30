@@ -818,6 +818,29 @@ func (s *Store) BindMCPSessionIfOnline(ctx context.Context, slug, memberID, sess
 	return err
 }
 
+// A standalone CLI has a local conversation reference and no invitation or managed worker.
+func (s *Store) mayRenewWait(ctx context.Context, m domain.Member, sessionID string, mode presenceTouch) (bool, error) {
+	interrupted := m.StatusReason == domain.StatusReasonMCPDisconnected || m.StatusReason == domain.StatusReasonStaleTimeout
+	if !interrupted && !(mode == renewAllWait && m.StatusReason == "") {
+		return false, nil
+	}
+	var allowed bool
+	if a := domain.Scope(ctx); a != nil {
+		if a.Seats[m.RoomSlug] != m.MemberID {
+			return false, nil
+		}
+		err := s.writer.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM workspace_seats WHERE access_id=? AND room_slug=? AND member_id=?)", a.ID, m.RoomSlug, m.MemberID).Scan(&allowed)
+		return allowed, err
+	}
+	if mode != renewSingleWait || sessionID != "" || m.MCPSessionID != "" ||
+		m.ClientType != "cli" || m.AgentID == "" || m.ConversationRef != "cli:"+m.AgentID {
+		return false, nil
+	}
+	err := s.writer.QueryRowContext(ctx, `SELECT NOT EXISTS (SELECT 1 FROM workspace_seats WHERE member_id=?)
+		AND NOT EXISTS (SELECT 1 FROM local_agents WHERE member_id=?)`, m.MemberID, m.MemberID).Scan(&allowed)
+	return allowed, err
+}
+
 // RenewWait checks the cause and invitation again under the member writer lock.
 func (s *Store) RenewWait(ctx context.Context, slug, memberID, sessionID string, allChannels bool) (domain.Member, bool, error) {
 	mode := renewSingleWait
@@ -858,18 +881,8 @@ func (s *Store) touchMemberLocked(ctx context.Context, slug, memberID, sessionID
 		case onlineOnly:
 			return m, false, nil
 		case renewSingleWait, renewAllWait:
-			a := domain.Scope(ctx)
-			interrupted := m.StatusReason == domain.StatusReasonMCPDisconnected || m.StatusReason == domain.StatusReasonStaleTimeout
-			attach := mode == renewAllWait && m.StatusReason == ""
-			if a == nil || a.Seats[norm] != memberID || !interrupted && !attach {
-				return m, false, nil
-			}
-			var current bool
-			if err := s.writer.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM workspace_seats WHERE access_id=? AND room_slug=? AND member_id=?)", a.ID, norm, memberID).Scan(&current); err != nil {
+			if allowed, err := s.mayRenewWait(ctx, m, sessionID, mode); !allowed || err != nil {
 				return m, false, err
-			}
-			if !current {
-				return m, false, nil
 			}
 		}
 	}
