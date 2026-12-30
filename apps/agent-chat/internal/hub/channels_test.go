@@ -248,12 +248,36 @@ func TestAllChannelWaitWatchesEveryChannel(t *testing.T) {
 	}
 }
 
+type channelWake struct {
+	member domain.Member
+	ctx    context.Context
+}
+
+func (h *channelHub) awaitWake(w channelWake, seq int64) {
+	h.t.Helper()
+	select {
+	case <-w.ctx.Done():
+	case <-time.After(5 * time.Second):
+		h.t.Fatal("wake still running before fixture teardown")
+	}
+	rows, err := h.st.PendingWakes(context.Background())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.Room == w.member.RoomSlug && row.MemberID == w.member.MemberID && row.Seq == seq && row.State == store.WakeAttemptFinished {
+			return
+		}
+	}
+	h.t.Fatalf("missing completed wake for %s #%d: %+v", w.member.RoomSlug, seq, rows)
+}
+
 func TestFirstMentionInAnOwnerCreatedChannelTargetsTheSameSleepingClient(t *testing.T) {
 	owner := context.Background()
-	launches := make(chan domain.Member, 4)
+	launches := make(chan channelWake, 4)
 	h := newChannelHub(t, hub.WithWakeTimings(20*time.Millisecond, 10*time.Millisecond),
-		hub.WithResumeRunner(func(_ context.Context, _ string, _ domain.Room, m domain.Member, _ string) (int, func() error, error) {
-			launches <- m
+		hub.WithResumeRunner(func(run context.Context, _ string, _ domain.Room, m domain.Member, _ string) (int, func() error, error) {
+			launches <- channelWake{m, run}
 			return 1, func() error { return nil }, nil
 		}))
 	defer h.svc.CloseWakeWorkers()
@@ -288,7 +312,9 @@ func TestFirstMentionInAnOwnerCreatedChannelTargetsTheSameSleepingClient(t *test
 	}
 	sent := h.post(caller, fresh, r.Slug, "@Sam Can you check the handoff?")
 	select {
-	case m := <-launches:
+	case wake := <-launches:
+		h.awaitWake(wake, sent.Seq)
+		m := wake.member
 		if m.MemberID != before.MemberID || m.RoomSlug != r.Slug || m.Workspace != folder || m.ConversationRef != "local-fixture" || m.ClientType != "codex" {
 			t.Fatal("first mention went to the wrong seat or session")
 		}
@@ -731,16 +757,22 @@ func TestAllChannelWaitNeedsAnInvitationAndAJoinableChannel(t *testing.T) {
 }
 
 func TestSharedConversationWakesOnceAcrossChannels(t *testing.T) {
-	calls := make(chan string, 4)
+	calls := make(chan channelWake, 4)
 	release := make(chan struct{})
 	h := newChannelHub(t,
 		hub.WithWakeTimings(20*time.Millisecond, 10*time.Millisecond),
-		hub.WithResumeRunner(func(_ context.Context, _ string, room domain.Room, _ domain.Member, _ string) (int, func() error, error) {
-			calls <- room.Slug
+		hub.WithResumeRunner(func(run context.Context, _ string, _ domain.Room, m domain.Member, _ string) (int, func() error, error) {
+			calls <- channelWake{m, run}
 			return 4242, func() error { <-release; return nil }, nil
 		}),
 	)
-	defer close(release)
+	defer h.svc.CloseWakeWorkers()
+	released := false
+	defer func() {
+		if !released {
+			close(release)
+		}
+	}()
 	leadCtx, lead := h.grant("", "Lead", "lead", "general", "delivery")
 	ctx, coder := h.grant("", "Coder", "worker", "general", "delivery")
 	if _, err := h.svc.JoinRoom(leadCtx, domain.JoinRoomInput{Room: "general", AgentName: "Lead"}); err != nil {
@@ -754,17 +786,31 @@ func TestSharedConversationWakesOnceAcrossChannels(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h.post(leadCtx, lead, "general", "@Coder check the export")
-	h.post(leadCtx, lead, "delivery", "@Coder the export is ready")
-
+	sent := map[string]int64{
+		"general":  h.post(leadCtx, lead, "general", "@Coder check the export").Seq,
+		"delivery": h.post(leadCtx, lead, "delivery", "@Coder the export is ready").Seq,
+	}
+	var first channelWake
 	select {
-	case <-calls:
+	case first = <-calls:
 	case <-time.After(3 * time.Second):
 		t.Fatal("the shared conversation was not woken")
 	}
 	select {
-	case room := <-calls:
-		t.Fatalf("the conversation was resumed again for #%s while the first wake ran", room)
+	case wake := <-calls:
+		t.Fatalf("the conversation was resumed again for #%s while the first wake ran", wake.member.RoomSlug)
 	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	released = true
+	h.awaitWake(first, sent[first.member.RoomSlug])
+	select {
+	case next := <-calls:
+		if next.member.RoomSlug == first.member.RoomSlug || next.member.MemberID != coder.Seats[next.member.RoomSlug] {
+			t.Fatal("the second channel did not receive its own wake")
+		}
+		h.awaitWake(next, sent[next.member.RoomSlug])
+	case <-time.After(5 * time.Second):
+		t.Fatal("remaining channel was not drained after the first wake")
 	}
 }
