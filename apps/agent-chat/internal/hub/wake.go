@@ -508,6 +508,16 @@ func messageMatchesWakeTarget(msg domain.Message, m domain.Member) bool {
 	return domain.MessageWakesMember(msg, m)
 }
 
+func checkWakeSeat(member domain.Member) error {
+	if member.Removed {
+		return domain.NewError(domain.ErrMemberRemoved, "member has been removed from room", "")
+	}
+	if member.StatusReason == domain.StatusReasonAccessRevoked {
+		return domain.NewError(domain.ErrMemberRemoved, "Access was revoked. Complete the handoff in Work.", "")
+	}
+	return nil
+}
+
 // WakeMember explicitly triggers a post-turn session resume for an AI member right now.
 func (s *Service) WakeMember(ctx context.Context, in domain.WakeMemberInput) (domain.WakeMemberResult, error) {
 	room, err := s.store.GetRoom(ctx, in.Room)
@@ -525,8 +535,8 @@ func (s *Service) WakeMember(ctx context.Context, in domain.WakeMemberInput) (do
 	if err != nil {
 		return domain.WakeMemberResult{}, err
 	}
-	if member.Removed {
-		return domain.WakeMemberResult{}, domain.NewError(domain.ErrMemberRemoved, "member has been removed from room", "")
+	if err := checkWakeSeat(member); err != nil {
+		return domain.WakeMemberResult{}, err
 	}
 	if member.IsHuman {
 		return domain.WakeMemberResult{}, domain.NewError(domain.ErrInvalidArgument, "cannot auto-resume a human participant", "")
@@ -835,6 +845,23 @@ func (s *Service) launchResume(ctx context.Context, room domain.Room, member dom
 				return domain.WakeMemberResult{}, err
 			}
 			return domain.WakeMemberResult{MemberID: member.MemberID, DisplayName: member.DisplayName, Status: "skipped", Reason: "The notice changed, was already attempted or is no longer eligible."}, nil
+		}
+	} else if !opts.initial {
+		// Manual wakes without a notice have no transactional claim to check the binding.
+		current, err := s.store.GetMember(ctx, room.Slug, member.MemberID)
+		if err == nil {
+			err = checkWakeSeat(current)
+		}
+		if err == nil && (current.ClientType != member.ClientType || current.ConversationRef != member.ConversationRef ||
+			current.Workspace != member.Workspace || current.Muted || current.IsHuman ||
+			!opts.force && current.Status == domain.StatusOffline) {
+			err = domain.NewError(domain.ErrRoomMismatch, "The session changed. Check the current seat.", "")
+		}
+		if err != nil {
+			s.wakeMu.Lock()
+			delete(s.wakeInFlight, lockKey)
+			s.wakeMu.Unlock()
+			return domain.WakeMemberResult{}, err
 		}
 	}
 	note.Attempt = wakeID

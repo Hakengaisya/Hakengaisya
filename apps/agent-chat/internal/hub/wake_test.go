@@ -283,6 +283,77 @@ func TestWakeMemberDesktopPreflightAndWakeFailedEvent(t *testing.T) {
 	}
 }
 
+func TestForceWakeHonorsRevocationDuringWorkHandoff(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenWorkspace(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	starts := 0
+	svc := NewService(st, WithResumeRunner(func(context.Context, string, domain.Room, domain.Member, string) (int, func() error, error) {
+		starts++
+		return 0, nil, errors.New("test runner reached")
+	}))
+	t.Cleanup(svc.CloseWakeWorkers)
+	join := func(name, ref string) (string, domain.JoinRoomResult) {
+		t.Helper()
+		key, err := svc.SaveAccess(ctx, "", domain.Access{ServerID: "home", Name: name, Role: "lead", Channels: []string{"general"}}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		grant, err := svc.ResolveAccess(ctx, domain.KeyHash(key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		who := domain.WithAccess(ctx, grant)
+		res, err := svc.JoinRoom(who, domain.JoinRoomInput{Room: "general", AgentName: name, ClientType: "codex", MCPSessionID: name, ConversationRef: ref})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return grant.ID, res
+	}
+	id, holder := join("Director", "10000000-aaaa-bbbb-cccc-000000000001")
+	_, other := join("Colleague", "10000000-aaaa-bbbb-cccc-000000000002")
+	if _, err := svc.CompanyAction(ctx, "general", "", "", true, json.RawMessage(`{"op":"open","title":"Proof","member":"`+holder.Member.MemberID+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SaveAccess(ctx, id, domain.Access{}, true); err != nil {
+		t.Fatal(err)
+	}
+	wake := domain.WakeMemberInput{Room: "general", MemberID: holder.Member.MemberID, Force: true}
+	removed := func(err error) bool {
+		de, ok := domain.AsError(err)
+		return ok && de.Code == domain.ErrMemberRemoved
+	}
+	if r, err := svc.WakeMember(ctx, wake); !removed(err) || r.Woken || r.Pending || starts != 0 {
+		t.Fatalf("forced wake reached revoked seat: %+v %v, starts=%d", r, err, starts)
+	}
+	for _, force := range []bool{true, false} {
+		if r, err := svc.launchMemberResume(ctx, holder.Room, holder.Member, nil, "stale", force); !removed(err) || r.Woken || starts != 0 {
+			t.Fatalf("stale snapshot reached runner: %+v %v, starts=%d", r, err, starts)
+		}
+	}
+	svc.wakeMu.Lock()
+	locks := len(svc.wakeInFlight)
+	svc.wakeMu.Unlock()
+	if locks != 0 {
+		t.Fatal("rejected wake retained the session lock")
+	}
+	changed := other.Member
+	changed.ConversationRef = holder.Member.ConversationRef
+	if r, err := svc.launchMemberResume(ctx, other.Room, changed, nil, "stale", true); err == nil || r.Woken || starts != 0 {
+		t.Fatalf("changed binding reached runner: %+v %v, starts=%d", r, err, starts)
+	}
+	wake.MemberID = other.Member.MemberID
+	if _, err := svc.SetStatus(ctx, wake.Room, wake.MemberID, domain.StatusOffline); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.WakeMember(ctx, wake); err == nil || err.Error() != "test runner reached" || starts != 1 {
+		t.Fatalf("ordinary force wake: %v, starts=%d", err, starts)
+	}
+}
+
 func TestOfflineDisconnectsWaitersAndBlocksAutoWake(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "offline.db")
