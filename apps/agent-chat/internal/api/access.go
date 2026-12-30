@@ -67,14 +67,29 @@ func (h *Handlers) SaveAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in domain.Access
-	revoke := r.Method == "DELETE"
-	if !revoke {
-		if err := decodeJSON(r, &in); err != nil {
+	if r.Method == "DELETE" {
+		id := r.PathValue("id")
+		preview, err := h.svc.PreviewDismissal(r.Context(), "", id)
+		if err != nil {
 			writeDomainError(w, err)
 			return
 		}
+		req := domain.DismissalRequest{Server: preview.Server, Invitation: id}
+		for _, row := range preview.Seats {
+			req.Selected = append(req.Selected, domain.DismissalSelection{Member: row.Member, Stamp: row.Stamp})
+		}
+		if err = h.svc.Dismiss(r.Context(), req); err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]string{"token": ""})
+		return
 	}
-	key, handoffs, err := h.svc.SaveAccessWithHandoffs(r.Context(), r.PathValue("id"), in, revoke)
+	if err := decodeJSON(r, &in); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	key, handoffs, err := h.svc.SaveAccessWithHandoffs(r.Context(), r.PathValue("id"), in, false)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -84,6 +99,35 @@ func (h *Handlers) SaveAccess(w http.ResponseWriter, r *http.Request) {
 		Token        string   `json:"token"`
 		HandoffRooms []string `json:"handoff_rooms,omitempty"`
 	}{key, handoffs})
+}
+
+func (h *Handlers) Dismissal(w http.ResponseWriter, r *http.Request) {
+	if !h.meta.TokenRequired || h.meta.AllowNonLoopback || r.Context().Value(ownerContextKey{}) != true || !localBoardRequest(r, false) {
+		denied(w)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodGet {
+		view, err := h.svc.PreviewDismissal(r.Context(), r.URL.Query().Get("server"), r.URL.Query().Get("invitation"))
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		writeJSON(w, 200, view)
+		return
+	}
+	var input domain.DismissalRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF || input.Server == "" || input.Selected == nil {
+		writeAPIError(w, 400, "INVALID_ARGUMENT", "Select a current preview.", "")
+		return
+	}
+	if err := h.svc.Dismiss(r.Context(), input); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]int{"released": len(input.Selected)})
 }
 
 func (h *Handlers) SaveGroup(w http.ResponseWriter, r *http.Request) {

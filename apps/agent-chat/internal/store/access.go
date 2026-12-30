@@ -366,10 +366,7 @@ func (s *Store) SaveAccessChanges(ctx context.Context, id string, in domain.Acce
 		changed = append(changed, slug)
 	}
 	if revoke {
-		if _, err = tx.ExecContext(ctx, "UPDATE workspace_groups SET revision=revision+1 WHERE id IN (SELECT group_id FROM workspace_group_access WHERE access_id=?)", id); err != nil {
-			return "", nil, err
-		}
-		if _, err = tx.ExecContext(ctx, "DELETE FROM workspace_access WHERE id=?", id); err != nil {
+		if err = revokeInvitation(ctx, tx, id); err != nil {
 			return "", nil, err
 		}
 	}
@@ -380,6 +377,14 @@ func (s *Store) SaveAccessChanges(ctx context.Context, id string, in domain.Acce
 	slices.Sort(changes.HandoffRooms)
 	changes.Rooms = changed
 	return token, changes, nil
+}
+
+func revokeInvitation(ctx context.Context, tx *sql.Tx, id string) error {
+	if _, err := tx.ExecContext(ctx, "UPDATE workspace_groups SET revision=revision+1 WHERE id IN (SELECT group_id FROM workspace_group_access WHERE access_id=?)", id); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "DELETE FROM workspace_access WHERE id=?", id)
+	return err
 }
 
 // bindOnce runs inside the join transaction. It keeps a reported client binding only while the

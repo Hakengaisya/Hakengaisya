@@ -202,7 +202,7 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
         <Dialog title={active.display_name} close={() => select("")}>
           <div className="ws-fields">
             <strong>Access revoked</strong>
-            <p>Open Work to replace this member or release their position. The last handoff frees their seat and keeps the original task history.</p>
+            <p>Open Member access → Review former seats to release this seat. Original task history stays with the employee.</p>
             <footer><button type="button" className="secondary" onClick={() => select("")}>Close</button></footer>
           </div>
         </Dialog>

@@ -36,6 +36,7 @@ import {
   X,
 } from "lucide-react";
 import { ServerButton } from "./ServerButton";
+import { Dismissal } from "./Dismissal";
 import { activity, activityLabels, compactCount } from "../serverActivity";
 import { AccessGroups, Badges, GroupDetails, GroupPicker, WorkRoles, type GroupEdit } from "./AccessGroups";
 import { api, request, setStoredToken } from "../api/client";
@@ -968,8 +969,8 @@ export function Editor({
   );
   const [busy, pending] = useState(false);
   const [error, report] = useState("");
-  const [confirm, setConfirm] = useState(false);
-  const [handoff, setHandoff] = useState<{ revoked: boolean; rooms: string[] }>();
+  const [dismissal, setDismissal] = useState(false);
+  const [handoff, setHandoff] = useState<{ rooms: string[] }>();
   const [removal, setRemoval] = useState<RemovalPreview>();
   const [confirmation, typeConfirmation] = useState("");
   const [key, issued] = useState("");
@@ -1053,8 +1054,8 @@ export function Editor({
     changeFeeds(async () => {
       for (const feed of ownFeeds) await api.updateRoom(feed.slug, { archived: true });
     });
-  async function save(data: FormData, revoke = false) {
-    if (busy || (invite && !revoke && preview.stale)) return;
+  async function save(data: FormData) {
+    if (busy || (invite && preview.stale)) return;
     report("");
     pending(true);
     try {
@@ -1077,10 +1078,8 @@ export function Editor({
         const result = await request<{ token: string; handoff_rooms?: string[] }>(
           "/api/v1/access" + (person ? "/" + person.id : ""),
           {
-            method: revoke ? "DELETE" : person ? "PATCH" : "POST",
-            body: revoke
-              ? undefined
-              : JSON.stringify({
+            method: person ? "PATCH" : "POST",
+            body: JSON.stringify({
                   name, role, server_id: server.id, channels: picked.map((r) => r.slug),
                   group_changes: groupEdits,
                 }),
@@ -1092,7 +1091,7 @@ export function Editor({
           return;
         }
         if (person && result.handoff_rooms?.length) {
-          setHandoff({ revoked: revoke, rooms: result.handoff_rooms });
+          setHandoff({ rooms: result.handoff_rooms });
           await refresh();
           return;
         }
@@ -1113,7 +1112,7 @@ export function Editor({
           let needsHandoff = false;
           await api.updateRoom(room.slug, { ...base, channel, follow_server: usesChatBudget && inherit }, rooms => {
             needsHandoff = true;
-            setHandoff({revoked:false,rooms});
+            setHandoff({rooms});
           });
           if (needsHandoff) {
             await refresh();
@@ -1135,7 +1134,7 @@ export function Editor({
         }
       }
       await refresh(target);
-      if (panel === "member" && list) showList(revoke ? "Invitation revoked" : "Changes saved");
+      if (panel === "member" && list) showList("Changes saved");
       else close();
     } catch (e) {
       report(e instanceof Error ? e.message : "Unable to save changes.");
@@ -1176,11 +1175,20 @@ export function Editor({
       />
     </label>
   );
+  if (dismissal && !self && (panel === "access" || (person && panel === "member"))) {
+    return <Dismissal key={server.id} server={server.id} invitation={person?.id}
+      cancel={() => setDismissal(false)} saved={() => {
+        setDismissal(false);
+        void refresh();
+        if (person) showList("Employee dismissed");
+        else present("access",undefined,undefined,{top:0,index:0,notice:"Selected seats released"});
+      }}/>;
+  }
   if (handoff && !self && (edit || (panel === "member" && person))) {
-    const done = () => edit ? close() : showList(handoff.revoked ? "Invitation revoked" : "Changes saved");
+    const done = () => edit ? close() : showList("Changes saved");
     return <Dialog title="Work handoff needed" close={done}>
       <div className="ws-fields">
-        <strong>{edit ? "Channel permissions updated" : <>{handoff.revoked ? "Invitation revoked" : "Channel access removed"} · {person && personName(person)}</>}</strong>
+        <strong>{edit ? "Channel permissions updated" : <>Channel access removed · {person && personName(person)}</>}</strong>
         <p>{edit ? "Some members lost access while holding Work positions. Their conversations stay reserved until their last positions are reassigned or released."
           : "Access ended. The previous conversation stays reserved until its last Work position is reassigned or released."}</p>
         <div className="access-list" aria-label="Channels awaiting handoff">
@@ -1291,6 +1299,7 @@ export function Editor({
           {list?.notice && !people.some((p) => p.id === list.id) && (
             <span role="status" className="access-saved"><Check size={14} />{list.notice}</span>
           )}
+          <button type="button" className="secondary" onClick={()=>setDismissal(true)}>Review former seats</button>
           <footer className="group-nav">
             <button className="secondary" onClick={() => drillDown("groups")}>
               <ShieldCheck />
@@ -1701,9 +1710,10 @@ export function Editor({
                 <button
                   className="danger"
                   type="button"
-                  onClick={() => (confirm ? void save(new FormData(), true) : setConfirm(true))}
+                  disabled={busy}
+                  onClick={() => setDismissal(true)}
                 >
-                  {confirm ? "Confirm revocation for all channels" : "Revoke access"}
+                  Dismiss employee…
                 </button>
               )}
               {!person && (

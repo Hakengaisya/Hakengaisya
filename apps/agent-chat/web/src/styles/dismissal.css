@@ -1,0 +1,22 @@
+.ws-dialog:has(.dismissal) { width: min(540px,calc(100vw - 28px)); }
+.dismissal { overflow-wrap: anywhere; }
+.dismissal .dismissal-intro { display: flex; gap: 12px; align-items: flex-start; }
+.dismissal-intro > span { background: var(--signal-accent-soft); color: var(--signal-accent); padding: 9px; border-radius: 9px; display: flex; flex: none; }
+.dismissal strong { font-size: 14px; line-height: 1.5; color: var(--ink-primary); }
+.dismissal .dismissal-intro p { margin-top: 3px; }
+.dismissal .dismissal-list { display: grid; gap: 10px; overflow-y: auto; max-height: min(46vh,480px); min-height: 110px; }
+.dismissal-list section { padding: 14px; display: grid; gap: 10px; border: 1px solid var(--hairline-strong); border-radius: 10px; background: var(--room-surface); }
+.dismissal-list section > span, .dismissal-check span { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 10px; }
+.dismissal-list section[data-active="false"] select { opacity: .6; }
+.dismissal-list section > label:not(.dismissal-check) { color: var(--ink-secondary); font-size: 12px; }
+.dismissal-list .dismissal-check { flex-direction:row; align-items:center; gap:10px; cursor:pointer; }
+.dismissal-check input { width:17px; height:17px; accent-color: var(--signal-accent); flex:none; }
+.dismissal-check span { flex: 1; min-width: 0; }
+.dismissal .dismissal-stop { display:flex; gap:6px; align-items:center; color:var(--gold); }
+.dismissal-summary { display:grid; grid-template-columns: auto 1fr; gap: 4px 8px; color:var(--ink-secondary); font-size:13px; }
+.dismissal-summary svg { color:var(--signal-accent); }
+.dismissal-summary p { grid-column:2; }
+.dismissal .danger { display:inline-flex; gap:6px; align-items:center; }
+.dismissal select:focus-visible, .dismissal button:focus-visible, .dismissal input:focus-visible { outline:2px solid var(--signal-accent); outline-offset:2px; }
+@media(max-height:620px) { .dismissal .dismissal-list { max-height:none; overflow:visible; } }
+@media(max-width:480px) { .dismissal-list section { padding:12px; } .dismissal footer { flex-wrap:wrap; } }

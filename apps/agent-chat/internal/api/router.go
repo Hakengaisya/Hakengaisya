@@ -50,6 +50,8 @@ func NewRouter(svc *hub.Service, mcp *mcpserver.Server, meta ServerMeta, sec Sec
 	mux.HandleFunc("POST /api/v1/groups", h.SaveGroup)
 	mux.HandleFunc("PATCH /api/v1/groups/{id}", h.SaveGroup)
 	mux.HandleFunc("DELETE /api/v1/groups/{id}", h.SaveGroup)
+	mux.HandleFunc("GET /api/v1/dismissal", ownerOnly(h.Dismissal))
+	mux.HandleFunc("POST /api/v1/dismissal", ownerOnly(h.Dismissal))
 	mux.HandleFunc("POST /api/v1/access", h.SaveAccess)
 	mux.HandleFunc("PATCH /api/v1/access/{id}", h.SaveAccess)
 	mux.HandleFunc("DELETE /api/v1/access/{id}", h.SaveAccess)

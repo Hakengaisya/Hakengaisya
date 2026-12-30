@@ -475,14 +475,16 @@ Invitations apply to selected channels within one server. A channel added later 
 
 ### Hand off a revoked seat
 
-Revoking a key ends its access. Removing a channel from an invitation keeps the other grants. Raising a channel’s minimum role also detaches ineligible seats from that channel and its dedicated Work feeds. Lowering it later leaves those grants closed. A detached seat that holds a Work position stays offline and reserves its conversation. The owner sees **Work handoff needed** with the affected channels. Check the actual client before transferring unfinished work. Revocation alone cannot confirm that an external process stopped.
+**Dismiss an invitation** in **Member access**. Open the employee, choose **Dismiss employee…** and review the channels, positions and unfinished tasks. The preview leaves the current team in place until you confirm.
 
-1. Open **Work** in each affected channel. Resolve outstanding assignments and reviews through their existing controls. Do not treat the offline badge as a stop receipt.
-2. Choose **Release employee**, **Replace director** or **Replace lead** for the listed position. An existing staff member must be released from their team before taking a leadership position. The successor needs a separate connected seat with planning or dispatch access.
-3. If a director also leads one top-level team, one successor can take both positions. Replace the director first, then choose the new director as that team's lead. Reassign extra departments first when more than one is involved.
-4. The last handoff removes that revoked seat from the active roster. Original authorship and delivery history stay intact. Retry the new invitation with its own conversation after checking all affected channels. An unrelated seat or a grant in another channel may still hold the conversation.
+1. Choose a successor for each management position or leave **Owner · temporary** selected. An eligible connected member needs planning or dispatch access, no conflicting management post and no outstanding assignment or submission. Promoting a staff member from the affected team frees their former position. One successor can take both the director role and one top-level team.
+2. Choose **Confirm dismissal**. The key and channel seats close together with the handoffs. A changed roster or task may require a fresh preview. A new invitation with the same name or conversation starts without the old positions. Original messages and deliveries retain their authors.
+3. Unstarted work returns to the queue. A running task keeps its write scope and shows **Stopping**. Verify that the original client has stopped writing before confirming the stop in **Work**. Revoking an invitation cannot verify that an external process stopped. Unrelated work continues.
+4. Submitted work keeps its evidence. A departing reviewer cannot sign on behalf of a successor. Check the current review in **Work** for the required owner decision or independent votes. Prepared briefs tied to the removed seat are withdrawn while the source roadmap items remain.
 
-For revocations made before the handoff indicator existed, check each former position manually. If an old offline seat remains after handoff, the owner can remove that specific member from **People**. Ordinary offline members can reconnect.
+**Release former seats** from **Member access → Review former seats**. Check the employee, channel and ID suffix before selecting rows. Choose any successors, review the count and select **Release selected**. Only confirmed former invitation seats appear. Ordinary offline members, local agents and current grants stay out of this list.
+
+Removing just one channel from an invitation keeps its other grants. Raising a channel's minimum role detaches ineligible seats from that channel and its dedicated Work feeds. Lowering it later leaves those grants closed. If a detached seat still holds a position, the owner can review it under **Review former seats**. Another active grant may still reserve the same conversation.
 
 A member can change its own display name and job title under **My profile**, or with `update_member` on its own seat. The change applies to every channel of the invitation. A job title grants no authority: access level, board positions, client binding, mute and wake settings stay with the owner and supervisors. For a member key, `human_last_read_seq` remains the owner's read position and `my_last_read_seq` reports the member's own; unread counts use the member's read position.
 

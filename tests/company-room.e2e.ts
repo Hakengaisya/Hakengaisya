@@ -956,12 +956,13 @@ test('server work history preserves scoped employee and team notes through rewor
   assert.equal(retained.notes?.[1].trial?.outcome, 'verified');
 });
 
-test('revocation keeps the director seat only until its last position is handed over', async (t) => {
+test('dismissal promotes a chosen teammate for both roles and frees the previous conversation', async (t) => {
   const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-revocation-')), 'project.db');
   let hub = await launch(db);
   t.after(() => hub.stop());
   const old = await hub.invite('Dev lead');
   const next = await hub.invite('Successor');
+  const employee = await hub.invite('Contributor', 'worker');
   const { self } = await hub.request<{ self: { id: string } }>(
     'directory',
     'GET',
@@ -970,90 +971,238 @@ test('revocation keeps the director seat only until its last position is handed 
   );
   await old.act({ op: 'open', title: 'Prepare proofs' });
   const team = (
-    await old.act({ op: 'department', title: 'Print', member: old.member, capacity: 1 })
+    await old.act({ op: 'department', title: 'Print', member: old.member, capacity: 2 })
   ).board.departments[0].id;
   await hub.owner({ op: 'staff', department: team, member: next.member });
-  const oldSeat = async () => {
-    const { members } = await hub.request<{
-      members: { member_id: string; status: string; status_reason?: string }[];
-    }>('rooms/general/members');
-    return members.find((m) => m.member_id === old.member);
+  const endpoint = `dismissal?server=home&invitation=${self.id}`;
+  const header = 'X-Hakengaisya-Owner',
+    owner = 'local-company-owner';
+  type Row = {
+    room: string;
+    member: string;
+    stamp: string;
+    positions?: { id: string; candidates?: { id: string }[] }[];
   };
-  const released = await hub.request<{ handoff_rooms?: string[] }>(`access/${self.id}`, 'DELETE');
-  assert.deepEqual(released.handoff_rooms, ['general']);
-  assert.doesNotMatch(JSON.stringify(released), /context-Dev lead|member_id|conversation_ref/);
-  assert.equal((await oldSeat())?.status_reason, 'access_revoked');
-  await assert.rejects(old.inbox());
-  const { token } = await hub.request<{ token: string }>('access', 'POST', {
-    role: 'lead',
-    channels: ['general'],
-    server_id: 'home',
-    name: 'Dev lead',
-  });
-  const rejoin = () => hub.join('Dev lead', token);
-  await assert.rejects(rejoin(), /hand off|handoff/i);
-  await assert.rejects(
-    hub.owner({ op: 'director', member: next.member, previous: old.member }),
-    /reporting line/,
+  const preview = () => hub.request<{ seats: Row[] }>(endpoint, 'GET', undefined, owner, header);
+  const before = await preview();
+  const principal = before.seats.find((r) => r.room === 'general');
+  assert.deepEqual(
+    principal?.positions?.map((p) => p.id),
+    ['director', team],
   );
-  await hub.owner({ op: 'release', department: team, member: next.member });
-  await hub.owner({ op: 'director', member: next.member, previous: old.member });
-  assert.equal((await oldSeat())?.status, 'offline');
+  assert.ok(principal?.positions?.every((p) => p.candidates?.some((c) => c.id === next.member)));
+  assert.doesNotMatch(
+    JSON.stringify(before),
+    /context-Dev lead|conversation_ref|workspace|mcp_session|hkw_/i,
+  );
+  const apply = (selected: object[], key = owner) =>
+    hub.request(
+      'dismissal',
+      'POST',
+      { server: 'home', invitation: self.id, selected },
+      key,
+      header,
+    );
+  const choose = (items: Row[], to: string) =>
+    items.map(({ member, stamp, room }) => ({
+      member,
+      stamp,
+      successors: room === 'general' ? { director: to, [team]: to } : {},
+    }));
+  await assert.rejects(hub.request(endpoint, 'GET', undefined, next.token, header), /FORBIDDEN/);
+  await assert.rejects(apply(choose(before.seats, next.member), next.token), /FORBIDDEN/);
+  await assert.rejects(apply(choose(before.seats, employee.member)));
+  await assert.rejects(apply(choose(before.seats.slice(1), next.member)));
+  await assert.rejects(hub.owner({ op: 'dismiss', member: old.member }), /preview/);
+  await hub.owner({ op: 'staff', member: employee.member, department: team });
+  await assert.rejects(apply(choose(before.seats, next.member)), /changed/);
+  assert.equal((await hub.owner()).board.director, old.member);
+  const current = await preview();
+  const selected = choose(current.seats, next.member);
+  const outcomes = await Promise.allSettled([apply(selected), apply(selected)]);
+  assert.equal(outcomes.filter((r) => r.status === 'fulfilled').length, 1);
+  await assert.rejects(old.inbox());
   await hub.stop();
   hub = await launch(db);
-  await hub.join('Successor', next.token);
-  await assert.rejects(rejoin(), /hand off|handoff/i);
-  await hub.owner({ op: 'lead', department: team, member: next.member, previous: old.member });
-  assert.equal(await oldSeat(), undefined);
-  const fresh = await rejoin();
-  assert.notEqual(fresh.member, old.member);
   const board = await hub.owner();
   assert.equal(board.board.director, next.member);
   assert.equal(board.board.departments[0].lead, next.member);
-  await assert.rejects(fresh.act(intake), /lead|director/i);
-  const history = await hub.request<{ records: { actor: string }[] }>(
-    'work-history?server_id=home',
+  assert.deepEqual(board.board.departments[0].staff, [employee.member]);
+  const oldRoster = await hub.request<{ members: { member_id: string }[] }>(
+    'rooms/general/members',
   );
+  assert.equal(
+    oldRoster.members.some((m) => m.member_id === old.member),
+    false,
+  );
+  const fresh = await hub.invite('Dev lead');
+  assert.notEqual(fresh.member, old.member);
+  await assert.rejects(fresh.act(intake), /lead|director/i);
+  const history = await hub.request<{
+    records: { actor: string; action: string; worker?: string }[];
+  }>('work-history?server_id=home');
   assert.ok(history.records.some((row) => row.actor === old.member));
+  assert.ok(history.records.some((row) => row.action === 'dismiss' && row.worker === old.member));
 });
 
-test('releasing a revoked staff seat preserves unrelated offline members and prior attribution', async (t) => {
-  const hub = await launch(':memory:');
+test('dismissed workers keep their write locks until a verified stop without pausing other teams', async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'dismissal-stop-')), 'hub.db');
+  let hub = await launch(db);
   t.after(() => hub.stop());
   const { lead, worker, prepare } = await continuationProject(hub);
-  const other = await hub.invite('Offline', 'worker');
-  await other.tool('set_status', { member_id: other.member, status: 'offline' });
+  const other = await hub.invite('Production lead');
+  const another = await hub.invite('Second worker', 'worker');
+  const next = await hub.invite('Available', 'worker');
+  const team = (
+    await lead.act({ op: 'department', member: other.member, title: 'Engineering', capacity: 2 })
+  ).board.departments.at(-1)?.id;
+  assert.ok(team);
+  for (const seat of [another, next])
+    await other.act({ op: 'staff', department: team, member: seat.member });
+  const first = (
+    await lead.act({
+      op: 'create',
+      worker: worker.member,
+      department: prepare.department,
+      title: 'Proof',
+      acceptance: 'Checked',
+      writes: ['index'],
+    })
+  ).receipt?.id;
+  assert.ok(first);
+  const second = (
+    await other.act({
+      op: 'create',
+      department: team,
+      worker: another.member,
+      title: 'Package',
+      acceptance: 'Verified',
+      writes: ['bundle'],
+    })
+  ).receipt?.id;
+  assert.ok(second);
+  await worker.act({ op: 'start', id: first, version: 1 });
+  const control = await another.act({ op: 'start', id: second, version: 1 });
   const dir = await hub.request<{ self: { id: string } }>(
     'directory',
     'GET',
     undefined,
     worker.token,
   );
-  const { department } = prepare;
-  const job = await lead.act({
-    op: 'create',
-    department,
-    worker: worker.member,
-    title: 'Review',
-    acceptance: 'Done',
-    writes: [],
-  });
-  const id = job.receipt?.id;
-  assert.ok(id);
   await hub.request(`access/${dir.self.id}`, 'DELETE');
-  const release = { op: 'release', department, member: worker.member };
-  await assert.rejects(lead.act(release), /transfer/);
-  await hub.owner({ op: 'cancel', id, version: 1, note: 'Scope removed' });
-  const released = await lead.act(release);
-  assert.equal(released.board.jobs.find((job) => job.id === id)?.worker, worker.member);
-  const roster = await hub.request<{ members: { member_id: string; status: string }[] }>(
-    'rooms/general/members',
-  );
+  await assert.rejects(worker.inbox());
+  const locked = (await hub.owner()).board;
+  assert.equal(locked.jobs.find((j) => j.id === first)?.state, 'stopping');
+  assert.equal(locked.jobs.find((j) => j.id === first)?.worker, worker.member);
+  assert.equal(locked.jobs.find((j) => j.id === first)?.stop_receipt, undefined);
+  assert.deepEqual(locked.departments[0].staff, []);
+  assert.deepEqual((await another.inbox()).items[0].dispatch, control.dispatch);
+  const blocked = (
+    await other.act({
+      op: 'create',
+      department: team,
+      title: 'Index changes',
+      acceptance: 'Ready',
+      writes: ['index'],
+    })
+  ).receipt?.id;
+  assert.ok(blocked);
+  await assert.rejects(next.act({ op: 'claim', id: blocked, version: 1 }), /overlap/);
+  await hub.stop();
+  hub = await launch(db);
+  const resumed = await hub.join('Second worker', another.token);
+  assert.deepEqual((await resumed.inbox()).items[0].dispatch, control.dispatch);
+  await assert.rejects(hub.owner({ op: 'stopped', id: first, version: 3, evidence: '' }));
+  const verified = await hub.owner({
+    op: 'stopped',
+    id: first,
+    version: 3,
+    evidence: 'Confirmed process exited and files closed',
+  });
+  const newJob = verified.board.jobs.find((j) => j.supersedes?.id === first);
+  assert.equal(newJob?.state, 'queued');
+  assert.equal(newJob?.worker, '');
+  const ready = await hub.join('Available', next.token);
   assert.equal(
-    roster.members.some((m) => m.member_id === worker.member),
-    false,
+    (await ready.act({ op: 'claim', id: blocked, version: 1 })).receipt?.state,
+    'assigned',
   );
-  assert.equal(roster.members.find((m) => m.member_id === other.member)?.status, 'offline');
+});
+
+test('owner covers open roles and can release only the selected former seats', async (t) => {
+  const h = await launch(':memory:');
+  t.after(() => h.stop());
+  const { lead, worker, prepare } = await continuationProject(h);
+  const off = await h.invite('Ordinary offline', 'worker');
+  await off.tool('set_status', { member_id: off.member, status: 'offline' });
+  const invited = await h.request<{ self: { id: string } }>(
+    'directory',
+    'GET',
+    undefined,
+    lead.token,
+  );
+  await h.request(`access/${invited.self.id}`, 'DELETE');
+  let board = (await h.owner()).board;
+  assert.equal(board.director, 'human_general');
+  assert.equal(board.departments[0].lead, 'human_general');
+  const job = (
+    await h.owner({
+      op: 'create',
+      department: prepare.department,
+      worker: worker.member,
+      writes: [],
+      title: 'Still working',
+      acceptance: 'Fine',
+    })
+  ).receipt?.id;
+  assert.ok(job);
+  await worker.act({ op: 'start', id: job, version: 1 });
+  await worker.act({ op: 'submit', id: job, version: 2, result: 'Proof', evidence: 'ok' });
+  const reviewer = await h.invite('Peer');
+  await reviewer.act({
+    op: 'vote',
+    id: job,
+    version: 3,
+    decision: 'approve',
+    note: 'Reviewed',
+    evidence: 'Checked',
+  });
+  assert.equal((await h.owner()).board.jobs.find((j) => j.id === job)?.state, 'accepted');
+  const old = await h.invite('Spare staff', 'worker');
+  await h.owner({ op: 'capacity', department: prepare.department, capacity: 2 });
+  await h.owner({ op: 'staff', department: prepare.department, member: old.member });
+  await h.request('rooms/general', 'PATCH', {
+    channel: { channel_type: 'discussion', category: 'Team', min_role: 'lead' },
+  });
+  const header = 'X-Hakengaisya-Owner',
+    owner = 'local-company-owner';
+  type Item = { member: string; stamp: string };
+  const inspect = async () =>
+    (await h.request<{ seats: Item[] }>('dismissal?server=home', 'GET', undefined, owner, header))
+      .seats;
+  const view = await inspect();
+  assert.deepEqual(view.map((i) => i.member).sort(), [worker.member, old.member].sort());
+  const row = view.find((i) => i.member === worker.member);
+  assert.ok(row);
+  const apply = (entries: Item[]) =>
+    h.request(
+      'dismissal',
+      'POST',
+      { server: 'home', selected: entries.map(({ member, stamp }) => ({ member, stamp })) },
+      owner,
+      header,
+    );
+  await assert.rejects(apply([]));
+  await assert.rejects(apply([row, row]));
+  await assert.rejects(apply([{ ...row, stamp: 'changed' }]));
+  await apply([row]);
+  assert.deepEqual(
+    (await inspect()).map((i) => i.member),
+    [old.member],
+  );
+  board = (await h.owner()).board;
+  assert.deepEqual(board.departments[0].staff, [old.member]);
+  assert.equal(board.jobs.find((j) => j.id === job)?.worker, worker.member);
 });
 
 test('raising the channel role reports retained staff and leaves eligible invitations intact', async (t) => {
@@ -6462,8 +6611,11 @@ test('invited MCP members retain board roles until the owner revokes channel acc
     headers: { authorization: `Bearer ${staff.token}` },
   });
   assert.equal(res.status, 401);
-  assert.deepEqual((await hub.owner()).board.departments[0].staff, [staff.member]);
-  await lead.act({ op: 'release', department, member: staff.member });
+  assert.deepEqual((await hub.owner()).board.departments[0].staff, []);
+  await assert.rejects(
+    lead.act({ op: 'release', department, member: staff.member }),
+    /not on this team/,
+  );
 });
 
 test('reapplying the same Windows icon preserves the application bytes', {

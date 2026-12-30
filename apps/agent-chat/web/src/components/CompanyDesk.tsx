@@ -99,6 +99,7 @@ interface Task extends ReviewData {
   supersedes?: { id: string; version: number; revision: number };
   superseded_by?: string;
   message_source?: { seq: number };
+  dismissed_worker_name?: string;
   change_request?: { actor: string; revision: number; version: number };
   stop_receipt?: { actor: string; revision: number; evidence: string };
   writes: string[];
@@ -598,7 +599,7 @@ export function CompanyDesk({
   const requiredReview = reviewRequirements(owner, op, draft?.job?.review_policy);
   const myVote = (job?: Task) => job?.review_votes?.find((v) => v.member === actor);
   const peerSignoff = (j: Task) =>
-    j.review_policy?.mode === "cross_review" && board?.director === j.worker;
+    j.review_policy?.mode === "cross_review" && (board?.director === j.worker || j.reviewer === "peer_review");
   const canReview = (id: string) => up(id) && (view?.review_seats?.includes(id) ?? true);
   const staleReturn = op === "return" && (!currentJob || !selectedTeam || currentJob.state !== "review" ||
     currentJob.version !== draft?.job?.version || currentJob.review_revision !== draft.job.review_revision ||
@@ -704,7 +705,7 @@ export function CompanyDesk({
               onClick={() => begin({ op: "lead", team: d })}
             >
               Lead · {name(d.lead)}
-              {up(d.lead) ? "" : " (offline)"}
+              {d.lead === "human_"+room.slug ? " · temporary" : up(d.lead) ? "" : " (offline)"}
             </button>
           </div>
           <button
@@ -836,8 +837,8 @@ export function CompanyDesk({
                 <div>
                   <dt>Assigned to</dt>
                   <dd>
-                    {j.worker ? name(j.worker) : "Unassigned"}
-                    {j.reuse ? " · Same conversation assigned" : ""}
+                    {j.worker ? j.dismissed_worker_name || name(j.worker) : "Unassigned"}
+                    {j.dismissed_worker_name && j.state==="stopping" ? " · Dismissed · Files locked until verified stop" : j.reuse ? " · Same conversation assigned" : ""}
                   </dd>
                 </div>
                 <div>
@@ -1259,7 +1260,7 @@ export function CompanyDesk({
                 onClick={() => begin({ op: "director", member: board.director })}
               >
                 {name(board.director)}
-                {up(board.director) ? "" : " (offline)"}
+                {board.director === "human_"+room.slug ? " · temporary" : up(board.director) ? "" : " (offline)"}
               </button>
               <small>Project director</small>
             </span>
@@ -1283,6 +1284,7 @@ export function CompanyDesk({
           </div>
           {owner && revoked.length > 0 && <section className="company-handoffs" aria-label="Revoked access">
             <strong><ArrowRightLeft size={15} aria-hidden/>Work handoff needed</strong>
+            <p>Open Member access → Review former seats to release selected positions together.</p>
             <p>Access ended. Each conversation stays reserved until its last position is released.</p>
             {revoked.map(({member_id:id}) => {
               const leads = teams.filter(d => d.lead === id);

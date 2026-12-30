@@ -114,7 +114,7 @@ func recordMilestone(ctx context.Context, tx *sql.Tx, room string, actor domain.
 	if r.Task == "" && strings.HasPrefix(c.ID, "D") {
 		r.Department = c.ID
 	}
-	if a.Op == "staff" || a.Op == "release" || a.Op == "department" {
+	if a.Op == "staff" || a.Op == "release" || a.Op == "department" || a.Op == "dismiss" {
 		r.Worker = a.Member
 	}
 	for _, j := range b.Jobs {

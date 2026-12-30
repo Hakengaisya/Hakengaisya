@@ -154,6 +154,7 @@ interface ReviewRecord {
   peer_signoff?: boolean;
 }
 interface Job extends Scope, ReviewState {
+  dismissed_worker_name?: string;
   previous_review_authority?: string;
   review_history?: ReviewRecord[];
   excluded_votes?: ExcludedVote[];
@@ -242,6 +243,8 @@ interface Action {
   spec?: unknown;
 }
 export interface CompanyRequest {
+  /** Internal only. The Hub binds this change to an owner-authorized invitation removal. */
+  dismissal?: { member: string; successors: Record<string, string> };
   /** A prior committed event for this room, sender and request ID. */
   previousFollowUp?: {
     revision: number;
@@ -394,7 +397,10 @@ function competitors(board: Board, job: Job) {
 const panel = 'peer_review';
 
 function panelReview(board: Board, job: Job) {
-  return job.worker === board.director && job.review_policy?.mode === 'cross_review';
+  return (
+    (job.worker === board.director || job.reviewer === panel) &&
+    job.review_policy?.mode === 'cross_review'
+  );
 }
 
 function canVote(board: Board, job: Job, seat: Seat, access: CompanyRequest) {
@@ -475,23 +481,19 @@ function bindPanel(job: Job, run: Run, owner: string) {
 }
 
 function reporting(board: Board) {
-  return createSupervision(
-    board.director,
-    board.departments.flatMap((d) => [
-      ...(d.lead === board.director && !d.parent
-        ? []
-        : [
-            {
-              supervisor_context: d.parent ? department(board, d.parent).lead : board.director,
-              subordinate_context: d.lead,
-            },
-          ]),
-      ...d.staff.map((subordinate_context) => ({
-        supervisor_context: d.lead,
-        subordinate_context,
-      })),
-    ]),
+  // Acting owners can cover several vacancies, including a nested department.
+  const owner = [board.director, ...board.departments.map((d) => d.lead)].find((id) =>
+    id.startsWith('human_'),
   );
+  const lines = board.departments.flatMap((d) => [
+    ...(d.lead === owner || (d.lead === board.director && !d.parent)
+      ? []
+      : [{ supervisor_context: supervisor(board, d), subordinate_context: d.lead }]),
+    ...d.staff.map((subordinate_context) => ({ supervisor_context: d.lead, subordinate_context })),
+  ]);
+  if (owner && board.director !== owner)
+    lines.push({ supervisor_context: owner, subordinate_context: board.director });
+  return createSupervision(owner ?? board.director, lines);
 }
 // A member is free when no live task holds it as worker or as the replacement worker.
 // A submitted version reserves its paths and reviewer, but no longer executes.
@@ -1000,7 +1002,8 @@ export function changeCompany(input: CompanyRequest) {
   const ownerID = `human_${room}`;
   const reviewerFor = (worker: string, policy?: ReviewPolicy) => {
     if (policy?.mode === 'human_only') return ownerID;
-    const id = directSupervisor(reporting(board), worker);
+    const id = worker === board.director ? null : directSupervisor(reporting(board), worker);
+    if (id === ownerID && policy?.mode === 'cross_review') return panel;
     check(id || worker === board.director, 'Missing direct supervisor');
     return id ?? (policy?.mode === 'cross_review' ? panel : ownerID);
   };
@@ -1176,6 +1179,11 @@ export function changeCompany(input: CompanyRequest) {
       !busy(board, s.member_id, binding, job.id),
       'This session is still assigned. Change its current task or wait for release.',
     );
+    const stopping = board.jobs.find(
+      (other) =>
+        other.state === 'stopping' && other.dismissed_worker_name && writesConflict(job, other),
+    );
+    check(!stopping, `Write scope overlaps ${stopping?.id} pending stop confirmation`);
     const conflict = reviewConflict(board, job, s, job.id);
     check(!conflict, `Write scope overlaps ${conflict?.id} under review`);
     check(!namedReviewer(input, job, s), 'A producer cannot review its own work');
@@ -1186,6 +1194,7 @@ export function changeCompany(input: CompanyRequest) {
     delete job.review_revision;
     delete job.signed_by;
     delete job.previous_review_authority;
+    delete job.dismissed_worker_name;
     job.review_bindings = { [job.worker]: peerContext(s) };
     job.binding = binding;
     job.reuse = board.sessions.includes(binding) && !!s.conversation_ref;
@@ -1386,7 +1395,7 @@ export function changeCompany(input: CompanyRequest) {
       board.objective = label(c.title, 'project objective');
     }
     check(human || actor === board.director, 'Ask the director to organize departments first');
-    newTeam(manager(board.director), 'Delivery', 1);
+    newTeam(board.director === ownerID ? ownerID : manager(board.director), 'Delivery', 1);
   }
   check(c.op === 'open' || c.op === 'intake' || board.director, 'Open a project first');
   check(typeof c.op === 'string', 'Supply a company action');
@@ -1638,6 +1647,157 @@ export function changeCompany(input: CompanyRequest) {
       message = `Work registered · ${describe(j)} · Check ${j.acceptance}`;
       break;
     }
+    case 'dismiss': {
+      owner();
+      const removal = input.dismissal;
+      check(
+        removal && !input.runner && actor === ownerID && removal.member === c.member,
+        'Use an owner dismissal preview',
+      );
+      const old = removal.member;
+      const departing = roster.find((m) => m.member_id === old && !m.is_human);
+      check(departing, 'The departing employee changed');
+      const choices = new Map(Object.entries(removal.successors));
+      const posts = new Set(board.departments.filter((d) => d.lead === old).map((d) => d.id));
+      const director = board.director === old;
+      if (director) posts.add('director');
+      const promoted = new Set<string>();
+      for (const [position, id] of choices) {
+        check(
+          posts.has(position) && id !== old && invitedSeat(input, id),
+          'Choose a current successor for this position',
+        );
+        const candidate = seat(manager(id));
+        check(
+          !busy(board, id, context(candidate)) &&
+            !board.jobs.some((j) => j.state === 'review' && j.worker === id),
+          'Choose an employee without outstanding work',
+        );
+        check(
+          !board.departments.some((d) => d.lead === id) && board.director !== id,
+          'Choose an employee without a management position',
+        );
+        check(
+          !board.departments.some((d) => d.staff.includes(id) && !posts.has(d.id)),
+          'Choose an employee in the affected team or an unassigned seat',
+        );
+        check(
+          !promoted.has(id) ||
+            (choices.get('director') === id &&
+              [...choices.values()].filter((v) => v === id).length === 2 &&
+              board.departments.some((d) => !d.parent && choices.get(d.id) === id)),
+          'Only the director may also lead one top-level department',
+        );
+        promoted.add(id);
+      }
+      for (const d of board.departments) {
+        d.staff = d.staff.filter((id) => id !== old && !promoted.has(id));
+        if (d.lead === old) d.lead = choices.get(d.id) ?? ownerID;
+        if (
+          d.capacity_request &&
+          (d.capacity_request.requested_by === old || d.capacity_request.supervisor === old)
+        )
+          resolveCapacity(d, 'superseded');
+        if (posts.has(d.id) || (d.parent ? posts.has(d.parent) : director))
+          d.capacity_revision = revision;
+      }
+      if (director) board.director = choices.get('director') ?? ownerID;
+      const held = [];
+      for (const j of board.jobs) {
+        if (j.worker === old) j.dismissed_worker_name = departing.display_name;
+        if (!live(j)) continue;
+        if (j.replacement?.worker === old) j.replacement.worker = '';
+        if (j.worker === old && j.state === 'working') {
+          j.change_request = { actor: ownerID, revision, version: j.version };
+          j.state = 'stopping';
+          j.version++;
+          if (!j.dispute) {
+            const {
+              department,
+              title,
+              acceptance,
+              writes,
+              requirements,
+              constraints,
+              goal_version,
+              depends_on,
+              review_policy,
+            } = j;
+            j.replacement = {
+              department,
+              title,
+              acceptance,
+              writes,
+              requirements,
+              constraints,
+              goal_version,
+              depends_on,
+              review_policy,
+              worker: '',
+            };
+          }
+        }
+        if (j.worker === old && j.state === 'stopping') {
+          held.push(j.id);
+          if (j.replacement) j.replacement.worker = '';
+        }
+        if (j.worker === old && j.state === 'assigned') {
+          j.version++;
+          j.state = 'queued';
+          j.worker = '';
+          delete j.reviewer;
+          delete j.claim_revision;
+          delete j.binding;
+          delete j.reuse;
+          delete j.review_bindings;
+        }
+        if (j.state === 'review' && j.review_votes?.some((v) => v.member === old)) {
+          excludeVotes(
+            j,
+            j.review_votes.filter((v) => v.member === old),
+            revision,
+          );
+          j.review_revision = revision;
+          j.review_outcome = reviewResult(j);
+        }
+        if (j.reviewer !== old || j.state === 'stopping') continue;
+        // Preserve the delivery and its original journal. A replacement never inherits the vote.
+        const reviewer = j.review_policy?.mode === 'cross_review' ? panel : ownerID;
+        j.previous_review_authority = old;
+        j.reviewer = reviewer;
+        const packet = j.run?.packets.work_delivery;
+        if (j.run && packet?.assignment) {
+          j.run.supervision = createSupervision(reviewer, [
+            { supervisor_context: reviewer, subordinate_context: j.worker },
+          ]);
+          packet.supervisor_context = reviewer;
+          packet.assignment.supervisor_context = reviewer;
+          packet.assignment.reviewer_context = reviewer;
+          if (j.dispatch?.supervision)
+            j.dispatch.supervision = {
+              supervisor_context: reviewer,
+              reports_to: reviewer,
+              acceptance_authority: reviewer,
+              root_context: reviewer,
+            };
+        }
+      }
+      board.sessions = board.sessions.filter((v) => v !== context(departing));
+      id = 'project';
+      const transfers = [...posts].map((key) => {
+        const role = key === 'director' ? 'Director' : department(board, key).name;
+        const replacement = choices.get(key);
+        return `${role} → ${replacement ? seat(replacement).display_name : 'Owner (temporary)'}`;
+      });
+      message = [
+        `Employee released · ${departing.display_name}`,
+        ...transfers,
+        held.length ? `Stop confirmation required for ${held.join(', ')}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      break;
+    }
     case 'director':
     case 'lead': {
       owner();
@@ -1646,7 +1806,7 @@ export function changeCompany(input: CompanyRequest) {
       const previous = d?.lead ?? board.director;
       check(c.previous === previous, 'The manager changed. Refresh the board.');
       if (!d || d.parent || next !== board.director) addSeat(next);
-      if (!d)
+      if (!d && previous !== ownerID)
         check(
           board.departments.filter((team) => team.lead === previous).length <= 1,
           'Reassign extra director-led departments before replacing this director',
@@ -2149,16 +2309,11 @@ export function changeCompany(input: CompanyRequest) {
       const reviewer = reviewerFor(j.worker, j.review_policy);
       j.reviewer = reviewer;
       const hierarchy =
-        j.review_policy?.mode === 'human_only'
-          ? createSupervision(ownerID, [
-              { supervisor_context: ownerID, subordinate_context: j.worker },
+        reviewer === ownerID || reviewer === panel
+          ? createSupervision(reviewer, [
+              { supervisor_context: reviewer, subordinate_context: j.worker },
             ])
-          : reviewer === ownerID || reviewer === panel
-            ? createSupervision(reviewer, [
-                { supervisor_context: reviewer, subordinate_context: board.director },
-                ...tree.reporting_lines,
-              ])
-            : tree;
+          : tree;
       const contextInputs: Record<string, unknown> = { goal_version: j.goal_version ?? 1 };
       if (j.supersedes) contextInputs.replaced_task = j.supersedes;
       if (j.from) {

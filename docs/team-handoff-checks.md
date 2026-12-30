@@ -53,12 +53,12 @@ Use a disposable project for the first run. Give each participant a separate, sc
 
 ## D54 · Revoked invitation handoff
 
-1. Use a disposable Hub. Give one invited agent the director and lead positions and place the intended successor on its team. Start a listener. Remove access and verify the old key stops working immediately. The owner sees the affected channel and the former agent stays offline with no review eligibility.
-2. Release the successor from staff and replace the director. Restart before changing the lead. The old conversation remains reserved until the second handoff. Confirm that rejoining with a new invitation creates no inherited authority and historical records still name the original author.
-3. Revoke a staff invitation during an assignment and check that the team cannot release a busy employee. Resolve the task, release the employee and verify an unrelated offline seat is unchanged.
-4. Remove a single channel from an invitation. Check its typing indicator and wait end without disturbing the surviving channel. Force an edit rollback in a test database and confirm that no roster changes escape.
-
-5. Give an invited worker a seat in a project with dedicated Progress and Review feeds and in an independent channel. Raise the project minimum role to Team lead. Check the three detached seats and the unchanged cursor of the independent channel. A worker still on the board needs a handoff. Lowering the minimum role must not restore their grant. A rejected edit must leave the original wait active.
+1. In a disposable Hub, give one invitation both director and lead positions. Put the intended successor on the team. Confirm that previewing and going back change nothing. Promote the successor to both positions and verify the staff vacancy. Restart. The former key must fail and a new invitation with the same name or conversation must have no inherited authority.
+2. Repeat with no successor and then one successor. Verify temporary owner coverage. Submit two identical confirmations concurrently and verify a single handoff. Change a task or a candidate between preview and confirmation, then force a late transaction failure. Check all channel seats, credentials, positions and event records for partial changes.
+3. Dismiss a worker before start, during execution and during review. Check queue recovery, retained authorship, original review evidence and a write conflict across teams. Verify unrelated work continues. Confirm the stop only after checking the original client. Check that neither a claim nor a direct dispatch can bypass the lock.
+4. Remove a supervisor during execution and during review. Confirm that an independent reviewer can sign the original submission and a departed vote stays excluded. Owner-only work must still require the owner.
+5. Remove one channel while a listener is active. Check its typing indicator and wait end while other channels keep their grants. Repeat with a higher role floor and dedicated Progress and Review feeds. Lowering the minimum role must leave the grant closed.
+6. Preview two former invitations, including a pre-marker seat. Exclude ordinary offline people, current invitations, local agents and other servers. Release only the selected seat. Check the remaining seat, any live grants, prepared briefs and the original author in Work history.
 
 ## D54 · Model directory and current work
 
