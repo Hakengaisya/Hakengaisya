@@ -1,5 +1,6 @@
 export type Upcoming = {
   goal_version?: number; current_goal?: number;
+  retired_input_ids?: string[];
   title: string; worker: string; department: string; listening: boolean; reason: string; task?: string;
 };
 
@@ -72,22 +73,29 @@ export type InputJob = BlockerTask & {
 export type BlockerTarget = BlockerTask & { room: string; retiredInput?: string };
 
 type InputLink = { target: BlockerTarget; label: string };
-type RetiredPlan = { links: InputLink[]; hint: string };
+type RetiredPlan = { id: string; links: InputLink[]; hint: string };
 
-export function retiredPlan(room: string, item: Pick<Upcoming,"department"|"reason"|"task">, jobs: readonly InputJob[]): RetiredPlan | undefined {
-  if (item.reason !== "input_retired" || !item.task || !room) return;
+export function retiredPlans(room: string, item: Pick<Upcoming,"department"|"reason"|"task"|"retired_input_ids">, jobs: readonly InputJob[]): RetiredPlan[] {
+  if (!room || !item.department || ["ready","channel_held","planner_access"].includes(item.reason)) return [];
+  // Older Hubs only report the primary blocked task.
+  const ids = item.retired_input_ids ?? (item.reason === "input_retired" && item.task ? [item.task] : []);
+  if (!Array.isArray(ids) || !ids.length || ids.length > 12) return [];
   const byID = new Map<string,InputJob | undefined>();
   for (const job of jobs) byID.set(job.id,byID.has(job.id) ? undefined : job);
   const get = (id: string) => {
     const task = byID.get(id);
-    if (task && /^T[1-9]\d*$/.test(id) && task.department === item.department && !task.dispute &&
+    if (task && typeof id === "string" && /^T[1-9]\d*$/.test(id) && task.department === item.department && !task.dispute &&
       Number.isSafeInteger(task.version) && task.version > 0) return task;
     return undefined;
   };
+  return [...new Set(ids)].flatMap(id => retiredPlan(room, id, get) ?? []);
+}
+
+function retiredPlan(room: string, input: string, get: (id:string) => InputJob | undefined): RetiredPlan | undefined {
   const link = ({id,version,department,state}:InputJob,label:string): InputLink => ({
-    target:{room,id,version,department,state,retiredInput:item.task}, label,
+    target:{room,id,version,department,state,retiredInput:input}, label,
   });
-  const original = get(item.task);
+  const original = get(input);
   if (!original || (original.state !== "cancelled" && original.state !== "stopping")) return;
   const links: InputLink[] = [];
   const seen = new Set<string>();
@@ -97,19 +105,19 @@ export function retiredPlan(room: string, item: Pick<Upcoming,"department"|"reas
     if (seen.has(current.id)) return;
     seen.add(current.id);
     if (!current.superseded_by) {
-      return {links,hint:"No replacement is linked. The original lead needs to review this plan."};
+      return {id:input,links,hint:"No replacement is linked. The original lead needs to review this plan."};
     }
     const next = get(current.superseded_by);
     if (!next || next.supersedes?.id !== current.id) return;
     current = next;
   }
   if (current.state === "stopping") {
-    return {links:[...links,link(current,"Stopping")],hint:"Wait for the employee to confirm the stop before checking for a replacement."};
+    return {id:input,links:[...links,link(current,"Stopping")],hint:"Wait for the employee to confirm the stop."};
   }
   if (!["queued","assigned","working","review","accepted"].includes(current.state) ||
       (current.state === "accepted" && !current.result)) return;
-  return {links:[...links,link(current,"Replacement")],
-    hint:"The original lead must confirm the replacement. This plan still points to " + original.id + "."};
+  return {id:input,links:[...links,link(current,"Replacement")],
+    hint:"The original lead must confirm the replacement for " + input + "."};
 }
 
 export function blockerTarget(room: string, item: Upcoming, jobs: readonly BlockerTask[]): BlockerTarget | undefined {
@@ -133,7 +141,7 @@ export function blockerTarget(room: string, item: Upcoming, jobs: readonly Block
 export function currentBlocker(room: string, target: BlockerTarget, jobs: readonly InputJob[]) {
   if (target.retiredInput) {
     const source = {department:target.department,reason:"input_retired",task:target.retiredInput};
-    if (!retiredPlan(room,source,jobs)?.links.some(link => link.target.id === target.id)) return false;
+    if (!retiredPlans(room,source,jobs)[0]?.links.some(link => link.target.id === target.id)) return false;
   }
   const matches = jobs.filter(job => job.id === target.id);
   const job = matches[0];
@@ -180,7 +188,7 @@ export type PlanFilter = "All" | "Ready" | "Held";
 export function filterPlans(items: Upcoming[], filter: PlanFilter, query: string, labels: {
   team: (id:string) => string; name: (id:string) => string; owner: boolean;
   target: (item: Upcoming) => BlockerTarget | undefined;
-  retired?: (item: Upcoming) => RetiredPlan | undefined;
+  retired?: (item: Upcoming) => RetiredPlan[];
 }) {
   const terms = query.trim().normalize("NFKC").toLowerCase().split(/\s+/).filter(Boolean);
   const counts = new Map<string,number>();
@@ -193,15 +201,15 @@ export function filterPlans(items: Upcoming[], filter: PlanFilter, query: string
     const team = labels.team(item.department);
     const worker = labels.name(item.worker);
     const target = labels.target(item);
-    const retired = labels.retired?.(item);
+    const retired = labels.retired?.(item) ?? [];
     const action = labels.owner && ownerPlan(item) ? item : undefined;
     const reference = action && (counts.get(identity(item)) ?? 0) > 1 ? action.reference.slice(0,8) : "";
     if (terms.length) {
-      const text = [item.title,team,worker,label,goal,target?.id,...(retired?.links.map(l => l.label+" "+l.target.id) ?? []),item.listening ? "Listening" : "",
+      const text = [item.title,team,worker,label,goal,target?.id,...retired.flatMap(r => r.links.map(l => l.label+" "+l.target.id)),item.listening ? "Listening" : "",
         action?.source_title,action?.todo_title,reference].join(" ").normalize("NFKC").toLowerCase();
       if (!terms.every(term => text.includes(term))) return [];
     }
-    return [{item,index,team,worker,target,retired,action,reference,goal,label,hint:retired?.hint ?? hint,ready}];
+    return [{item,index,team,worker,target,retired,action,reference,goal,label,hint,ready}];
   });
 }
 
@@ -214,7 +222,7 @@ export function earlierPlanGoal(item: Upcoming) {
 
 export function describePlan(item: Upcoming) {
   if (item.reason === "scope_changed" && earlierPlanGoal(item)) {
-    return {label:"Earlier goal", hint:"The lead needs to review the current requirements and prepare an updated brief.", ready:false};
+    return {label:"Earlier goal", hint:"The original lead can confirm the brief if it still meets the current goal.", ready:false};
   }
   const [label, hint] = reasons.get(item.reason) ?? ["Check required","Refresh Work and check the department lead's inbox."];
   return { label, hint, ready: item.reason === "ready" };

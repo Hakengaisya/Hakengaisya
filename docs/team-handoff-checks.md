@@ -232,6 +232,8 @@ Hold a disposable staging directory open without delete sharing. Keep it locked 
 34. Save a plan with both pauses and revise the project goal. Read the single saved brief and try to confirm it with a removed field, another session, a changed board or a retired input. Verify rejection. Race two confirmations of the unchanged brief and check only one fresh plan ID. After restart release the owner and lead pauses separately. Check the next quiet assignment uses the new goal, the original worker and unchanged instructions. Verify no other plan moved.
 35. With two pauses on a delivery, change its goal and one earlier input in the same owner revision. Verify neither standalone change can bypass the other check. Keep the reviewed brief intact. Confirm all retired input pairs together. Test repeated IDs, an unknown replacement, a stopping successor and an unrelated field. Race two submissions, rejoin, release each pause and accept the replacement. Check the next dispatch contains the original unaffected input and only the accepted replacement.
 
+36. Pause one plan as owner and as lead. Revise one input and the goal together, then cancel another input. In Upcoming work, verify the primary hold, saved goal, both original tasks and the verified replacement. Search for each visible ID and use Enter to open the matching history or active card. Check another lead and an employee cannot see the preview. Repeat after a restart. Verify that confirming the replacements clears the old links without clearing either pause.
+
 ## D04 · Project views
 
 1. Create two servers with same-name channels. As the authenticated local owner, group three eligible channels in one server. Verify that a different server, an announcement, a roadmap and a shared feed cannot be added.

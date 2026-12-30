@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowDownRight, ChevronDown, Clock3, Pause, Play, Radio, Search, UserRoundCog, X } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ChevronDown, Clock3, Pause, Play, Radio, Search, UserRoundCog, X } from "lucide-react";
 import { request } from "../api/client";
 import { Dialog } from "./Workspace";
 import { PlanComparison } from "./AssignmentEvidence";
 import { ComparePlanGoals } from "./WorkComparison";
 import type { Goal } from "./ProjectGoal";
-import { blockerTarget, currentPlan, currentTodo, type OwnerTodo, describePlan, earlierPlanGoal, filterPlans, retiredPlan, validPlanMove, type PlanFilter, type PlanMove, type Replacement, type OwnerPlan, type InputJob, type BlockerTarget, type Upcoming } from "../upcomingWork";
+import { blockerTarget, currentPlan, currentTodo, type OwnerTodo, describePlan, earlierPlanGoal, filterPlans, retiredPlans, validPlanMove, type PlanFilter, type PlanMove, type Replacement, type OwnerPlan, type InputJob, type BlockerTarget, type Upcoming } from "../upcomingWork";
 import "../styles/upcoming-work.css";
 
 export function UpcomingWork({ room, refresh, name, team, jobs, goals, open, openTodo, owner, revision, candidates, onLoaded }: {
@@ -152,7 +152,7 @@ export function UpcomingWork({ room, refresh, name, team, jobs, goals, open, ope
   if (!items.length && !selected) return message ? <p className="company-notice" role="status">{message}</p> : null;
   const active = filter !== "All" || !!query;
   const rows = collapsed ? [] : filterPlans(items,filter,query,{
-    name,team,owner,target:item => blockerTarget(room,item,jobs),retired:item => retiredPlan(room,item,jobs),
+    name,team,owner,target:item => blockerTarget(room,item,jobs),retired:item => retiredPlans(room,item,jobs),
   });
   const reset = () => { search(""); setFilter("All"); input.current?.focus(); };
   const ready = items.filter(t => describePlan(t).ready).length;
@@ -215,13 +215,18 @@ export function UpcomingWork({ room, refresh, name, team, jobs, goals, open, ope
                 onClick={() => void showTodo(action)}>
                 {opening === action.reference ? "Checking Todo…" : "Open current Todo"}<ArrowDownRight size={13} aria-hidden/>
               </button>}
-            {retired && <div className="upcoming-inputs">
-              {retired.links.map(link => <button key={link.target.id} type="button" className="upcoming-task"
-                onClick={() => open(link.target)}>
-                {link.label} {link.target.id}<ArrowDownRight size={13} aria-hidden/>
-              </button>)}
-            </div>}
-            <p>{hint}</p>
+            {(item.reason !== "input_retired" || !retired.length) && <p>
+              {item.reason === "owner_held" && action?.lead_held ? "The lead also paused this plan. Both pauses must be released." : hint}
+            </p>}
+            {retired.map(input => <div key={input.id} className="upcoming-inputs" role="group" aria-label={"Plan input " + input.id}>
+              {input.links.map((link,i) => <span key={link.target.id}>
+                {i > 0 && <ArrowRight size={13} aria-hidden/>}
+                <button type="button" className="upcoming-task" onClick={() => open(link.target)}>
+                  {link.label} {link.target.id}<ArrowDownRight size={13} aria-hidden/>
+                </button>
+              </span>)}
+              <p>{input.hint}</p>
+            </div>)}
             {action && <div className="upcoming-actions">
               <button className="upcoming-reassign" type="button" disabled={saving || !!goal}
                 title={goal ? "Review the current project goal before changing the employee." : undefined}

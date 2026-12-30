@@ -2775,6 +2775,26 @@ test('an owner goal and input revision requires explicit joint confirmation befo
   const list = async (seat: Pick<typeof lead, 'tool' | 'member'>) =>
     (await seat.tool('continue_work', { op: 'plans', member_id: seat.member })).plans;
   const before = await list(lead);
+  const preview = async (token: string) =>
+    (
+      await hub.request<{ items: { reason: string; retired_input_ids?: string[] }[] }>(
+        'rooms/general/upcoming-work',
+        'GET',
+        undefined,
+        token,
+      )
+    ).items;
+  const waiting = await preview(lead.token);
+  assert.equal(waiting[0].reason, 'owner_held');
+  assert.deepEqual(waiting[0].retired_input_ids, [retired]);
+  assert.deepEqual(await preview('local-company-owner'), waiting);
+  assert.doesNotMatch(
+    JSON.stringify(waiting),
+    /depends_on|plan_id|writes|acceptance|details|No omissions/,
+  );
+  const unrelated = await hub.invite('Other planner');
+  assert.deepEqual(await preview(unrelated.token), []);
+  await assert.rejects(preview(worker.token));
   const reviewed = await lead.tool('continue_work', {
     op: 'brief',
     member_id: lead.member,
@@ -2821,6 +2841,7 @@ test('an owner goal and input revision requires explicit joint confirmation befo
   assert.equal(winners.filter((r) => r.status === 'fulfilled').length, 1);
   const after = (await list(lead))[0];
   assert.notEqual(after.plan_id, reviewed.plan_id);
+  assert.equal((await preview(lead.token))[0].retired_input_ids, undefined);
   assert.deepEqual(
     await lead.tool('continue_work', {
       op: 'brief',
@@ -7793,6 +7814,17 @@ test('a two-team goal change keeps the other dispatch and delivers only correcte
   });
   assert.equal(stopping.inputs[0].state, 'stopping');
   assert.equal(stopping.inputs[0].replacement, undefined);
+  const previewInputs = async () =>
+    (
+      await hub.request<{ items: { reason: string; retired_input_ids?: string[] }[] }>(
+        'rooms/general/upcoming-work',
+        'GET',
+        undefined,
+        lead.token,
+      )
+    ).items[0];
+  assert.equal((await previewInputs()).reason, 'scope_changed');
+  assert.deepEqual((await previewInputs()).retired_input_ids, [root]);
   const release = { op: 'stopped', id: root, version: 3, evidence: 'Index writes closed' };
   await assert.rejects(printer.act(release), /assigned employee/);
   const replaced = await worker.act(release);
@@ -7818,6 +7850,7 @@ test('a two-team goal change keeps the other dispatch and delivers only correcte
   assert.equal(reviewed.current_goal, 2);
   assert.equal(reviewed.goal_version, 1);
   assert.equal(input.inputs[0].replacement.id, latest.id);
+  assert.deepEqual((await previewInputs()).retired_input_ids, [root]);
   await assert.rejects(
     receiver.tool('continue_work', { op: 'brief', ...plan, member_id: receiver.member }),
   );
@@ -7830,6 +7863,7 @@ test('a two-team goal change keeps the other dispatch and delivers only correcte
   const blocked = (await wait(manager, true)).continuation;
   assert.equal(blocked.reason, 'input_pending');
   assert.equal(blocked.task, latest.id);
+  assert.equal((await previewInputs()).retired_input_ids, undefined);
   assert.equal((await manager.tool('read_roadmap', { room: todo })).items.length, 0);
   const restarted = await editor.act({ op: 'start', id: latest.id, version: 1 });
   assert.notEqual(restarted.dispatch?.run_id, left.dispatch.run_id);

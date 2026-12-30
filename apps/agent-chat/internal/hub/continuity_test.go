@@ -674,6 +674,17 @@ func TestReplacePlanInputKeepsBothHoldsAndOnlyOneEditWins(t *testing.T) {
 	if err != nil || len(report.Inputs) != 2 || report.Inputs[0].Replacement == nil || !prior.OwnerHeld || !prior.Held {
 		t.Fatalf("setup failed: %+v %v", report, err)
 	}
+	checkPreview := func(want ...string) {
+		t.Helper()
+		for _, viewer := range []context.Context{owner, ctx} {
+			rows, err := h.svc.UpcomingWork(viewer, b.Room)
+			if err != nil || len(rows) != 1 || rows[0].Reason != "owner_held" || rows[0].Task != "" ||
+				!slices.Equal(rows[0].RetiredInputIDs, want) {
+				t.Fatalf("input preview during both pauses: %+v %v", rows, err)
+			}
+		}
+	}
+	checkPreview(old)
 	next := report.Inputs[0].Replacement.ID
 	change := func(session, original, replacement string, rev int64) (domain.Continuation, error) {
 		return h.svc.ReplacePlanInput(ctx, b.Room, b.MemberID, session, prior.PlanID, original, replacement, rev)
@@ -729,11 +740,55 @@ func TestReplacePlanInputKeepsBothHoldsAndOnlyOneEditWins(t *testing.T) {
 	if !reflect.DeepEqual(prior, latest) {
 		t.Fatal("edit changed another input, pause, employee or work scope")
 	}
+	checkPreview()
 	if v, err := h.st.Company(ctx, b.Room); err != nil || v.Revision != report.Revision {
 		t.Fatal("edited the project")
 	}
 	if todo, err := h.svc.Roadmap(ctx, b.TodoRoom); err != nil || len(todo) != 0 {
 		t.Fatal("created a Todo")
+	}
+}
+
+func TestRetiredPlanPreviewKeepsEveryCancelledInputScoped(t *testing.T) {
+	h, ctx, b := workPlanFixture(t)
+	act := func(change map[string]any) string {
+		t.Helper()
+		raw, err := json.Marshal(change)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := h.svc.CompanyAction(ctx, b.Room, b.MemberID, "lead", false, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Receipt.ID
+	}
+	for _, title := range []string{"Cover", "Index"} {
+		b.DependsOn = append(b.DependsOn, act(map[string]any{"op": "create", "department": b.Department,
+			"title": title, "acceptance": "Verified", "writes": []string{}}))
+	}
+	plan, err := h.svc.PrepareWork(ctx, b, "lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range b.DependsOn {
+		act(map[string]any{"op": "cancel", "id": id, "version": 1, "note": "Retired"})
+	}
+	preview, err := h.svc.UpcomingWork(ctx, b.Room)
+	slices.Sort(b.DependsOn)
+	if err != nil || len(preview) != 1 || preview[0].Reason != "input_retired" || preview[0].Task != b.DependsOn[0] ||
+		!slices.Equal(preview[0].RetiredInputIDs, b.DependsOn) {
+		t.Fatalf("expected both pinned cancellations: %+v %v", preview, err)
+	}
+	other, _ := h.grant("", "Other planner", "lead", b.Room, b.SourceRoom, b.TodoRoom)
+	if rows, err := h.svc.UpcomingWork(other, b.Room); err != nil || len(rows) != 0 {
+		t.Fatalf("unrelated lead preview: %+v %v", rows, err)
+	}
+	if _, err = h.svc.WithdrawWork(ctx, b.Room, b.MemberID, "lead", plan.PlanID); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := h.svc.UpcomingWork(ctx, b.Room); err != nil || len(rows) != 0 {
+		t.Fatalf("withdrawn plan preview: %+v %v", rows, err)
 	}
 }
 
@@ -1144,6 +1199,10 @@ func TestPreparedInputsPinLocalTaskIDs(t *testing.T) {
 	if err != nil || retired.Revision <= view.Revision || len(retired.Inputs) != 2 || retired.Inputs[0].Status != "pending" ||
 		retired.Inputs[1].Status != "retired" || retired.Inputs[1].State != "cancelled" || retired.Inputs[1].Replacement != nil {
 		t.Fatalf("retired prerequisite lost behind the first wait: %+v %v", retired, err)
+	}
+	rows, err := h.svc.UpcomingWork(ctx, b.Room)
+	if err != nil || len(rows) != 1 || rows[0].Reason != "plan_held" || !slices.Equal(rows[0].RetiredInputIDs, []string{two}) {
+		t.Fatalf("expected only the cancelled input: %+v %v", rows, err)
 	}
 	if _, err = h.svc.WithdrawWork(ctx, b.Room, b.MemberID, "lead", paused.PlanID); err != nil {
 		t.Fatal(err)
@@ -1754,7 +1813,7 @@ func TestUpcomingWorkIsScopedAndNeverAdvances(t *testing.T) {
 		if err != nil || len(rows) != 1 || rows[0].Reason != reason || rows[0].Title != b.Title {
 			t.Fatalf("preview: %+v %v", rows, err)
 		}
-		if entries := preview(viewer); len(entries) != 1 || entries[0] != rows[0] {
+		if entries := preview(viewer); len(entries) != 1 || !reflect.DeepEqual(entries[0], rows[0]) {
 			t.Fatalf("topology differs from Work: %+v %+v", entries, rows)
 		}
 		raw, _ := json.Marshal(rows)

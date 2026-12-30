@@ -795,6 +795,13 @@ func (s *Service) planSummariesForBoard(ctx context.Context, room domain.Room, v
 		roster[m.MemberID] = s.withListener(m)
 	}
 	queues := make(map[string]plannerQueue)
+	retired := make(map[string]string)
+	for i := range board.Jobs {
+		job := &board.Jobs[i]
+		if job.Dispute == "" && (job.State == "cancelled" || job.State == "stopping") {
+			retired[job.ID] = job.Department
+		}
+	}
 	out := make([]domain.PlanSummary, 0, len(plans))
 	for _, row := range plans {
 		p := row.Plan
@@ -839,6 +846,14 @@ func (s *Service) planSummariesForBoard(ctx context.Context, room domain.Room, v
 				item.Reason, item.Task = workerHold(board, p, worker, view.WorkRoles)
 				if item.Reason == "" {
 					item.Reason = "ready"
+				}
+			}
+		}
+		// A pause or goal change can mask every retired prerequisite in the primary wait.
+		if found && lead == p.MemberID && item.Reason != "planner_access" && item.Reason != "channel_held" {
+			for _, id := range p.DependsOn {
+				if department, ok := retired[id]; ok && department == p.Department {
+					item.RetiredInputIDs = append(item.RetiredInputIDs, id)
 				}
 			}
 		}

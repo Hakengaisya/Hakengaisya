@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockerTarget, currentBlocker, currentTodo, earlierPlanGoal, filterPlans, retiredPlan, trackWorkJump, currentPlan, describePlan, ownerPlan, validPlanMove, type Upcoming } from "../src/upcomingWork.ts";
+import { blockerTarget, currentBlocker, currentTodo, earlierPlanGoal, filterPlans, retiredPlans, trackWorkJump, currentPlan, describePlan, ownerPlan, validPlanMove, type Upcoming } from "../src/upcomingWork.ts";
 
 function lateQueue(plans = true, tasks = false) {
   const calls: unknown[] = [];
@@ -221,7 +221,7 @@ test("a retired plan offers only verified original, successor and stopping links
   const middle = {...held,id:"T9",state:"cancelled",supersedes:{id:"T3"},superseded_by:"T13"};
   const next = {...held,id:"T13",supersedes:{id:"T9"}};
   const jobs = [old,middle,next];
-  const report = retiredPlan("print",row,jobs)!;
+  const report = retiredPlans("print",row,jobs)[0]!;
   assert.deepEqual(report.links.map(link => [link.label,link.target.id]),[["Cancelled","T3"],["Replacement","T13"]]);
   const selection = report.links[1]!.target;
   assert.equal(currentBlocker("print",selection,jobs),true);
@@ -230,20 +230,50 @@ test("a retired plan offers only verified original, successor and stopping links
   assert.equal(currentBlocker("print",selection,[old,middle,{...next,version:4}]),false);
   const stopped = {...next,state:"stopping"};
   assert.equal(currentBlocker("print",selection,[old,middle,stopped]),false);
-  assert.deepEqual(retiredPlan("print",row,[old,middle,stopped])?.links.map(l=>l.label),["Cancelled","Stopping"]);
-  assert.equal(retiredPlan("print",row,[{...old,state:"stopping"}])?.links[0]?.label,"Stopping");
-  assert.equal(retiredPlan("print",row,[{...old,superseded_by:undefined}])?.links.length,1);
-  assert.equal(retiredPlan("print",row,[old,middle,{...next,state:"accepted",result:"ok"}])?.links.length,2);
+  assert.deepEqual(retiredPlans("print",row,[old,middle,stopped])[0]?.links.map(l=>l.label),["Cancelled","Stopping"]);
+  assert.equal(retiredPlans("print",row,[{...old,state:"stopping"}])[0]?.links[0]?.label,"Stopping");
+  assert.equal(retiredPlans("print",row,[{...old,superseded_by:undefined}])[0]?.links.length,1);
+  assert.equal(retiredPlans("print",row,[old,middle,{...next,state:"accepted",result:"ok"}])[0]?.links.length,2);
   for (const invalid of [
     [held], [old], [old,middle], [old,old,middle,next], [old,middle,next,next],
     [old,middle,{...next,dispute:"X1"}], [old,middle,{...next,state:"accepted"}],
     [old,middle,{...next,version:0}], [old,middle,{...next,supersedes:{id:"T7"}}],
     [old,{...middle,department:"other"},next], [{...old,dispute:"X1"},middle,next],
     [{...old,supersedes:{id:"T9"}},{...middle,superseded_by:"T3"}],
-  ]) assert.equal(retiredPlan("print",row,invalid),undefined);
-  const labels = {owner:false,team:()=>"Production",name:()=>"Morgan",target:()=>undefined,retired:()=>report};
+  ]) assert.deepEqual(retiredPlans("print",row,invalid),[]);
+  const labels = {owner:false,team:()=>"Production",name:()=>"Morgan",target:()=>undefined,retired:()=>[report]};
   assert.equal(filterPlans([row],"Held","Replacement T13",labels).length,1);
   assert.equal(filterPlans([row],"Held","T9",labels).length,0);
+});
+
+test("retired input links remain visible and searchable alongside other waits", () => {
+  const row = {...draft, reason:"owner_held", goal_version:1,current_goal:2,
+    retired_input_ids:["T3","T7","T3","T9","T11","T15","T17"]};
+  const jobs = [
+    {...held,state:"cancelled",superseded_by:"T6"},
+    {...held,id:"T6",state:"assigned",supersedes:{id:"T3"}},
+    {...held,id:"T7",state:"stopping"},
+    {...held,id:"T9",state:"cancelled",dispute:"D2"},
+    {...held,id:"T11",state:"cancelled",department:"D2"},
+    {...held,id:"T15",state:"review"},
+  ];
+  const labels = {owner:true,team:()=>"Production",name:()=>"Morgan",target:()=>undefined,
+    retired:(item:Upcoming)=>retiredPlans("print",item,jobs)};
+  const result = filterPlans([row],"Held","owner v1 T3 replacement T6 stopping T7",labels)[0]!;
+  assert.equal(result.label,"Paused by owner");
+  assert.match(result.hint,/owner/);
+  assert.equal(result.goal,"Saved goal v1 · Current v2");
+  assert.deepEqual(result.retired.map(r=>r.links.map(l=>l.target.id)),[["T3","T6"],["T7"]]);
+  for (const query of ["T9","T11","T15","T17"]) assert.equal(filterPlans([row],"Held",query,labels).length,0);
+  for (const reason of ["plan_held","scope_changed","queued","input_retired"]) {
+    assert.equal(retiredPlans("print",{...row,reason},jobs).length,2);
+  }
+  for (const reason of ["planner_access","channel_held","ready"]) {
+    assert.deepEqual(retiredPlans("print",{...row,reason},jobs),[]);
+  }
+  const target = result.retired[1]!.links[0]!.target;
+  assert.equal(currentBlocker("print",target,jobs),true);
+  assert.equal(currentBlocker("print",target,jobs.map(j=>j.id==="T7"?{...j,state:"cancelled"}:j)),false);
 });
 
 test("incoming briefs separate readiness from listening and start authority", () => {
