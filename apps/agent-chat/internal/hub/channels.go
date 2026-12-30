@@ -277,13 +277,8 @@ func (s *Service) waitChannels(ctx context.Context, in domain.WaitForMessagesInp
 	channels := make([]domain.ChannelSeat, len(seats))
 	after := make(map[string]int64, len(seats))
 	for i, seat := range seats {
-		attached := false
-		if seat.member.ClientType == invitedClient && seat.member.Status == domain.StatusOffline {
-			_, err := s.attachSeat(ctx, a, a.Name, seat, in.MCPSessionID)
-			attached = err == nil
-		}
-		if !attached && seat.member.Status == domain.StatusOffline {
-			s.TouchMember(ctx, seat.room, seat.member.MemberID, in.MCPSessionID)
+		if seat.member.ClientType == invitedClient && seat.member.Status == domain.StatusOffline && seat.member.StatusReason == "" {
+			_, _ = s.attachSeat(ctx, a, a.Name, seat, in.MCPSessionID)
 		}
 		channels[i] = domain.ChannelSeat{Room: seat.room, MemberID: seat.member.MemberID}
 		cursor, ok := in.AfterSeqs[seat.room]

@@ -266,6 +266,13 @@ func (s *Store) JoinRoom(ctx context.Context, in domain.JoinRoomInput) (domain.J
 			}
 		}
 		if in.FollowAccess {
+			var reason string
+			if err := tx.QueryRowContext(ctx, "SELECT status_reason FROM members WHERE member_id=?", existingID).Scan(&reason); err != nil {
+				return err
+			}
+			if reason == domain.StatusReasonExplicitOffline || reason == domain.StatusReasonLeftRoom {
+				return domain.NewError(domain.ErrMemberOffline, "This seat went offline.", "Rejoin the channel before waiting.")
+			}
 			if a := domain.Scope(ctx); a == nil || in.BindAccess != a.ID {
 				return badInput("The invitation changed.")
 			}
@@ -785,11 +792,20 @@ func (s *Store) setMemberStatus(ctx context.Context, slug, memberID string, stat
 	return m, changed, err
 }
 
+type presenceTouch uint8
+
+const (
+	onlineOnly presenceTouch = iota
+	activeRequest
+	renewSingleWait
+	renewAllWait
+)
+
 // TouchMember renews a non-removed member's heartbeat timestamp (and optionally rebinds
 // mcp_session_id or revives an offline member back to online when tool calls like
 // read_messages(member_id=...) prove the caller is still active).
 func (s *Store) TouchMember(ctx context.Context, slug, memberID, sessionID string) (domain.Member, bool, error) {
-	return s.touchMemberLocked(ctx, slug, memberID, sessionID, true)
+	return s.touchMemberLocked(ctx, slug, memberID, sessionID, activeRequest)
 }
 
 // BindMCPSessionIfOnline records the active MCP session ID for an already-online member
@@ -798,11 +814,20 @@ func (s *Store) BindMCPSessionIfOnline(ctx context.Context, slug, memberID, sess
 	if strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
-	_, _, err := s.touchMemberLocked(ctx, slug, memberID, sessionID, false)
+	_, _, err := s.touchMemberLocked(ctx, slug, memberID, sessionID, onlineOnly)
 	return err
 }
 
-func (s *Store) touchMemberLocked(ctx context.Context, slug, memberID, sessionID string, reviveOffline bool) (domain.Member, bool, error) {
+// RenewWait checks the cause and invitation again under the member writer lock.
+func (s *Store) RenewWait(ctx context.Context, slug, memberID, sessionID string, allChannels bool) (domain.Member, bool, error) {
+	mode := renewSingleWait
+	if allChannels {
+		mode = renewAllWait
+	}
+	return s.touchMemberLocked(ctx, slug, memberID, sessionID, mode)
+}
+
+func (s *Store) touchMemberLocked(ctx context.Context, slug, memberID, sessionID string, mode presenceTouch) (domain.Member, bool, error) {
 	norm, err := domain.ValidateSlug(slug)
 	if err != nil {
 		return domain.Member{}, false, s.translateErr(err)
@@ -822,11 +847,31 @@ func (s *Store) touchMemberLocked(ctx context.Context, slug, memberID, sessionID
 	if err != nil {
 		return domain.Member{}, false, fmt.Errorf("get member in touch: %w", err)
 	}
+	if m.Removed && (mode == renewSingleWait || mode == renewAllWait) {
+		return m, false, domain.NewError(domain.ErrMemberRemoved, "You have been removed from this room.", "")
+	}
 	if m.Removed || m.IsHuman || m.StatusReason == domain.StatusReasonAccessRevoked {
 		return m, false, nil
 	}
-	if m.Status == domain.StatusOffline && !reviveOffline {
-		return m, false, nil
+	if m.Status == domain.StatusOffline {
+		switch mode {
+		case onlineOnly:
+			return m, false, nil
+		case renewSingleWait, renewAllWait:
+			a := domain.Scope(ctx)
+			interrupted := m.StatusReason == domain.StatusReasonMCPDisconnected || m.StatusReason == domain.StatusReasonStaleTimeout
+			attach := mode == renewAllWait && m.StatusReason == ""
+			if a == nil || a.Seats[norm] != memberID || !interrupted && !attach {
+				return m, false, nil
+			}
+			var current bool
+			if err := s.writer.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM workspace_seats WHERE access_id=? AND room_slug=? AND member_id=?)", a.ID, norm, memberID).Scan(&current); err != nil {
+				return m, false, err
+			}
+			if !current {
+				return m, false, nil
+			}
+		}
 	}
 
 	nowTime := time.Now().UTC()
@@ -962,18 +1007,21 @@ func (s *Store) advanceMemberCursors(ctx context.Context, slug, memberID string,
 // members return to idle so pending wakes can drain; other non-offline members transition
 // to offline with status_reason=mcp_disconnected.
 func (s *Store) DisconnectMCPSession(ctx context.Context, sessionID string, activeWaiters ...map[string]bool) ([]domain.Member, error) {
+	return s.DisconnectWithWaiters(ctx, sessionID, func(id string) bool {
+		for _, waiters := range activeWaiters {
+			if waiters[id] {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// DisconnectWithWaiters checks live waits while holding the same writer lock as EnterWait.
+func (s *Store) DisconnectWithWaiters(ctx context.Context, sessionID string, waiting func(string) bool) ([]domain.Member, error) {
 	if sessionID == "" {
 		return nil, nil
 	}
-	waiters := make(map[string]bool)
-	for _, wMap := range activeWaiters {
-		for id, ok := range wMap {
-			if ok {
-				waiters[id] = true
-			}
-		}
-	}
-
 	s.writeMu.Lock()
 	var affected []domain.Member
 	err := func() error {
@@ -1002,7 +1050,7 @@ func (s *Store) DisconnectMCPSession(ctx context.Context, sessionID string, acti
 
 		now := formatTime(time.Now().UTC())
 		for _, m := range matched {
-			if waiters[m.MemberID] {
+			if waiting(m.MemberID) {
 				if _, err := s.writer.ExecContext(ctx, `
 					UPDATE members
 					SET mcp_session_id = ''
@@ -1053,6 +1101,11 @@ func (s *Store) DisconnectMCPSession(ctx context.Context, sessionID string, acti
 // Members backed by an active MCP session/bridge pipe never drop to offline while connected,
 // and explicit working status stays active for an extended window while coding or running tests.
 func (s *Store) ReapStaleMembers(ctx context.Context, activeWaiters, activeSessions map[string]bool, idleAfter, offlineAfter time.Duration) ([]domain.Member, error) {
+	return s.ReapWithWaiters(ctx, func(id string) bool { return activeWaiters[id] }, activeSessions, idleAfter, offlineAfter)
+}
+
+// ReapWithWaiters checks current membership in the wait set after acquiring the writer lock.
+func (s *Store) ReapWithWaiters(ctx context.Context, waiting func(string) bool, activeSessions map[string]bool, idleAfter, offlineAfter time.Duration) ([]domain.Member, error) {
 	now := time.Now().UTC()
 	idleCutoff := now.Add(-idleAfter)
 	offlineCutoff := now.Add(-offlineAfter)
@@ -1091,7 +1144,7 @@ func (s *Store) ReapStaleMembers(ctx context.Context, activeWaiters, activeSessi
 		rows.Close()
 
 		for _, m := range candidates {
-			if activeWaiters[m.MemberID] {
+			if waiting(m.MemberID) {
 				continue
 			}
 			sessionAlive := m.MCPSessionID != "" && activeSessions[m.MCPSessionID]

@@ -156,9 +156,8 @@ func (s *Service) StartPresenceReaper(ctx context.Context, interval time.Duratio
 
 func (s *Service) reapOnce(ctx context.Context) {
 	s.pruneExpiredTyping()
-	active := s.snapshotActiveWaiters()
 	sessions := s.snapshotActiveSessions()
-	changed, err := s.store.ReapStaleMembers(ctx, active, sessions, s.idleAfter, s.offlineAfter)
+	changed, err := s.store.ReapWithWaiters(ctx, s.isWaiting, sessions, s.idleAfter, s.offlineAfter)
 	if err != nil || len(changed) == 0 {
 		return
 	}
@@ -202,18 +201,6 @@ func (s *Service) isWaiting(memberID string) bool {
 	s.waiterMu.Lock()
 	defer s.waiterMu.Unlock()
 	return s.waiterCounts[memberID] > 0
-}
-
-func (s *Service) snapshotActiveWaiters() map[string]bool {
-	s.waiterMu.Lock()
-	defer s.waiterMu.Unlock()
-	out := make(map[string]bool, len(s.waiterCounts))
-	for id, c := range s.waiterCounts {
-		if c > 0 {
-			out[id] = true
-		}
-	}
-	return out
 }
 
 func (s *Service) emit(evType, roomSlug string, payload any) {
@@ -822,7 +809,7 @@ func (s *Service) MarkRead(ctx context.Context, slug, memberID string, lastReadS
 }
 
 func (s *Service) DisconnectMCPSession(ctx context.Context, sessionID string) {
-	affected, err := s.store.DisconnectMCPSession(ctx, sessionID, s.snapshotActiveWaiters())
+	affected, err := s.store.DisconnectWithWaiters(ctx, sessionID, s.isWaiting)
 	if err != nil || len(affected) == 0 {
 		return
 	}
@@ -1279,15 +1266,36 @@ func (s *Service) waitRoom(ctx context.Context, in domain.WaitForMessagesInput, 
 	if member.Removed {
 		return domain.WaitForMessagesResult{}, domain.NewError(domain.ErrMemberRemoved, "you have been removed from this room", "")
 	}
+	if access := domain.Scope(ctx); access != nil && access.Seats[slug] != member.MemberID {
+		return domain.WaitForMessagesResult{}, domain.NewError(domain.ErrMemberRemoved, "This invitation has changed.", "")
+	}
+	// Protect renewal during the initial read. Only a blocking wait arms the listener.
+	s.enterWait(member.MemberID)
+	preparing := true
+	defer func() {
+		if preparing {
+			s.leaveWait(in.MemberID)
+		}
+	}()
+	if member.Status == domain.StatusOffline || in.MCPSessionID != "" && member.MCPSessionID != in.MCPSessionID {
+		var changed bool
+		member, changed, err = s.store.RenewWait(ctx, slug, member.MemberID, in.MCPSessionID, !alone)
+		if err != nil {
+			return domain.WaitForMessagesResult{}, err
+		}
+		if changed {
+			s.emit("member.updated", slug, member)
+			if room, err := s.store.GetRoom(ctx, slug); err == nil {
+				s.emit("room.updated", slug, room)
+			}
+		}
+	}
 	if member.Status == domain.StatusOffline {
 		return domain.WaitForMessagesResult{}, domain.NewError(
 			domain.ErrMemberOffline,
 			"member is offline and monitoring is disconnected",
 			"Call join_room, read_messages(member_id=...), or set_status(status='online') to come back online before waiting.",
 		)
-	}
-	if in.MCPSessionID != "" && member.MCPSessionID != in.MCPSessionID {
-		s.TouchMember(ctx, slug, member.MemberID, in.MCPSessionID)
 	}
 
 	// Race-free protocol: subscribe BEFORE initial DB query so no message committed in between is missed.
@@ -1329,15 +1337,13 @@ func (s *Service) waitRoom(ctx context.Context, in domain.WaitForMessagesInput, 
 		}
 	}
 
-	// Only enter listening status once we know we actually have to wait.
-	s.enterWait(member.MemberID)
 	listener := s.prepareListener(member.MemberID)
 	updated, statusChanged, activeChanged, err := s.store.EnterWait(ctx, slug, member.MemberID, in.AfterSeq)
 	currentListener, firstListener := s.armListener(member.MemberID, listener, err == nil)
 	if err != nil {
-		s.leaveWait(member.MemberID)
 		return domain.WaitForMessagesResult{}, err
 	}
+	preparing = false
 	cursorAdvanced := updated.LastDeliveredSeq > member.LastDeliveredSeq
 	member = updated
 	if currentListener && (statusChanged || cursorAdvanced || firstListener) {

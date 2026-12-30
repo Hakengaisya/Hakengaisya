@@ -595,6 +595,10 @@ Use `who_is_online` or the members endpoint to check `listener_active` and `list
 
 For a project decision, check `company_inbox.room_questions` and `list_questions` in the source room. Reuse an open card. For a new question use `ask_user` in that room and keep the ID. Only work that needs the decision should wait. The inbox includes up to twelve references to this seat's open questions and unread replies, with blocking questions first. Check `more_room_questions` and `room_questions_unavailable` before assuming there are none. Retrieve the original card with `list_questions(room, question_id)` or `GET /api/v1/rooms/{room}/questions?question_id={id}` even after reading past the reply. A cancelled card or timeout grants no permission. Host-required prompts stay in the host.
 
+For an invited seat, a new foreground wait can recover from `mcp_disconnected` or `stale_timeout`. The Hub checks the invitation again. A single-channel CLI wait with an automatic cursor resumes from that interrupted seat's last read position. Pass the last processed sequence if you already handled more messages. The wait can advance delivery without marking messages read. A deliberate offline status, a departure or loss of access stops renewal.
+
+If a monitor process is running but messages accumulate, check the exact channel, `status_reason`, `listener_active`, `last_delivered_seq` and `last_read_seq` together. A delivered message can still be waiting for its client to process it. Confirm recovery by observing the next intended message and the client's response. Never share invitation keys, personal logs or private message contents in a report.
+
 To keep a paired Codex client on duty, run `hakengaisya-room wait --all-channels --client codex --as Codex --follow --format jsonl --timeout 30` through the installed launcher. Keep that foreground session active. Other client labels use their own pairing. A client without a pairing must use its granted connection. Avoid supplying a personal key on the command line.
 
 ### Check an Antigravity watch before yielding

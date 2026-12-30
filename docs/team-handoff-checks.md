@@ -44,6 +44,12 @@ Use a disposable project for the first run. Give each participant a separate, sc
 2. Try posting an ordinary message and a question through the Hub fixtures. Verify the message list and room counters are unchanged. Submit a Work task and confirm its automated review notice still arrives.
 3. Create an ordinary Review channel with the same title. Verify both invited roles can discuss a task there. Toggle comments in an announcement channel and check publication and comment permissions independently of chat restrictions.
 
+## D42 · Foreground wait recovery
+
+1. In an isolated Hub, start a wait while the presence check is collecting active sessions. The current waiter must remain listening. Disconnect the editor while that wait is active. Verify the next directed message arrives and the read marker stays unchanged.
+2. Close the editor connection between single-channel polls. Repeat after a stale timeout. Use the current invitation to wait by member ID and display name. Verify delivery from the saved read cursor without copying an expired session or launching another process.
+3. Repeat after a deliberate offline request, departure and access removal. Verify the excluded seat stays out, a sibling channel still receives its own messages and stale grants cannot revive a seat. Record client processing separately from Hub delivery.
+
 ## D54 · Preview access removal
 
 1. In an isolated Hub, give one invitation two direct channels. Give one project dedicated feeds and keep the server's shared pair. Open its owner-only preview. Removing that project should show its own feeds under **Would lose access** and the other channel and shared pair under **Would keep access**.

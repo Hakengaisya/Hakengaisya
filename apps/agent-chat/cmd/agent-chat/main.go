@@ -1279,6 +1279,11 @@ func findMatchingRoomMember(members []domain.Member, asName string) *domain.Memb
 	return &best
 }
 
+func interruptedWait(m domain.Member) bool {
+	return m.Status == domain.StatusOffline &&
+		(m.StatusReason == domain.StatusReasonMCPDisconnected || m.StatusReason == domain.StatusReasonStaleTimeout)
+}
+
 // resolveOrJoinCLIMember reuses a matching non-removed room seat when --member-id is omitted
 // (avoiding duplicate cli: ghost members alongside bound IDE/CLI seats) and falls back to
 // JoinRoom(client_type=cli) only when no seat exists or an offline cli seat is being re-armed.
@@ -1292,7 +1297,7 @@ func resolveOrJoinCLIMember(ctx context.Context, c *client.Client, roomSlug, asN
 			return cliMemberResolution{}, err
 		}
 	} else if existing := findMatchingRoomMember(members, asName); existing != nil {
-		if forWait && existing.ClientType == "cli" && existing.Status == domain.StatusOffline {
+		if forWait && existing.ClientType == "cli" && existing.Status == domain.StatusOffline && existing.StatusReason == "" {
 			ws := existing.Workspace
 			if ws == "" {
 				ws = cwd
@@ -1462,7 +1467,7 @@ func runWaitStream(ctx context.Context, opts streamOptions) error {
 				}
 				continue
 			}
-			if resolved.Member.Status == domain.StatusOffline {
+			if resolved.Member.Status == domain.StatusOffline && !interruptedWait(resolved.Member) {
 				return domain.NewError(
 					domain.ErrMemberOffline,
 					"member is offline and monitoring is disconnected",
@@ -1473,6 +1478,9 @@ func runWaitStream(ctx context.Context, opts streamOptions) error {
 			autoJoined = resolved.AutoJoined
 			if !cursorResolved {
 				afterSeq = resolved.Room.LatestSeq
+				if interruptedWait(resolved.Member) {
+					afterSeq = resolved.Member.LastReadSeq
+				}
 				cursorResolved = true
 			} else if resolved.Room.LatestSeq < afterSeq {
 				// If the Hub restarted against a reset DB, reset cursor so new messages aren't skipped.
@@ -1509,7 +1517,7 @@ func runWaitStream(ctx context.Context, opts streamOptions) error {
 			if found.Removed {
 				return domain.NewError(domain.ErrMemberRemoved, "you have been removed from this room", "")
 			}
-			if found.Status == domain.StatusOffline {
+			if found.Status == domain.StatusOffline && !interruptedWait(*found) {
 				return domain.NewError(
 					domain.ErrMemberOffline,
 					"member is offline and monitoring is disconnected",
