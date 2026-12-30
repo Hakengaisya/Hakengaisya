@@ -382,6 +382,11 @@ func (s *Store) CreateRoom(ctx context.Context, in domain.CreateRoomInput) (doma
 // UpdateRoom updates room settings and returns the updated room along with any
 // control-plane RoomEventKind that waiting agents should be notified of immediately.
 func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoomInput) (domain.Room, domain.RoomEventKind, error) {
+	return s.UpdateRoomWithChanges(ctx, slug, in, nil)
+}
+
+func (s *Store) UpdateRoomWithChanges(ctx context.Context, slug string, in domain.UpdateRoomInput, committed *AccessChanges) (domain.Room, domain.RoomEventKind, error) {
+	var changes AccessChanges
 	norm, err := domain.ValidateSlug(slug)
 	if err != nil {
 		return domain.Room{}, "", err
@@ -474,7 +479,7 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 		if err := validateFeedEdit(ctx, tx, norm, *c); err != nil {
 			return domain.Room{}, "", err
 		}
-		if err := dropIneligible(ctx, tx, norm, c.MinRole); err != nil {
+		if err := changes.dropIneligible(ctx, tx, norm, c.MinRole); err != nil {
 			return domain.Room{}, "", err
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE rooms SET category=?, channel_type=?, min_role=? WHERE slug=?", c.Category, c.ChannelType, c.MinRole, norm); err != nil {
@@ -598,11 +603,11 @@ func (s *Store) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoo
 	}
 
 	if in.Channel != nil || in.Archived != nil {
-		if err = syncWorkFeeds(ctx, tx, norm); err != nil {
+		if err = changes.syncWorkFeeds(ctx, tx, norm); err != nil {
 			return domain.Room{}, "", err
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if err := changes.commit(tx, committed); err != nil {
 		return domain.Room{}, "", s.translateErr(fmt.Errorf("commit update room: %w", err))
 	}
 
@@ -663,6 +668,10 @@ func (s *Store) DeleteRoom(ctx context.Context, slug string) error {
 }
 
 func (s *Store) DeleteRoomAt(ctx context.Context, slug, expected string) error {
+	return s.DeleteRoomWithChanges(ctx, slug, expected, nil)
+}
+
+func (s *Store) DeleteRoomWithChanges(ctx context.Context, slug, expected string, committed *AccessChanges) error {
 	if domain.Scope(ctx) != nil {
 		return domain.NewError(domain.ErrPermissionDenied, "Only the owner can delete channels.", "")
 	}
@@ -725,10 +734,11 @@ func (s *Store) DeleteRoomAt(ctx context.Context, slug, expected string) error {
 	if affected == 0 {
 		return domain.NewError(domain.ErrRoomNotFound, "room not found: "+norm, "")
 	}
-	if err = syncWorkFeeds(ctx, tx, ""); err != nil {
+	var changes AccessChanges
+	if err = changes.syncWorkFeeds(ctx, tx, ""); err != nil {
 		return err
 	}
-	if err = tx.Commit(); err != nil {
+	if err = changes.commit(tx, committed); err != nil {
 		return err
 	}
 	for _, p := range paths {

@@ -211,11 +211,13 @@ export const api = {
       reply_mode?: ReplyMode;
       duty_group?: string;
     },
+    onHandoff?: (rooms: string[]) => void,
   ): Promise<Room> {
-    const res = await request<{ room: Room }>(`/api/v1/rooms/${encodeURIComponent(slug)}`, {
+    const res = await request<{ room: Room; handoff_rooms?: string[] }>(`/api/v1/rooms/${encodeURIComponent(slug)}`, {
       method: "PATCH",
       body: JSON.stringify(patch),
     });
+    if (res.handoff_rooms?.length) onHandoff?.(res.handoff_rooms);
     return res.room;
   },
 

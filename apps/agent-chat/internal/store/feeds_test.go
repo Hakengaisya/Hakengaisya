@@ -111,9 +111,33 @@ func TestFeedSourceIdentityAndRevocation(t *testing.T) {
 	if updates := run("delivery", true); len(updates) != 0 {
 		t.Fatal("paused feed received a notice")
 	}
-	if _, _, err = st.UpdateRoom(ctx, "delivery", domain.UpdateRoomInput{Channel: &domain.Channel{MinRole: "lead", ChannelType: "work"}}); err != nil {
+	var discarded, committed AccessChanges
+	patch := domain.UpdateRoomInput{Channel: &domain.Channel{MinRole: "lead", ChannelType: "work"}, DutyGroup: new("unknown")}
+	if _, _, err = st.UpdateRoomWithChanges(ctx, "delivery", patch, &discarded); err == nil || len(discarded.Detached) != 0 || len(discarded.HandoffRooms) != 0 {
+		t.Fatal("failed update reported detached channels")
+	}
+	check(true)
+	patch.DutyGroup = nil
+	if _, _, err = st.UpdateRoomWithChanges(ctx, "delivery", patch, &committed); err != nil {
 		t.Fatal(err)
 	}
+	checkDetached := func(changes AccessChanges, access *domain.Access, expected ...string) {
+		t.Helper()
+		want := map[string]string{}
+		for _, slug := range expected {
+			want[slug] = access.Seats[slug]
+		}
+		for _, seat := range changes.Detached {
+			if seat.MemberID == "" || want[seat.Room] != seat.MemberID {
+				t.Fatalf("wrong detached seat: %+v", seat)
+			}
+			delete(want, seat.Room)
+		}
+		if len(want) != 0 || len(changes.HandoffRooms) != 0 {
+			t.Fatalf("unexpected handoff or missing seats: %+v %+v", changes, want)
+		}
+	}
+	checkDetached(committed, before, "delivery", progress, first[1].Room.Slug)
 	check(false)
 	assertGone(before.Seats[progress])
 	if _, _, err = st.UpdateRoom(ctx, "delivery", domain.UpdateRoomInput{Channel: &domain.Channel{MinRole: "worker", ChannelType: "work"}}); err != nil {
@@ -137,9 +161,11 @@ func TestFeedSourceIdentityAndRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = st.RemoveMember(ctx, "delivery", restored.Seats["delivery"]); err != nil {
+	var removed AccessChanges
+	if _, err = st.RemoveMemberWithChanges(ctx, "delivery", restored.Seats["delivery"], &removed); err != nil {
 		t.Fatal(err)
 	}
+	checkDetached(removed, restored, progress, first[1].Room.Slug)
 	check(false)
 	assertGone(restored.Seats[progress])
 	review := first[1].Room.Slug

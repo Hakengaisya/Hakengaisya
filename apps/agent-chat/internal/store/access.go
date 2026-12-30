@@ -169,25 +169,26 @@ func (s *Store) Directory(ctx context.Context) (domain.Directory, error) {
 
 // A board may still reference the member. Revoke access immediately, retaining
 // the offline seat until the supervisor reassigns its outstanding work.
-func detachSeat(ctx context.Context, tx *sql.Tx, mid string) error {
-	_, err := detachInvitationSeat(ctx, tx, mid)
-	return err
-}
-
-func detachInvitationSeat(ctx context.Context, tx *sql.Tx, mid string) (bool, error) {
+func (changes *AccessChanges) detachSeat(ctx context.Context, tx *sql.Tx, slug, mid string) error {
 	_, err := tx.ExecContext(ctx, "UPDATE members SET removed=1,status='offline',auto_wake=0,mcp_session_id='' WHERE member_id=?", mid)
 	held := err != nil && strings.Contains(err.Error(), "company seat in use")
 	if held {
 		_, err = tx.ExecContext(ctx, "UPDATE members SET status='offline',status_reason=?,auto_wake=0,mcp_session_id='' WHERE member_id=?", domain.StatusReasonAccessRevoked, mid)
 	}
 	if err != nil {
-		return false, err
+		return err
 	}
-	_, err = tx.ExecContext(ctx, "DELETE FROM workspace_seats WHERE member_id=?", mid)
-	return held, err
+	if _, err = tx.ExecContext(ctx, "DELETE FROM workspace_seats WHERE member_id=?", mid); err != nil {
+		return err
+	}
+	changes.Detached = append(changes.Detached, domain.ChannelSeat{Room: slug, MemberID: mid})
+	if held && !slices.Contains(changes.HandoffRooms, slug) {
+		changes.HandoffRooms = append(changes.HandoffRooms, slug)
+	}
+	return nil
 }
 
-func dropIneligible(ctx context.Context, tx *sql.Tx, slug, floor string) error {
+func (changes *AccessChanges) dropIneligible(ctx context.Context, tx *sql.Tx, slug, floor string) error {
 	if floor == "worker" {
 		return nil
 	}
@@ -208,7 +209,7 @@ func dropIneligible(ctx context.Context, tx *sql.Tx, slug, floor string) error {
 		return err
 	}
 	for _, mid := range ids {
-		if err := detachSeat(ctx, tx, mid); err != nil {
+		if err := changes.detachSeat(ctx, tx, slug, mid); err != nil {
 			return err
 		}
 	}
@@ -233,6 +234,17 @@ type AccessChanges struct {
 	Rooms        []string
 	Detached     []domain.ChannelSeat
 	HandoffRooms []string
+}
+
+// A failed transaction must not stop a live listener or report a handoff.
+func (changes *AccessChanges) commit(tx *sql.Tx, committed *AccessChanges) error {
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if committed != nil {
+		*committed = *changes
+	}
+	return nil
 }
 
 func (s *Store) SaveAccessChanges(ctx context.Context, id string, in domain.Access, revoke bool) (string, *AccessChanges, error) {
@@ -348,13 +360,8 @@ func (s *Store) SaveAccessChanges(ctx context.Context, id string, in domain.Acce
 	}
 	changes := &AccessChanges{}
 	for slug, mid := range prev {
-		held, err := detachInvitationSeat(ctx, tx, mid)
-		if err != nil {
+		if err := changes.detachSeat(ctx, tx, slug, mid); err != nil {
 			return "", nil, err
-		}
-		changes.Detached = append(changes.Detached, domain.ChannelSeat{Room: slug, MemberID: mid})
-		if held {
-			changes.HandoffRooms = append(changes.HandoffRooms, slug)
 		}
 		changed = append(changed, slug)
 	}

@@ -264,9 +264,16 @@ func (s *Service) CreateRoom(ctx context.Context, in domain.CreateRoomInput) (do
 }
 
 func (s *Service) UpdateRoom(ctx context.Context, slug string, in domain.UpdateRoomInput) (domain.Room, error) {
-	r, ev, err := s.store.UpdateRoom(ctx, slug, in)
+	r, _, err := s.UpdateRoomWithHandoffs(ctx, slug, in)
+	return r, err
+}
+
+func (s *Service) UpdateRoomWithHandoffs(ctx context.Context, slug string, in domain.UpdateRoomInput) (domain.Room, []string, error) {
+	var changes store.AccessChanges
+	r, ev, err := s.store.UpdateRoomWithChanges(ctx, slug, in, &changes)
+	s.stopDetachedSeats(changes.Detached)
 	if err != nil {
-		return domain.Room{}, err
+		return domain.Room{}, nil, err
 	}
 	s.emit("room.updated", r.Slug, r)
 	if in.Channel != nil || in.Archived != nil {
@@ -283,7 +290,10 @@ func (s *Service) UpdateRoom(ctx context.Context, slug string, in domain.UpdateR
 			Event:     ev,
 		})
 	}
-	return r, nil
+	if domain.Scope(ctx) != nil {
+		return r, nil, nil
+	}
+	return r, changes.HandoffRooms, nil
 }
 
 func (s *Service) DeleteRoom(ctx context.Context, slug string) error {
@@ -299,9 +309,11 @@ func (s *Service) DeleteRoomAt(ctx context.Context, slug, expected string) error
 	if err != nil {
 		return err
 	}
-	if err := s.store.DeleteRoomAt(ctx, norm, expected); err != nil {
+	var changes store.AccessChanges
+	if err := s.store.DeleteRoomWithChanges(ctx, norm, expected, &changes); err != nil {
 		return err
 	}
+	s.stopDetachedSeats(changes.Detached)
 	s.workerMu.Lock()
 	for id, w := range s.workers {
 		if w.binding.RoomSlug == norm {
@@ -640,7 +652,9 @@ func (s *Service) stopSeatActivity(room, id string) {
 }
 
 func (s *Service) RemoveMember(ctx context.Context, slug, memberID string) (domain.Member, error) {
-	m, err := s.store.RemoveMember(ctx, slug, memberID)
+	var changes store.AccessChanges
+	m, err := s.store.RemoveMemberWithChanges(ctx, slug, memberID, &changes)
+	s.stopDetachedSeats(changes.Detached)
 	if err != nil {
 		return domain.Member{}, err
 	}
@@ -1414,6 +1428,7 @@ func (s *Service) waitRoom(ctx context.Context, in domain.WaitForMessagesInput, 
 				continue
 			}
 			if !s.StillAllowed(ctx, slug) {
+				suppressDeferTransition = true
 				return domain.WaitForMessagesResult{Messages: []domain.Message{}, RoomEvent: domain.RoomEventKicked}, nil
 			}
 			// A message that arrived meanwhile goes first; the next wait then opens with the news.

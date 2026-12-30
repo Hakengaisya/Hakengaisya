@@ -654,6 +654,10 @@ func (s *Store) InviteMember(ctx context.Context, slug, agentName, role, clientT
 }
 
 func (s *Store) RemoveMember(ctx context.Context, slug, memberID string) (domain.Member, error) {
+	return s.RemoveMemberWithChanges(ctx, slug, memberID, nil)
+}
+
+func (s *Store) RemoveMemberWithChanges(ctx context.Context, slug, memberID string, committed *AccessChanges) (domain.Member, error) {
 	norm, err := domain.ValidateSlug(slug)
 	if err != nil {
 		return domain.Member{}, err
@@ -678,10 +682,11 @@ func (s *Store) RemoveMember(ctx context.Context, slug, memberID string) (domain
 	if affected == 0 {
 		return domain.Member{}, domain.NewError(domain.ErrMemberNotFound, "active AI member not found in room", "")
 	}
-	if err = syncWorkFeeds(ctx, tx, norm); err != nil {
+	var changes AccessChanges
+	if err = changes.syncWorkFeeds(ctx, tx, norm); err != nil {
 		return domain.Member{}, err
 	}
-	if err = tx.Commit(); err != nil {
+	if err = changes.commit(tx, committed); err != nil {
 		return domain.Member{}, err
 	}
 	return s.GetMember(ctx, norm, memberID)

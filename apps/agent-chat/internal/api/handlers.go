@@ -341,12 +341,15 @@ func (h *Handlers) UpdateRoom(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
-	room, err := h.svc.UpdateRoom(r.Context(), slug, in)
+	room, handoffs, err := h.svc.UpdateRoomWithHandoffs(r.Context(), slug, in)
 	if err != nil {
 		writeDomainError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"room": room})
+	writeJSON(w, http.StatusOK, struct {
+		Room         domain.Room `json:"room"`
+		HandoffRooms []string    `json:"handoff_rooms,omitempty"`
+	}{room, handoffs})
 }
 
 // SetOwnFeeds gives a project channel Work feeds of its own or returns it to the shared pair:

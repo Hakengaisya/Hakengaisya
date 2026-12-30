@@ -655,6 +655,66 @@ func TestAllChannelChangeDropsRetiredSeatsAndPreservesUnchangedCursors(t *testin
 	}
 }
 
+func TestChangingRoleEndsOnlyDetachedChannelActivity(t *testing.T) {
+	h := newChannelHub(t)
+	owner := context.Background()
+	feeds, err := h.svc.SetOwnFeeds(owner, "delivery", true)
+	if err != nil || len(feeds) != 2 {
+		t.Fatalf("linked feeds: %v", err)
+	}
+	ctx, worker := h.grant("", "Reader", "worker", "general", "delivery")
+	if _, err := h.svc.JoinRoom(ctx, domain.JoinRoomInput{Room: "delivery", AgentName: worker.Name}); err != nil {
+		t.Fatal(err)
+	}
+	for _, slug := range []string{"general", "delivery"} {
+		if _, err := h.svc.SetTyping(ctx, slug, worker.Seats[slug], worker.Name, false, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	done := make(chan domain.WaitForMessagesResult, 1)
+	go func() {
+		res, err := h.svc.WaitForMessages(waitCtx, domain.WaitForMessagesInput{AllChannels: true, TimeoutSec: 5,
+			AfterSeqs: map[string]int64{"general": 7, "delivery": 4}})
+		if err != nil {
+			t.Errorf("wait: %v", err)
+		}
+		done <- res
+	}()
+	for slug, mid := range worker.Seats {
+		for !findMember(t, h.svc, slug, mid).ListenerActive {
+			if waitCtx.Err() != nil {
+				t.Fatalf("wait did not start in %s", slug)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	floor := &domain.Channel{MinRole: "lead", ChannelType: "work"}
+	if _, err = h.svc.UpdateRoom(owner, "delivery", domain.UpdateRoomInput{Channel: floor, DutyGroup: new("missing")}); err == nil {
+		t.Fatal("invalid group edit succeeded")
+	}
+	if len(h.svc.ListTyping("delivery")) != 1 || !findMember(t, h.svc, "delivery", worker.Seats["delivery"]).ListenerActive {
+		t.Fatal("failed edit detached a seat")
+	}
+	if _, err = h.svc.UpdateRoom(owner, "delivery", domain.UpdateRoomInput{Channel: floor}); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.svc.ListTyping("delivery")) != 0 || len(h.svc.ListTyping("general")) != 1 {
+		t.Error("typing state did not follow the channel grant")
+	}
+	res := <-done
+	if !res.ChannelsChanged || !slices.Equal(rooms(res.Channels), []string{"general"}) ||
+		len(res.AfterSeqs) != 1 || res.AfterSeqs["general"] != 7 {
+		t.Fatalf("wrong surviving cursors: %+v", res)
+	}
+	for _, slug := range []string{"delivery", feeds[0].Slug, feeds[1].Slug} {
+		if seat := h.member(slug, worker.Seats[slug]); !seat.Removed || seat.Status != domain.StatusOffline {
+			t.Fatalf("seat still present in %s", slug)
+		}
+	}
+}
+
 func TestAllChannelWaitNeedsAnInvitationAndAJoinableChannel(t *testing.T) {
 	h := newChannelHub(t)
 	if _, err := h.svc.WaitForMessages(context.Background(), domain.WaitForMessagesInput{AllChannels: true, TimeoutSec: 1}); err == nil {

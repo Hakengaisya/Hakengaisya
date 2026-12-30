@@ -225,7 +225,7 @@ func fillFeedSeats(ctx context.Context, tx *sql.Tx, src domain.Room, dest string
 }
 
 // Reconcile linked seats in the same transaction as source membership changes.
-func syncWorkFeeds(ctx context.Context, tx *sql.Tx, slug string) error {
+func (changes *AccessChanges) syncWorkFeeds(ctx context.Context, tx *sql.Tx, slug string) error {
 	rows, err := tx.QueryContext(ctx, `SELECT f.destination,COALESCE(f.source,''),COALESCE(r.server_id,''),COALESCE(r.min_role,'owner'),COALESCE(r.archived,1),d.archived,COALESCE(f.server_id,'')
  FROM company_feeds f JOIN rooms d ON f.destination=d.slug LEFT JOIN rooms r ON f.source=r.slug AND r.server_id=d.server_id
  WHERE ?='' OR f.source=? OR f.destination=?`, slug, slug, slug)
@@ -284,7 +284,7 @@ func syncWorkFeeds(ctx context.Context, tx *sql.Tx, slug string) error {
 			return err
 		}
 		for _, mid := range gone {
-			if err = detachSeat(ctx, tx, mid); err != nil {
+			if err = changes.detachSeat(ctx, tx, l.dest, mid); err != nil {
 				return err
 			}
 		}
@@ -302,6 +302,11 @@ func syncWorkFeeds(ctx context.Context, tx *sql.Tx, slug string) error {
 // a Lead seated in the channel may do either. It returns the feeds it opened, restored or
 // archived.
 func (s *Store) SetOwnFeeds(ctx context.Context, slug string, own bool) ([]domain.FeedUpdate, error) {
+	return s.SetOwnFeedsWithChanges(ctx, slug, own, nil)
+}
+
+func (s *Store) SetOwnFeedsWithChanges(ctx context.Context, slug string, own bool, committed *AccessChanges) ([]domain.FeedUpdate, error) {
+	var changes AccessChanges
 	norm, err := domain.ValidateSlug(slug)
 	if err != nil {
 		return nil, err
@@ -358,7 +363,7 @@ func (s *Store) SetOwnFeeds(ctx context.Context, slug string, own bool) ([]domai
 			if _, err = tx.ExecContext(ctx, "UPDATE rooms SET archived=?,updated_at=? WHERE slug=?", boolToInt(!own), now, dest); err != nil {
 				return nil, err
 			}
-			if err = syncWorkFeeds(ctx, tx, dest); err != nil {
+			if err = changes.syncWorkFeeds(ctx, tx, dest); err != nil {
 				return nil, err
 			}
 		default:
@@ -374,7 +379,10 @@ func (s *Store) SetOwnFeeds(ctx context.Context, slug string, own bool) ([]domai
 		}
 		changed = append(changed, update)
 	}
-	return changed, tx.Commit()
+	if err := changes.commit(tx, committed); err != nil {
+		return nil, err
+	}
+	return changed, nil
 }
 
 // EnsureRunnerMember returns the room's non-joinable "Check runner" author for dispute check

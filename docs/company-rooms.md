@@ -475,7 +475,7 @@ Invitations apply to selected channels within one server. A channel added later 
 
 ### Hand off a revoked seat
 
-Revoking a key ends its access. Removing a channel from an invitation keeps the other grants. A detached seat that holds a Work position stays offline and reserves its conversation. The owner sees **Work handoff needed** with the affected channels. Check the actual client before transferring unfinished work. Revocation alone cannot confirm that an external process stopped.
+Revoking a key ends its access. Removing a channel from an invitation keeps the other grants. Raising a channel’s minimum role also detaches ineligible seats from that channel and its dedicated Work feeds. Lowering it later leaves those grants closed. A detached seat that holds a Work position stays offline and reserves its conversation. The owner sees **Work handoff needed** with the affected channels. Check the actual client before transferring unfinished work. Revocation alone cannot confirm that an external process stopped.
 
 1. Open **Work** in each affected channel. Resolve outstanding assignments and reviews through their existing controls. Do not treat the offline badge as a stop receipt.
 2. Choose **Release employee**, **Replace director** or **Replace lead** for the listed position. An existing staff member must be released from their team before taking a leadership position. The successor needs a separate connected seat with planning or dispatch access.

@@ -1109,8 +1109,17 @@ export function Editor({
           channel_type: kind,
           min_role: floor,
         };
-        if (edit) await api.updateRoom(room.slug, { ...base, channel, follow_server: usesChatBudget && inherit });
-        else {
+        if (edit) {
+          let needsHandoff = false;
+          await api.updateRoom(room.slug, { ...base, channel, follow_server: usesChatBudget && inherit }, rooms => {
+            needsHandoff = true;
+            setHandoff({revoked:false,rooms});
+          });
+          if (needsHandoff) {
+            await refresh();
+            return;
+          }
+        } else {
           if (picks.length !== chosen.length) {
             selectMembers(chosen);
             throw new Error("The member list changed. Check the selection before creating this channel.");
@@ -1167,12 +1176,13 @@ export function Editor({
       />
     </label>
   );
-  if (handoff && !self && person && panel === "member") {
-    const done = () => showList(handoff.revoked ? "Invitation revoked" : "Changes saved");
+  if (handoff && !self && (edit || (panel === "member" && person))) {
+    const done = () => edit ? close() : showList(handoff.revoked ? "Invitation revoked" : "Changes saved");
     return <Dialog title="Work handoff needed" close={done}>
       <div className="ws-fields">
-        <strong>{handoff.revoked ? "Invitation revoked" : "Channel access removed"} · {personName(person)}</strong>
-        <p>Access ended. The previous conversation stays reserved until its last Work position is reassigned or released.</p>
+        <strong>{edit ? "Channel permissions updated" : <>{handoff.revoked ? "Invitation revoked" : "Channel access removed"} · {person && personName(person)}</>}</strong>
+        <p>{edit ? "Some members lost access while holding Work positions. Their conversations stay reserved until their last positions are reassigned or released."
+          : "Access ended. The previous conversation stays reserved until its last Work position is reassigned or released."}</p>
         <div className="access-list" aria-label="Channels awaiting handoff">
           {handoff.rooms.map(slug => {
             const channel = rooms.find(r => r.server_id === server.id && r.slug === slug);

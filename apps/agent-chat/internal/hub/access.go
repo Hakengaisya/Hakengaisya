@@ -56,14 +56,18 @@ func (s *Service) SaveAccess(ctx context.Context, id string, in domain.Access, r
 	return token, err
 }
 
+func (s *Service) stopDetachedSeats(detached []domain.ChannelSeat) {
+	for _, seat := range detached {
+		s.stopSeatActivity(seat.Room, seat.MemberID)
+	}
+}
+
 func (s *Service) SaveAccessWithHandoffs(ctx context.Context, id string, in domain.Access, revoke bool) (string, []string, error) {
 	token, changes, err := s.store.SaveAccessChanges(ctx, id, in, revoke)
 	if err != nil {
 		return "", nil, err
 	}
-	for _, seat := range changes.Detached {
-		s.stopSeatActivity(seat.Room, seat.MemberID)
-	}
+	s.stopDetachedSeats(changes.Detached)
 	// Refresh the complete invitation so a surviving channel keeps its cursor.
 	s.emit("workspace.changed", "", struct{}{})
 	for _, slug := range changes.Rooms {

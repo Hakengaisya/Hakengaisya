@@ -1056,6 +1056,36 @@ test('releasing a revoked staff seat preserves unrelated offline members and pri
   assert.equal(roster.members.find((m) => m.member_id === other.member)?.status, 'offline');
 });
 
+test('raising the channel role reports retained staff and leaves eligible invitations intact', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const { lead, worker, prepare } = await continuationProject(hub);
+  const setRole = (min_role: string) =>
+    hub.request<{ room: { min_role: string }; handoff_rooms?: string[] }>(
+      'rooms/general',
+      'PATCH',
+      {
+        channel: { channel_type: 'discussion', category: 'Team', min_role },
+      },
+    );
+  const before = await hub.owner();
+  const result = await setRole('lead');
+  assert.equal(result.room.min_role, 'lead');
+  assert.deepEqual(result.handoff_rooms, ['general']);
+  assert.doesNotMatch(JSON.stringify(result), /context-Reviewer|member_id|conversation_ref/);
+  assert.equal((await hub.owner()).revision, before.revision);
+  await assert.rejects(worker.inbox());
+  assert.equal((await setRole('worker')).handoff_rooms, undefined);
+  await assert.rejects(worker.inbox());
+  await lead.act({ op: 'release', department: prepare.department, member: worker.member });
+  const roster = await hub.request<{ members: { member_id: string }[] }>('rooms/general/members');
+  assert.equal(
+    roster.members.some((m) => m.member_id === worker.member),
+    false,
+  );
+  assert.ok(roster.members.some((m) => m.member_id === lead.member));
+});
+
 test('a waiting employee links to the room question and keeps the original assignment', async (t) => {
   const hub = await launch(':memory:');
   t.after(() => hub.stop());

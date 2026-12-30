@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
+	"github.com/agent-chat/agent-chat/internal/store"
 )
 
 // One invitation holds a seat in every channel it is granted. A join or an all-channel wait
@@ -167,10 +168,12 @@ func (s *Service) joinChannels(ctx context.Context, a *domain.Access, name strin
 // SetOwnFeeds switches a project channel between Work feeds of its own and the pair its
 // server shares, and returns the feed channels it opened, restored or archived.
 func (s *Service) SetOwnFeeds(ctx context.Context, slug string, own bool) ([]domain.Room, error) {
-	changed, err := s.store.SetOwnFeeds(ctx, slug, own)
+	var changes store.AccessChanges
+	changed, err := s.store.SetOwnFeedsWithChanges(ctx, slug, own, &changes)
 	if err != nil {
 		return nil, err
 	}
+	s.stopDetachedSeats(changes.Detached)
 	rooms := make([]domain.Room, 0, len(changed))
 	for _, feed := range changed {
 		if feed.Created {

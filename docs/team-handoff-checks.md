@@ -58,6 +58,8 @@ Use a disposable project for the first run. Give each participant a separate, sc
 3. Revoke a staff invitation during an assignment and check that the team cannot release a busy employee. Resolve the task, release the employee and verify an unrelated offline seat is unchanged.
 4. Remove a single channel from an invitation. Check its typing indicator and wait end without disturbing the surviving channel. Force an edit rollback in a test database and confirm that no roster changes escape.
 
+5. Give an invited worker a seat in a project with dedicated Progress and Review feeds and in an independent channel. Raise the project minimum role to Team lead. Check the three detached seats and the unchanged cursor of the independent channel. A worker still on the board needs a handoff. Lowering the minimum role must not restore their grant. A rejected edit must leave the original wait active.
+
 ## D54 · Model directory and current work
 
 Use two servers with identically named connections. Submit a task in one, take a second task and verify the original direct review remains visible after restart. Request a change to a different employee. Check the outgoing stop and incoming reservation separately and confirm the other server is unchanged. Verify the channel turn count, missing data and views on a phone. Invitations cannot read the owner directory.
