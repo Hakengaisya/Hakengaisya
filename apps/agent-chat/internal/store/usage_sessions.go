@@ -38,6 +38,13 @@ CREATE TABLE IF NOT EXISTS usage_call_state (
  until INTEGER NOT NULL,
  readable INTEGER NOT NULL
 );
+CREATE TRIGGER IF NOT EXISTS usage_invitation_detached AFTER DELETE ON workspace_seats
+BEGIN
+ DELETE FROM cli_usage_opt_ins WHERE member_id=OLD.member_id;
+ UPDATE usage_session_consents SET counting=0 WHERE member_id=OLD.member_id;
+ DELETE FROM usage_call_state WHERE session IN (SELECT conversation_ref FROM usage_session_consents WHERE member_id=OLD.member_id)
+ AND NOT EXISTS(SELECT 1 FROM usage_session_consents o WHERE o.conversation_ref=usage_call_state.session AND o.counting=1);
+END;
 CREATE TRIGGER IF NOT EXISTS usage_seat_changed AFTER UPDATE OF removed,client_type,conversation_ref ON members
 WHEN OLD.removed<>NEW.removed OR OLD.client_type<>NEW.client_type OR OLD.conversation_ref<>NEW.conversation_ref
 BEGIN` + staleConsents + orphanUsage + `END;
@@ -52,6 +59,9 @@ const consentSeats = ` FROM usage_session_consents o
  JOIN members m ON m.member_id=o.member_id AND m.removed=0 AND m.client_type=o.client_type AND lower(m.conversation_ref)=o.conversation_ref
  JOIN rooms r ON r.slug=m.room_slug`
 
+// A retained Work seat may keep historical calls, but only a current grant can collect new ones.
+const countingSeat = `o.counting=1 AND EXISTS(SELECT 1 FROM workspace_seats s WHERE s.member_id=o.member_id AND s.room_slug=m.room_slug)`
+
 // staleConsents drops a consent whose seat was removed or bound elsewhere, so that a seat that
 // returns later does not resume counting on its own.
 const staleConsents = `
@@ -60,7 +70,7 @@ const staleConsents = `
 // orphanUsage forgets the reading position of sessions that are not being read, so that a later
 // consent starts from its own date, and deletes the calls of sessions no consent covers.
 const orphanUsage = `
- DELETE FROM usage_call_state WHERE session NOT IN (SELECT o.conversation_ref` + consentSeats + ` WHERE o.counting=1);
+ DELETE FROM usage_call_state WHERE session NOT IN (SELECT o.conversation_ref` + consentSeats + ` WHERE ` + countingSeat + `);
  DELETE FROM usage_calls WHERE session NOT IN (SELECT o.conversation_ref` + consentSeats + `);`
 
 // SetUsageSession records, stops or forgets a consent. Every form names the client and session
@@ -138,7 +148,7 @@ func (s *Store) SaveUsageCalls(ctx context.Context, session string, since time.T
 	}
 	defer tx.Rollback()
 	var current sql.NullInt64
-	if err := tx.QueryRowContext(ctx, "SELECT MIN(o.since)"+consentSeats+" WHERE o.counting=1 AND o.conversation_ref=?", session).Scan(&current); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT MIN(o.since)"+consentSeats+" WHERE "+countingSeat+" AND o.conversation_ref=?", session).Scan(&current); err != nil {
 		return err
 	}
 	if !current.Valid || current.Int64 != since.UnixMilli() {
@@ -229,7 +239,7 @@ func (s *Store) UsageSessionSources(ctx context.Context, room string) ([]domain.
 // UsageSessions lists the seats with a consent, counting or stopped, ordered by session, for one
 // server or, with an empty ID, all.
 func (s *Store) UsageSessions(ctx context.Context, serverID string) ([]domain.UsageSessionSeat, error) {
-	rows, err := s.reader.QueryContext(ctx, `SELECT m.room_slug,m.member_id,m.display_name,o.client_type,o.conversation_ref,o.first,o.since,o.counting`+consentSeats+`
+	rows, err := s.reader.QueryContext(ctx, `SELECT m.room_slug,m.member_id,m.display_name,o.client_type,o.conversation_ref,o.first,o.since,`+countingSeat+consentSeats+`
  WHERE ?='' OR r.server_id=? ORDER BY o.conversation_ref,m.room_slug`, serverID, serverID)
 	if err != nil {
 		return nil, err

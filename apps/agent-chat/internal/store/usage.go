@@ -117,7 +117,8 @@ func (s *Store) UsageGap(ctx context.Context, room string, revision int64) (gap 
 	var task, member, start, end string
 	var after int64
 	err = s.reader.QueryRowContext(ctx, `SELECT u.task,u.member_id,m.client_type,b.conversation_ref,msg.created_at,p.after_revision,p.enabled_at FROM usage_events u
- JOIN members m ON m.member_id=u.member_id
+ JOIN members m ON m.member_id=u.member_id AND m.removed=0
+ JOIN workspace_seats s ON s.member_id=m.member_id AND s.room_slug=u.room_slug
  JOIN cli_bindings b ON b.member_id=m.member_id AND b.client_type=m.client_type AND b.conversation_ref=lower(m.conversation_ref)
  JOIN cli_usage_opt_ins p ON p.member_id=b.member_id AND p.client_type=b.client_type AND p.conversation_ref=b.conversation_ref
  JOIN company_events e ON e.room_slug=u.room_slug AND e.revision=u.revision`+posted+`
@@ -171,6 +172,8 @@ func (s *Store) FillUsage(ctx context.Context, room string, revision int64, gap 
 	_, err := s.writer.ExecContext(ctx, `UPDATE usage_events SET source=?,input_tokens=?,cached_input_tokens=?,output_tokens=?,cost_usd=COALESCE(cost_usd,?)
  WHERE room_slug=? AND revision=? AND source=? AND input_tokens IS NULL AND output_tokens IS NULL
  AND EXISTS (SELECT 1 FROM cli_usage_opt_ins p
+ JOIN members m ON m.member_id=p.member_id AND m.removed=0 AND m.client_type=p.client_type AND lower(m.conversation_ref)=p.conversation_ref
+ JOIN workspace_seats s ON s.member_id=m.member_id AND s.room_slug=usage_events.room_slug
  WHERE p.member_id=usage_events.member_id AND p.client_type=? AND p.conversation_ref=? AND p.enabled_at=?)`,
 		domain.UsageSessionLog, input, cached, output, cost, room, revision, domain.UsageSubmitted, gap.Client, gap.Session, gap.EnabledAt)
 	return err

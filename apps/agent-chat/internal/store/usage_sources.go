@@ -10,6 +10,7 @@ import (
 // Only a session previously linked by the local owner can be a usage source.
 const linkedCLI = ` FROM cli_bindings b
  JOIN members m ON m.member_id=b.member_id AND m.client_type=b.client_type AND lower(m.conversation_ref)=b.conversation_ref
+ JOIN workspace_seats s ON s.member_id=m.member_id AND s.room_slug=m.room_slug
  WHERE m.room_slug=? AND m.removed=0 AND m.is_human=0 AND b.client_type IN ('codex','claude-code','omp')`
 
 func (s *Store) TaskUsageSources(ctx context.Context, room string) ([]domain.TaskUsageSource, error) {

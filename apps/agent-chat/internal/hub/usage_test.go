@@ -28,6 +28,122 @@ func ompCall(t *testing.T, home, project, session, id string, at time.Time) {
 	fmt.Fprintf(f, `{"type":"message","id":%q,"timestamp":%q,"message":{"role":"assistant","usage":{"input":2,"output":100,"cacheRead":5000,"cacheWrite":300,"cost":{"total":0.05}}}}`+"\n", id, at.UTC().Format("2006-01-02T15:04:05.000Z"))
 }
 
+func TestRevokedBoardSeatStopsUsageWithoutDroppingHistory(t *testing.T) {
+	const ref = "11111111-2222-4333-8444-555555555555"
+	owner := context.Background()
+	home := t.TempDir()
+	h := newChannelHub(t, hub.WithSessionLogs(home))
+	t.Cleanup(h.svc.CloseWakeWorkers)
+	_, who := h.grant("", "Recorder", "lead", "delivery", "general")
+	connect := func(room string) domain.Member {
+		t.Helper()
+		before := h.member(room, who.Seats[room])
+		after := before
+		after.ClientType, after.ConversationRef = "omp", ref
+		m, err := h.st.ConnectCLI(owner, who, before, after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	m, other := connect("delivery"), connect("general")
+	if _, err := h.svc.JoinRoom(domain.WithAccess(owner, who), domain.JoinRoomInput{Room: m.RoomSlug, AgentName: "Recorder", MCPSessionID: "cli"}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(op string, args map[string]string) {
+		t.Helper()
+		args["op"] = op
+		body, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = h.svc.CompanyAction(owner, m.RoomSlug, "", "", true, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("open", map[string]string{"title": "Proof", "member": m.MemberID})
+	enable := func(seat domain.Member) error {
+		return h.st.SetUsageSession(owner, seat.RoomSlug, seat.MemberID, "omp", ref, true, false)
+	}
+	on := domain.TaskUsageSetting{MemberID: m.MemberID, Client: "omp", Session: ref, Enabled: new(true)}
+	if err := h.st.SetTaskUsage(owner, m.RoomSlug, on); err != nil {
+		t.Fatal(err)
+	}
+	if err := enable(m); err != nil {
+		t.Fatal(err)
+	}
+	seats, err := h.st.UsageSessions(owner, "home")
+	if err != nil || len(seats) != 1 || seats[0].Since.IsZero() {
+		t.Fatalf("initial consent: %+v %v", seats, err)
+	}
+	since := seats[0].Since
+	save := func(start time.Time, id string) {
+		t.Helper()
+		call := domain.UsageCall{At: time.Now(), ID: id, InputTokens: 17, OutputTokens: 1}
+		if err := h.st.SaveUsageCalls(owner, ref, start, []domain.UsageCall{call}, time.Now(), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(want int) {
+		t.Helper()
+		got, err := h.st.UsageCalls(owner, ref, time.Time{}, time.Time{})
+		if err != nil || len(got) != want {
+			t.Fatalf("got %d saved calls, want %d: %v", len(got), want, err)
+		}
+	}
+	save(since, "before")
+	if _, err := h.svc.SetStatus(owner, m.RoomSlug, m.MemberID, domain.StatusOffline); err != nil {
+		t.Fatal(err)
+	}
+	save(since, "ordinary-offline")
+	count(2)
+	h.grant(who.ID, who.Name, who.Role, "general")
+	if seat := h.member(m.RoomSlug, m.MemberID); seat.Removed || seat.StatusReason != domain.StatusReasonAccessRevoked {
+		t.Fatal("missing retained seat")
+	}
+	save(since, "late")
+	count(2)
+	if err := h.svc.CollectUsage(owner); err != nil {
+		t.Fatal(err)
+	}
+	seats, err = h.st.UsageSessions(owner, "home")
+	if err != nil || len(seats) != 1 || !seats[0].Since.IsZero() {
+		t.Fatalf("retained consent still active: %+v %v", seats, err)
+	}
+	if enable(m) == nil || h.st.SetTaskUsage(owner, m.RoomSlug, on) == nil {
+		t.Fatal("re-enabled detached seat")
+	}
+	if sources, err := h.st.TaskUsageSources(owner, m.RoomSlug); err != nil || len(sources) != 0 {
+		t.Fatalf("task sources: %+v %v", sources, err)
+	}
+	if _, _, ok, err := h.st.UsageCollected(owner, ref); err != nil || ok {
+		t.Fatalf("stale collector cursor: %v %v", ok, err)
+	}
+	if err := enable(other); err != nil {
+		t.Fatal(err)
+	}
+	seats, err = h.st.UsageSessions(owner, "home")
+	if err != nil || len(seats) != 2 {
+		t.Fatalf("second grant: %+v %v", seats, err)
+	}
+	for _, seat := range seats {
+		if seat.MemberID == other.MemberID {
+			save(seat.Since, "other")
+		}
+	}
+	count(3)
+	lead, replacement := h.grant("", "New lead", "lead", "delivery")
+	if _, err := h.svc.JoinRoom(lead, domain.JoinRoomInput{Room: "delivery", AgentName: replacement.Name, MCPSessionID: "next"}); err != nil {
+		t.Fatal(err)
+	}
+	run("director", map[string]string{"previous": m.MemberID, "member": replacement.Seats["delivery"]})
+	count(3)
+	seats, err = h.st.UsageSessions(owner, "home")
+	if err != nil || len(seats) != 1 || seats[0].MemberID != other.MemberID || seats[0].Since.IsZero() {
+		t.Fatalf("surviving consent: %+v %v", seats, err)
+	}
+}
+
 func TestCountedSessionsSplitCallsInsideAndOutsideTasks(t *testing.T) {
 	const confirmed, claimed = "01234567-89ab-4cde-8123-456789abcdef", "11111111-89ab-4cde-8123-456789abcdef"
 	home := t.TempDir()
