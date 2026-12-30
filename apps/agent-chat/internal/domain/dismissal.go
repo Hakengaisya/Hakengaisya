@@ -6,11 +6,13 @@ type DismissalCandidate struct {
 	Staff bool   `json:"staff,omitempty"`
 }
 type DismissalRole struct {
+	TopLevel   bool                 `json:"top_level,omitempty"`
 	ID         string               `json:"id"`
 	Name       string               `json:"name"`
 	Candidates []DismissalCandidate `json:"candidates,omitempty"`
 }
 type DismissalSeat struct {
+	Former    bool            `json:"former,omitempty"`
 	Room      string          `json:"room"`
 	Title     string          `json:"title"`
 	Member    string          `json:"member"`

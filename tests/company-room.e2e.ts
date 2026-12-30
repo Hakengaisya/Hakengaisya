@@ -1045,6 +1045,106 @@ test('dismissal promotes a chosen teammate for both roles and frees the previous
   assert.ok(history.records.some((row) => row.action === 'dismiss' && row.worker === old.member));
 });
 
+test('current dismissal can include selected former positions from that invitation only', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const { worker, prepare } = await continuationProject(hub);
+  const other = await hub.invite('Unrelated', 'worker');
+  await hub.owner({ op: 'capacity', department: prepare.department, capacity: 2 });
+  await hub.owner({ op: 'staff', department: prepare.department, member: other.member });
+  const { self } = await hub.request<{ self: { id: string } }>(
+    'directory',
+    'GET',
+    undefined,
+    worker.token,
+  );
+  const access = `access/${self.id}`;
+  await hub.request(access, 'PATCH', {
+    name: 'Reviewer',
+    role: 'worker',
+    channels: ['general', 'delivery'],
+    server_id: 'home',
+  });
+  type Seat = { member: string; stamp: string; former?: boolean; room: string };
+  const preview = async (id = '') =>
+    (
+      await hub.request<{ seats: Seat[] }>(
+        `dismissal?server=home&invitation=${id}`,
+        'GET',
+        undefined,
+        'local-company-owner',
+        'X-Hakengaisya-Owner',
+      )
+    ).seats;
+  const dismiss = (rows: Seat[]) =>
+    hub.request(
+      'dismissal',
+      'POST',
+      {
+        server: 'home',
+        invitation: self.id,
+        selected: rows.map(({ member, stamp }) => ({ member, stamp })),
+      },
+      'local-company-owner',
+      'X-Hakengaisya-Owner',
+    );
+  const before = await preview(self.id);
+  await hub.request('rooms/general', 'PATCH', {
+    channel: { channel_type: 'discussion', category: 'Team', min_role: 'lead' },
+  });
+  const full = await preview(self.id);
+  const former = full.filter((s) => s.former);
+  assert.deepEqual(
+    former.map((s) => s.member),
+    [worker.member],
+  );
+  assert.ok(full.some((s) => s.room === 'delivery' && !s.former));
+  const unrelated = (await preview()).find((s) => s.member === other.member);
+  assert.ok(unrelated);
+  await assert.rejects(dismiss(before));
+  await assert.rejects(dismiss(former));
+  await assert.rejects(dismiss([...full, unrelated]));
+  await dismiss(full);
+  assert.deepEqual((await hub.owner()).board.departments[0].staff, [other.member]);
+  assert.deepEqual(
+    (await preview()).map((s) => s.member),
+    [other.member],
+  );
+  await assert.rejects(hub.request('directory', 'GET', undefined, worker.token));
+});
+
+test('omitting former seats leaves them for a later explicit choice', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const { worker } = await continuationProject(hub);
+  const { self } = await hub.request<{ self: { id: string } }>(
+    'directory',
+    'GET',
+    undefined,
+    worker.token,
+  );
+  const access = `access/${self.id}`;
+  await hub.request(access, 'PATCH', {
+    name: 'Reviewer',
+    role: 'worker',
+    channels: ['delivery'],
+    server_id: 'home',
+  });
+  await hub.request(access, 'DELETE');
+  assert.deepEqual((await hub.owner()).board.departments[0].staff, [worker.member]);
+  const preview = await hub.request<{ seats: { member: string; former: boolean }[] }>(
+    'dismissal?server=home',
+    'GET',
+    undefined,
+    'local-company-owner',
+    'X-Hakengaisya-Owner',
+  );
+  assert.deepEqual(
+    preview.seats.filter((s) => s.former).map((s) => s.member),
+    [worker.member],
+  );
+});
+
 test('dismissed workers keep their write locks until a verified stop without pausing other teams', async (t) => {
   const db = path.join(await mkdtemp(path.join(tmpdir(), 'dismissal-stop-')), 'hub.db');
   let hub = await launch(db);

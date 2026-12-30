@@ -97,6 +97,64 @@ func TestDismissalFormerInvitationRequiresEvidenceAndSelection(t *testing.T) {
 	}
 }
 
+func TestDismissalMatchesDetachedSeatsByInvitationAndRechecksAllActiveSeats(t *testing.T) {
+	ctx := context.Background()
+	st, a, digest := dismissalFixture(t)
+	old := a.Seats["general"]
+	if _, err := st.writer.ExecContext(ctx, "DELETE FROM workspace_seats WHERE member_id=?", old); err != nil {
+		t.Fatal(err)
+	}
+	preview, _, err := st.PreviewDismissal(ctx, "home", a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var active []DismissalChange
+	var former DismissalChange
+	for _, p := range preview.Seats {
+		c := DismissalChange{Member: p.Member, Stamp: p.Stamp}
+		if p.Former {
+			former = c
+		} else {
+			active = append(active, c)
+		}
+	}
+	if former.Member != old || len(active) == 0 {
+		t.Fatal("incomplete invitation preview")
+	}
+	if _, err := st.ApplyDismissal(ctx, "home", a.ID, []DismissalChange{former}); err == nil {
+		t.Fatal("former seat substituted for active seats")
+	}
+	// Another grant can have the same name. Its old seat must stay out of this invitation.
+	if _, err := st.writer.ExecContext(ctx, "UPDATE members SET agent_id=? WHERE member_id=?", domain.NewID("access"), old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ApplyDismissal(ctx, "home", a.ID, append(active, former)); err == nil {
+		t.Fatal("stale link released an unrelated seat")
+	}
+	if _, err := st.ResolveAccess(ctx, digest); err != nil {
+		t.Fatal("stale link revoked the grant")
+	}
+	refreshed, _, err := st.PreviewDismissal(ctx, "home", a.ID)
+	if err != nil || len(refreshed.Seats) != len(active) {
+		t.Fatal("unrelated former seat offered")
+	}
+	if _, err := st.writer.ExecContext(ctx, "UPDATE members SET agent_id=? WHERE member_id=?", a.ID, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.writer.ExecContext(ctx, "INSERT INTO workspace_seats(access_id,room_slug,member_id) VALUES(?,'general',?)", a.ID, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ApplyDismissal(ctx, "home", a.ID, active); err == nil {
+		t.Fatal("unselected seat became active during confirmation")
+	}
+	if _, err := st.ApplyDismissal(ctx, "home", a.ID, append(active, former)); err == nil {
+		t.Fatal("former seat stamp authorized a current grant")
+	}
+	if _, err := st.ResolveAccess(ctx, digest); err != nil {
+		t.Fatal("grant changed despite failed revalidation")
+	}
+}
+
 func TestDismissalAllChannelsCommitOrRollBackTogether(t *testing.T) {
 	ctx := context.Background()
 	st, a, digest := dismissalFixture(t)

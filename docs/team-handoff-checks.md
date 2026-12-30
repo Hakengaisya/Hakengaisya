@@ -59,6 +59,7 @@ Use a disposable project for the first run. Give each participant a separate, sc
 4. Remove a supervisor during execution and during review. Confirm that an independent reviewer can sign the original submission and a departed vote stays excluded. Owner-only work must still require the owner.
 5. Remove one channel while a listener is active. Check its typing indicator and wait end while other channels keep their grants. Repeat with a higher role floor and dedicated Progress and Review feeds. Lowering the minimum role must leave the grant closed.
 6. Preview two former invitations, including a pre-marker seat. Exclude ordinary offline people, current invitations, local agents and other servers. Release only the selected seat. Check the remaining seat, any live grants, prepared briefs and the original author in Work history.
+7. Dismiss an invitation after removing one channel. Verify that only its own former seats are offered, those choices start unchecked and no active seat can be omitted. Repeat with an unrelated former seat, a changed invitation link and a seat that became active after preview. A director may take one top-level team. Check that a second team disables the same successor until the first choice is cleared.
 
 ## D54 · Model directory and current work
 

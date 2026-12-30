@@ -5,9 +5,9 @@ import { Dialog } from "./Workspace";
 import "../styles/dismissal.css";
 
 type Choice = { id: string; name: string; staff?: boolean };
-type Position = { id: string; name: string; candidates?: Choice[] };
+type Position = { id: string; name: string; top_level?: boolean; candidates?: Choice[] };
 type Seat = {
-  room: string; title: string; member: string; name: string; stamp: string;
+  room: string; title: string; member: string; name: string; stamp: string; former?: boolean;
   positions?: Position[]; staff?: string[]; stopping?: string[];
   requeue?: string[]; review?: string[]; plans?: number;
 };
@@ -38,11 +38,28 @@ export function Dismissal({server,invitation,cancel,saved}:Props) {
     return ()=>controller.abort();
   },[server,invitation,round]);
   const seats = view?.seats??[];
-  const selected = legacy?seats.filter(s=>chosen.includes(s.member)):seats;
-  const show = legacy?seats:seats.filter(s=>s.positions?.length || s.staff?.length || s.stopping?.length || s.requeue?.length || s.review?.length || s.plans);
+  const optional = (seat:Seat) => legacy || seat.former;
+  const selected = seats.filter(s=>!optional(s)||chosen.includes(s.member));
+  const current = seats.filter(s=>!optional(s)).length;
+  const show = seats.filter(s=>optional(s)||s.positions?.length || s.staff?.length || s.stopping?.length || s.requeue?.length || s.review?.length || s.plans);
   const count = selected.reduce((n,s)=>n+(s.positions?.length??0)+(s.staff?.length??0),0);
   const stops = selected.reduce((n,s)=>n+(s.stopping?.length??0),0);
   const key = (s:Seat,p:Position)=>s.member+"/"+p.id;
+  const occupied = (seat:Seat,position:Position,candidate:string) =>
+    selected.some(other=>other.room===seat.room && other.positions?.some(role=>{
+      if (other===seat && role===position) return false;
+      if (replacements[key(other,role)]!==candidate) return false;
+      if (other!==seat) return true;
+      return !(position.id==="director" && role.top_level || role.id==="director" && position.top_level);
+    }));
+  function toggle(seat:Seat,checked:boolean) {
+    select(ids=>checked ? [...ids,seat.member] : ids.filter(id=>id!==seat.member));
+    if (!checked) setReplacements(prior=>{
+      const next={...prior};
+      for (const position of seat.positions??[]) delete next[key(seat,position)];
+      return next;
+    });
+  }
   async function apply(){
     if(!view || saving || failure || (legacy && !selected.length))return;
     setSaving(true);
@@ -71,18 +88,19 @@ export function Dismissal({server,invitation,cancel,saved}:Props) {
           <span>{legacy?<History size={19}/>:<Users size={19}/>}</span>
           <div><strong>{legacy?"Former invitations":view.name||"Unnamed invitation"}</strong>
             <p>{legacy?"Select the seats to release. Connected and ordinary offline members are excluded.":
-              "Revoke this invitation across all "+seats.length+" channels and release its positions. History stays with the original author."}</p>
+              "Revoke access to "+current+(current===1?" channel":" channels")+" and release current positions. History stays with the original author."}</p>
           </div>
         </div>
+        {!legacy && seats.some(s=>s.former) && <p>Former seats from this invitation are optional. Select the ones to release now.</p>}
         {legacy && !seats.length && <p role="status">No former invitation seats found on this server.</p>}
         {!legacy && !show.length && <p>No current Work positions or outstanding assignments.</p>}
         {show.length>0 && <div className="dismissal-list">
           {show.map(s=>{
-            const active=!legacy||chosen.includes(s.member);
-            const title=<span><strong>{legacy?s.name:s.title}</strong><small>{legacy?s.title+" · ":""}#{s.room}{legacy?" · "+s.member.slice(-6):""}</small></span>;
+            const active=selected.includes(s);
+            const title=<span><strong>{optional(s)?s.name:s.title}</strong><small>{s.former&&!legacy?"Former · ":""}{optional(s)?s.title+" · ":""}#{s.room}{optional(s)?" · "+s.member.slice(-6):""}</small></span>;
             return <section key={s.member} aria-label={s.name+" · "+s.title} data-active={active}>
-              {legacy?<label className="dismissal-check">
-                <input type="checkbox" checked={active} disabled={saving} onChange={e=>select(e.target.checked?[...chosen,s.member]:chosen.filter(id=>id!==s.member))}/>
+              {optional(s)?<label className="dismissal-check">
+                <input type="checkbox" checked={active} disabled={saving} onChange={e=>toggle(s,e.target.checked)}/>
                 {title}
               </label>:title}
               {s.positions?.map(p=><label key={p.id}>
@@ -90,8 +108,8 @@ export function Dismissal({server,invitation,cancel,saved}:Props) {
                 <select disabled={!active||saving} value={replacements[key(s,p)]??""}
                   onChange={e=>setReplacements({...replacements,[key(s,p)]:e.target.value})}>
                   <option value="">Owner · temporary</option>
-                  {p.candidates?.map(c=><option key={c.id} value={c.id}>
-                    {c.name}{p.candidates?.some(o=>o.id!==c.id&&o.name===c.name)?" · "+c.id.slice(-6):""}{c.staff?" · Staff":""}
+                  {p.candidates?.map(c=><option key={c.id} value={c.id} disabled={occupied(s,p,c.id)}>
+                    {c.name}{p.candidates?.some(o=>o.id!==c.id&&o.name===c.name)?" · "+c.id.slice(-6):""}{c.staff?" · Staff":""}{occupied(s,p,c.id)?" · Already selected":""}
                   </option>)}
                 </select>
               </label>)}
@@ -107,6 +125,7 @@ export function Dismissal({server,invitation,cancel,saved}:Props) {
           <ArrowRightLeft size={16}/><span>{count} {count===1?"position":"positions"} · {selected.length} {selected.length===1?"seat":"seats"}</span>
           {!!stops && <p>Work keeps the affected files locked. Verify that the original client has stopped before reassigning them.</p>}
           {selected.some(s=>s.positions?.length) && <p>Choose a successor or leave the role with the owner. Promoted staff leave their previous position.</p>}
+          {selected.some(s=>(s.positions?.length??0)>2) && <p>A director can also lead one top-level team. Other positions need separate successors.</p>}
         </div>}
       </>}
       {!view&&!failure&&<p role="status">Checking channels and Work positions…</p>}

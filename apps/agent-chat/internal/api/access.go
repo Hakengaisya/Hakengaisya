@@ -76,6 +76,9 @@ func (h *Handlers) SaveAccess(w http.ResponseWriter, r *http.Request) {
 		}
 		req := domain.DismissalRequest{Server: preview.Server, Invitation: id}
 		for _, row := range preview.Seats {
+			if row.Former {
+				continue
+			}
 			req.Selected = append(req.Selected, domain.DismissalSelection{Member: row.Member, Stamp: row.Stamp})
 		}
 		if err = h.svc.Dismiss(r.Context(), req); err != nil {

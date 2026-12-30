@@ -23,9 +23,6 @@ func (s *Service) Dismiss(ctx context.Context, in domain.DismissalRequest) error
 		return err
 	}
 	stale := domain.NewError(domain.ErrRoomMismatch, "The selected positions or assignments changed. Refresh the preview.", "")
-	if in.Invitation != "" && len(in.Selected) != len(preview.Seats) {
-		return stale
-	}
 	lookup := map[string]store.DismissalSnapshot{}
 	for _, row := range rows {
 		lookup[row.Preview.Member] = row
@@ -37,6 +34,11 @@ func (s *Service) Dismiss(ctx context.Context, in domain.DismissalRequest) error
 			return stale
 		}
 		selected[choice.Member] = true
+	}
+	for _, seat := range preview.Seats {
+		if !seat.Former && !selected[seat.Member] {
+			return stale
+		}
 	}
 	var changes []store.DismissalChange
 	boards := map[string]json.RawMessage{}

@@ -70,24 +70,31 @@ const orphanedInvitation = `m.removed=0 AND m.is_human=0 AND m.client_type<>'sys
  AND NOT EXISTS(SELECT 1 FROM workspace_seats s WHERE s.member_id=m.member_id)
  AND NOT EXISTS(SELECT 1 FROM local_agents l WHERE l.member_id=m.member_id)`
 
-func dismissalTargets(ctx context.Context, tx *sql.Tx, server, invitation string) ([]domain.ChannelSeat, error) {
-	query := `SELECT r.slug,m.member_id FROM rooms r JOIN members m ON m.room_slug=r.slug WHERE r.server_id=? AND `
+type dismissalTarget struct {
+	domain.ChannelSeat
+	former bool
+}
+
+func dismissalTargets(ctx context.Context, tx *sql.Tx, server, invitation string) ([]dismissalTarget, error) {
+	query := `SELECT r.slug,m.member_id,s.member_id IS NULL FROM rooms r JOIN members m ON m.room_slug=r.slug
+ LEFT JOIN workspace_seats s ON s.member_id=m.member_id WHERE r.server_id=? AND `
 	args := []any{server}
 	if invitation == "" {
 		query += orphanedInvitation
 	} else {
-		query += `m.is_human=0 AND EXISTS(SELECT 1 FROM workspace_seats s WHERE s.access_id=? AND s.member_id=m.member_id AND s.room_slug=r.slug)`
-		args = append(args, invitation)
+		// Only an exact invitation ID can link a detached seat to a current grant.
+		query += `((s.access_id=? AND s.room_slug=r.slug AND m.is_human=0) OR (m.agent_id=? AND ` + orphanedInvitation + `))`
+		args = append(args, invitation, invitation)
 	}
 	rows, err := tx.QueryContext(ctx, query+" ORDER BY r.slug,m.member_id", args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []domain.ChannelSeat
+	var out []dismissalTarget
 	for rows.Next() {
-		var v domain.ChannelSeat
-		if err = rows.Scan(&v.Room, &v.MemberID); err != nil {
+		var v dismissalTarget
+		if err = rows.Scan(&v.Room, &v.MemberID, &v.former); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -95,10 +102,10 @@ func dismissalTargets(ctx context.Context, tx *sql.Tx, server, invitation string
 	return out, rows.Err()
 }
 
-func dismissalSnapshot(ctx context.Context, tx *sql.Tx, seat domain.ChannelSeat, invitation string) (DismissalSnapshot, error) {
+func dismissalSnapshot(ctx context.Context, tx *sql.Tx, seat dismissalTarget, invitation string) (DismissalSnapshot, error) {
 	var out DismissalSnapshot
 	p := &out.Preview
-	p.Room, p.Member = seat.Room, seat.MemberID
+	p.Room, p.Member, p.Former = seat.Room, seat.MemberID, seat.former
 	var board string
 	var original domain.Member
 	var server, created, floor string
@@ -113,8 +120,8 @@ func dismissalSnapshot(ctx context.Context, tx *sql.Tx, seat domain.ChannelSeat,
 	var jobs struct {
 		Director    string
 		Departments []struct {
-			ID, Name, Lead string
-			Staff          []string
+			ID, Name, Lead, Parent string
+			Staff                  []string
 		}
 		Jobs []struct {
 			ID, Worker, Reviewer, State string
@@ -138,7 +145,7 @@ func dismissalSnapshot(ctx context.Context, tx *sql.Tx, seat domain.ChannelSeat,
 				team[id] = d.ID
 			}
 			if d.Lead == p.Member {
-				p.Positions = append(p.Positions, domain.DismissalRole{ID: d.ID, Name: d.Name})
+				p.Positions = append(p.Positions, domain.DismissalRole{ID: d.ID, Name: d.Name, TopLevel: d.Parent == ""})
 			}
 			if slices.Contains(d.Staff, p.Member) {
 				p.Staff = append(p.Staff, d.Name)
@@ -278,12 +285,9 @@ func (s *Store) ApplyDismissal(ctx context.Context, server, invitation string, s
 	if err != nil {
 		return out, err
 	}
-	available := map[string]domain.ChannelSeat{}
+	available := map[string]dismissalTarget{}
 	for _, seat := range seats {
 		available[seat.MemberID] = seat
-	}
-	if invitation != "" && len(seats) != len(selected) {
-		return out, companyConflict()
 	}
 	snapshots := map[string]DismissalSnapshot{}
 	for _, change := range selected {
@@ -300,6 +304,11 @@ func (s *Store) ApplyDismissal(ctx context.Context, server, invitation string, s
 			return DismissalResult{}, companyConflict()
 		}
 		snapshots[change.Member] = snapshot
+	}
+	for _, seat := range available {
+		if !seat.former {
+			return DismissalResult{}, companyConflict()
+		}
 	}
 	previous := map[string]*domain.CompanyCommit{}
 	for _, change := range selected {
