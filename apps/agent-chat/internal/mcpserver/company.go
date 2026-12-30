@@ -342,6 +342,46 @@ func compactAction(view domain.CompanyView) actionReceipt {
 	return out
 }
 
+type questionRoute struct {
+	CheckFirst map[string]any `json:"check_first"`
+	Tool       string         `json:"tool"`
+	Arguments  map[string]any `json:"arguments"`
+	Guidance   string         `json:"guidance"`
+}
+
+func (s *Server) questionRoute(ctx context.Context, session, room string) *questionRoute {
+	id := s.SessionSeat(session, room)
+	if id == "" || !s.svc.QuestionSeat(ctx, room, id, session) {
+		return nil
+	}
+	return &questionRoute{
+		CheckFirst: map[string]any{"tool": "list_questions", "arguments": map[string]string{"room": room, "status": "open"}},
+		Tool:       "ask_user",
+		Arguments:  map[string]any{"room": room, "member_id": id, "wait": false},
+		Guidance:   "Reuse a matching card. Otherwise add title, kind and questions here. Avoid private client prompts for project decisions. Host approvals stay in the host.",
+	}
+}
+
+// Keep the original result intact, including the dispatch used for retries.
+func withQuestionRoute(result any, route *questionRoute) any {
+	if route == nil {
+		return result
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return result
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return result
+	}
+	fields["project_question"], err = json.Marshal(route)
+	if err != nil {
+		return result
+	}
+	return fields
+}
+
 func (s *Server) companyToolCall(ctx context.Context, sessionID, name string, args json.RawMessage) (any, error) {
 	var input struct {
 		Room     string          `json:"room"`
@@ -383,16 +423,27 @@ func (s *Server) companyToolCall(ctx context.Context, sessionID, name string, ar
 		return domain.CompanyView{}, domain.NewError(domain.ErrInvalidArgument, "Join the room from the acting session first.", "")
 	}
 	if name == "company_inbox" {
-		return s.svc.CompanyInbox(ctx, slug, input.Member, sessionID)
+		inbox, err := s.svc.CompanyInbox(ctx, slug, input.Member, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		return withQuestionRoute(inbox, s.questionRoute(ctx, sessionID, slug)), nil
 	}
 	view, err := s.svc.CompanyAction(ctx, slug, input.Member, sessionID, false, input.Change)
 	if err == nil && input.Continue != nil && *input.Continue && view.Receipt != nil && !view.Receipt.Reused {
 		view.Receipt.Continuation = s.svc.ContinueOnDuty(ctx, slug, input.Member, sessionID)
 	}
-	if err != nil || input.Compact == nil || !*input.Compact {
+	if err != nil {
 		return view, err
 	}
-	return compactAction(view), nil
+	var result any = view
+	if input.Compact != nil && *input.Compact {
+		result = compactAction(view)
+	}
+	if len(view.Dispatch) > 0 && view.Receipt != nil && view.Receipt.State == "working" {
+		result = withQuestionRoute(result, s.questionRoute(ctx, sessionID, slug))
+	}
+	return result, nil
 }
 
 func messageSourceSchema(description string) map[string]any {

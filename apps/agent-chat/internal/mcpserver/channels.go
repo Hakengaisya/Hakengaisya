@@ -40,6 +40,13 @@ func (s *Server) waitChannels(ctx context.Context, sessionID string, timeoutSec 
 	if advance && res.TimedOut {
 		s.continueAfterWait(ctx, sessionID, &res, res.Channels)
 	}
+	return s.waitResult(ctx, sessionID, res.Room, res)
+}
+
+func (s *Server) waitResult(ctx context.Context, session, room string, res domain.WaitForMessagesResult) CallToolResult {
+	if len(res.Messages) > 0 && res.RoomEvent == "" && !res.TimedOut && !res.ChannelsChanged {
+		return toolJSONResult(withQuestionRoute(res, s.questionRoute(ctx, session, room)), false)
+	}
 	return toolJSONResult(res, false)
 }
 

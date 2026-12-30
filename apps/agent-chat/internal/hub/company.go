@@ -255,6 +255,29 @@ func (s *Service) companyWithFollowUps(ctx context.Context, slug string, view do
 	return publicCompany(ctx, slug, view)
 }
 
+// QuestionSeat checks the current live binding without touching presence or the read cursor.
+func (s *Service) QuestionSeat(ctx context.Context, slug, id, session string) bool {
+	if slug == "" || id == "" || session == "" {
+		return false
+	}
+	room, err := s.store.GetRoom(ctx, slug)
+	if err != nil || roomHeld(room) || checkWorkChannel(room) != nil {
+		return false
+	}
+	m, err := s.store.GetMember(ctx, room.Slug, id)
+	if err != nil || m.Removed || m.Muted || m.IsHuman || m.Status == domain.StatusOffline || m.MCPSessionID != session {
+		return false
+	}
+	if a := domain.Scope(ctx); a != nil {
+		if a.Seats[room.Slug] != id || !a.Writable[room.Slug] {
+			return false
+		}
+		fresh, err := s.ResolveAccess(ctx, a.Digest)
+		return err == nil && fresh.Seats[room.Slug] == id && fresh.Writable[room.Slug] && fresh.CanWrite(room)
+	}
+	return true
+}
+
 // CompanyInbox returns only the next steps for the requesting MCP conversation.
 func (s *Service) CompanyInbox(ctx context.Context, slug, id, session string) (json.RawMessage, error) {
 	return s.readCompanyInbox(ctx, slug, id, session, applyCompanyPolicy, 2)

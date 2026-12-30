@@ -5748,6 +5748,11 @@ test('compact Work updates return the selected task without repeating the channe
   assert.equal(active.receipt.state, 'working');
   assert.equal(active.receipt.goal_version, 1);
   assert.equal(active.dispatch.task_objective, create.title);
+  assert.deepEqual(active.project_question.arguments, {
+    room: 'general',
+    member_id: staff.member,
+    wait: false,
+  });
   assert.deepEqual(active.dispatch.constraints, create.constraints);
   assert.deepEqual((await staff.inbox()).items[0].dispatch, active.dispatch);
   const submitted = await compact(staff, {
@@ -9423,9 +9428,27 @@ test('a joined client sees its real listener and recovers a room decision after 
   assert.equal((await pending).messages.at(-1).seq, prompt.message.seq);
   const status = await who();
   assert.equal(status.listener_active, false);
-  assert.equal(status.listener_started, true);
-  const card = await lead.tool('ask_user', {
+  const route = (await lead.inbox()).project_question;
+  assert.deepEqual(route, info.project_question);
+  assert.equal(route.tool, 'ask_user');
+  assert.deepEqual(route.arguments, { room: 'general', member_id: lead.member, wait: false });
+  assert.deepEqual(route.check_first, {
+    tool: 'list_questions',
+    arguments: { room: 'general', status: 'open' },
+  });
+  assert.match(route.guidance, /private client/);
+  assert.equal(
+    (await lead.tool(route.check_first.tool, route.check_first.arguments)).questions.length,
+    0,
+  );
+  const read = await lead.tool('read_messages', {
+    after_seq: hello.message.seq,
     member_id: lead.member,
+  });
+  assert.deepEqual(read.project_question, route);
+  assert.equal(status.listener_started, true);
+  const card = await lead.tool(route.tool, {
+    ...route.arguments,
     title: 'Cover proof',
     kind: 'open',
     questions: [{ prompt: 'Which cover?' }],
@@ -9433,10 +9456,17 @@ test('a joined client sees its real listener and recovers a room decision after 
     wait: false,
   });
   const q = card.question;
+  const staleClient = await hub.session(lead.token);
+  const snapshot = await staleClient('read_messages', { after_seq: hello.message.seq });
+  assert.equal(snapshot.project_question, undefined);
   assert.match(card.hint, /list_questions/);
   assert.doesNotMatch(card.hint, /will be woken/);
   assert.equal((await other.inbox()).room_questions, undefined);
   const open = (await lead.inbox()).room_questions;
+  assert.equal(
+    (await lead.tool(route.check_first.tool, route.check_first.arguments)).questions[0].id,
+    q.id,
+  );
   assert.deepEqual(open, [
     {
       room: 'general',
@@ -9458,6 +9488,11 @@ test('a joined client sees its real listener and recovers a room decision after 
     false,
   );
   assert.deepEqual((await rejoined.inbox()).room_questions, open);
+  assert.deepEqual((await rejoined.inbox()).project_question, route);
+  assert.equal(
+    (await rejoined.tool(route.check_first.tool, route.check_first.arguments)).questions[0].id,
+    q.id,
+  );
   const inspect = () => rejoined.tool('list_questions', { question_id: q.id });
   assert.equal((await inspect()).questions[0].status, 'open');
   const answer = { answers: [{ question_id: q.items[0].id, custom_text: 'Keep the blue proof' }] };
@@ -10298,12 +10333,27 @@ test('one invited session can receive work in a second channel without mixing qu
   assert.deepEqual([got.room, follow.room].sort(), ['delivery', 'general']);
   assert.ok(got.messages.every((m: { room_slug: string }) => m.room_slug === got.room));
   assert.equal(got.after_seqs[follow.room], 0);
+  for (const event of [got, follow]) {
+    const seat = event.room === 'delivery' ? second : general;
+    assert.deepEqual(event.project_question.arguments, { ...seat, wait: false });
+    assert.equal(event.project_question.check_first.arguments.room, event.room);
+  }
+  await assert.rejects(
+    tool('ask_user', {
+      ...follow.project_question.arguments,
+      room: got.room,
+      kind: 'open',
+      questions: [{ prompt: 'Wrong channel' }],
+    }),
+    /outside this invitation/,
+  );
   const action = (change: object) => tool('company_action', { ...second, change });
   const registered = await action({ ...intake, request_id: 'delivery/1/export' });
   assert.equal(registered.board.director, second.member_id);
   const own = (await tool('company_inbox', second)).items[0];
   const started = await action({ op: 'start', id: own.id, version: own.version });
   assert.equal(started.dispatch.actor_context, second.member_id);
+  assert.deepEqual(started.project_question.arguments, { ...second, wait: false });
   assert.deepEqual((await tool('company_inbox', general)).items, []);
   assert.equal((await tool('company_board', { room: 'general' })).revision, 0);
   const timeout = await tool('wait_for_messages', {
@@ -10315,6 +10365,7 @@ test('one invited session can receive work in a second channel without mixing qu
   assert.equal(timeout.timed_out, true);
   assert.equal(timeout.room, undefined);
   assert.equal(timeout.room_state, undefined);
+  assert.equal(timeout.project_question, undefined);
   assert.equal(timeout.after_seqs.delivery, started.receipt.seq);
   assert.ok(timeout.channels.length >= 2);
   assert.equal(
@@ -10330,8 +10381,14 @@ test('one invited session can receive work in a second channel without mixing qu
   assert.equal(update.room, 'review');
   assert.ok(update.messages.some((m: { content: string }) => m.content.includes('before access')));
   const newSeat = update.channels.find((c: { room: string }) => c.room === 'review');
+  assert.equal(update.project_question, undefined);
   await assert.rejects(tool('company_inbox', newSeat), /acting session/);
-  await join('review');
+  const joinedReview = await join('review');
+  assert.deepEqual(joinedReview.project_question.arguments, {
+    room: 'review',
+    member_id: newSeat.member_id,
+    wait: false,
+  });
   assert.deepEqual((await tool('company_inbox', newSeat)).items, []);
   assert.equal(
     (await tool('company_inbox', second)).items[0].dispatch.run_id,
@@ -10379,6 +10436,13 @@ for (const blocked of ['paused', 'full']) {
     if (blocked === 'paused') await room({ paused: true });
     else await chat();
     const before = await room();
+    const held = await a.inbox();
+    assert.equal(held.project_question, undefined);
+    assert.ok(
+      held.items.some(
+        (entry: { id: string; action: string }) => entry.id === id && entry.action === 'stopped',
+      ),
+    );
     const stopped = { op: 'stopped', id, version: 3, evidence: 'Writes ceased' };
     await assert.rejects(b.web(stopped), /assigned employee/);
     await assert.rejects(a.act({ ...stopped, version: 2 }), /task changed/);

@@ -941,7 +941,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 				sess.setSeat(c.Room, c.MemberID)
 			}
 		}
-		return toolJSONResult(res, false), nil
+		return toolJSONResult(withQuestionRoute(res, s.questionRoute(ctx, sessionID, res.Room.Slug)), false), nil
 
 	case "leave_room":
 		var p struct {
@@ -1097,6 +1097,9 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		}
 		if p.MemberID != "" {
 			s.svc.TouchMember(ctx, p.Room, p.MemberID, s.sessionBindingID(sessionID, p.Room, p.MemberID))
+		}
+		if len(res.Messages) > 0 {
+			return toolJSONResult(withQuestionRoute(res, s.questionRoute(ctx, sessionID, res.RoomState.Room)), false), nil
 		}
 		return toolJSONResult(res, false), nil
 
@@ -1284,7 +1287,7 @@ func (s *Server) callTool(ctx context.Context, sessionID, name string, args json
 		if p.Continue && res.TimedOut && !res.ChannelsChanged {
 			s.continueAfterWait(ctx, sessionID, &res, []domain.ChannelSeat{{Room: slug, MemberID: p.MemberID}})
 		}
-		return toolJSONResult(res, false), nil
+		return s.waitResult(ctx, sessionID, slug, res), nil
 
 	case "set_status":
 		var p struct {

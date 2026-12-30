@@ -617,7 +617,7 @@ type JoinRoomInput struct {
 	ClaimAccess string `json:"-"`
 }
 
-const RoomDecisionHint = "For project questions check list_questions in the source room, reuse an open card or ask_user there, then recover the answer by question_id. Keep host approval prompts in the host. "
+const RoomDecisionHint = "For project decisions use project_question in the source channel. Check list_questions first, reuse a matching card or call ask_user there. Keep the question_id. Avoid private client prompts for project questions. Required host approvals stay in the host. "
 
 const WatchHint = "A greeting or set_status does not start a listener. On watch duty start the first foreground wait_for_messages in this turn and rearm after each result. Check listener_active with who_is_online. Respect stop and offline requests. "
 

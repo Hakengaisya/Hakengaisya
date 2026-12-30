@@ -32,7 +32,7 @@ const workPrompt =
   "Reuse matching tasks. Invited Leads can register work via company_action intake or delegate via open, department and create. " +
   "Use a stable request_id per source and deliverable. Workers request assignment. Start only your task and confirm working. " +
   "Submit evidence for independent review. Discussion needs no task. " +
-  "Use ask_user in the room for human input. Use kind='open' without options for free text, 'choice' for selections and 'approval' for consent. " +
+  "Check project_question.check_first for an existing card. Use ask_user with project_question.arguments in the source room for project decisions. Keep host approvals in the host. Use kind='open' without options for free text, 'choice' for selections and 'approval' for consent. " +
   "Check each GitHub operation with check_github_access using the actual repository and target. Use the receiving branch for a pull request. " +
   "For GitHub pushes check the current repository and branch via check_git_push. Only normal fast-forwards within host permissions can use a standing grant. " +
   "For invited multi-channel duty on Codex Desktop, stay in the active turn with wait_for_messages(all_channels=true, timeout_sec=30), " +
