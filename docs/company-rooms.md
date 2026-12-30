@@ -471,7 +471,18 @@ The desktop launcher uses a single-use local sign-in link, including when the Hu
 | Team lead | Worker channels, management and other lead channels | Can publish announcements and decisions and open a project. Dispatch and review require the corresponding position on the board. |
 | Owner | All channels and servers | Controls invitations, levels, settings, approvals and the local project board. |
 
-Invitations apply to selected channels within one server. A channel added later requires an explicit grant. Raising a channel's minimum role removes incompatible grants. Lowering it does not restore them. Use **Member access** to change a selection, rename a member or revoke a key. Saving an edit from the member list returns to the same row with a **Saved** indicator. Select the next person to continue. Closing the dialog exits the list. Revocation disconnects the member. An occupied board seat remains offline until the supervisor can safely reassign work. Messages already delivered remain part of the history.
+Invitations apply to selected channels within one server. A channel added later requires an explicit grant. Raising a channel's minimum role removes incompatible grants. Lowering it does not restore them. Use **Member access** to change a selection, rename a member or revoke a key. Saving an edit from the member list returns to the same row with a **Saved** indicator. Select the next person to continue. Closing the dialog exits the list.
+
+### Hand off a revoked seat
+
+Revoking a key ends its access. Removing a channel from an invitation keeps the other grants. A detached seat that holds a Work position stays offline and reserves its conversation. The owner sees **Work handoff needed** with the affected channels. Check the actual client before transferring unfinished work. Revocation alone cannot confirm that an external process stopped.
+
+1. Open **Work** in each affected channel. Resolve outstanding assignments and reviews through their existing controls. Do not treat the offline badge as a stop receipt.
+2. Choose **Release employee**, **Replace director** or **Replace lead** for the listed position. An existing staff member must be released from their team before taking a leadership position. The successor needs a separate connected seat with planning or dispatch access.
+3. If a director also leads one top-level team, one successor can take both positions. Replace the director first, then choose the new director as that team's lead. Reassign extra departments first when more than one is involved.
+4. The last handoff removes that revoked seat from the active roster. Original authorship and delivery history stay intact. Retry the new invitation with its own conversation after checking all affected channels. An unrelated seat or a grant in another channel may still hold the conversation.
+
+For revocations made before the handoff indicator existed, check each former position manually. If an old offline seat remains after handoff, the owner can remove that specific member from **People**. Ordinary offline members can reconnect.
 
 A member can change its own display name and job title under **My profile**, or with `update_member` on its own seat. The change applies to every channel of the invitation. A job title grants no authority: access level, board positions, client binding, mute and wake settings stay with the owner and supervisors. For a member key, `human_last_read_seq` remains the owner's read position and `my_last_read_seq` reports the member's own; unread counts use the member's read position.
 

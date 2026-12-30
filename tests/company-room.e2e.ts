@@ -956,6 +956,106 @@ test('server work history preserves scoped employee and team notes through rewor
   assert.equal(retained.notes?.[1].trial?.outcome, 'verified');
 });
 
+test('revocation keeps the director seat only until its last position is handed over', async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-revocation-')), 'project.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const old = await hub.invite('Dev lead');
+  const next = await hub.invite('Successor');
+  const { self } = await hub.request<{ self: { id: string } }>(
+    'directory',
+    'GET',
+    undefined,
+    old.token,
+  );
+  await old.act({ op: 'open', title: 'Prepare proofs' });
+  const team = (
+    await old.act({ op: 'department', title: 'Print', member: old.member, capacity: 1 })
+  ).board.departments[0].id;
+  await hub.owner({ op: 'staff', department: team, member: next.member });
+  const oldSeat = async () => {
+    const { members } = await hub.request<{
+      members: { member_id: string; status: string; status_reason?: string }[];
+    }>('rooms/general/members');
+    return members.find((m) => m.member_id === old.member);
+  };
+  const released = await hub.request<{ handoff_rooms?: string[] }>(`access/${self.id}`, 'DELETE');
+  assert.deepEqual(released.handoff_rooms, ['general']);
+  assert.doesNotMatch(JSON.stringify(released), /context-Dev lead|member_id|conversation_ref/);
+  assert.equal((await oldSeat())?.status_reason, 'access_revoked');
+  await assert.rejects(old.inbox());
+  const { token } = await hub.request<{ token: string }>('access', 'POST', {
+    role: 'lead',
+    channels: ['general'],
+    server_id: 'home',
+    name: 'Dev lead',
+  });
+  const rejoin = () => hub.join('Dev lead', token);
+  await assert.rejects(rejoin(), /hand off|handoff/i);
+  await assert.rejects(
+    hub.owner({ op: 'director', member: next.member, previous: old.member }),
+    /reporting line/,
+  );
+  await hub.owner({ op: 'release', department: team, member: next.member });
+  await hub.owner({ op: 'director', member: next.member, previous: old.member });
+  assert.equal((await oldSeat())?.status, 'offline');
+  await hub.stop();
+  hub = await launch(db);
+  await hub.join('Successor', next.token);
+  await assert.rejects(rejoin(), /hand off|handoff/i);
+  await hub.owner({ op: 'lead', department: team, member: next.member, previous: old.member });
+  assert.equal(await oldSeat(), undefined);
+  const fresh = await rejoin();
+  assert.notEqual(fresh.member, old.member);
+  const board = await hub.owner();
+  assert.equal(board.board.director, next.member);
+  assert.equal(board.board.departments[0].lead, next.member);
+  await assert.rejects(fresh.act(intake), /lead|director/i);
+  const history = await hub.request<{ records: { actor: string }[] }>(
+    'work-history?server_id=home',
+  );
+  assert.ok(history.records.some((row) => row.actor === old.member));
+});
+
+test('releasing a revoked staff seat preserves unrelated offline members and prior attribution', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const { lead, worker, prepare } = await continuationProject(hub);
+  const other = await hub.invite('Offline', 'worker');
+  await other.tool('set_status', { member_id: other.member, status: 'offline' });
+  const dir = await hub.request<{ self: { id: string } }>(
+    'directory',
+    'GET',
+    undefined,
+    worker.token,
+  );
+  const { department } = prepare;
+  const job = await lead.act({
+    op: 'create',
+    department,
+    worker: worker.member,
+    title: 'Review',
+    acceptance: 'Done',
+    writes: [],
+  });
+  const id = job.receipt?.id;
+  assert.ok(id);
+  await hub.request(`access/${dir.self.id}`, 'DELETE');
+  const release = { op: 'release', department, member: worker.member };
+  await assert.rejects(lead.act(release), /transfer/);
+  await hub.owner({ op: 'cancel', id, version: 1, note: 'Scope removed' });
+  const released = await lead.act(release);
+  assert.equal(released.board.jobs.find((job) => job.id === id)?.worker, worker.member);
+  const roster = await hub.request<{ members: { member_id: string; status: string }[] }>(
+    'rooms/general/members',
+  );
+  assert.equal(
+    roster.members.some((m) => m.member_id === worker.member),
+    false,
+  );
+  assert.equal(roster.members.find((m) => m.member_id === other.member)?.status, 'offline');
+});
+
 test('a waiting employee links to the room question and keeps the original assignment', async (t) => {
   const hub = await launch(':memory:');
   t.after(() => hub.stop());

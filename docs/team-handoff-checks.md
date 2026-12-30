@@ -51,6 +51,13 @@ Use a disposable project for the first run. Give each participant a separate, sc
 3. Verify no write request, wake, role change or board revision during inspection. Fold the dedicated feeds in the fixture. Confirm the stale preview closes and the refreshed channel set survives restart.
 4. Use matching employee and channel names on two servers. Open the affected Work board from each preview and confirm the server and channel. Test a director with no open tasks. Remove an invitation from the fixture snapshot or switch the preview selection while the check is pending. The old link must not navigate. Verify no grant, task or client change.
 
+## D54 · Revoked invitation handoff
+
+1. Use a disposable Hub. Give one invited agent the director and lead positions and place the intended successor on its team. Start a listener. Remove access and verify the old key stops working immediately. The owner sees the affected channel and the former agent stays offline with no review eligibility.
+2. Release the successor from staff and replace the director. Restart before changing the lead. The old conversation remains reserved until the second handoff. Confirm that rejoining with a new invitation creates no inherited authority and historical records still name the original author.
+3. Revoke a staff invitation during an assignment and check that the team cannot release a busy employee. Resolve the task, release the employee and verify an unrelated offline seat is unchanged.
+4. Remove a single channel from an invitation. Check its typing indicator and wait end without disturbing the surviving channel. Force an edit rollback in a test database and confirm that no roster changes escape.
+
 ## D54 · Model directory and current work
 
 Use two servers with identically named connections. Submit a task in one, take a second task and verify the original direct review remains visible after restart. Request a change to a different employee. Check the outgoing stop and incoming reservation separately and confirm the other server is unchanged. Verify the channel turn count, missing data and views on a phone. Invitations cannot read the owner directory.

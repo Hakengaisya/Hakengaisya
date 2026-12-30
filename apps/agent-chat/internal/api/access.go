@@ -74,13 +74,16 @@ func (h *Handlers) SaveAccess(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	key, err := h.svc.SaveAccess(r.Context(), r.PathValue("id"), in, revoke)
+	key, handoffs, err := h.svc.SaveAccessWithHandoffs(r.Context(), r.PathValue("id"), in, revoke)
 	if err != nil {
 		writeDomainError(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]string{"token": key})
+	writeJSON(w, 200, struct {
+		Token        string   `json:"token"`
+		HandoffRooms []string `json:"handoff_rooms,omitempty"`
+	}{key, handoffs})
 }
 
 func (h *Handlers) SaveGroup(w http.ResponseWriter, r *http.Request) {

@@ -223,6 +223,24 @@
 }
 .company-lead { padding:0; border:0; background:none; color:var(--ink-secondary); font-size:12px; text-align:left; overflow-wrap:anywhere; width:fit-content; }
 .company-director .company-lead { font-size:14px; font-weight:600; color:var(--ink-primary); }
+.company-handoffs {
+  margin-block: 12px;
+  padding: 12px 14px;
+  border-inline-start: 3px solid var(--gold);
+  border-radius: var(--radius-sm);
+  background: var(--room-surface);
+  color: var(--ink-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.company-handoffs strong { color: var(--ink-primary); }
+.company-handoffs > strong { display: flex; gap: 7px; align-items: center; }
+.company-handoffs > strong svg { color: var(--gold); }
+.company-handoffs > div { margin-top: 10px; border-top: 1px solid var(--hairline); padding-top: 8px; }
+.company-handoffs p { margin-top: 4px; }
+.company-handoffs .company-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.company-handoffs .btn { max-width: 100%; white-space: normal; text-align: left; }
 .company-lead:hover { color:var(--signal-accent); text-decoration:underline; }
 .company-dot {width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--signal-offline);}
 .company-dot.available { background: var(--signal-listening); }

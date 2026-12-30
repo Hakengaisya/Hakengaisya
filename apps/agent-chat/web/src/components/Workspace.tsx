@@ -969,6 +969,7 @@ export function Editor({
   const [busy, pending] = useState(false);
   const [error, report] = useState("");
   const [confirm, setConfirm] = useState(false);
+  const [handoff, setHandoff] = useState<{ revoked: boolean; rooms: string[] }>();
   const [removal, setRemoval] = useState<RemovalPreview>();
   const [confirmation, typeConfirmation] = useState("");
   const [key, issued] = useState("");
@@ -1073,7 +1074,7 @@ export function Editor({
         });
         if (panel === "server") target = s.id + "-general";
       } else if (invite) {
-        const result = await request<{ token: string }>(
+        const result = await request<{ token: string; handoff_rooms?: string[] }>(
           "/api/v1/access" + (person ? "/" + person.id : ""),
           {
             method: revoke ? "DELETE" : person ? "PATCH" : "POST",
@@ -1087,6 +1088,11 @@ export function Editor({
         );
         if (result.token) {
           issued(result.token);
+          await refresh();
+          return;
+        }
+        if (person && result.handoff_rooms?.length) {
+          setHandoff({ revoked: revoke, rooms: result.handoff_rooms });
           await refresh();
           return;
         }
@@ -1161,6 +1167,23 @@ export function Editor({
       />
     </label>
   );
+  if (handoff && !self && person && panel === "member") {
+    const done = () => showList(handoff.revoked ? "Invitation revoked" : "Changes saved");
+    return <Dialog title="Work handoff needed" close={done}>
+      <div className="ws-fields">
+        <strong>{handoff.revoked ? "Invitation revoked" : "Channel access removed"} · {personName(person)}</strong>
+        <p>Access ended. The previous conversation stays reserved until its last Work position is reassigned or released.</p>
+        <div className="access-list" aria-label="Channels awaiting handoff">
+          {handoff.rooms.map(slug => {
+            const channel = rooms.find(r => r.server_id === server.id && r.slug === slug);
+            return <p key={slug}>{channel?.title ?? slug} · #{slug}</p>;
+          })}
+        </div>
+        <p>Open Work in each listed channel to review the remaining positions. Check active assignments before replacing a lead or releasing an employee.</p>
+        <footer><button className="primary" type="button" onClick={done}>Done</button></footer>
+      </div>
+    </Dialog>;
+  }
   if (removal && !self && edit) {
     return (
       <Dialog title="Delete channel?" close={dismiss}>

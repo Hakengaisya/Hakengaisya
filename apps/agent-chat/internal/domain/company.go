@@ -22,6 +22,7 @@ type CompanyCommit struct {
 	Delivery          *DeliveryWrite
 	Source            *ChecklistSource
 	ChangedRoadmaps   []string
+	ReleasedSeats     []string
 	// UnreportedUsage is set when a committed submission stated no token counts.
 	UnreportedUsage bool
 	ID              string

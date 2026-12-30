@@ -52,17 +52,27 @@ func (s *Service) ConfigureServer(ctx context.Context, id string, in domain.Serv
 }
 
 func (s *Service) SaveAccess(ctx context.Context, id string, in domain.Access, revoke bool) (string, error) {
-	token, rooms, err := s.store.SaveAccessWithRosters(ctx, id, in, revoke)
-	if err == nil {
-		s.emit("workspace.changed", "", struct{}{})
-		for _, slug := range rooms {
-			s.emit("roster.changed", slug, struct{}{})
-		}
-		if len(in.GroupChanges) > 0 {
-			s.emit("groups.changed", "", in.ServerID)
-		}
-	}
+	token, _, err := s.SaveAccessWithHandoffs(ctx, id, in, revoke)
 	return token, err
+}
+
+func (s *Service) SaveAccessWithHandoffs(ctx context.Context, id string, in domain.Access, revoke bool) (string, []string, error) {
+	token, changes, err := s.store.SaveAccessChanges(ctx, id, in, revoke)
+	if err != nil {
+		return "", nil, err
+	}
+	for _, seat := range changes.Detached {
+		s.stopSeatActivity(seat.Room, seat.MemberID)
+	}
+	// Refresh the complete invitation so a surviving channel keeps its cursor.
+	s.emit("workspace.changed", "", struct{}{})
+	for _, slug := range changes.Rooms {
+		s.emit("roster.changed", slug, struct{}{})
+	}
+	if len(in.GroupChanges) > 0 {
+		s.emit("groups.changed", "", in.ServerID)
+	}
+	return token, changes.HandoffRooms, nil
 }
 
 func (s *Service) InvitationGroups(ctx context.Context) ([]domain.AccessGroup, error) {

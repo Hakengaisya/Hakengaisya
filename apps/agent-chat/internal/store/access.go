@@ -29,6 +29,13 @@ CREATE TABLE IF NOT EXISTS workspace_seats(
  member_id TEXT NOT NULL UNIQUE REFERENCES members(member_id) ON DELETE CASCADE,
  PRIMARY KEY(access_id,room_slug)
 );
+CREATE TRIGGER IF NOT EXISTS retained_seat_offline
+BEFORE UPDATE OF status,status_reason,auto_wake,mcp_session_id ON members
+WHEN OLD.status_reason='access_revoked' AND OLD.removed=0 AND NEW.removed=0
+ AND (NEW.status<>'offline' OR NEW.status_reason<>OLD.status_reason OR NEW.auto_wake<>0 OR NEW.mcp_session_id<>'')
+BEGIN
+    SELECT RAISE(ABORT,'revoked seat awaiting handoff');
+END;
 `
 
 func badInput(msg string) error { return domain.NewError(domain.ErrInvalidArgument, msg, "") }
@@ -163,15 +170,21 @@ func (s *Store) Directory(ctx context.Context) (domain.Directory, error) {
 // A board may still reference the member. Revoke access immediately, retaining
 // the offline seat until the supervisor reassigns its outstanding work.
 func detachSeat(ctx context.Context, tx *sql.Tx, mid string) error {
+	_, err := detachInvitationSeat(ctx, tx, mid)
+	return err
+}
+
+func detachInvitationSeat(ctx context.Context, tx *sql.Tx, mid string) (bool, error) {
 	_, err := tx.ExecContext(ctx, "UPDATE members SET removed=1,status='offline',auto_wake=0,mcp_session_id='' WHERE member_id=?", mid)
-	if err != nil && strings.Contains(err.Error(), "company seat in use") {
-		_, err = tx.ExecContext(ctx, "UPDATE members SET status='offline',auto_wake=0,mcp_session_id='' WHERE member_id=?", mid)
+	held := err != nil && strings.Contains(err.Error(), "company seat in use")
+	if held {
+		_, err = tx.ExecContext(ctx, "UPDATE members SET status='offline',status_reason=?,auto_wake=0,mcp_session_id='' WHERE member_id=?", domain.StatusReasonAccessRevoked, mid)
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	_, err = tx.ExecContext(ctx, "DELETE FROM workspace_seats WHERE member_id=?", mid)
-	return err
+	return held, err
 }
 
 func dropIneligible(ctx context.Context, tx *sql.Tx, slug, floor string) error {
@@ -209,6 +222,20 @@ func (s *Store) SaveAccess(ctx context.Context, id string, in domain.Access, rev
 
 // SaveAccessWithRosters returns only rosters changed by this committed invitation edit.
 func (s *Store) SaveAccessWithRosters(ctx context.Context, id string, in domain.Access, revoke bool) (string, []string, error) {
+	token, changes, err := s.SaveAccessChanges(ctx, id, in, revoke)
+	if err != nil {
+		return "", nil, err
+	}
+	return token, changes.Rooms, nil
+}
+
+type AccessChanges struct {
+	Rooms        []string
+	Detached     []domain.ChannelSeat
+	HandoffRooms []string
+}
+
+func (s *Store) SaveAccessChanges(ctx context.Context, id string, in domain.Access, revoke bool) (string, *AccessChanges, error) {
 	if domain.Scope(ctx) != nil {
 		return "", nil, badInput("Only the owner can edit invitations.")
 	}
@@ -319,9 +346,15 @@ func (s *Store) SaveAccessWithRosters(ctx context.Context, id string, in domain.
 			changed = append(changed, slug)
 		}
 	}
+	changes := &AccessChanges{}
 	for slug, mid := range prev {
-		if err := detachSeat(ctx, tx, mid); err != nil {
+		held, err := detachInvitationSeat(ctx, tx, mid)
+		if err != nil {
 			return "", nil, err
+		}
+		changes.Detached = append(changes.Detached, domain.ChannelSeat{Room: slug, MemberID: mid})
+		if held {
+			changes.HandoffRooms = append(changes.HandoffRooms, slug)
 		}
 		changed = append(changed, slug)
 	}
@@ -337,7 +370,9 @@ func (s *Store) SaveAccessWithRosters(ctx context.Context, id string, in domain.
 		return "", nil, err
 	}
 	slices.Sort(changed)
-	return token, changed, nil
+	slices.Sort(changes.HandoffRooms)
+	changes.Rooms = changed
+	return token, changes, nil
 }
 
 // bindOnce runs inside the join transaction. It keeps a reported client binding only while the
@@ -356,7 +391,7 @@ func bindOnce(ctx context.Context, tx *sql.Tx, memberID, accessID string, client
 	err := tx.QueryRowContext(ctx, `SELECT 1 FROM members WHERE removed=0 AND is_human=0 AND LOWER(conversation_ref)=LOWER(?)
  AND member_id NOT IN (SELECT member_id FROM workspace_seats WHERE access_id=?) LIMIT 1`, *convRef, accessID).Scan(&taken)
 	if err == nil {
-		return domain.NewError(domain.ErrInvalidArgument, "This conversation is already bound to another member.", "Join with your own conversation_ref.")
+		return domain.NewError(domain.ErrInvalidArgument, "This conversation is already bound to another member.", "Use a different conversation or ask the owner to check pending Work handoffs after revocation.")
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -366,6 +401,9 @@ func bindOnce(ctx context.Context, tx *sql.Tx, memberID, accessID string, client
 
 // seatInUse reports the company_seat_guard trigger as a domain error instead of an internal one.
 func seatInUse(err error) error {
+	if strings.Contains(err.Error(), "revoked seat awaiting handoff") {
+		return domain.NewError(domain.ErrMemberRemoved, "This invitation was revoked. Complete the handoff in Work.", "")
+	}
 	if strings.Contains(err.Error(), "company seat in use") {
 		return domain.NewError(domain.ErrSeatInUse, "Release this employee or replace their leadership position before changing the session. Use offline to pause.", "")
 	}

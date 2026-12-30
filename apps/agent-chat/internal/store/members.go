@@ -817,7 +817,7 @@ func (s *Store) touchMemberLocked(ctx context.Context, slug, memberID, sessionID
 	if err != nil {
 		return domain.Member{}, false, fmt.Errorf("get member in touch: %w", err)
 	}
-	if m.Removed || m.IsHuman {
+	if m.Removed || m.IsHuman || m.StatusReason == domain.StatusReasonAccessRevoked {
 		return m, false, nil
 	}
 	if m.Status == domain.StatusOffline && !reviveOffline {

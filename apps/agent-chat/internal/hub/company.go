@@ -707,6 +707,9 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 		if !posted.Posted || posted.Message == nil {
 			return empty, fmt.Errorf("company event was not committed")
 		}
+		for _, id := range commit.ReleasedSeats {
+			s.emit("member.removed", room.Slug, domain.Member{MemberID: id, RoomSlug: room.Slug, Removed: true, Status: domain.StatusOffline})
+		}
 		if commit.UnreportedUsage && s.sessionHome != "" {
 			s.fillUsage(ctx, room.Slug, result.Revision)
 		}

@@ -22,6 +22,8 @@ Expand an invitation and choose **Preview access removal**. Select a direct chan
 
 **Check handoffs** lists affected director, lead and staff positions, outstanding assignments, replacements and direct reviews. An employee may still hold a leadership position with no open tasks. Access removal can leave an offline position on the Work board. Choose **Open Work** to inspect the original channel on its own server. The directory checks the selected invitation and affected channel again before opening the board. A missing or changed destination keeps you in the preview. Changing the preview selection cancels a pending check. Arrange any handoff separately. The preview has no save or revoke action, and it lists only the currently visible seats. Changes to live channel membership reset the preview.
 
+After an owner removes access in **Member access**, [complete any Work handoffs](company-rooms.md#hand-off-a-revoked-seat) in the affected channels. A revoked invitation leaves the directory immediately. Work keeps the offline positions visible until each handoff completes.
+
 ## Proposed shared directory
 
 Open **Models** from workspace settings. Search by provider, model, route, client, owner or server. The default view shows only the signed-in person's entries. Group by model and expand each connection to show its servers, channels, responsibilities, supported operations and limitations. Show the source and date of each capability claim. An unknown client, model or capability stays unknown.

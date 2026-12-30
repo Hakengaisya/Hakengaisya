@@ -136,7 +136,7 @@ func (s *Store) Company(ctx context.Context, slug string) (domain.CompanyView, e
 // reviewSeats lists the room's members who may review: the owner, seats outside an invitation
 // and invitation seats holding the review role (D50, read by D52's review policy).
 func (s *Store) reviewSeats(ctx context.Context, slug string, seats companySeatAccess) ([]string, error) {
-	rows, err := s.reader.QueryContext(ctx, `SELECT member_id, is_human FROM members WHERE room_slug = ? AND removed = 0 ORDER BY member_id`, slug)
+	rows, err := s.reader.QueryContext(ctx, `SELECT member_id, is_human FROM members WHERE room_slug = ? AND removed = 0 AND status_reason<>? ORDER BY member_id`, slug, domain.StatusReasonAccessRevoked)
 	if err != nil {
 		return nil, fmt.Errorf("load review seats: %w", err)
 	}
@@ -237,6 +237,27 @@ func commitCompany(ctx context.Context, tx *sql.Tx, slug string, actor domain.Me
 	if _, err := tx.ExecContext(ctx, `INSERT INTO company_rooms(room_slug,revision,board) VALUES (?,?,?)
       ON CONFLICT(room_slug) DO UPDATE SET revision=excluded.revision,board=excluded.board`, slug, c.Revision, string(c.Board)); err != nil {
 		return err
+	}
+	// The existing seat guard checks the new board, including every remaining position.
+	for _, m := range members {
+		if m.IsHuman || m.StatusReason != domain.StatusReasonAccessRevoked {
+			continue
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE members SET removed=1
+			WHERE room_slug=? AND member_id=? AND removed=0 AND status='offline' AND status_reason=?
+			AND NOT EXISTS(SELECT 1 FROM workspace_seats s WHERE s.member_id=members.member_id)
+			AND NOT EXISTS(SELECT 1 FROM local_agents l WHERE l.member_id=members.member_id)`, slug, m.MemberID, domain.StatusReasonAccessRevoked)
+		if err != nil {
+			if de, ok := domain.AsError(seatInUse(err)); ok && de.Code == domain.ErrSeatInUse {
+				continue
+			}
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil {
+			return err
+		} else if n == 1 {
+			c.ReleasedSeats = append(c.ReleasedSeats, m.MemberID)
+		}
 	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO company_events(room_slug,revision,seq,actor,action,task) VALUES (?,?,?,?,?,?)", slug, c.Revision, seq, actor.MemberID, string(c.Action), eventTask(c.ID))
 	if err != nil {

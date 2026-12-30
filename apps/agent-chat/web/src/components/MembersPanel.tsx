@@ -19,6 +19,7 @@ const STATUS_REASONS: Record<string, string> = {
   mcp_disconnected: "connection closed",
   left_room: "left the channel",
   stale_timeout: "activity timed out",
+  access_revoked: "access revoked · handoff needed",
 };
 
 // Away members show why they stopped responding, so a closed connection is not mistaken for a deliberate exit.
@@ -197,7 +198,16 @@ export const MembersPanel: React.FC<MembersPanelProps> = (p) => {
         )}
       </div>
     </aside>
-      {owner && active && (
+      {owner && active && active.status_reason === "access_revoked" && (
+        <Dialog title={active.display_name} close={() => select("")}>
+          <div className="ws-fields">
+            <strong>Access revoked</strong>
+            <p>Open Work to replace this member or release their position. The last handoff frees their seat and keeps the original task history.</p>
+            <footer><button type="button" className="secondary" onClick={() => select("")}>Close</button></footer>
+          </div>
+        </Dialog>
+      )}
+      {owner && active && active.status_reason !== "access_revoked" && (
         <Dialog title={active.display_name} close={() => select("")}>
           <form
             className="ws-fields"

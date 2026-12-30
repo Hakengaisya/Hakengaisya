@@ -100,6 +100,7 @@ const (
 	StatusReasonMCPDisconnected = "mcp_disconnected"
 	StatusReasonLeftRoom        = "left_room"
 	StatusReasonStaleTimeout    = "stale_timeout"
+	StatusReasonAccessRevoked   = "access_revoked"
 )
 
 // MessageKind classifies the semantic intent of a message.

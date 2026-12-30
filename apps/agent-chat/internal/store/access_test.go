@@ -149,6 +149,52 @@ func TestConcurrentInvitationMovesReportThePriorCommittedRoom(t *testing.T) {
 	}
 }
 
+func TestRevocationRollsBackHeldSeatsAndOnlyReportsCommittedChanges(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenWorkspace(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	grant := domain.Access{ServerID: "home", Name: "Print", Role: "lead", Channels: []string{"general", "delivery"}}
+	key, err := s.SaveAccess(ctx, "", grant, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.ResolveAccess(ctx, domain.KeyHash(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := a.Seats["general"]
+	if _, err = s.writer.ExecContext(ctx, `INSERT INTO company_rooms(room_slug,revision,board)
+		VALUES('general',1,json_object('director',?,'departments',json_array()))`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.writer.ExecContext(ctx, `CREATE TEMP TRIGGER stop_revocation BEFORE DELETE ON workspace_access
+		BEGIN SELECT RAISE(ABORT, 'rollback test'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, changes, err := s.SaveAccessChanges(ctx, a.ID, domain.Access{}, true); err == nil || changes != nil {
+		t.Fatal("an aborted revocation returned changes")
+	}
+	if current, err := s.ResolveAccess(ctx, domain.KeyHash(key)); err != nil || current.Seats["general"] != id {
+		t.Fatalf("rollback lost access: %v", err)
+	}
+	if seat, err := s.GetMember(ctx, "general", id); err != nil || seat.Removed || seat.StatusReason == domain.StatusReasonAccessRevoked {
+		t.Fatalf("rollback lost the seat: %+v %v", seat, err)
+	}
+	grant.Channels = []string{"delivery"}
+	_, changes, err := s.SaveAccessChanges(ctx, a.ID, grant, false)
+	if err != nil || !slices.Equal(changes.HandoffRooms, []string{"general"}) ||
+		!slices.Equal(changes.Detached, []domain.ChannelSeat{{Room: "general", MemberID: id}}) {
+		t.Fatalf("unexpected edit: %+v %v", changes, err)
+	}
+	if current, err := s.ResolveAccess(ctx, domain.KeyHash(key)); err != nil || current.Seats["general"] != "" ||
+		current.Seats["delivery"] != a.Seats["delivery"] {
+		t.Fatalf("changed another grant: %v", err)
+	}
+}
+
 func TestNewRoomBudgetPreservesExistingLimits(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "existing.db")

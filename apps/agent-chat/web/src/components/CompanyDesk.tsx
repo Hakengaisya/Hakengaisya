@@ -295,6 +295,8 @@ export function CompanyDesk({
   const teams = board?.departments ?? [];
   const jobs = board?.jobs ?? [];
   const reserved = new Set([board?.director, ...teams.flatMap((d) => [d.lead, ...d.staff])]);
+  const revoked = employees.filter(m => m.status_reason === "access_revoked" && reserved.has(m.member_id));
+  const releasingRevoked = draft?.op === "release" && revoked.some(m => m.member_id === draft.member);
   const free = employees.filter(
     (m) =>
       !reserved.has(m.member_id) && !m.muted && m.status !== "offline" && !isChatWorker(m.client_type),
@@ -353,6 +355,7 @@ export function CompanyDesk({
   const unavailableReason = (id: string) => {
     const member = employees.find((m) => m.member_id === id);
     if (!member) return "Removed";
+    if (member.status_reason === "access_revoked") return "Access revoked";
     if (isChatWorker(member.client_type)) return "Chat only";
     return member?.muted ? "Muted" : "Offline";
   };
@@ -535,6 +538,7 @@ export function CompanyDesk({
         confirmation = op === "release" && draft.member ? `Returned ${name(draft.member)} to the channel pool` :
           op === "staff" ? `Added ${name(worker)} to ${draft.team?.name}` :
           `${draft.team?.name} · ${labels[draft.op]} · Saved #${v.receipt.seq}`;
+      if (releasingRevoked) confirmation = "Released the previous employee’s Work position.";
       exit(v,confirmation);
       setShow(true);
     } catch (e) {
@@ -1277,6 +1281,31 @@ export function CompanyDesk({
               </button>
             )}
           </div>
+          {owner && revoked.length > 0 && <section className="company-handoffs" aria-label="Revoked access">
+            <strong><ArrowRightLeft size={15} aria-hidden/>Work handoff needed</strong>
+            <p>Access ended. Each conversation stays reserved until its last position is released.</p>
+            {revoked.map(({member_id:id}) => {
+              const leads = teams.filter(d => d.lead === id);
+              const isDirector = board.director === id;
+              const retained = jobs.some(j => isLive(j) && (j.worker === id || j.replacement?.worker === id));
+              return <div key={id}>
+                <strong>{name(id)}</strong>
+                {retained && <p>Finish or transfer this employee’s outstanding work first.</p>}
+                {isDirector && leads.length > 1 && <p>Reassign extra departments before changing the director.</p>}
+                {isDirector && leads.length === 1 && !leads[0]?.parent && <p>For one successor, replace the director first. Then choose that director as lead.</p>}
+                <div className="company-actions">
+                  {isDirector && <button className="btn" disabled={locked || readonly || leads.length > 1}
+                    onClick={() => begin({ op:"director", member:id })}>Replace director</button>}
+                  {leads.map(team => <button key={team.id} className="btn" disabled={locked || readonly}
+                    onClick={() => begin({ op:"lead", team })}>Replace lead · {team.name}</button>)}
+                  {teams.filter(d => d.staff.includes(id)).map(team => <button key={team.id} className="btn"
+                    disabled={locked || readonly || retained} onClick={() => begin({ op:"release", team, member:id })}>
+                    Release employee · {team.name}
+                  </button>)}
+                </div>
+              </div>;
+            })}
+          </section>}
           {(owner || (!readonly && self?.role === "lead")) && (
             <GoalHistory
               goals={goals}
@@ -1483,6 +1512,8 @@ export function CompanyDesk({
                 </select>
               </label>
             )}
+            {owner && (op === "director" || op === "lead") && teams.some(d => d.staff.length > 0) &&
+              <p className="company-note">Choosing someone already on a team? Release them from that team first, then select their connected session with planning or dispatch access.</p>}
             {placing && !staleSeats && <p className="company-note">{managerChoices.length
               ? "Choose an employee already in this channel. Adding them to the team leaves tasks and access unchanged."
               : "No unassigned employee with execution access is online in this channel."}</p>}
@@ -1562,8 +1593,10 @@ export function CompanyDesk({
             )}
             {op === "release" && (
               <>
-                <p>Return <strong>{name(draft.member ?? "")}</strong> to the channel pool.
-                  This frees one staff seat. Channel access and the employee's session stay unchanged.</p>
+                {releasingRevoked
+                  ? <p>Release <strong>{name(draft.member ?? "")}</strong> from this department. Access stays revoked. The last handoff frees the old seat.</p>
+                  : <p>Return <strong>{name(draft.member ?? "")}</strong> to the channel pool.
+                    This frees one staff seat. Channel access and the employee's session stay unchanged.</p>}
                 {!!draft.seatIntent?.prepared && <p className="company-note">
                   A prepared brief still names this employee. Check Upcoming work before dispatching.
                 </p>}

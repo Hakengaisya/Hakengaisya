@@ -632,15 +632,19 @@ func (s *Service) UpdateMember(ctx context.Context, slug, memberID string, in do
 	return s.withListener(m), nil
 }
 
+func (s *Service) stopSeatActivity(room, id string) {
+	s.dropListener(id)
+	s.ClearTyping(room, id)
+	s.cancelMemberPendingWake(id)
+	s.closeWorker(id)
+}
+
 func (s *Service) RemoveMember(ctx context.Context, slug, memberID string) (domain.Member, error) {
 	m, err := s.store.RemoveMember(ctx, slug, memberID)
 	if err != nil {
 		return domain.Member{}, err
 	}
-	s.ClearTyping(m.RoomSlug, m.MemberID)
-	s.cancelMemberPendingWake(m.MemberID)
-	s.closeWorker(m.MemberID)
-	s.dropListener(m.MemberID)
+	s.stopSeatActivity(m.RoomSlug, m.MemberID)
 	s.emit("member.removed", m.RoomSlug, m)
 	s.emit("workspace.changed", "", struct{}{})
 	if r, err := s.store.GetRoom(ctx, m.RoomSlug); err == nil {
@@ -760,10 +764,7 @@ func (s *Service) SetStatus(ctx context.Context, slug, memberID string, status d
 }
 
 func (s *Service) onMemberWentOffline(m domain.Member) {
-	s.dropListener(m.MemberID)
-	s.closeWorker(m.MemberID)
-	s.ClearTyping(m.RoomSlug, m.MemberID)
-	s.cancelMemberPendingWake(m.MemberID)
+	s.stopSeatActivity(m.RoomSlug, m.MemberID)
 	s.clearSessionWakeRetries(m)
 	s.broker.NotifyRoom(m.RoomSlug, WaitSignal{
 		IsControl:      true,
@@ -1236,7 +1237,11 @@ func (s *Service) WaitForMessages(ctx context.Context, in domain.WaitForMessages
 	if in.AllChannels {
 		return s.waitChannels(ctx, in)
 	}
-	return s.waitRoom(ctx, in, true)
+	res, err := s.waitRoom(ctx, in, true)
+	if domain.Scope(ctx) != nil && !s.StillAllowed(ctx, in.Room) {
+		return domain.WaitForMessagesResult{Messages: []domain.Message{}, RoomEvent: domain.RoomEventKicked}, nil
+	}
+	return res, err
 }
 
 // waitRoom waits on one channel. alone marks a wait that is not part of an all-channel wait:
@@ -1407,6 +1412,9 @@ func (s *Service) waitRoom(ctx context.Context, in domain.WaitForMessagesInput, 
 		case ev := <-grants:
 			if ev.Type != "workspace.changed" && ev.Type != "room.created" {
 				continue
+			}
+			if !s.StillAllowed(ctx, slug) {
+				return domain.WaitForMessagesResult{Messages: []domain.Message{}, RoomEvent: domain.RoomEventKicked}, nil
 			}
 			// A message that arrived meanwhile goes first; the next wait then opens with the news.
 			// Its latest_seq would otherwise let a client move its cursor past that message.
