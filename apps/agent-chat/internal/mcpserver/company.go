@@ -298,7 +298,7 @@ func companyTool(write bool) ToolDefinition {
 		props["change"] = map[string]any{"type": "object", "required": []string{"op"}, "properties": fields, "additionalProperties": false}
 		required = append(required, "member_id", "change")
 	} else {
-		props["compare_task"] = map[string]any{"type": "string", "description": "A queued task ID. Return assignment evidence instead of the full board. Only the owner or the direct department lead can compare local results for the same department, task type, difficulty and client. A review_hold marks an employee whose submitted work overlaps this task. Check the queued card's review_holds by member for a local task ID or other_department when a different team holds the review. The report does not select a worker, verify a model or grant access."}
+		props["compare_task"] = map[string]any{"type": "string", "description": "A queued task ID. Return assignment evidence instead of the full board. Only the owner or the direct department lead can compare local results for the same department, task type, difficulty and client. A review_hold marks an employee whose submitted work overlaps this task. Check the queued card's review_holds by member for a local task ID or other_department when a different team holds the review. When a ready current-goal task has an approved vacancy, pool lists unassigned channel employees separately. Use staff_assign only after checking availability. The report does not select a worker, verify a model or grant access."}
 	}
 	return ToolDefinition{Name: name, Description: description, InputSchema: map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}}
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { request } from "../api/client";
 import { count, dollars, seconds, validEvidence } from "../usage";
-import { matchesPlan, orderEvidence, orders, type Order, type SeatEvidence, type PlanTarget } from "../assignmentEvidence";
+import { candidateRows, matchesPlan, orderEvidence, orders, type Order, type SeatEvidence, type PlanTarget } from "../assignmentEvidence";
 import { requirementsLabel, type TaskRequirements } from "./TaskRequirements";
 
 interface Report {
@@ -11,6 +11,7 @@ interface Report {
   revision: number;
   requirements: TaskRequirements;
   members: SeatEvidence[];
+  pool?: SeatEvidence[];
 }
 
 function validRows(rows: SeatEvidence[]) {
@@ -20,7 +21,10 @@ function validRows(rows: SeatEvidence[]) {
     validEvidence(row.accepted, row.submissions));
 }
 
-export function AssignmentEvidence({ room, task, version, revision, requirements, name, roster, held }: {
+export function AssignmentEvidence({ room, task, version, revision, requirements, name, roster, held, choice, onChoose, onPool }: {
+  choice?: string;
+  onChoose?: (id:string,fromPool:boolean)=>void;
+  onPool?: (value:{key:string;ids:string[]}|undefined)=>void;
   held: (id: string) => string | undefined;
   room: string;
   task: string;
@@ -37,6 +41,7 @@ export function AssignmentEvidence({ room, task, version, revision, requirements
   useEffect(() => {
     const controller = new AbortController();
     setReport(undefined);
+    onPool?.(undefined);
     fail(false);
     request<Report>("/api/v1/rooms/" + encodeURIComponent(room) + "/company?compare_task=" + encodeURIComponent(task), {
       cache: "no-store",
@@ -45,18 +50,21 @@ export function AssignmentEvidence({ room, task, version, revision, requirements
       if (controller.signal.aborted) return;
       if (data.room !== room || data.task !== task || data.version !== version ||
         data.revision !== revision || data.requirements?.difficulty !== requirements.difficulty ||
-        data.requirements?.task_type !== requirements.task_type || !validRows(data.members)) {
+        data.requirements?.task_type !== requirements.task_type || !validRows(data.members) ||
+        (data.pool !== undefined && !validRows(data.pool)) || !candidateRows(data.members,data.pool)) {
         fail(true);
         return;
       }
       setIdentity(key);
       setReport(data);
+      onPool?.({key:roster,ids:(data.pool??[]).filter(row=>row.availability==="available").map(row=>row.member)});
     }).catch(() => { if (!controller.signal.aborted) fail(true); });
     return () => controller.abort();
-  }, [room, task, version, revision, requirements.difficulty, requirements.task_type, roster]);
+  }, [room, task, version, revision, requirements.difficulty, requirements.task_type, roster, onPool]);
   if (failed) return <small>Comparison unavailable. Refresh Work to check the task and department.</small>;
   if (!report || identity !== key) return <small>Checking comparable tasks…</small>;
-  return <EvidenceTable members={report.members} requirements={requirements} name={name} held={held}/>;
+  return <EvidenceTable members={report.members} pool={report.pool} requirements={requirements} name={name}
+    held={held} choice={choice} onChoose={onChoose}/>;
 }
 
 type PlanReport = PlanTarget & Pick<Report,"requirements"|"members">;
@@ -99,12 +107,14 @@ function PlanResults({ target, ids, name }: {
   return <EvidenceTable members={report.members} requirements={report.requirements} name={name} current={target.worker}/>;
 }
 
-function EvidenceTable({ members, requirements, name, held, current }: Pick<Report,"members"|"requirements"> & {
+function EvidenceTable({ members, pool, requirements, name, held, current, choice, onChoose }: Pick<Report,"members"|"requirements"|"pool"> & {
+  choice?:string; onChoose?:(id:string,fromPool:boolean)=>void;
   name: (id: string) => string; held?: (id: string) => string | undefined; current?: string;
 }) {
   const [order, sort] = useState<Order>("availability");
   const [available, limit] = useState(false);
-  const rows = orderEvidence(members.map(r => r.availability === "available" && held?.(r.member)
+  const channel=new Set(pool?.map(row=>row.member));
+  const rows = orderEvidence([...members,...(pool??[])].map(r => r.availability === "available" && held?.(r.member)
     ? { ...r, availability: "review_hold" } : r),order,available);
   const metric = (value: string, n: number, total: number) => (
     <>{n ? value : "—"}<small>{count(n)}/{count(total)} {total === 1 ? "task" : "tasks"}</small></>
@@ -112,7 +122,7 @@ function EvidenceTable({ members, requirements, name, held, current }: Pick<Repo
   return (
     <section className="assignment-evidence" aria-label="Assignment evidence">
       <strong>{requirementsLabel(requirements)}</strong>
-      <small>Same department, seat and client type. Figures include retries for fully observed tasks. The model and current session may differ.</small>
+      <small>Same department, seat and client type. Averages include retries. Models and sessions may differ.</small>
       <div className="assignment-controls">
         <label>Order employees by
           <select className="input" aria-label="Order employees by" value={order}
@@ -128,8 +138,9 @@ function EvidenceTable({ members, requirements, name, held, current }: Pick<Repo
           const a = row.accepted;
           const review = row.availability === "review_hold" && (held?.(row.member) || "Waiting for review");
           return (
-            <article key={row.member} data-available={row.availability === "available"}>
+            <article key={row.member} data-available={row.availability === "available"} data-chosen={row.member===choice}>
               <header><b>{name(row.member)}{row.member === current && " · Current"}</b><small>{review ? review : row.availability === "no_execute" ? "No execution access" : row.availability.replaceAll("_", " ")}</small></header>
+              {channel.size>0 && <small className="assignment-membership">{channel.has(row.member)?"From channel · Uses one seat":"On this team"}</small>}
               {row.submissions ? (
                 <>
                   <small>{count(a.tasks)} accepted · {count(row.submissions)} submitted · {count(row.rework)} resubmitted ({(row.rework / row.submissions).toLocaleString(undefined,{style:"percent",maximumFractionDigits:1})})</small>
@@ -144,11 +155,16 @@ function EvidenceTable({ members, requirements, name, held, current }: Pick<Repo
                   )}
                 </>
               ) : <small>No comparable submissions</small>}
+              {onChoose && row.availability==="available" && <button type="button" className="btn evidence-pick"
+                aria-pressed={choice===row.member} aria-label={"Select "+name(row.member)}
+                onClick={()=>onChoose(row.member,channel.has(row.member))}>
+                {choice===row.member?"Selected":"Select"}
+              </button>}
             </article>
           );
         })}
       </div>
-      <small>Each average shows measured tasks out of accepted tasks. Unknown values sort last. {current ? "Use New employee to change the plan." : "Choose the employee below."}</small>
+      <small>Each average shows measured tasks out of accepted tasks. Unknown values sort last. {current ? "Use New employee to change the plan." : "Selection leaves the roster and queue unchanged until you confirm."}</small>
     </section>
   );
 }

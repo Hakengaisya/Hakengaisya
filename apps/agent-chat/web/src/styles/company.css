@@ -318,6 +318,11 @@
 .company-form .assignment-controls label:last-child { display: flex; align-items: center; min-height: 38px; font-size: 12px; }
 .assignment-controls input { width: 15px; height: 15px; accent-color: var(--signal-accent); }
 .assignment-rows article[data-available="true"] header small { color: var(--mint); }
+.assignment-rows article[data-chosen="true"] { border-color: var(--signal-accent); }
+.assignment-rows .assignment-membership { display: block; margin: 3px 0 6px; color: var(--ink-secondary); }
+.assignment-rows article > small { display: block; }
+.assignment-rows .evidence-pick { justify-self: start; width: fit-content; margin-top: 8px; display: flex; }
+.assignment-rows .evidence-pick[aria-pressed="true"] { color: var(--signal-accent); background: var(--signal-accent-soft); }
 .assignment-rows dd small { display: block; margin-top: 2px; color: var(--ink-tertiary); font-size: 10px; font-weight: 450; }
 .assignment-evidence small { line-height: 1.4; }
 .assignment-rows {

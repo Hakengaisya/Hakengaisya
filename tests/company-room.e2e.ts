@@ -1258,6 +1258,13 @@ test('a shared invitation already executing in another channel cannot occupy a n
     capacity_revision: 0,
     worker: worker.member,
   };
+  const comparison = await lead.tool('company_board', { compare_task: id });
+  const busy = comparison.pool.find((r: { member: string }) => r.member === worker.member);
+  assert.equal(busy.availability, 'busy');
+  assert.doesNotMatch(
+    JSON.stringify(comparison),
+    /Private existing task|delivery|conversation_ref|workspace/,
+  );
   await assert.rejects(
     lead.act(change),
     (err) =>
@@ -6651,6 +6658,110 @@ test('assignment evidence follows each overlapping review across restart and dec
     ['available', 'available'],
   );
   assert.equal((await queued())?.state, 'queued');
+});
+
+test('a receiving lead can compare released channel staff before deciding who to add', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const director = await hub.invite('Director');
+  const lead = await hub.invite('Manager');
+  const experienced = await hub.invite('Returning writer', 'worker');
+  const spare = await hub.invite('New writer', 'worker');
+  const reviewer = await hub.invite('Independent', 'worker');
+  await director.act({ op: 'open', title: 'Print issue' });
+  const team = (
+    await director.act({ op: 'department', member: lead.member, title: 'Publishing', capacity: 1 })
+  ).board.departments[0].id;
+  const other = (
+    await director.act({ op: 'department', member: director.member, title: 'Art', capacity: 1 })
+  ).board.departments[1].id;
+  const brief = {
+    op: 'create',
+    acceptance: 'Read twice',
+    writes: [],
+    requirements: { task_type: 'testing', difficulty: 'routine' },
+  };
+  for (const [department, supervisor, worker, cost] of [
+    [team, lead, experienced, 0.25],
+    [other, director, spare, 9],
+  ] as const) {
+    await supervisor.act({ op: 'staff', department, member: worker.member });
+    const id = (
+      await supervisor.act({
+        ...brief,
+        title: 'Confidential draft',
+        department,
+        worker: worker.member,
+      })
+    ).receipt?.id;
+    assert.ok(id);
+    await worker.act({ op: 'start', id, version: 1 });
+    await worker.act({
+      op: 'submit',
+      id,
+      version: 2,
+      result: 'private-path',
+      evidence: 'Private report',
+      usage: {
+        input_tokens: 400,
+        cached_input_tokens: 100,
+        output_tokens: 20,
+        wall_seconds: 30,
+        cost_usd: cost,
+      },
+    });
+    await supervisor.act({ op: 'accept', id, version: 3, note: 'ok', evidence: 'Checked' });
+    await supervisor.act({ op: 'release', department, member: worker.member });
+  }
+  const current = await lead.act({
+    ...brief,
+    department: team,
+    title: 'Current task',
+    review_policy: {
+      mode: 'cross_review',
+      required_count: 1,
+      pass_ratio: 100,
+      reviewers: [reviewer.member],
+    },
+  });
+  const id = current.receipt?.id;
+  assert.ok(id);
+  const read = () => lead.tool('company_board', { compare_task: id });
+  const report = await read();
+  assert.deepEqual(await hub.request(`rooms/general/company?compare_task=${id}`), report);
+  assert.deepEqual(
+    report.members.map((r: { member: string }) => r.member),
+    [lead.member],
+  );
+  assert.deepEqual(
+    report.pool.map((r: { member: string }) => r.member).sort(),
+    [experienced.member, spare.member].sort(),
+  );
+  const known = report.pool.find((r: { member: string }) => r.member === experienced.member);
+  const fresh = report.pool.find((r: { member: string }) => r.member === spare.member);
+  assert.equal(known.accepted.tasks, 1);
+  assert.equal(known.accepted.mean_cost_usd, 0.25);
+  assert.equal(known.accepted.mean_wall_seconds, 30);
+  assert.equal(known.accepted.cache_hit_rate, 0.25);
+  assert.equal(fresh.submissions, 0);
+  assert.equal(fresh.accepted.mean_cost_usd, null);
+  assert.doesNotMatch(
+    JSON.stringify(report),
+    /private-path|Confidential draft|Private report|conversation_ref|workspace|usage_events/,
+  );
+  for (const actor of [director, experienced, spare, reviewer])
+    await assert.rejects(actor.tool('company_board', { compare_task: id }), /department lead/);
+  assert.equal((await hub.owner()).revision, current.revision);
+  await hub.request('rooms/general', 'PATCH', { paused: true });
+  assert.equal((await read()).pool, undefined);
+  await hub.request('rooms/general', 'PATCH', { paused: false });
+  await spare.tool('set_status', { member_id: spare.member, status: 'offline' });
+  assert.deepEqual(
+    (await read()).pool.map((r: { member: string }) => r.member),
+    [experienced.member],
+  );
+  await lead.act({ op: 'staff', department: team, member: experienced.member });
+  assert.equal((await read()).pool, undefined);
 });
 
 test('assignment evidence compares only the direct team and the same declared work', {

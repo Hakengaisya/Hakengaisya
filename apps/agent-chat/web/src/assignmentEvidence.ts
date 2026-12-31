@@ -8,6 +8,16 @@ export type SeatEvidence = {
   accepted: AcceptedUsage;
 };
 
+export function candidateRows(members: SeatEvidence[],pool:SeatEvidence[]|undefined){
+  const known=new Set(members.map(row=>row.member));
+  if(known.size!==members.length)return;
+  for(const row of pool??[]){
+    if(!row.member || known.has(row.member))return;
+    known.add(row.member);
+  }
+  return [...members,...(pool??[])];
+}
+
 export type PlanTarget = {
   room: string; reference: string; revision: number; department: string; worker: string;
 };

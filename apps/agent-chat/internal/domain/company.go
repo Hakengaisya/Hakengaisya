@@ -192,6 +192,7 @@ type AssignmentEvidence struct {
 	Revision     int64           `json:"revision"`
 	Requirements json.RawMessage `json:"requirements"`
 	Members      []SeatEvidence  `json:"members"`
+	Pool         []SeatEvidence  `json:"pool,omitempty"`
 }
 
 // FollowUp links a Work event to the worker's explicit reply in its original channel.

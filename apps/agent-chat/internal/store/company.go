@@ -162,21 +162,40 @@ func (s *Store) CompanyEventSeq(ctx context.Context, slug string, revision int64
 }
 
 // A shared invitation can hold different seat IDs in several project rooms.
+const staffReservations = `SELECT DISTINCT selected.member_id FROM workspace_seats selected
+ JOIN workspace_seats sibling ON sibling.access_id=selected.access_id AND sibling.room_slug<>selected.room_slug
+ JOIN company_rooms project ON project.room_slug=sibling.room_slug
+ JOIN json_each(project.board,'$.jobs') other
+ WHERE selected.room_slug=?
+ AND json_extract(other.value,'$.state') IN ('assigned','working','stopping')
+ AND (json_extract(other.value,'$.worker')=sibling.member_id
+ OR json_extract(other.value,'$.replacement.worker')=sibling.member_id)`
+
+// ReservedStaff returns only seat IDs of the current channel.
+func (s *Store) ReservedStaff(ctx context.Context, slug string) (map[string]bool, error) {
+	rows, err := s.reader.QueryContext(ctx, staffReservations, slug)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]bool)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
 func checkStaffReservation(ctx context.Context, tx *sql.Tx, slug string, c *domain.CompanyCommit) error {
 	job, err := lookupJob(c.Board, c.ID)
 	if err != nil || job.Worker == "" || job.State != "assigned" {
 		return companyConflict()
 	}
 	var reserved bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM workspace_seats selected
- JOIN workspace_seats sibling ON sibling.access_id=selected.access_id AND sibling.room_slug<>selected.room_slug
- JOIN company_rooms project ON project.room_slug=sibling.room_slug
- JOIN json_each(project.board,'$.jobs') other
- WHERE selected.room_slug=? AND selected.member_id=?
- AND json_extract(other.value,'$.state') IN ('assigned','working','stopping')
- AND (json_extract(other.value,'$.worker')=sibling.member_id
- OR json_extract(other.value,'$.replacement.worker')=sibling.member_id))`, slug, job.Worker).Scan(&reserved)
+	err = tx.QueryRowContext(ctx, "SELECT EXISTS("+staffReservations+" AND selected.member_id=?)", slug, job.Worker).Scan(&reserved)
 	if err != nil {
 		return err
 	}

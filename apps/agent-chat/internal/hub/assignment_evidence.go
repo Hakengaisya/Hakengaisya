@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 )
@@ -49,9 +50,11 @@ func (s *Service) CompareAssignments(ctx context.Context, slug, task string) (do
 	}
 	job := board.Jobs[idx]
 	var ids []string
+	vacancy := false
 	for _, team := range board.Departments {
 		if team.ID == job.Department && (a == nil || team.Lead == a.Seats[room.Slug]) {
 			ids = append([]string{team.Lead}, team.Staff...)
+			vacancy = team.Capacity != nil && *team.Capacity > len(team.Staff)
 			break
 		}
 	}
@@ -77,7 +80,23 @@ func (s *Service) CompareAssignments(ctx context.Context, slug, task string) (do
 	if err != nil {
 		return empty, err
 	}
+	teamCount := len(ids)
+	var reserved map[string]bool
+	if vacancy && !roomHeld(room) && hold.BlockedBy == "" && job.Worker == "" && max(1, job.GoalVersion) == max(1, len(board.Goals)) {
+		ids = append(ids, channelCandidates(&board, members, view.WorkRoles, job.ReviewPolicy)...)
+		if len(ids) > teamCount {
+			reserved, err = s.store.ReservedStaff(ctx, room.Slug)
+			if err != nil {
+				return empty, err
+			}
+		}
+	}
 	result := compareSeats(&board, job.Department, ids, requirements, members, events, job.ReviewPolicy, view.WorkRoles)
+	for i := teamCount; i < len(result); i++ {
+		if reserved[result[i].Member] && result[i].Availability == "available" {
+			result[i].Availability = "busy"
+		}
+	}
 	if hold.BlockedBy != "" {
 		reviews := board.reviewReservations(idx)
 		for i, row := range result {
@@ -99,7 +118,53 @@ func (s *Service) CompareAssignments(ctx context.Context, slug, task string) (do
 			return empty, denied
 		}
 	}
-	return domain.AssignmentEvidence{Room: room.Slug, Task: job.ID, Version: job.Version, Revision: view.Revision, Requirements: job.Requirements, Members: result}, nil
+	return domain.AssignmentEvidence{Room: room.Slug, Task: job.ID, Version: job.Version, Revision: view.Revision, Requirements: job.Requirements, Members: result[:teamCount], Pool: result[teamCount:]}, nil
+}
+
+func channelCandidates(board *taskBoard, members []domain.Member, work map[string][]string, review *domain.ReviewPolicy) []string {
+	occupied := map[string]bool{board.Director: true}
+	for _, team := range board.Departments {
+		occupied[team.Lead] = true
+		for _, id := range team.Staff {
+			occupied[id] = true
+		}
+	}
+	type binding struct{ client, ref, workspace string }
+	key := func(m domain.Member) binding {
+		return binding{m.ClientType, strings.ToLower(strings.TrimSpace(m.ConversationRef)), m.Workspace}
+	}
+	bound := map[binding]bool{}
+	reviewing := map[[2]string]bool{}
+	for _, m := range members {
+		k := key(m)
+		if k.ref == "" {
+			continue
+		}
+		if occupied[m.MemberID] {
+			bound[k] = true
+		}
+		if review != nil && slices.Contains(review.Reviewers, m.MemberID) {
+			reviewing[[2]string{strings.ToLower(strings.TrimSpace(k.client)), k.ref}] = true
+		}
+	}
+	var ids []string
+	for _, m := range members {
+		id := m.MemberID
+		k := key(m)
+		if bound[k] || reviewing[[2]string{strings.ToLower(strings.TrimSpace(k.client)), k.ref}] {
+			continue
+		}
+		if occupied[id] || m.IsHuman || m.Removed || m.Muted || m.Status == domain.StatusOffline || managedClient(m.ClientType) ||
+			review != nil && slices.Contains(review.Reviewers, id) {
+			continue
+		}
+		if roles, invited := work[id]; invited && !slices.Contains(roles, domain.WorkExecute) {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // ComparePreparedWork uses the current planner's visible plans and the same local evidence as Assign.

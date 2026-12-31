@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { matchesPlan, evidenceValue, orderEvidence, reviewReservation, reviewWaitLabel, type SeatEvidence, type Order } from "../src/assignmentEvidence.ts";
+import { candidateRows, matchesPlan, evidenceValue, orderEvidence, reviewReservation, reviewWaitLabel, type SeatEvidence, type Order } from "../src/assignmentEvidence.ts";
 
 const unknown: SeatEvidence = {
   member:"first",availability:"available",submissions:0,rework:0,
@@ -59,6 +59,18 @@ test("employee review holds follow the current board and identify each overlappi
   assert.equal(reviewReservation(q,[a,{...b,department:"D4"}],"ash"),undefined);
   assert.equal(reviewReservation({...q,blocked_by:undefined},[a,b],"ash"),undefined);
   assert.equal(reviewReservation({...q,review_holds:undefined},[a,b],"sam"),a.id);
+});
+
+test("a channel candidate can be compared without duplicating or changing team evidence", () => {
+  const team=[unknown,first];
+  const pool=[second];
+  assert.deepEqual(candidateRows(team,undefined),team);
+  assert.deepEqual(candidateRows(team,pool),[unknown,first,second]);
+  assert.equal(candidateRows(team,[first]),undefined);
+  assert.equal(candidateRows(team,[second,second]),undefined);
+  assert.equal(candidateRows(team,[{...second,member:""}]),undefined);
+  assert.deepEqual(team,[unknown,first]);
+  assert.deepEqual(orderEvidence(candidateRows(team,pool)??[],"time",true).map(r=>r.member),["second","measured","first"]);
 });
 
 test("eligibility remains authoritative and equal metrics retain team order", () => {

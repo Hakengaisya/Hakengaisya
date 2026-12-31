@@ -246,6 +246,7 @@ export function CompanyDesk({
   const [worker, setWorker] = useState("");
   const [placementLost, setPlacementLost] = useState(false);
   const [addToTeam, setAddToTeam] = useState(false);
+  const [compared, setCompared] = useState<{key:string;ids:string[]}>();
   const [inputs, setInputs] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -373,6 +374,7 @@ export function CompanyDesk({
     setWorker(previous && up(previous) && executable(previous) ? previous : "");
     setPlacementLost(false);
     setAddToTeam(false);
+    setCompared(undefined);
     setInputs(f.op === "revise" ? f.job?.depends_on ?? [] : []);
     setNotice("");
     setDraft({ ...f, goal: goals.at(-1), goalVersion: board?.goal_version ?? 1,
@@ -675,7 +677,13 @@ export function CompanyDesk({
     draft.goalVersion === (board?.goal_version ?? 1) && draft.goalVersion === (currentJob.goal_version ?? 1) &&
     draft.team.lead === selectedTeam.lead && (draft.team.capacity_revision ?? 0) === (selectedTeam.capacity_revision ?? 0) &&
     selectedTeam.staff.length < selectedTeam.capacity;
+  const comparisonKey = op === "assign" ? JSON.stringify([room.server_id, room.slug, currentJob?.id,
+    currentJob?.version,view?.revision,!!canAddAndAssign,retry,actor,members.map(m=>[
+      m.member_id, m.status === "offline", m.removed, m.muted, m.client_type, executable(m.member_id),
+    ]).sort()]) : "";
+  const confirmed = compared?.key === comparisonKey ? new Set(compared.ids) : undefined;
   const pool = canAddAndAssign ? free.filter(m => executable(m.member_id) &&
+    (!confirmed || confirmed.has(m.member_id)) &&
     !isBusy(m.member_id) && !reviewHold(m.member_id) && !currentJob?.review_policy?.reviewers?.includes(m.member_id)) : [];
   // A disabled selected option would be omitted from FormData, silently queuing a different brief.
   const invalidWorker = needsWorker && !pendingInputs && !!worker &&
@@ -1725,10 +1733,18 @@ export function CompanyDesk({
                   revision={view.revision}
                   requirements={draft.job.requirements}
                   name={name}
-                  roster={members.map(m => [
-                    m.member_id, m.status === "offline", m.removed, m.muted, m.client_type,
-                    executable(m.member_id),
-                  ].join("/")).sort().join(",")}
+                  roster={comparisonKey}
+                  choice={worker}
+                  onPool={setCompared}
+                  onChoose={(id,fromPool)=>{
+                    if (fromPool && !pool.some(m=>m.member_id===id)) return;
+                    setWorker(id);
+                    setAddToTeam(fromPool);
+                    const form = dialog.current;
+                    const compare = form?.querySelector<HTMLDetailsElement>("details:has(.assignment-evidence)");
+                    if (compare) compare.open = false;
+                    form?.querySelector<HTMLSelectElement>("select[name=worker]")?.focus();
+                  }}
                 />
               </details>
             )}
