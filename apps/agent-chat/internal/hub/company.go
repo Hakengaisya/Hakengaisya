@@ -667,7 +667,8 @@ func (s *Service) companyAction(ctx context.Context, slug, memberID, session str
 			return s.actionView(ctx, room.Slug, view)
 		}
 		commit := &domain.CompanyCommit{
-			RequireActiveChannel: origin.Topology != nil,
+			RequireActiveChannel: origin.Topology != nil || origin.Op == "staff_assign",
+			StaffAssignment:      origin.Op == "staff_assign",
 			Delivery:             delivery, Source: source, MessageSource: origin.Source, ID: result.ID, Revision: result.Revision, Board: result.Board, Targets: result.Targets,
 			Roster: members, Session: session, MemberBoard: memberBoard, Action: change, LeadSeats: view.LeadSeats,
 			InvitedSeats: view.InvitedSeats, WorkRoles: view.WorkRoles,

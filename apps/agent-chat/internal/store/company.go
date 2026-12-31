@@ -161,6 +161,31 @@ func (s *Store) CompanyEventSeq(ctx context.Context, slug string, revision int64
 	return seq, err
 }
 
+// A shared invitation can hold different seat IDs in several project rooms.
+func checkStaffReservation(ctx context.Context, tx *sql.Tx, slug string, c *domain.CompanyCommit) error {
+	job, err := lookupJob(c.Board, c.ID)
+	if err != nil || job.Worker == "" || job.State != "assigned" {
+		return companyConflict()
+	}
+	var reserved bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM workspace_seats selected
+ JOIN workspace_seats sibling ON sibling.access_id=selected.access_id AND sibling.room_slug<>selected.room_slug
+ JOIN company_rooms project ON project.room_slug=sibling.room_slug
+ JOIN json_each(project.board,'$.jobs') other
+ WHERE selected.room_slug=? AND selected.member_id=?
+ AND json_extract(other.value,'$.state') IN ('assigned','working','stopping')
+ AND (json_extract(other.value,'$.worker')=sibling.member_id
+ OR json_extract(other.value,'$.replacement.worker')=sibling.member_id))`, slug, job.Worker).Scan(&reserved)
+	if err != nil {
+		return err
+	}
+	if reserved {
+		return badInput("This employee has another assignment. Choose an available employee.")
+	}
+	return nil
+}
+
 func companyConflict() error {
 	return domain.NewError(domain.ErrRoomMismatch, "The board, membership or session changed. Refresh the room before acting.", "")
 }
@@ -220,6 +245,11 @@ func commitCompany(ctx context.Context, tx *sql.Tx, slug string, actor domain.Me
 		}
 		if !found {
 			return companyConflict()
+		}
+	}
+	if c.StaffAssignment {
+		if err := checkStaffReservation(ctx, tx, slug, c); err != nil {
+			return err
 		}
 	}
 	if err := checkMessageSource(ctx, tx, slug, c.MessageSource); err != nil {

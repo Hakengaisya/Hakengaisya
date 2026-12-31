@@ -243,6 +243,7 @@ func companyTool(write bool) ToolDefinition {
 			"A director or parent uses department(title,member,capacity,parent?), capacity(department,capacity) or remove_department(department). " +
 			"A department lead can request_capacity(department,version,capacity,note) using capacity_revision or 0 and a larger total. Withdraw with withdraw_capacity(department,version). The direct supervisor uses approve_capacity(department,version) or decline_capacity(department,version,note). Use capacity_request.revision for a decision or withdrawal. Approval adds slots only. " +
 			"A Lead can rename_department(department,title), staff/release(department,member), create(department,title,acceptance,writes,worker?), assign(id,version,worker), revise(id,version,title,acceptance,writes,worker?), cancel(id,version) or handoff(id,version,department,title,acceptance,writes). " +
+			"For a queued task with staff_assign in company_inbox, the receiving lead may use staff_assign(id,version,department,goal_version,capacity_revision,worker) to fill one approved vacancy and assign the task together. Choose a free employee already in this channel. The employee starts separately. " +
 			"Use follow_up(id,version,goal_version,worker,note,request_id) as the direct supervisor for a channel-visible question on assigned or running work. Use the task's own goal version and the same request ID on retry. Only the targeted employee is mentioned. Use revise for scope changes. " +
 			"A free employee may claim(id,version) eligible tasks. A cross-team handoff first goes to its receiving Lead, who may assign it, claim it or use offer_handoff(id,version) to open team claims. The first claim wins. " +
 			"The assigned worker must start(id,version) and confirm receipt.state is working before writes. Use the returned receipt.version with the same receipt.id for the next action. Start advances the task version. Neither the board revision nor goal_version is the task version. Follow the returned dispatch or recover it from company_inbox, then submit(id,version,result,evidence,usage?). Resolve project questions with ask_user in the dispatch room. Check room_questions before repeating a request. Continue unrelated work. Confirm stopped(id,version,evidence) only after yielding the write scope. An optional receipt.next_claim is an offer, never an assignment. Check company_inbox before claiming. " +
@@ -257,7 +258,7 @@ func companyTool(write bool) ToolDefinition {
 		props["continue_work"] = map[string]any{"type": "boolean", "description": "After a successful non-replayed submit, accept, vote or stopped, check the next authorized brief and return receipt.continuation. Existing Work receipts remain valid if this check cannot run."}
 		props["compact"] = map[string]any{"type": "boolean", "description": "Use true for a receipt, the current task state and any start dispatch without the whole board. Omit for the normal response."}
 		props["member_id"] = map[string]string{"type": "string"}
-		fields := map[string]any{"op": map[string]any{"type": "string", "enum": []string{"open", "intake", "rename_department", "remove_department", "department", "capacity", "request_capacity", "approve_capacity", "decline_capacity", "withdraw_capacity", "staff", "release", "create", "assign", "claim", "offer_handoff", "follow_up", "revise", "cancel", "start", "submit", "stopped", "accept", "return", "vote", "handoff", "dispute_submit", "dispute_rebut", "dispute_respond", "dispute_withdraw"}}}
+		fields := map[string]any{"op": map[string]any{"type": "string", "enum": []string{"open", "intake", "rename_department", "remove_department", "department", "capacity", "request_capacity", "approve_capacity", "decline_capacity", "withdraw_capacity", "staff", "release", "create", "assign", "staff_assign", "claim", "offer_handoff", "follow_up", "revise", "cancel", "start", "submit", "stopped", "accept", "return", "vote", "handoff", "dispute_submit", "dispute_rebut", "dispute_respond", "dispute_withdraw"}}}
 		for _, k := range []string{"request_id", "id", "title", "department", "parent", "member", "worker", "acceptance", "result", "evidence", "note", "dispute", "commit"} {
 			fields[k] = map[string]string{"type": "string"}
 		}
@@ -282,7 +283,7 @@ func companyTool(write bool) ToolDefinition {
 				"text": map[string]string{"type": "string"}, "check": map[string]string{"type": "string"}, "expect": expect, "revised": statement(),
 			},
 		}}
-		for _, k := range []string{"version", "goal_version", "capacity", "vote_revision", "review_revision"} {
+		for _, k := range []string{"version", "goal_version", "capacity", "capacity_revision", "vote_revision", "review_revision"} {
 			fields[k] = map[string]string{"type": "integer"}
 		}
 		fields["failed_constraint"] = map[string]any{"type": "integer", "minimum": 0, "maximum": 11, "description": "For return only. Zero-based index into the dispatched task constraints. Omit for the acceptance criterion."}

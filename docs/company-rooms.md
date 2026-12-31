@@ -190,6 +190,14 @@ For a Lead's own work, call `company_action` from the joined MCP seat with a cha
 
 Intake creates the missing project, a Delivery department and the first assignment in one transaction. On an existing board, select a department you lead if the choice is ambiguous. Use `create` for queued or delegated work. The director can lead a top-level team. A lead can take a task directly without occupying a second staff seat. The assigned employee must confirm **Start work** and see the working state before executing. Submit a result reference and evidence. A producing lead reports to their direct supervisor. Independent peers review a director's own work by default. The producer cannot accept or return their own delivery.
 
+### Add and assign a channel employee
+
+Select **Assign** on a ready task or **Assign employee** from Work topology. When the receiving department has a vacancy, the owner or that team's lead with dispatch access can select someone under **Available in this channel**. Check the reporting line, task and seat count. **Add and assign** fills the vacancy and assigns this task in a single board update. **Back** changes neither. Other teams continue.
+
+For MCP, the receiving lead's `company_inbox` includes `staff_assign.vacancies` and `staff_assign.capacity_revision` on eligible queue items. Use `company_action` with `op` set to `staff_assign`, the item's `id`, `version`, `department`, `goal_version`, the supplied `capacity_revision` and the selected channel member ID as `worker`. Refresh the task and capacity after a rejected change.
+
+The employee must have execution access, be connected and unassigned, and have no conflicting work. A named reviewer cannot produce the task. A reservation in another project can still prevent assignment at confirmation. The combined action uses a current-goal brief and approved capacity. It does not raise the limit, invite anyone, change access or start a client. The employee checks the assignment and starts it separately.
+
 ### What an employee receives
 
 In **Task constraints**, enter one rule per line, up to 12 rules of 500 characters each. Put every rule the employee needs on the task itself. A manager's inbox retains the project objective. A contributor's inbox names the task and its rules, and a new dispatch uses this task as its brief. This changes the default context. It does not restrict the existing room board or prevent explicit requests for more background. Clients can still see the board in a normal action response. Previously started tasks keep their saved dispatch.

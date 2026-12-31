@@ -198,6 +198,7 @@ interface Board {
   disputes?: Dispute[];
 }
 interface Action {
+  capacity_revision?: number;
   requirements?: WorkRequirements;
   depends_on?: string[];
   goal?: GoalUpdate;
@@ -296,6 +297,7 @@ const WORK_OF_OP: Partial<Record<string, WorkRole>> = {
   accept: 'review',
   return: 'review',
   assign: 'dispatch',
+  staff_assign: 'dispatch',
   follow_up: 'dispatch',
   handoff: 'dispatch',
   offer_handoff: 'dispatch',
@@ -902,6 +904,21 @@ export function nextCompanyWork(input: CompanyRequest) {
       items.push({
         ...identity,
         action: held || pending.length ? 'wait' : 'assign',
+        ...(!held &&
+        !pending.length &&
+        !j.dispute &&
+        !j.worker &&
+        d.staff.length < d.capacity &&
+        (j.goal_version ?? 1) === goal?.version &&
+        !claimBlocker(board, j) &&
+        originalTask(board, j) === j
+          ? {
+              staff_assign: {
+                capacity_revision: d.capacity_revision ?? 0,
+                vacancies: d.capacity - d.staff.length,
+              },
+            }
+          : {}),
         ...(pending.length ? { waiting_for: pending } : {}),
         ...(retired.length ? { retired_inputs: retired } : {}),
         ...(pendingHandoff(j) && !held && !pending.length ? { can_offer: true, from: j.from } : {}),
@@ -992,7 +1009,7 @@ export function changeCompany(input: CompanyRequest) {
       check(holdsWork(input, actor, 'dispatch'), WORK_REFUSAL.dispatch);
   }
   // Work goes only to a seat that may start it.
-  if (input.workRoles && c.worker && ['assign', 'create', 'revise'].includes(c.op))
+  if (input.workRoles && c.worker && ['assign', 'staff_assign', 'create', 'revise'].includes(c.op))
     check(
       holdsWork(input, c.worker, 'execute'),
       'Choose an employee whose access groups allow taking work',
@@ -1106,6 +1123,13 @@ export function changeCompany(input: CompanyRequest) {
       !roster.some((s) => bound.includes(s.member_id) && context(s) === context(chosen)),
       'This session already occupies a company position',
     );
+  };
+  const place = (team: Department, member: string) => {
+    addSeat(member);
+    check(team.staff.length < team.capacity, 'No available seats. Request more capacity.');
+    team.staff.push(member);
+    tell(team.lead);
+    tell(member);
   };
   const makeScope = (d: Department, worker = c.worker ?? ''): Scope => {
     if (worker) {
@@ -1990,9 +2014,7 @@ export function changeCompany(input: CompanyRequest) {
         manages(d);
         const member = label(c.member, 'employee ID', 100);
         if (c.op === 'staff') {
-          addSeat(member);
-          check(d.staff.length < d.capacity, 'No available seats. Request more capacity.');
-          d.staff.push(member);
+          place(d, member);
           message = `${seat(member).display_name} joined ${d.name}`;
         } else {
           check(d.staff.includes(member), 'Employee is not on this team');
@@ -2008,9 +2030,9 @@ export function changeCompany(input: CompanyRequest) {
             d.name +
             ' · ' +
             (roster.find((s) => s.member_id === member)?.display_name ?? member);
+          tell(d.lead);
+          tell(member);
         }
-        tell(d.lead);
-        tell(member);
       }
       break;
     }
@@ -2129,9 +2151,11 @@ export function changeCompany(input: CompanyRequest) {
       message = `Open for team claims · ${describe(j)} · Check ${j.acceptance}`;
       break;
     }
+    case 'staff_assign':
     case 'assign': {
       const j = current();
-      manages(department(board, j.department));
+      const team = department(board, j.department);
+      manages(team);
       const original = originalTask(board, j);
       check(
         original === j,
@@ -2141,15 +2165,38 @@ export function changeCompany(input: CompanyRequest) {
         j.state === 'queued' && isText(c.worker),
         'Choose a queued task and an available employee',
       );
+      const placing = c.op === 'staff_assign';
+      if (placing) {
+        check(!input.held, 'Resume the channel before adding and assigning an employee');
+        check(
+          !j.dispute && !j.worker && c.department === team.id,
+          'Select the receiving team and its queued task',
+        );
+        check(
+          c.member === undefined && c.capacity === undefined,
+          'Select a worker and use an existing vacancy',
+        );
+        check(
+          c.capacity_revision === (team.capacity_revision ?? 0),
+          'The team changed. Check its capacity again.',
+        );
+        check(
+          c.goal_version === goalAtHead(board).version && c.goal_version === (j.goal_version ?? 1),
+          'The project goal changed. Review the task before adding an employee.',
+        );
+        const blocker = claimBlocker(board, j);
+        check(!blocker, `Write scope overlaps ${blocker?.id}. Keep this task queued.`);
+        place(team, c.worker);
+      }
       check(
-        department(board, j.department).lead === c.worker ||
-          department(board, j.department).staff.includes(c.worker),
+        team.lead === c.worker || team.staff.includes(c.worker),
         'Assign within your department',
       );
       j.worker = c.worker;
       j.version++;
       assignment(j);
-      message = `Assignment · ${describe(j)} · Check ${j.acceptance}`;
+      const prefix = placing ? `${seat(j.worker).display_name} joined ${team.name} · ` : '';
+      message = `${prefix}Assignment · ${describe(j)} · Check ${j.acceptance}`;
       break;
     }
     case 'claim': {

@@ -48,7 +48,7 @@ For example, two teams start on goal v1. When the owner revises packaging for v2
 
 Select **Unassigned** and open a task. **Assign employee** is available to the owner and the receiving department's lead with dispatch access when the task is ready. Check unresolved inputs, overlapping writes and channel holds first. An offer to the receiving team and an assignment are separate actions.
 
-The Work draft shows the objective, goal version and acceptance check. Expand **Compare employees** to see available evidence. Choose an eligible member of the department and confirm. **Back** leaves the queue unchanged. The graph returns to the selected project and channel. If another employee claimed the task while the draft was open, check the new assignment before acting.
+The Work draft shows the objective, goal version and acceptance check. Expand **Compare employees** to see available evidence. Choose an eligible member of the department and confirm. For a current-goal task with a vacant staff seat, you can instead select an existing employee under **Available in this channel**. Review the proposed reporting line and choose **Add and assign**. The Hub checks availability again when saving. If another channel reserved that employee, the team and queue stay unchanged. **Back** leaves the queue unchanged. The graph returns to the selected project and channel. If another employee claimed the task while the draft was open, check the new assignment before acting.
 
 The Hub checks the task's own goal and the channel goal separately on each attempt. A v1 brief can still be assigned when you open it under v2. If the channel changes to v3 while confirmation is in transit, reopen the task. A newly reserved write path, a pause or an exhausted turn budget also prevents a late assignment.
 
@@ -82,7 +82,7 @@ The immediate supervisor with dispatch access or the owner can choose **Review r
 
 A hold that begins before the Hub saves a topology decision prevents the update. Reopen the department when the channel resumes. With no request pending, the supervisor or owner can choose **Change capacity** directly. The new limit does not invite people, assign work or start clients. To fill a vacancy, select **Add employee** in the inspector as the owner or the department lead with dispatch access. Choose an online channel employee with execution access and no current reporting line. A parent supervisor can approve the seat limit but cannot fill a child team's roster on that authority alone.
 
-**Back** leaves the roster unchanged. Confirming returns to the same department. If the employee disconnects, choose again. If someone takes the last vacancy, check the updated team first. Adding an employee leaves channel grants, active assignments and sessions unchanged. Use **Assign employee** separately on a ready task.
+**Back** leaves the roster unchanged. Confirming returns to the same department. If the employee disconnects, choose again. If someone takes the last vacancy, check the updated team first. Adding an employee leaves channel grants, active assignments and sessions unchanged. Use **Assign employee** on a ready task to [fill a vacancy and assign together](company-rooms.md#add-and-assign-a-channel-employee).
 
 ## Inspect project history
 

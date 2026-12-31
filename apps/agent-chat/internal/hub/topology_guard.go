@@ -46,7 +46,7 @@ func checkTopologyAction(room domain.Room, view domain.CompanyView, viewer *doma
 	}
 	graph := projectTopology(room, &board, nil, viewer)
 	switch action.Op {
-	case "assign":
+	case "assign", "staff_assign":
 		if ref.ChannelGoal != graph.GoalVersion {
 			return stale("The channel goal changed before assignment.")
 		}

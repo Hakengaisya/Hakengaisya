@@ -7,6 +7,18 @@
   border-radius: 10px;
   overflow-wrap: anywhere;
 }
+.company-placement {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--signal-accent-soft);
+  overflow-wrap: anywhere;
+}
+.company-placement > svg { color: var(--signal-accent); flex: none; margin-top: 2px; }
+.company-placement strong { font-size: 14px; }
+.company-placement p { margin: 4px 0; line-height: 1.45; font-size: 13px; }
 .task-source blockquote {
   max-height: 8em;
   overflow: auto;

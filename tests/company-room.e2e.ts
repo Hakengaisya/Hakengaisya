@@ -956,6 +956,321 @@ test('server work history preserves scoped employee and team notes through rewor
   assert.equal(retained.notes?.[1].trial?.outcome, 'verified');
 });
 
+test('the receiving lead can staff and dispatch in one version while another team keeps working', async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'staff-queue-')), 'hub.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const director = await hub.invite('Illustration');
+  const lead = await hub.invite('Copy');
+  const editor = await hub.invite('Available', 'worker');
+  const other = await hub.invite('Backup', 'worker');
+  await director.act({ op: 'open', title: 'Launch' });
+  const art = (
+    await director.act({ op: 'department', title: 'Art', member: director.member, capacity: 1 })
+  ).board.departments[0].id;
+  const team = (
+    await director.act({ op: 'department', title: 'Writing', member: lead.member, capacity: 1 })
+  ).board.departments[1].id;
+  const active = (
+    await director.act({
+      op: 'create',
+      department: art,
+      worker: director.member,
+      title: 'Draw',
+      acceptance: 'Approved',
+      writes: ['art'],
+    })
+  ).board.jobs[0];
+  const run = await director.act({ op: 'start', id: active.id, version: 1 });
+  const before = await lead.act({
+    op: 'create',
+    department: team,
+    title: 'Copy edit',
+    acceptance: 'Spelling',
+    writes: ['copy'],
+  });
+  const queued = before.board.jobs[1];
+  const inbox = await lead.inbox();
+  const step = inbox.items.find((i: { id: string }) => i.id === queued.id);
+  assert.deepEqual(step.staff_assign, { capacity_revision: 0, vacancies: 1 });
+  const change = {
+    op: 'staff_assign',
+    id: step.id,
+    version: step.version,
+    goal_version: step.goal_version,
+    department: step.department,
+    capacity_revision: step.staff_assign.capacity_revision,
+    worker: editor.member,
+  };
+  const topology = { server: 'home', room: 'general', task_goal: 1, channel_goal: 1 };
+  await assert.rejects(director.act(change), /department lead/);
+  await assert.rejects(editor.act(change), /dispatch/);
+  await assert.rejects(lead.act({ ...change, capacity_revision: 5 }), /team changed/);
+  await assert.rejects(
+    lead.web({ ...change, topology: { ...topology, channel_goal: 2 } }),
+    /goal changed/,
+  );
+  await hub.request('rooms/general', 'PATCH', { paused: true });
+  await assert.rejects(hub.owner(change), /Resume|hold|paused/i);
+  await hub.request('rooms/general', 'PATCH', { paused: false });
+  assert.equal((await hub.owner()).revision, before.revision);
+  assert.deepEqual((await hub.owner()).board.departments[1].staff, []);
+  const results = await Promise.allSettled([
+    lead.act(change),
+    lead.web({ ...change, worker: other.member, topology }),
+  ]);
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+  const saved = await hub.owner();
+  assert.equal(saved.revision, before.revision + 1);
+  const j = saved.board.jobs[1];
+  assert.equal(j.version, 2);
+  assert.equal(j.state, 'assigned');
+  assert.equal(j.reviewer, lead.member);
+  assert.deepEqual(saved.board.departments[1].staff, [j.worker]);
+  const chosen = j.worker === editor.member ? editor : other;
+  const winner = j.worker === editor.member ? 'Available' : 'Backup';
+  assert.equal(j.worker, chosen.member);
+  const todo = (await chosen.inbox()).items[0];
+  assert.equal(todo.action, 'start');
+  assert.deepEqual(todo.writes, []);
+  assert.deepEqual(
+    (await director.inbox()).items.find((i: { id: string }) => i.id === active.id).dispatch,
+    run.dispatch,
+  );
+  const log = await hub.request<{
+    records: { action: string; worker?: string; task?: string; actor: string }[];
+  }>('work-history?server_id=home');
+  assert.deepEqual(
+    log.records.filter((r) => r.action === 'staff_assign').map((r) => [r.task, r.actor, r.worker]),
+    [[j.id, lead.member, j.worker]],
+  );
+  await hub.stop();
+  hub = await launch(db);
+  const resumed = await hub.join(winner, chosen.token);
+  assert.equal(resumed.member, chosen.member);
+  const started = await resumed.act({ op: 'start', id: j.id, version: 2 });
+  assert.equal(started.dispatch?.supervision.acceptance_authority, lead.member);
+  assert.deepEqual(started.dispatch?.writes, ['copy']);
+  await resumed.act({
+    op: 'submit',
+    id: j.id,
+    version: 3,
+    result: 'copy.txt',
+    evidence: 'Read twice',
+  });
+  const manager = await hub.join('Copy', lead.token);
+  const accepted = await manager.act({
+    op: 'accept',
+    id: j.id,
+    version: 4,
+    note: 'Ready',
+    evidence: 'Proof checked',
+  });
+  assert.equal(accepted.board.jobs[1].state, 'accepted');
+  assert.equal(accepted.board.jobs[0].state, 'working');
+});
+
+test('a revised handoff reuses a released conversation and keeps the other team on its old goal', async (t) => {
+  const h = await launch(':memory:');
+  t.after(() => h.stop());
+  const source = await h.invite('Design');
+  const destination = await h.invite('Testing');
+  const author = await h.invite('Proofreader', 'worker');
+  await source.act({ op: 'open', title: 'Prepare release' });
+  const first = (
+    await source.act({ op: 'department', title: 'Design', member: source.member, capacity: 1 })
+  ).board.departments[0].id;
+  const second = (
+    await source.act({ op: 'department', title: 'Check', member: destination.member, capacity: 1 })
+  ).board.departments[1].id;
+  await source.act({ op: 'staff', department: first, member: author.member });
+  const packet = (
+    await source.act({
+      op: 'create',
+      title: 'Proof',
+      acceptance: 'No typo',
+      writes: ['docs'],
+      department: first,
+      worker: author.member,
+    })
+  ).board.jobs[0];
+  await author.act({ op: 'start', id: packet.id, version: 1 });
+  await author.act({
+    op: 'submit',
+    id: packet.id,
+    version: 2,
+    result: 'docs.txt',
+    evidence: 'Two reads',
+  });
+  await source.act({ op: 'accept', id: packet.id, version: 3, note: 'Clear', evidence: 'Read' });
+  await source.act({ op: 'release', department: first, member: author.member });
+  const running = (
+    await source.act({
+      op: 'create',
+      title: 'Colors',
+      acceptance: 'Approved',
+      department: first,
+      writes: ['art'],
+      worker: source.member,
+    })
+  ).board.jobs[1];
+  const initial = await source.act({ op: 'start', id: running.id, version: 1 });
+  const handoff = (
+    await source.act({
+      op: 'handoff',
+      id: packet.id,
+      version: 4,
+      department: second,
+      title: 'Prepare checklist',
+      acceptance: 'All checks pass',
+      writes: ['test'],
+    })
+  ).board.jobs[2];
+  const pick = {
+    op: 'staff_assign',
+    id: handoff.id,
+    version: 1,
+    department: second,
+    worker: author.member,
+    goal_version: 1,
+    capacity_revision: 0,
+  };
+  await assert.rejects(source.act(pick), /department lead/);
+  await h.owner({
+    op: 'revise_goal',
+    goal: {
+      version: 1,
+      objective: 'Prepare signed release',
+      reason: 'Signed proof required',
+      constraints: [],
+      criteria: ['All pages signed'],
+      decisions: [],
+    },
+  });
+  await assert.rejects(destination.act(pick), /goal changed/);
+  const revised = await h.owner({
+    op: 'revise',
+    id: handoff.id,
+    department: second,
+    version: 1,
+    goal_version: 2,
+    title: 'Prepare signed checklist',
+    acceptance: 'Check signatures',
+    writes: ['test'],
+  });
+  const replacement = revised.board.jobs.find((j) => j.supersedes?.id === handoff.id);
+  assert.ok(replacement);
+  assert.equal(replacement.source, 'docs.txt');
+  const saved = await destination.act({
+    ...pick,
+    id: replacement.id,
+    version: replacement.version,
+    goal_version: 2,
+  });
+  const job = saved.board.jobs.find((j) => j.id === replacement.id);
+  assert.equal(job?.worker, author.member);
+  assert.equal(job?.reviewer, destination.member);
+  assert.equal(job?.reuse, true);
+  assert.equal(job?.goal_version, 2);
+  assert.equal(job?.state, 'assigned');
+  const action = (await author.inbox()).items.find((i: { id: string }) => i.id === job?.id);
+  assert.equal(action.action, 'start');
+  const started = await author.act({ op: 'start', id: action.id, version: action.version });
+  assert.deepEqual(started.dispatch?.acceptance, ['Check signatures']);
+  assert.equal(started.dispatch?.supervision.acceptance_authority, destination.member);
+  assert.deepEqual(
+    (await source.inbox()).items.find((i: { id: string }) => i.id === running.id).dispatch,
+    initial.dispatch,
+  );
+  assert.equal(started.board.jobs[1].goal_version, 1);
+});
+
+test('a shared invitation already executing in another channel cannot occupy a new seat through combined dispatch', async (t) => {
+  const hub = await launch(':memory:');
+  t.after(() => hub.stop());
+  const lead = await hub.invite('Lead');
+  const worker = await hub.invite('Shared', 'worker');
+  const { self } = await hub.request<{ self: { id: string } }>(
+    'directory',
+    'GET',
+    undefined,
+    worker.token,
+  );
+  await hub.request(`access/${self.id}`, 'PATCH', {
+    name: 'Shared',
+    role: 'worker',
+    channels: ['general', 'delivery'],
+    server_id: 'home',
+  });
+  const delivery = await worker.tool('join_room', {
+    room: 'delivery',
+    agent_name: 'Shared',
+    client_type: 'fixture',
+    conversation_ref: 'context-Shared',
+  });
+  const sibling = delivery.member.member_id;
+  const otherLead = await hub.join('Production');
+  const available = await otherLead.tool('join_room', {
+    room: 'delivery',
+    agent_name: 'Production',
+    client_type: 'fixture',
+    conversation_ref: 'context-Production',
+  });
+  const manager = available.member.member_id;
+  const act = (change: object) =>
+    hub.request<Board>(
+      'rooms/delivery/company',
+      'POST',
+      change,
+      'local-company-owner',
+      'X-Hakengaisya-Owner',
+    );
+  await act({ op: 'open', member: manager, title: 'Existing work' });
+  const art = (await act({ op: 'department', title: 'Art', member: manager, capacity: 1 })).board
+    .departments[0].id;
+  await act({ op: 'staff', department: art, member: sibling });
+  await act({
+    op: 'create',
+    department: art,
+    worker: sibling,
+    title: 'Private existing task',
+    acceptance: 'Approved',
+    writes: ['art'],
+  });
+  await lead.act({ op: 'open', title: 'Launch' });
+  const team = (
+    await lead.act({ op: 'department', title: 'Writing', member: lead.member, capacity: 1 })
+  ).board.departments[0].id;
+  const before = await lead.act({
+    op: 'create',
+    department: team,
+    title: 'Copy edit',
+    acceptance: 'Spelling',
+    writes: ['copy'],
+  });
+  const id = before.board.jobs[0].id;
+  const change = {
+    op: 'staff_assign',
+    id,
+    version: 1,
+    goal_version: 1,
+    department: team,
+    capacity_revision: 0,
+    worker: worker.member,
+  };
+  await assert.rejects(
+    lead.act(change),
+    (err) =>
+      err instanceof Error &&
+      /another assignment/.test(err.message) &&
+      !/Private existing task|delivery/.test(err.message),
+  );
+  const saved = await hub.owner();
+  assert.equal(saved.revision, before.revision);
+  assert.deepEqual(saved.board.departments[0].staff, []);
+  assert.equal(saved.board.jobs[0].state, 'queued');
+});
+
 test('dismissal promotes a chosen teammate for both roles and frees the previous conversation', async (t) => {
   const db = path.join(await mkdtemp(path.join(tmpdir(), 'company-revocation-')), 'project.db');
   let hub = await launch(db);
