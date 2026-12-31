@@ -44,6 +44,18 @@ Select **tasks on earlier goals** to see open tasks whose assigned goal predates
 
 For example, two teams start on goal v1. When the owner revises packaging for v2, both original tasks still refer to v1. Inspect the stopping task to see the proposed replacement's goal. Once the packager confirms the stop, the replacement follows v2. The migration team can keep working on v1. Decide whether that team's brief also needs to change. An earlier goal alone never blocks work or changes its review criteria.
 
+## Plan departments and tasks
+
+Use **Work → Plan project** in the source channel. A planning lead can start a new project as its director. The owner chooses a director. On an open project, the owner or project director can add work under the current goal.
+
+1. Set the objective for a new project or review the current goal. Choose **Next** to edit the first department or task.
+2. Choose a lead, a reporting line and a staff limit for each new department. Use the plus controls in the outline to add another department or task. On a narrow screen, choose the section from the menu at the top.
+3. Give each task a completion check. Set work type, difficulty, rules and the paths it may write. An empty path list means read only. Link **Required inputs** in the same department. If two tasks write the same path, order them explicitly or separate their scopes. Use a handoff between departments.
+4. Select **Review plan**. Open an issue or any row to correct it. **Confirm and queue** submits one plan. The Hub rechecks the complete request. An unsuccessful submission keeps the draft open. Retrying unchanged contents reuses the request ID. Drafts live in the open editor and are discarded when you close it or leave the channel.
+5. Expand **Project plans** in Work to open the actual tasks. The owner can use **Change task** or **Cancel task** on the selected ticket. A task already executing still needs a verified stop before another employee can write its files. A replacement keeps its link to the original. The receiving lead can [assign a ready task](#assign-a-queued-task) after confirmation.
+
+The director's confirmation takes effect immediately. No second owner approval is required. The plan does not invite people, automatically assign employees, or start clients.
+
 ## Assign a queued task
 
 Select **Unassigned** and open a task. **Assign employee** is available to the owner and the receiving department's lead with dispatch access when the task is ready. Check unresolved inputs, overlapping writes and channel holds first. An offer to the receiving team and an assignment are separate actions.

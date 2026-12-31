@@ -16,6 +16,8 @@ import {
   X,
 } from "lucide-react";
 import { request } from "../api/client";
+import { ProjectPlan } from "./ProjectPlan";
+import type { ConfirmedPlan } from "../projectPlan";
 import { canExecute, canLead, teamAccess, workAccess, type WorkSeats } from "../workRoles";
 import { isChatWorker, type Access, type Member, type Room } from "../types/domain";
 import { TaskWait, useTaskList } from "./TaskWait";
@@ -129,6 +131,7 @@ function TaskChange({ previous, name }: { previous?: Task; name: (id: string) =>
 }
 
 interface Board {
+  plans?: ConfirmedPlan[];
   director: string;
   objective: string;
   goals?: Goal[];
@@ -240,6 +243,8 @@ export function CompanyDesk({
   const [delivery, setDelivery] = useState<Delivery>();
   const [show, setShow] = useState(true);
   const [draft, setDraft] = useState<Form | null>(null);
+  const [planning, setPlanning] = useState(false);
+  const [planFocus, focusPlanTask] = useState<string>();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [parent, setParent] = useState("");
@@ -277,8 +282,9 @@ export function CompanyDesk({
   }, [draft]);
   const board = view?.board;
   const blocker = typeof target === "object" ? target : undefined;
-  const focus = typeof target === "string" ? target :
-    blocker && board && currentBlocker(room.slug, blocker, board.jobs) ? blocker.id : undefined;
+  const focus = planFocus ?? (typeof target === "string" ? target :
+    blocker && board && currentBlocker(room.slug, blocker, board.jobs) ? blocker.id : undefined);
+  useEffect(()=>focusPlanTask(undefined),[target,room.slug]);
   useEffect(() => {
     if (blocker && view && !focus) {
       setNotice("The linked task changed or is unavailable. Check Upcoming work again.");
@@ -333,7 +339,8 @@ export function CompanyDesk({
     } else if (blocker) {
       node.focus({preventScroll:true});
     }
-    node.scrollIntoView({ block: blocker || node.matches(".dept") ? "start" : "nearest" });
+    if (planFocus && !blocker) node.focus({preventScroll:true});
+    node.scrollIntoView({ block: planFocus || blocker || node.matches(".dept") ? "start" : "nearest" });
     const plans = !!panel.querySelector("[data-upcoming-loading]");
     if (!plans && !waitingForTasks) return;
     const jump = trackWorkJump(panel,node,{plans, tasks:waitingForTasks});
@@ -342,7 +349,7 @@ export function CompanyDesk({
       jump.cancel();
       pendingJump.current = null;
     };
-  }, [focus, !!board, show, blocker]);
+  }, [focus, !!board, show, blocker, planFocus]);
   useLayoutEffect(() => {
     if (!waitingForTasks) pendingJump.current?.settle("tasks");
   }, [waitingForTasks]);
@@ -851,7 +858,7 @@ export function CompanyDesk({
           .filter((j) => j.state !== "cancelled")
           .map((j) => (
             <div className="company-job" key={j.id} data-focused={j.id === focus}
-              tabIndex={blocker && j.id === focus ? -1 : undefined}
+              tabIndex={(blocker || planFocus) && j.id === focus ? -1 : undefined}
               role={blocker && j.id === focus ? "group" : undefined}
               aria-label={blocker && j.id === focus ? j.id + " · " + j.title : undefined}>
               <div className="company-row">
@@ -1173,7 +1180,38 @@ export function CompanyDesk({
     );
   }
 
-  if (!board && !error && !draft)
+  const canPlan = !!view && canOpen && (owner || !!actor && up(actor) && (!board || director));
+  const confirmedPlans=board?.plans??[];
+  const byID=new Map(jobs.map(job=>[job.id,job]));
+  const planDialog=planning && view && <ProjectPlan
+    key={JSON.stringify([room.server_id,room.slug,actor])}
+    context={{
+      owner,actor:actor??"",version:board?.goal_version??1,objective:board?.objective??"",
+      director:board?.director??"",teams,jobs,held:followHeld||!canPlan,
+      leads:employees.filter(m=>up(m.member_id) && (!reserved.has(m.member_id)||m.member_id===board?.director) &&
+        canLead(view,m.member_id)).map(m=>m.member_id),
+    }}
+    name={name} close={()=>setPlanning(false)}
+    commit={async action=>{
+      if (!canPlan || followHeld) throw new Error("Check your planning role and the channel status.");
+      try{
+        const saved=await request<View>(path,{
+          method:"POST",headers:owner?{"X-Hakengaisya-Owner":"board"}:{"X-Hakengaisya-Member":"board"},
+          body:JSON.stringify(action),
+        });
+        if (!saved.receipt || !saved.board) throw new Error("Check Work for the latest plan before retrying.");
+        update(saved);
+        setShow(true);
+        const teams = action.departments.length;
+        const tasks = action.tasks.length;
+        setNotice(saved.receipt.reused ? "Plan already queued. Showing the latest board." :
+          "Plan confirmed · "+teams+(teams===1?" new department":" new departments")+" · "+tasks+(tasks===1?" task queued":" tasks queued"));
+        setPlanning(false);
+      }finally{
+        setRetry(n=>n+1);
+      }
+    }}/>;
+  if (!board && !error && !draft && !planning)
     return (
       <div className="work-start">
         <div className="work-icon">
@@ -1206,6 +1244,9 @@ export function CompanyDesk({
                     Register my task
                   </button>
                 )}
+                {canPlan && !followHeld && <button className="secondary" onClick={()=>setPlanning(true)}>
+                  <Network/>Plan project
+                </button>}
                 <button className="primary" disabled={room.archived} onClick={() => begin({ op: "open" })}>
                   <Plus />
                   Open project
@@ -1218,6 +1259,7 @@ export function CompanyDesk({
     );
   return (
     <section className={"company-desk" + (readonly ? " readonly" : "")} aria-label="Company">
+      {planDialog}
       <div className="company-bar">
         {board ? (
           <button className="company-toggle" aria-expanded={show} onClick={() => setShow(!show)}>
@@ -1300,6 +1342,9 @@ export function CompanyDesk({
                 Invite
               </button>
             )}
+            {canPlan && !followHeld && <button className="btn" onClick={()=>setPlanning(true)}>
+              <Network size={14}/>Plan project
+            </button>}
             {canOpen && access.intake && director && !teams.length && !locked && (
               <button className="btn btn-primary" onClick={() => begin({ op: "intake" })}>
                 Register my task
@@ -1346,6 +1391,31 @@ export function CompanyDesk({
               edit={owner && !readonly ? () => begin({ op: "revise_goal" }) : undefined}
             />
           )}
+          {(owner||director||myTeams.length>0) && confirmedPlans.length>0 &&
+            <details className="pp-receipts" key={room.slug}>
+              <summary>Project plans · {confirmedPlans.length}</summary>
+              {[...confirmedPlans].reverse().map(plan=>
+                <section key={plan.revision}>
+                  <strong>Plan #{plan.revision} · {name(plan.actor)} · {Object.keys(plan.tasks).length} {Object.keys(plan.tasks).length===1?"task":"tasks"}</strong>
+                  {Object.values(plan.tasks).map(id=>{
+                    const original=byID.get(id);
+                    if(!original)return <small key={id}>{id} · Task unavailable</small>;
+                    const current=original.superseded_by?latestReplacement(jobs,original.id):undefined;
+                    const j=current?byID.get(current.id)??original:original;
+                    const team=teams.find(t=>t.id===j.department);
+                    return <button key={original.id} type="button" disabled={!team} onClick={()=>{
+                      if (!team) return;
+                      setShow(true);
+                      focusPlanTask(j.id);
+                      if (planFocus===j.id) scrollPanel.current?.querySelector<HTMLElement>("[data-focused=true]")?.scrollIntoView({block:"start"});
+                    }}>
+                      <span>{j.id} · {j.title}<small>{team?.name??"Former team"} · Goal v{j.goal_version??1} · {states[j.state]}{current?" · Replaces "+original.id:""}</small></span>
+                      <ChevronRight size={15}/>
+                    </button>;
+                  })}
+                </section>
+              )}
+            </details>}
           {!room.archived && (owner || (access.plan && access.dispatch && myTeams.length > 0)) && (
             <UpcomingWork owner={owner} key={JSON.stringify([room.slug,owner,self?.id,self?.seats,self?.work])}
               room={room.slug} refresh={refresh + retry + (view?.revision ?? 0)} name={name}

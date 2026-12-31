@@ -114,6 +114,13 @@ Hold a disposable staging directory open without delete sharing. Keep it locked 
 2. Save one change while another team works. Wait for the stop acknowledgement before checking the proposed worker and recorded conversation continuity on the replacement. Verify the other team's original dispatch and the replacement link after a restart. No private bindings or receipt notes should appear in topology.
 3. Start an assigned task while a revision draft is open. Confirm that the old draft cannot be saved. Reopen it from the current version. Check a different worker, an unrelated prior session and a missing stop receipt separately.
 
+## D12 · Work plan editor
+
+1. On a disposable project, open **Plan project** as owner and as a planning lead. Set a director, a parent department and a child. Add tasks, checks, paths, work profiles and one same-team dependency. Verify both the outline and the narrow section menu. **Review plan** must leave the board and roster unchanged.
+2. Try a dependency cycle, an invalid path, overlapping writes without a dependency and a duplicate department name. Open a validation issue and correct it. A rejected transaction must preserve all draft fields. Retry the same contents and inspect the stable request ID. Change the draft and check for a new ID.
+3. Confirm once and verify the complete plan, exact queue and single board revision. No worker may start automatically. Access as an unrelated employee must not expose the planning controls. Change the project goal in a second window before confirmation. Check that the original editor needs a fresh review.
+4. Reopen Work after restart. Use **Project plans** to reach each formal task. Assign one through **Add and assign**, revise or cancel another as owner and verify the corrected target remains reachable. Preserve the normal stop, review and handoff rules.
+
 ## D09 · Staff capacity
 
 1. Add a child team with one employee and a spare seat. Confirm both leads are excluded. Assign the employee in a second visible channel and check the first team's available count. Submit for review, mute a seat and hold the channel in turn. Confirm the seat limit is unchanged.
