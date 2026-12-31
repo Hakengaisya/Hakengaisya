@@ -62,6 +62,11 @@ type Board = {
     director: string;
     objective: string;
     goal_version: number;
+    plans?: {
+      request_id: string;
+      tasks: Record<string, string>;
+      departments: Record<string, string>;
+    }[];
     goals?: {
       version: number;
       objective: string;
@@ -1068,6 +1073,97 @@ test('the receiving lead can staff and dispatch in one version while another tea
   });
   assert.equal(accepted.board.jobs[1].state, 'accepted');
   assert.equal(accepted.board.jobs[0].state, 'working');
+});
+
+test('a project lead commits a whole plan in one revision and its first task is staffed afterwards', async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'plan-')), 'hub.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const director = await hub.invite('Planner');
+  const lead = await hub.invite('Builder');
+  const writer = await hub.invite('Writer', 'worker');
+  const plan = {
+    op: 'plan',
+    request_id: 'brief-site',
+    goal_version: 1,
+    title: 'Exhibition site',
+    departments: [{ ref: 'build', title: 'Build', member: lead.member, capacity: 1 }],
+    tasks: [
+      {
+        ref: 'layout',
+        department: 'build',
+        title: 'Lay out pages',
+        acceptance: 'Pages render',
+        writes: ['site'],
+      },
+      {
+        ref: 'copy',
+        department: 'build',
+        title: 'Write copy',
+        acceptance: 'Copy reviewed',
+        writes: ['site/copy.md'],
+        depends_on: ['layout'],
+      },
+    ],
+  };
+  await assert.rejects(writer.act(plan), /planning/);
+  await assert.rejects(
+    director.act({ ...plan, tasks: [{ ...plan.tasks[0], depends_on: ['copy'] }, plan.tasks[1]] }),
+    /depends on itself/,
+  );
+  assert.equal((await hub.owner()).revision, 0);
+  const saved = await director.act(plan);
+  assert.equal(saved.revision, 1);
+  assert.deepEqual(
+    saved.board.departments.map((d: { id: string; lead: string }) => [d.id, d.lead]),
+    [['D1a', lead.member]],
+  );
+  assert.deepEqual(
+    saved.board.jobs.map((j: { id: string; state: string; depends_on?: string[] }) => [
+      j.id,
+      j.state,
+      j.depends_on ?? [],
+    ]),
+    [
+      ['T1a', 'queued', []],
+      ['T1b', 'queued', ['T1a']],
+    ],
+  );
+  const replay = await director.web(plan);
+  assert.equal(replay.revision, 1);
+  await assert.rejects(director.act({ ...plan, title: 'Changed' }), /different plan/);
+  const feeds = (
+    await hub.request<{ rooms: { slug: string; feed?: { purpose: string } }[] }>('rooms')
+  ).rooms;
+  const progress = feeds.find((r) => r.feed?.purpose === 'progress');
+  assert.ok(progress);
+  const posted = (
+    await hub.request<{ messages: { content: string }[] }>(`rooms/${progress.slug}/messages`)
+  ).messages;
+  assert.deepEqual(
+    posted.map((m) => m.content.split(' · ')[0]),
+    ['Plan committed'],
+  );
+  const inbox = (await lead.inbox()).items;
+  const ready = inbox.find((i: { id: string }) => i.id === 'T1a');
+  assert.deepEqual(ready.staff_assign, { capacity_revision: 0, vacancies: 1 });
+  assert.deepEqual(inbox.find((i: { id: string }) => i.id === 'T1b').waiting_for, ['T1a']);
+  await hub.stop();
+  hub = await launch(db);
+  const resumed = await hub.join('Builder', lead.token);
+  const placed = await resumed.act({
+    op: 'staff_assign',
+    id: 'T1a',
+    version: ready.version,
+    goal_version: 1,
+    department: 'D1a',
+    capacity_revision: 0,
+    worker: writer.member,
+  });
+  assert.equal(placed.revision, 2);
+  assert.equal(placed.board.jobs[0].state, 'assigned');
+  assert.equal(placed.board.jobs[1].state, 'queued');
+  assert.deepEqual(placed.board.plans?.[0]?.tasks, { layout: 'T1a', copy: 'T1b' });
 });
 
 test('a revised handoff reuses a released conversation and keeps the other team on its old goal', async (t) => {

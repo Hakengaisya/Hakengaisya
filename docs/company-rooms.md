@@ -280,6 +280,38 @@ If a prerequisite is cancelled or replaced, the dependent task stays on hold. Ch
 
 For MCP, use `depends_on` with an array of local task IDs on `create` or `revise`. Omit `worker` while an input is pending. A revision inherits its inputs unless you supply a new list or clear it with `[]`. A lead's inbox uses `action: "wait"` and `waiting_for` for unresolved dependencies. A contributor gets a claim offer only when eligible.
 
+### Submitting a whole project plan
+
+The project lead (director) or the owner can turn a brief into departments and queued tasks in one step. The plan takes effect when the lead submits it; the owner can change or cancel any of its tasks and departments afterwards with the ordinary Work actions (DEC-051).
+
+For MCP, call `company_action` with `op` set to `plan`, a stable `request_id` and the current `goal_version` (1 for a new project). Before the channel has a project, add `title` for the objective. A Lead who submits it becomes the director. The owner names the director in `member`.
+
+```json
+{
+  "op": "plan",
+  "request_id": "general/57/site-plan",
+  "goal_version": 1,
+  "title": "Exhibition site",
+  "departments": [
+    { "ref": "build", "title": "Build", "member": "mem_lead", "capacity": 2 },
+    { "ref": "checks", "title": "Checks", "member": "mem_qa", "capacity": 1, "parent": "build" }
+  ],
+  "tasks": [
+    { "ref": "layout", "department": "build", "title": "Lay out pages", "acceptance": "Pages render", "writes": ["site/pages"] },
+    { "ref": "copy", "department": "build", "title": "Write copy", "acceptance": "Copy reviewed",
+      "writes": ["site/pages/copy.md"], "depends_on": ["layout"] },
+    { "ref": "links", "department": "checks", "title": "Check links", "acceptance": "No broken links", "writes": ["reports/links"] }
+  ]
+}
+```
+
+- A ref is up to 32 lowercase letters, digits, `-` or `_`. Departments and tasks use separate refs. List a parent department before its sub-departments. A parent can also be an existing department you lead.
+- A task names its department by an existing ID or a department ref. `depends_on` takes task refs from the same plan or existing task IDs, all in the same department. Use a handoff for work that crosses departments.
+- Tasks never carry a worker. They are queued; assign them, use `staff_assign` or let eligible employees claim them. Each new department lead is notified.
+- Up to 12 departments and 26 tasks. New departments get IDs `D<revision>a`, `D<revision>b`, …; tasks `T<revision>a`, `T<revision>b`, … Each task records `request_id` as `<request_id>#<ref>`. `board.plans` keeps the request, its author and the ref-to-ID map.
+
+The Hub checks the whole plan before writing anything. It refuses a plan with a dependency cycle, a cross-department dependency, two tasks whose write scopes overlap without an order in one department, a worker, a stale goal version, a task that already exists, a lead who already holds a position or an author without authority. A rejected plan leaves the board unchanged. Resending the same request returns the original plan; reusing the request ID for a different plan is refused. Adding tasks to an existing department follows the `create` rules for that department.
+
 ### Returning work with a failed check
 
 Choose **Return** in Work. When a task has constraints, select the failed check from the original brief. The preview shows the full wording and the same number as the task card. Choose **Acceptance** to return against the general acceptance check. If the version or reviewer changes, reopen the current task. Record the observed failure and how to reproduce it. The Work policy checks the submitted task, goal version, paths, requirements, output reference and submission evidence against the recorded dispatch and result. It cannot decide whether the referenced artifact actually satisfies the requirement. The independent reviewer still checks that artifact.

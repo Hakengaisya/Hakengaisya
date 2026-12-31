@@ -196,8 +196,30 @@ interface Board {
   jobs: Job[];
   sessions: string[];
   disputes?: Dispute[];
+  /** D12: committed plans with their request digest and the IDs given to each ref. */
+  plans?: PlanRecord[];
 }
+interface PlanRecord {
+  request_id: string;
+  digest: string;
+  revision: number;
+  actor: string;
+  departments: Record<string, string>;
+  tasks: Record<string, string>;
+}
+type ScopeSource = Pick<
+  Action,
+  | 'requirements'
+  | 'review_policy'
+  | 'constraints'
+  | 'depends_on'
+  | 'writes'
+  | 'title'
+  | 'acceptance'
+>;
 interface Action {
+  departments?: unknown;
+  tasks?: unknown;
   capacity_revision?: number;
   requirements?: WorkRequirements;
   depends_on?: string[];
@@ -298,6 +320,7 @@ const WORK_OF_OP: Partial<Record<string, WorkRole>> = {
   return: 'review',
   assign: 'dispatch',
   staff_assign: 'dispatch',
+  plan: 'plan',
   follow_up: 'dispatch',
   handoff: 'dispatch',
   offer_handoff: 'dispatch',
@@ -367,6 +390,43 @@ function reviewField(value: unknown, field: string, required: boolean) {
   return label(value, field);
 }
 const live = (j: Job) => !['cancelled', 'accepted'].includes(j.state);
+// A task ID is T plus the revision that created it; plans and disputes add a letter.
+const taskRevision = (id: string) => Number.parseInt(id.slice(1), 10);
+const planDepartmentFields = ['ref', 'title', 'member', 'capacity', 'parent'];
+const planTaskFields = [
+  'ref',
+  'department',
+  'title',
+  'acceptance',
+  'writes',
+  'requirements',
+  'depends_on',
+  'constraints',
+  'review_policy',
+];
+function planList(value: unknown, field: string, min: number, max: number) {
+  const list = value === undefined && min === 0 ? [] : value;
+  check(
+    Array.isArray(list) && list.length >= min && list.length <= max,
+    `Supply ${min ? `${min} to ${max}` : `up to ${max}`} ${field} in the plan`,
+  );
+  check(list.every(isRecord), `Describe each of the plan's ${field} as an object`);
+  return list as Record<string, unknown>[];
+}
+// Refs name new entries within one plan; departments and tasks use separate names.
+function planRef(entry: Record<string, unknown>, seen: Map<string, string>, fields: string[]) {
+  check(
+    Object.keys(entry).every((key) => fields.includes(key)),
+    `Use only ${fields.join(', ')} in each plan entry`,
+  );
+  const ref = entry.ref;
+  check(
+    typeof ref === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(ref),
+    'Name each plan entry with a ref of up to 32 lowercase letters, digits, - or _',
+  );
+  check(!seen.has(ref), `Use each ref once in the plan: ${ref}`);
+  return ref;
+}
 const chatOnly = (s: Seat) =>
   ['codex-worker', 'omp-worker', 'claude-worker', 'antigravity-worker'].includes(
     s.client_type.trim().toLowerCase(),
@@ -1131,7 +1191,7 @@ export function changeCompany(input: CompanyRequest) {
     tell(team.lead);
     tell(member);
   };
-  const makeScope = (d: Department, worker = c.worker ?? ''): Scope => {
+  const makeScope = (d: Department, worker = c.worker ?? '', from: ScopeSource = c): Scope => {
     if (worker) {
       check(
         d.lead === worker || d.staff.includes(worker),
@@ -1141,11 +1201,11 @@ export function changeCompany(input: CompanyRequest) {
     const goalVersion = goalAtHead(board).version;
     const original = c.op === 'revise' ? board.jobs.find((j) => j.id === c.id) : undefined;
     const requirements =
-      c.requirements === undefined
+      from.requirements === undefined
         ? (original?.requirements ?? defaultRequirements)
-        : workRequirements(c.requirements);
+        : workRequirements(from.requirements);
     const policy = normalizePolicy(
-      c.review_policy === undefined ? original?.review_policy : c.review_policy,
+      from.review_policy === undefined ? original?.review_policy : from.review_policy,
     );
     const samePolicy =
       original?.review_policy && sha256Digest(policy) === sha256Digest(original.review_policy);
@@ -1167,14 +1227,14 @@ export function changeCompany(input: CompanyRequest) {
       );
     }
     const constraints =
-      c.constraints === undefined ? original?.constraints : taskConstraints(c.constraints);
+      from.constraints === undefined ? original?.constraints : taskConstraints(from.constraints);
     const depends = prerequisites(
       board,
       d,
-      c.depends_on === undefined ? (original?.depends_on ?? []) : c.depends_on,
+      from.depends_on === undefined ? (original?.depends_on ?? []) : from.depends_on,
       original,
     );
-    const writes = normalizeWrites(c.writes ?? []);
+    const writes = normalizeWrites(from.writes ?? []);
     check(writes.length <= 32 && writes.every((s) => s.length < 256), 'Write scope is too large');
     return {
       department: d.id,
@@ -1183,8 +1243,8 @@ export function changeCompany(input: CompanyRequest) {
       ...(depends.length ? { depends_on: depends } : {}),
       review_policy: policy,
       ...(constraints?.length ? { constraints } : {}),
-      title: label(c.title, 'work objective'),
-      acceptance: label(c.acceptance, 'a completion check'),
+      title: label(from.title, 'work objective'),
+      acceptance: label(from.acceptance, 'a completion check'),
       worker,
       writes,
     };
@@ -1262,7 +1322,7 @@ export function changeCompany(input: CompanyRequest) {
     c.request_id === undefined ? undefined : label(c.request_id, 'a stable request ID', 128);
   if (requestID)
     check(
-      ['intake', 'create', 'handoff', 'dispute_open', 'follow_up'].includes(c.op),
+      ['intake', 'create', 'handoff', 'dispute_open', 'follow_up', 'plan'].includes(c.op),
       'Use request_id only for new work or a follow-up',
     );
   const disputeOf = () => {
@@ -1369,13 +1429,13 @@ export function changeCompany(input: CompanyRequest) {
       );
     return duplicate;
   };
-  const newTeam = (lead: string, name: string, slots: number, parent = '') => {
+  const newTeam = (lead: string, name: string, slots: number, parent = '', id = `D${revision}`) => {
     if (parent || lead !== board.director) addSeat(lead);
     check(
       !board.departments.some((d) => d.name.toLowerCase() === name.toLowerCase()),
       'Department name already used',
     );
-    const d: Department = { id: `D${revision}`, name, lead, parent, capacity: slots, staff: [] };
+    const d: Department = { id, name, lead, parent, capacity: slots, staff: [] };
     board.departments.push(d);
     tell(lead);
     return d;
@@ -1407,6 +1467,24 @@ export function changeCompany(input: CompanyRequest) {
     department(board, job.department).name +
     ' / ' +
     job.title;
+  // A plan can open the project; a replay of a committed plan returns it unchanged.
+  const planReplay =
+    c.op === 'plan' && requestID ? board.plans?.find((p) => p.request_id === requestID) : undefined;
+  if (c.op === 'plan' && !planReplay) {
+    if (!board.director) {
+      check(human || canOpen, 'Only the owner or an invited Lead can organize a project');
+      check(
+        human || c.member === undefined || c.member === actor,
+        'A Lead can only open a project as themselves',
+      );
+      board.director = manager(human ? c.member : actor);
+      board.objective = label(c.title, 'project objective');
+    } else
+      check(
+        c.title === undefined && c.member === undefined,
+        'The project is already open. Remove title and member from the plan.',
+      );
+  }
   // A first queued task can create its project and team in the same transition.
   if (c.op === 'create' && !c.department && !board.departments.length) {
     check(human || canOpen, 'Only the owner or an invited Lead can organize a project');
@@ -1663,7 +1741,7 @@ export function changeCompany(input: CompanyRequest) {
       check(d, 'Select a department you lead or ask the director to assign this work');
       const scope = makeScope(d, '');
       const prior = existing(scope);
-      if (prior) return reuse(prior.id, Number(prior.id.slice(1)));
+      if (prior) return reuse(prior.id, taskRevision(prior.id));
       manages(d);
       scope.worker = actor;
       const j = addJob(scope);
@@ -1864,6 +1942,184 @@ export function changeCompany(input: CompanyRequest) {
       tell(next);
       tell(previous);
       message = `Leadership changed · ${d?.name ?? board.objective} · ${seat(next).display_name}`;
+      break;
+    }
+    case 'plan': {
+      check(
+        human || actor === board.director,
+        'Only the project lead or the owner can submit a plan',
+      );
+      check(requestID, 'Supply a stable request ID for the plan');
+      check(
+        c.worker === undefined && c.id === undefined && c.department === undefined,
+        'A plan queues new tasks. Assign them afterwards.',
+      );
+      const digest = sha256Digest([
+        c.title ?? '',
+        c.member ?? '',
+        c.goal_version ?? 0,
+        c.departments ?? [],
+        c.tasks ?? [],
+      ]);
+      if (planReplay) {
+        check(
+          planReplay.digest === digest,
+          'Request ID already used for a different plan. Check the original plan.',
+        );
+        return reuse('project', planReplay.revision);
+      }
+      check(
+        c.goal_version === goalAtHead(board).version,
+        'The project goal changed. Check the current goal_version before submitting the plan.',
+      );
+      const teams = planList(c.departments, 'departments', 0, 12);
+      const items = planList(c.tasks, 'tasks', 1, 26);
+      const teamRefs = new Map<string, string>();
+      const created = new Set<string>();
+      teams.forEach((entry, index) => {
+        const ref = planRef(entry, teamRefs, planDepartmentFields);
+        let parent = '';
+        if (entry.parent !== undefined) {
+          check(typeof entry.parent === 'string', 'Parent department must be text');
+          check(
+            !teams.slice(index).some((later) => later.ref === entry.parent),
+            'List each parent department before its sub-departments',
+          );
+          const planned = teamRefs.get(entry.parent);
+          if (planned) parent = planned;
+          else {
+            const above = department(board, entry.parent);
+            check(human || actor === above.lead, 'Only the parent lead can form this department');
+            parent = above.id;
+          }
+        }
+        const team = newTeam(
+          manager(entry.member),
+          label(entry.title, 'department name', 60),
+          capacity(entry.capacity),
+          parent,
+          `D${revision}${String.fromCharCode(97 + index)}`,
+        );
+        teamRefs.set(ref, team.id);
+        created.add(team.id);
+      });
+      const taskRefs = new Map<string, string>();
+      for (const [index, entry] of items.entries())
+        taskRefs.set(
+          planRef(entry, taskRefs, planTaskFields),
+          `T${revision}${String.fromCharCode(97 + index)}`,
+        );
+      const lines = reporting(board);
+      const planned = new Map<string, string[]>();
+      const jobs = items.map((entry) => {
+        const ref = entry.ref as string;
+        check(typeof entry.department === 'string', `Choose a department for task ${ref}`);
+        const team = department(board, teamRefs.get(entry.department) ?? entry.department);
+        if (!created.has(team.id))
+          check(
+            human || actor === team.lead || actor === directSupervisor(lines, team.lead),
+            'Send the goal to the lead of this department',
+          );
+        const depends = entry.depends_on ?? [];
+        check(Array.isArray(depends) && depends.length <= 12, 'Select up to 12 prerequisite tasks');
+        const local: string[] = [];
+        const earlier: unknown[] = [];
+        for (const input of depends) {
+          const inPlan = typeof input === 'string' ? taskRefs.get(input) : undefined;
+          if (inPlan === undefined) earlier.push(input);
+          else {
+            check(
+              input !== ref && !local.includes(inPlan),
+              `Select each prerequisite of ${ref} once`,
+            );
+            local.push(inPlan);
+          }
+        }
+        const scope = makeScope(team, '', {
+          ...(entry as ScopeSource),
+          depends_on: earlier as string[],
+        });
+        const id = taskRefs.get(ref) as string;
+        planned.set(id, local);
+        const job: Job = {
+          ...scope,
+          id,
+          version: 1,
+          state: 'queued',
+          request_id: `${requestID}#${ref}`,
+        };
+        const duplicate = board.jobs.find(
+          (j) =>
+            live(j) && !j.from && j.department === job.department && taskKey(j) === taskKey(job),
+        );
+        check(
+          !duplicate,
+          `Task ${ref} already exists as ${duplicate?.id}. Revise that task instead.`,
+        );
+        return job;
+      });
+      const byID = new Map(jobs.map((job) => [job.id, job]));
+      const refOf = new Map([...taskRefs].map(([ref, id]) => [id, ref]));
+      for (const job of jobs)
+        for (const input of planned.get(job.id) ?? [])
+          check(
+            byID.get(input)?.department === job.department,
+            `Task ${refOf.get(job.id)} depends on another department. Use a handoff after ${refOf.get(input)} is accepted.`,
+          );
+      // Each planned input must finish first; a cycle never could.
+      const reaches = (from: string, to: string) => {
+        const pending = [...(planned.get(from) ?? [])];
+        const seen = new Set<string>();
+        while (pending.length) {
+          const next = pending.pop() as string;
+          if (next === to) return true;
+          if (seen.has(next)) continue;
+          seen.add(next);
+          pending.push(...(planned.get(next) ?? []));
+        }
+        return false;
+      };
+      for (const job of jobs)
+        check(
+          !reaches(job.id, job.id),
+          `Task ${refOf.get(job.id)} depends on itself through the plan`,
+        );
+      for (const [i, a] of jobs.entries())
+        for (const b of jobs.slice(i + 1)) {
+          check(
+            taskKey(a) !== taskKey(b) || a.department !== b.department,
+            `Tasks ${refOf.get(a.id)} and ${refOf.get(b.id)} are the same work`,
+          );
+          if (scopesConflict(a.writes, b.writes))
+            check(
+              a.department === b.department && (reaches(a.id, b.id) || reaches(b.id, a.id)),
+              `Tasks ${refOf.get(a.id)} and ${refOf.get(b.id)} write the same paths. Order them with depends_on in one department or split the scope.`,
+            );
+        }
+      for (const job of jobs) {
+        const inputs = [
+          ...new Set([...(job.depends_on ?? []), ...(planned.get(job.id) ?? [])]),
+        ].sort();
+        if (inputs.length) job.depends_on = inputs;
+        assignment(job);
+        board.jobs.push(job);
+      }
+      board.plans = [
+        ...(board.plans ?? []),
+        {
+          request_id: requestID,
+          digest,
+          revision,
+          actor: human ? ownerID : actor,
+          departments: Object.fromEntries(teamRefs),
+          tasks: Object.fromEntries(taskRefs),
+        },
+      ];
+      id = 'project';
+      const shown = jobs.slice(0, 6).map(describe).join('; ');
+      message =
+        `Plan committed · ${teams.length} new departments, ${jobs.length} queued tasks · ${shown}` +
+        (jobs.length > 6 ? ` and ${jobs.length - 6} more` : '');
       break;
     }
     case 'department': {
@@ -2076,7 +2332,7 @@ export function changeCompany(input: CompanyRequest) {
               prior.message_source.edited_at === src.edited_at,
             'This work already exists. Open the original task.',
           );
-        return reuse(prior.id, Number(prior.id.slice(1)));
+        return reuse(prior.id, taskRevision(prior.id));
       }
       const j = addJob(scope, source);
       if (src)

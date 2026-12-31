@@ -61,3 +61,9 @@ Copied from answered cards in the project server. Each approved one action; stan
 
 - Arena T68 (Dev #756-758). On `d51789b` both the lead inbox and the route form offered a checkbox inside a four-space-indented fenced sample. The Hub and web checklist parsers now recognize indented backtick and tilde fences without counting the example or changing the following real child's line, parent or toggle offset.
 - Verified with focused Go domain and Hub tests, five web tests, web typecheck/build, release audit and two scoped integration cases. After a disposable Hub restart, the lead inbox and Chrome at 1340 and 375 px offered only the real children on lines 5 and 8. Toggling the latter preserved the fenced text exactly and created no delivery.
+
+## 2026-12-31 · D12 whole project plan
+
+- Backend T39 (Dev #1920-1949; card #1926 answered in #1947, recorded as DEC-051). The owner asked for progress on the core flow. Before this, every `company_action` created one department or task per revision and prerequisites had to exist already, so a lead registered a project item by item. `lib/company.ts` adds `op: plan`: new departments and queued tasks with same-department prerequisites commit in one revision, with letter-suffixed IDs as disputes already use. `board.plans` maps refs to IDs for replay. The MCP tool documents the fields and the Progress feed posts "Plan committed".
+- Verified: five policy cases in `tests/company-plan.test.ts` (one-revision commit, replay and conflicting replay, fifteen refusals that leave the board unchanged, ordered overlaps with existing inputs, owner opening) and a disposable-Hub case that rejects a cycle, commits, replays over HTTP, checks the Progress feed, restarts and staffs the first task with `staff_assign`.
+- Open: the Work preview and edit entry (GPT-6-Workflow, Dev T641). Plans do not invite or hire anyone; D17 hiring remains separate.

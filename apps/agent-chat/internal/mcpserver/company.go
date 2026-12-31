@@ -244,6 +244,7 @@ func companyTool(write bool) ToolDefinition {
 			"A department lead can request_capacity(department,version,capacity,note) using capacity_revision or 0 and a larger total. Withdraw with withdraw_capacity(department,version). The direct supervisor uses approve_capacity(department,version) or decline_capacity(department,version,note). Use capacity_request.revision for a decision or withdrawal. Approval adds slots only. " +
 			"A Lead can rename_department(department,title), staff/release(department,member), create(department,title,acceptance,writes,worker?), assign(id,version,worker), revise(id,version,title,acceptance,writes,worker?), cancel(id,version) or handoff(id,version,department,title,acceptance,writes). " +
 			"For a queued task with staff_assign in company_inbox, the receiving lead may use staff_assign(id,version,department,goal_version,capacity_revision,worker) to fill one approved vacancy and assign the task together. Choose a free employee already in this channel. The employee starts separately. " +
+			"The project lead or the owner can submit a whole plan with plan(request_id,goal_version,departments,tasks): new departments and queued tasks commit together in one revision or not at all. Before a project exists, add title for the objective; the owner also names the lead in member. Each entry has a ref; tasks name a department by existing ID or department ref and list depends_on as task refs or existing task IDs in the same department. Overlapping writes need an order in one department. Tasks carry no worker; assign or staff_assign them afterwards. board.plans maps each ref to its ID and a retry with the same request_id returns the original. " +
 			"Use follow_up(id,version,goal_version,worker,note,request_id) as the direct supervisor for a channel-visible question on assigned or running work. Use the task's own goal version and the same request ID on retry. Only the targeted employee is mentioned. Use revise for scope changes. " +
 			"A free employee may claim(id,version) eligible tasks. A cross-team handoff first goes to its receiving Lead, who may assign it, claim it or use offer_handoff(id,version) to open team claims. The first claim wins. " +
 			"The assigned worker must start(id,version) and confirm receipt.state is working before writes. Use the returned receipt.version with the same receipt.id for the next action. Start advances the task version. Neither the board revision nor goal_version is the task version. Follow the returned dispatch or recover it from company_inbox, then submit(id,version,result,evidence,usage?). Resolve project questions with ask_user in the dispatch room. Check room_questions before repeating a request. Continue unrelated work. Confirm stopped(id,version,evidence) only after yielding the write scope. An optional receipt.next_claim is an offer, never an assignment. Check company_inbox before claiming. " +
@@ -258,7 +259,7 @@ func companyTool(write bool) ToolDefinition {
 		props["continue_work"] = map[string]any{"type": "boolean", "description": "After a successful non-replayed submit, accept, vote or stopped, check the next authorized brief and return receipt.continuation. Existing Work receipts remain valid if this check cannot run."}
 		props["compact"] = map[string]any{"type": "boolean", "description": "Use true for a receipt, the current task state and any start dispatch without the whole board. Omit for the normal response."}
 		props["member_id"] = map[string]string{"type": "string"}
-		fields := map[string]any{"op": map[string]any{"type": "string", "enum": []string{"open", "intake", "rename_department", "remove_department", "department", "capacity", "request_capacity", "approve_capacity", "decline_capacity", "withdraw_capacity", "staff", "release", "create", "assign", "staff_assign", "claim", "offer_handoff", "follow_up", "revise", "cancel", "start", "submit", "stopped", "accept", "return", "vote", "handoff", "dispute_submit", "dispute_rebut", "dispute_respond", "dispute_withdraw"}}}
+		fields := map[string]any{"op": map[string]any{"type": "string", "enum": []string{"open", "intake", "plan", "rename_department", "remove_department", "department", "capacity", "request_capacity", "approve_capacity", "decline_capacity", "withdraw_capacity", "staff", "release", "create", "assign", "staff_assign", "claim", "offer_handoff", "follow_up", "revise", "cancel", "start", "submit", "stopped", "accept", "return", "vote", "handoff", "dispute_submit", "dispute_rebut", "dispute_respond", "dispute_withdraw"}}}
 		for _, k := range []string{"request_id", "id", "title", "department", "parent", "member", "worker", "acceptance", "result", "evidence", "note", "dispute", "commit"} {
 			fields[k] = map[string]string{"type": "string"}
 		}
@@ -295,6 +296,24 @@ func companyTool(write bool) ToolDefinition {
 		fields["constraints"] = taskConstraintsSchema()
 		fields["writes"] = map[string]any{"type": "array", "items": map[string]string{"type": "string"}}
 		fields["usage"] = map[string]string{"type": "object", "description": "Observed input_tokens, output_tokens and optional cached_input_tokens, cost_usd, wall_seconds, evidence_reference. Unknown values stay null. Report this attempt only, never a session's running total: usage_summary adds every submission."}
+		ref := map[string]any{"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"}
+		fields["departments"] = map[string]any{"type": "array", "maxItems": 12, "description": "For plan only. New departments in order; list a parent before its sub-departments.", "items": map[string]any{
+			"type": "object", "required": []string{"ref", "title", "member", "capacity"}, "additionalProperties": false,
+			"properties": map[string]any{
+				"ref": ref, "title": map[string]string{"type": "string"}, "member": map[string]any{"type": "string", "description": "Lead of the new department."},
+				"capacity": map[string]string{"type": "integer"}, "parent": map[string]any{"type": "string", "description": "Existing department ID or an earlier department ref."},
+			},
+		}}
+		fields["tasks"] = map[string]any{"type": "array", "minItems": 1, "maxItems": 26, "description": "For plan only. Queued tasks without a worker.", "items": map[string]any{
+			"type": "object", "required": []string{"ref", "department", "title", "acceptance", "writes"}, "additionalProperties": false,
+			"properties": map[string]any{
+				"ref": ref, "department": map[string]any{"type": "string", "description": "Existing department ID or a department ref from this plan."},
+				"title": map[string]string{"type": "string"}, "acceptance": map[string]string{"type": "string"},
+				"writes":       map[string]any{"type": "array", "items": map[string]string{"type": "string"}},
+				"depends_on":   taskInputsSchema("Task refs from this plan or existing task IDs, all in the same department. Use a handoff for another department."),
+				"requirements": workRequirementsSchema(), "constraints": taskConstraintsSchema(), "review_policy": reviewPolicySchema(),
+			},
+		}}
 		props["change"] = map[string]any{"type": "object", "required": []string{"op"}, "properties": fields, "additionalProperties": false}
 		required = append(required, "member_id", "change")
 	} else {
