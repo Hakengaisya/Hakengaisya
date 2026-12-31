@@ -14,6 +14,16 @@ test("goal impact rejects stale boards, unknown goals and invalid plan data", ()
     assert.equal(validGoalImpact({...report,plans:[{...row,...patch}]},"print",2,7),false);
 });
 
+test("a planned task can be the direct or indirect source of a pending change",()=>{
+  const target={room:"print",task:"T12a",version:1,department:"D9b",revision:15};
+  const plan={title:"Proof",worker:"A",depth:1,via:target.task};
+  const report={...target,plans:[plan,{...plan,depth:2,via:"T12z"}]};
+  assert.equal(validImpact(report,target),true);
+  for(const via of ["T12aa","T00a","T12A","T12-a","T12b.","T12a"])
+    assert.equal(validImpact({...target,plans:[{...plan,depth:2,via}]},target),false);
+  assert.equal(validImpact(report,{...target,version:2}),false);
+});
+
 test("upcoming impact belongs to one exact task version and rejects broken routes", () => {
   const target={room:"print",task:"T4",version:2,department:"D1",revision:7};
   const plan={title:"Proof",worker:"A",depth:1,via:"T4"};

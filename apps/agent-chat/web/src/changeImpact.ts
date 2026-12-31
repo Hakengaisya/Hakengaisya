@@ -9,7 +9,7 @@ export function validImpact(data: ImpactReport, target: ImpactTarget) {
   return data?.room === target.room && data.task === target.task && data.version === target.version &&
     data.department === target.department && data.revision === target.revision && Array.isArray(data.plans) &&
     data.plans.every(plan => plan && typeof plan.title === "string" && !!plan.title &&
-      typeof plan.worker === "string" && !!plan.worker && typeof plan.via === "string" && /^T[1-9]\d*$/.test(plan.via) &&
+      typeof plan.worker === "string" && !!plan.worker && typeof plan.via === "string" && /^T[1-9]\d*[a-z]?$/.test(plan.via) &&
       Number.isSafeInteger(plan.depth) && plan.depth > 0 && (plan.depth === 1) === (plan.via === target.task) &&
       (plan.owner_held === undefined || typeof plan.owner_held === "boolean") &&
       (plan.lead_held === undefined || typeof plan.lead_held === "boolean"));

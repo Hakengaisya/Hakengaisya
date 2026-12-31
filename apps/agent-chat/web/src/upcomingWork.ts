@@ -84,7 +84,7 @@ export function retiredPlans(room: string, item: Pick<Upcoming,"department"|"rea
   for (const job of jobs) byID.set(job.id,byID.has(job.id) ? undefined : job);
   const get = (id: string) => {
     const task = byID.get(id);
-    if (task && typeof id === "string" && /^T[1-9]\d*$/.test(id) && task.department === item.department && !task.dispute &&
+    if (task && typeof id === "string" && /^T[1-9]\d*[a-z]?$/.test(id) && task.department === item.department && !task.dispute &&
       Number.isSafeInteger(task.version) && task.version > 0) return task;
     return undefined;
   };
@@ -120,12 +120,12 @@ function retiredPlan(room: string, input: string, get: (id:string) => InputJob |
     hint:"The original lead must confirm the replacement for " + input + "."};
 }
 
-export function blockerTarget(room: string, item: Upcoming, jobs: readonly BlockerTask[]): BlockerTarget | undefined {
-  if (!room || !item.task || !/^T[1-9]\d*$/.test(item.task)) return;
+export function blockerTarget(room: string, item: Upcoming, jobs: readonly InputJob[]): BlockerTarget | undefined {
+  if (!room || !item.task || !/^T[1-9]\d*[a-z]?$/.test(item.task)) return;
   const matches = jobs.filter(job => job.id === item.task);
   if (matches.length !== 1) return;
   const task = matches[0];
-  if (!task || !Number.isSafeInteger(task.version) || task.version < 1) return;
+  if (!task || task.dispute || !Number.isSafeInteger(task.version) || task.version < 1) return;
   const { id, version, state, department } = task;
   const executing = ["assigned", "working", "stopping"].includes(state);
   const reserved = executing || state === "review";
@@ -145,7 +145,7 @@ export function currentBlocker(room: string, target: BlockerTarget, jobs: readon
   }
   const matches = jobs.filter(job => job.id === target.id);
   const job = matches[0];
-  return room === target.room && matches.length === 1 && !!job && job.version === target.version &&
+  return room === target.room && matches.length === 1 && !!job && !job.dispute && job.version === target.version &&
     job.department === target.department && job.state === target.state;
 }
 

@@ -174,6 +174,31 @@ test("only earlier saved goals show version drift and invalidate a stale owner a
   }
 });
 
+test("plan tasks retain exact blocker and replacement links without accepting malformed IDs",()=>{
+  for (const id of ["T1a","T123z"]) {
+    const original={...held,id,department:"D1a"};
+    const input={...draft,task:id,department:"D1a",reason:"input_pending"};
+    const link=blockerTarget("print",input,[original]);
+    assert.deepEqual(link,{room:"print",...original});
+    assert.ok(link);
+    assert.equal(currentBlocker("other",link,[original]),false);
+    assert.equal(blockerTarget("print",input,[{...original,dispute:"X1"}]),undefined);
+    assert.equal(currentBlocker("print",link,[{...original,dispute:"X1"}]),false);
+    assert.equal(currentBlocker("print",link,[{...original,version:original.version+1}]),false);
+    const old={...original,state:"cancelled",superseded_by:"T456"};
+    const next={...original,id:"T456",state:"queued",supersedes:{id}};
+    const retired={...input,reason:"input_retired"};
+    assert.deepEqual(retiredPlans("print",retired,[old,next])[0]?.links.map(i=>i.target.id),[id,"T456"]);
+    assert.deepEqual(retiredPlans("print",retired,[{...old,dispute:"X1"},next]),[]);
+    assert.deepEqual(retiredPlans("print",retired,[old,{...next,department:"D1b"}]),[]);
+  }
+  for(const id of ["T0a","T01a","T1A","T1aa","T1a3","T1a/","D1a","T1a "]) {
+    const row={...draft,task:id,reason:"input_pending"};
+    assert.equal(blockerTarget("print",row,[{...held,id}]),undefined);
+    assert.deepEqual(retiredPlans("print",{...row,reason:"input_retired"},[{...held,id,state:"cancelled"}]),[]);
+  }
+});
+
 test("an upcoming hold opens only an eligible task in the current channel", () => {
   const link = blockerTarget("print",draft,[held]);
   assert.deepEqual(link,{room:"print", ...held});
