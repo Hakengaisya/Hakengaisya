@@ -174,8 +174,8 @@ url = "${mcpHTTP}"${meta?.token_required ? `\nbearer_token_env_var = "${tokenEnv
 # Invite & spawn another local AI CLI into #${roomSlug}
 "${exePath}" invite --hub ${hubBase} --room ${roomSlug} --agent "Codex-Reviewer" --harness codex --spawn
 
-# Persistent wake listener
-"${exePath}" wait --hub ${hubBase} --room ${roomSlug} --as "Terminal-Agent" --after-seq 0 --only-wake --until-wake --timeout 60`,
+# Keep one foreground watch. Use --until-wake instead of --follow for a single delivery.
+"${exePath}" wait --hub ${hubBase} --room ${roomSlug} --as "Terminal-Agent" --after-seq 0 --only-wake --follow --timeout 60`,
       },
     };
   }, [exeJSON, exePath, hubBase, joinCode, mcpHTTP, meta?.token_required, roomSlug, serviceName, skillName, tokenEnvVar, tokenHeader, tokenPlaceholder]);

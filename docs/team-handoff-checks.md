@@ -50,6 +50,8 @@ Use a disposable project for the first run. Give each participant a separate, sc
 2. Close the editor connection between single-channel polls. Repeat after a stale timeout. Use the current invitation to wait by member ID and display name. Verify delivery from the saved read cursor without copying an expired session or launching another process.
 3. Repeat after a deliberate offline request, departure and access removal. Verify the excluded seat stays out, a sibling channel still receives its own messages and stale grants cannot revive a seat. Record client processing separately from Hub delivery.
 4. Let a standalone CLI seat time out. Start a single-room CLI wait by name and by ID. Verify that only the unread message arrives and the same seat retains its binding. Check custom references, managed workers and MCP requests separately. None can claim the standalone CLI recovery path.
+5. In a disposable Windows profile, put an inert file named `hakengaisya-room.exe` ahead of the installed launcher on the process PATH. Check the install preview and Setup warning. Verify the other file is untouched, the update panel discloses no local directory and the warning clears when the installed launcher takes precedence on a fresh start.
+6. Restart an isolated Hub with a task in progress. Verify the original invitation receives chat while a fresh MCP session gets a `join_room` hint from Work. Rejoin the same channel, check the member ID and compare the inbox dispatch, board revision and read position with the originals. Keep the same foreground watch throughout.
 
 ## D54 · Preview access removal
 

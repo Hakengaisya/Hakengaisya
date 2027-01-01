@@ -43,10 +43,11 @@ type Result struct {
 }
 
 type Status struct {
-	Supported bool            `json:"supported"`
-	Reason    string          `json:"reason"`
-	Current   installer.Build `json:"current"`
-	Latest    *Release        `json:"latest"`
+	LauncherConflict bool            `json:"launcher_conflict,omitempty"`
+	Supported        bool            `json:"supported"`
+	Reason           string          `json:"reason"`
+	Current          installer.Build `json:"current"`
+	Latest           *Release        `json:"latest"`
 	// Available is true only when the latest release was built after the running build.
 	Available  bool       `json:"available"`
 	CheckedAt  *time.Time `json:"checked_at"`
@@ -68,11 +69,12 @@ type Options struct {
 }
 
 type Manager struct {
-	opts         Options
-	installedDir string
-	current      installer.Build
-	src          *source
-	reason       string
+	opts             Options
+	installedDir     string
+	launcherConflict bool
+	current          installer.Build
+	src              *source
+	reason           string
 
 	mu        sync.Mutex
 	state     string
@@ -102,6 +104,7 @@ func New(opts Options) *Manager {
 	m.src = src
 	if exe, e := os.Executable(); e == nil && m.current.Installed {
 		m.installedDir = filepath.Dir(exe)
+		m.launcherConflict = installer.LauncherConflict(installer.StableEntry(exe))
 	}
 	return m
 }
@@ -142,7 +145,7 @@ func (m *Manager) Status() Status {
 }
 
 func (m *Manager) status() Status {
-	s := Status{Supported: m.reason == "", Reason: m.reason, Current: m.current, Latest: m.latest, CheckedAt: m.checkedAt,
+	s := Status{LauncherConflict: m.launcherConflict, Supported: m.reason == "", Reason: m.reason, Current: m.current, Latest: m.latest, CheckedAt: m.checkedAt,
 		Available: m.reason == "" && newer(m.latest, m.current), State: m.state, Error: m.err, LastResult: m.lastResult()}
 	if m.progress != nil {
 		p := *m.progress

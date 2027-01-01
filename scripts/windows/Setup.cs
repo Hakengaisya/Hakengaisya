@@ -35,6 +35,7 @@ internal sealed class Setup : Form
     readonly Label keyHeader;
     bool running, done;
     string installedBuild;
+    string[] installWarnings;
 
     enum HubState { Stopped, Current, Previous, Unavailable }
 
@@ -128,11 +129,12 @@ internal sealed class Setup : Form
         }
     }
 
-    static void Run(string program, string args, string input)
+    static string Run(string program, string args, string input)
     {
         var info = new ProcessStartInfo(program, args) {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true,
             RedirectStandardInput = true, RedirectStandardOutput = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
             WorkingDirectory = Path.GetDirectoryName(program)
         };
         using (var proc = Process.Start(info))
@@ -140,13 +142,25 @@ internal sealed class Setup : Form
             if (input != null) proc.StandardInput.WriteLine(input);
             proc.StandardInput.Close();
             var error = proc.StandardError.ReadToEndAsync();
-            proc.StandardOutput.ReadToEnd();
+            string output = proc.StandardOutput.ReadToEnd();
             proc.WaitForExit();
             if (proc.ExitCode != 0) throw new InvalidOperationException(error.Result.Trim());
+            return output;
         }
     }
 
-    static void Install(string choices, string[] invitations)
+    sealed class InstallReport
+    {
+        public string[] warnings { get; set; }
+    }
+
+    static string[] ReadWarnings(string output)
+    {
+        var report = new JavaScriptSerializer().Deserialize<InstallReport>(output);
+        return report == null ? null : report.warnings;
+    }
+
+    static string[] Install(string choices, string[] invitations)
     {
         string stage = Path.Combine(BaseDir, ".setup-" + Guid.NewGuid().ToString("N"));
         try
@@ -155,8 +169,9 @@ internal sealed class Setup : Form
             var pairs = new Dictionary<string, string>();
             for (int i = 0; i < Clients.Length; ++i)
                 if (!String.IsNullOrWhiteSpace(invitations[i])) pairs[Clients[i]] = invitations[i];
-            Run(Path.Combine(stage, "hakengaisya.exe"), "install --clients " + choices + " --pair-stdin --activate-hub",
+            string output = Run(Path.Combine(stage, "hakengaisya.exe"), "install --clients " + choices + " --pair-stdin --activate-hub",
                 new JavaScriptSerializer().Serialize(pairs));
+            return ReadWarnings(output);
         }
         finally
         {
@@ -269,7 +284,7 @@ internal sealed class Setup : Form
         status.Text = "Installing and checking the new Hub...";
         string selection = chosen.Count == 0 ? "none" : String.Join(",", chosen);
         Task.Run(() => {
-            Install(selection, invitations);
+            installWarnings = Install(selection, invitations);
             installedBuild = File.ReadAllText(Path.Combine(BaseDir, "active-version")).Trim();
             if (!System.Text.RegularExpressions.Regex.IsMatch(installedBuild, "^[a-f0-9]{64}$"))
                 throw new InvalidDataException("Unable to verify the selected build.");
@@ -297,6 +312,9 @@ internal sealed class Setup : Form
             }
             done = true;
             ShowHubState(task.Result);
+            if (installWarnings != null && installWarnings.Length > 0)
+                MessageBox.Show(this, String.Join(Environment.NewLine, installWarnings) + Environment.NewLine +
+                    Environment.NewLine + Launcher, "Check the CLI launcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         catch (Exception err)
         {
@@ -322,7 +340,7 @@ internal sealed class Setup : Form
             try
             {
                 Unpack(dir);
-                Run(Path.Combine(dir, "hakengaisya.exe"), "install --dry-run", null);
+                ReadWarnings(Run(Path.Combine(dir, "hakengaisya.exe"), "install --dry-run", null));
                 Run(Path.Combine(dir, "runtime", "node.exe"), "--version", null);
                 return 0;
             }

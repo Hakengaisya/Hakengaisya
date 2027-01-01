@@ -340,6 +340,9 @@ func InstallWithActivation(current, selection string, preview bool, pairings map
 	}
 	res.BinaryPath = filepath.Join(root, programName())
 	res.Preview = preview
+	if LauncherConflict(res.BinaryPath) {
+		res.Warnings = append(res.Warnings, "PATH selects another copy of "+programName()+". Use the full installed launcher path for new watches. Verify the build with version --json. Setup leaves other files and PATH unchanged.")
+	}
 	for name := range pairings {
 		if !slices.Contains(chosen, name) {
 			return res, errors.New("pairings require a selected client")

@@ -19,6 +19,19 @@ import (
 	"github.com/agent-chat/agent-chat/internal/installer"
 )
 
+func TestStatusReportsLauncherConflictWithoutPaths(t *testing.T) {
+	m := &Manager{state: "idle", installedDir: "fixture-private-path", launcherConflict: true}
+	body, err := json.Marshal(m.Status())
+	if err != nil || !bytes.Contains(body, []byte(`"launcher_conflict":true`)) || bytes.Contains(body, []byte(m.installedDir)) {
+		t.Fatalf("unsafe update status: %s, %v", body, err)
+	}
+	m.launcherConflict = false
+	body, err = json.Marshal(m.Status())
+	if err != nil || bytes.Contains(body, []byte("launcher_conflict")) {
+		t.Fatal("unexpected launcher warning")
+	}
+}
+
 func digest(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])

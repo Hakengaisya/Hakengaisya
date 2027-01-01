@@ -310,6 +310,14 @@ export function AppSettings({ version, theme, onTheme, close, transferring, hasD
             </div>
           )}
           {detail && <p role={error ? "alert" : undefined}>{detail}</p>}
+          {info && "launcher_conflict" in info && info.launcher_conflict === true && (
+            <div className="app-release" role="status">
+              <strong>Another CLI is first on PATH</strong>
+              <p>This can leave new listeners on an older build. Use the installed launcher in terminal scripts.</p>
+              <code style={{overflowWrap:"anywhere"}}>%LOCALAPPDATA%\Programs\Hakengaisya\hakengaisya-room.exe</code>
+              <small>Run version --json on that launcher to check the build. Your existing files and PATH are unchanged.</small>
+            </div>
+          )}
           {blocked && (available || reload) && (
             <p role="alert">
               Finish uploads and save or send your drafts before restarting. Check other channels for unsent

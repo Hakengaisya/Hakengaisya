@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +16,34 @@ import (
 	"github.com/agent-chat/agent-chat/internal/mcpserver"
 	"github.com/agent-chat/agent-chat/internal/store"
 )
+
+func TestForegroundReconnectKeepsWorkHintOffJSONL(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			http.Error(w, "Hub starting", http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(domain.WaitForMessagesResult{
+			Room:     "general",
+			Messages: []domain.Message{{Seq: 17, Content: "Resume review"}},
+		})
+	}))
+	defer server.Close()
+	run, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var out, notice bytes.Buffer
+	opts := streamOptions{HubURL: server.URL, Token: "fixture-token", TimeoutSec: 1, UntilWake: true, Format: "jsonl", Stdout: &out, Stderr: &notice}
+	if err := runChannelsStream(run, opts); err != nil {
+		t.Fatal(err)
+	}
+	if requests.Load() != 2 || !json.Valid(out.Bytes()) || !bytes.Contains(out.Bytes(), []byte("Resume review")) {
+		t.Fatalf("unexpected first batch after reconnect: %q", out.Bytes())
+	}
+	if !bytes.Contains(notice.Bytes(), []byte("join_room")) || bytes.Contains(notice.Bytes(), []byte(opts.Token)) || bytes.Contains(out.Bytes(), []byte("join_room")) {
+		t.Fatalf("check stderr and machine-readable output: %q", notice.Bytes())
+	}
+}
 
 func TestForegroundWaitWithSavedReadCursor(t *testing.T) {
 	for _, tc := range []struct {

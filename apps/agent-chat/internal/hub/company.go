@@ -303,8 +303,15 @@ func (s *Service) readCompanyInbox(ctx context.Context, slug, id, session string
 	if err != nil {
 		return nil, err
 	}
-	if actor.MCPSessionID != session || actor.IsHuman || actor.Removed || actor.Muted || actor.Status == domain.StatusOffline {
-		return nil, domain.NewError(domain.ErrInvalidArgument, "Rejoin the room from the current work session.", "")
+	if actor.IsHuman || actor.Removed || actor.Muted {
+		return nil, domain.NewError(domain.ErrInvalidArgument, "This seat cannot read the Work inbox.", "")
+	}
+	offline := actor.Status == domain.StatusOffline
+	if offline && actor.StatusReason != domain.StatusReasonMCPDisconnected && actor.StatusReason != domain.StatusReasonStaleTimeout {
+		return nil, domain.NewError(domain.ErrInvalidArgument, "This seat is offline.", "Wait for an explicit return to duty.")
+	}
+	if actor.MCPSessionID != session || offline {
+		return nil, domain.NewError(domain.ErrInvalidArgument, "Rejoin the room from the current work session.", "Use join_room with the original invitation in this MCP session and verify the seat before retrying company_inbox. A CLI watch renews chat only.")
 	}
 	held := room.Paused || room.MaxAutoTurns > 0 && room.AutoTurnsUsed >= room.MaxAutoTurns
 	// Evaluate previous votes against the current seats, including offline voters.

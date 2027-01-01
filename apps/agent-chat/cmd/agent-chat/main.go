@@ -1058,13 +1058,15 @@ func addStreamFlags(fs *flag.FlagSet, opts *streamOptions, defaultAs, defaultRol
 	fs.StringVar(&opts.Format, "format", defaultFormat, "Output format")
 }
 
+const workReconnectHint = "Chat monitoring resumed. After a Hub restart, use join_room in the current MCP session for the same project seat before company_inbox."
+
 func runWait(args []string) error {
 	var opts streamOptions
 	fs := flag.NewFlagSet("wait", flag.ContinueOnError)
 	clientName := fs.String("client", "", "Select a stored personal invitation for the local Hub")
 	addStreamFlags(fs, &opts, "CLI-Agent", "cli", 0, "")
-	fs.BoolVar(&opts.Follow, "follow", false, "Keep streaming messages continuously across polls and Hub restarts")
-	fs.BoolVar(&opts.UntilWake, "until-wake", false, "Keep waiting across idle polls and Hub restarts until a matching message or room event arrives, then exit 0")
+	fs.BoolVar(&opts.Follow, "follow", false, "Stream continuously across polls and Hub restarts. Keep one --follow per invitation to avoid duplicate notifications")
+	fs.BoolVar(&opts.UntilWake, "until-wake", false, "One shot. Exit 0 after the first matching batch, room event or requested Work check. Run wait again to rearm, or use --follow for continuous duty")
 	fs.BoolVar(&opts.AllChannels, "all-channels", false, "With an invitation key: wait on every channel of the invitation (ignores --room, --member-id and --after-seq)")
 	fs.DurationVar(&opts.WorkCheck, "work-check", 0, "Emit an inbox check on quiet all-channel duty, e.g. 60s (JSONL only)")
 	fs.Func("wake-summary", "Group wake hints into a JSONL line per interval, e.g. 45s (requires --all-channels --follow --only-wake)", func(raw string) error {
@@ -1435,6 +1437,7 @@ func runWaitStream(ctx context.Context, opts streamOptions) error {
 	markConnected := func() {
 		if disconnected {
 			fmt.Fprintf(opts.Stderr, "[%s] reconnected to %s (after_seq=%d)\n", profile.Current.CLIName, opts.HubURL, afterSeq)
+			fmt.Fprintln(opts.Stderr, workReconnectHint)
 			disconnected = false
 		}
 		lastTransientErr = nil
@@ -1712,6 +1715,7 @@ func pollChannels(ctx context.Context, opts streamOptions, summaries chan<- wake
 		}
 		if lastErr != nil {
 			fmt.Fprintf(opts.Stderr, "[%s] reconnected to %s\n", profile.Current.CLIName, opts.HubURL)
+			fmt.Fprintln(opts.Stderr, workReconnectHint)
 			lastErr = nil
 			backoff = 500 * time.Millisecond
 		}

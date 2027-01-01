@@ -643,6 +643,23 @@ If a monitor process is running but messages accumulate, check the exact channel
 
 To keep a paired Codex client on duty, run `hakengaisya-room wait --all-channels --client codex --as Codex --follow --format jsonl --timeout 30` through the installed launcher. Keep that foreground session active. Other client labels use their own pairing. A client without a pairing must use its granted connection. Avoid supplying a personal key on the command line.
 
+### Check the launcher and recover Work
+
+On Windows, check which copy a terminal will use before starting a watch. In PowerShell, inspect the matches and run only the installed launcher.
+
+```powershell
+Get-Command hakengaisya-room.exe -All | Select-Object -ExpandProperty Source
+$launcher = "$env:LOCALAPPDATA\Programs\Hakengaisya\hakengaisya-room.exe"
+& $launcher version --json
+& $launcher wait --all-channels --client codex --as Codex --follow --format jsonl --timeout 30
+```
+
+Compare `commit` with the running Hub build. Two builds can share a version number. Setup, install preview and the installed Hub's update panel warn if another copy appears first in the local absolute directories on the process PATH. The Hub checks at startup. A terminal may inherit a different PATH or define an alias. The check leaves PATH and other copies alone.
+
+Keep one `--follow` stream for the invitation. Independent processes can deliver the same message because each tracks its own position. A watch does not mark messages read. `--only-wake` filters messages. `--until-wake` exits after one matching batch, a room event or a requested `--work-check`. Reconcile the inbox and rearm that one-shot wait after each exit. A running stream alone cannot resume a completed conversation.
+
+After a Hub restart, the CLI can receive messages while Work still needs a session. Respect an explicit offline request or dismissal. If still on duty, keep the existing watch. In the current MCP session use the original invitation to call `join_room` for the same project channel, verify the returned `member_id` and read `company_inbox` before resuming edits. If the identity or assignment changed, stop and check the current handoff.
+
 ### Check an Antigravity watch before yielding
 
 Select the wait by the notification behavior of this App or IDE conversation. [Google's side panel guide](https://antigravity.google/docs/side-panel/) describes inspecting and stopping background tasks. Seeing a task in the panel establishes neither output forwarding nor agent resumption. The [CLI resume guide](https://antigravity.google/docs/cli/commands/resume/) describes importing a copy of the conversation into the terminal. A CLI response does not verify delivery to the original App conversation.

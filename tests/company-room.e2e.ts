@@ -7268,6 +7268,84 @@ test('reapplying the same Windows icon preserves the application bytes', {
   assert.ok(changed.equals(await readFile(app)));
 });
 
+test('a chat listener after Hub restart cannot bind Work on behalf of a different MCP session', async (t) => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'work-reconnect-')), 'hub.db');
+  let hub = await launch(db);
+  t.after(() => hub.stop());
+  const { lead, worker, prepare } = await continuationProject(hub);
+  const task = (
+    await lead.act({
+      op: 'create',
+      department: prepare.department,
+      title: 'Check handout',
+      acceptance: 'All pages present',
+      worker: worker.member,
+      writes: ['pages'],
+    })
+  ).receipt?.id;
+  assert.ok(task);
+  const initial = await worker.act({ op: 'start', id: task, version: 1 });
+  const before = await hub.owner();
+  const latest = (await hub.request<{ room: { latest_seq: number } }>('rooms/general')).room
+    .latest_seq;
+  await hub.stop();
+  hub = await launch(db);
+  const status = async () =>
+    (
+      await hub.request<{
+        members: { member_id: string; last_read_seq: number; listener_active?: boolean }[];
+      }>('rooms/general/members')
+    ).members.find((m) => m.member_id === worker.member);
+  const original = await status();
+  assert.ok(original);
+  const poll = hub.request<{ messages: { seq: number }[] }>(
+    `rooms/general/wait?member_id=${worker.member}&after_seq=${latest}&timeout_sec=5`,
+    'GET',
+    undefined,
+    worker.token,
+  );
+  const deadline = Date.now() + 3000;
+  while (!(await status())?.listener_active && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok((await status())?.listener_active);
+  const client = await hub.session(worker.token);
+  const seat = { room: 'general', member_id: worker.member };
+  await assert.rejects(
+    client('company_inbox', seat),
+    (err) =>
+      err instanceof Error &&
+      /join_room/.test(err.message) &&
+      /CLI listener/.test(err.message) &&
+      !err.message.includes(worker.token),
+  );
+  const rejoined = await client('join_room', {
+    ...seat,
+    agent_name: 'Reviewer',
+    client_type: 'fixture',
+    conversation_ref: 'context-Reviewer',
+  });
+  assert.equal(rejoined.member.member_id, worker.member);
+  const restored = await client('company_inbox', seat);
+  assert.deepEqual(
+    restored.items.find((i: { id: string }) => i.id === task).dispatch,
+    initial.dispatch,
+  );
+  assert.equal((await hub.owner()).revision, before.revision);
+  assert.ok((await status())?.listener_active);
+  await hub.request('rooms/general/messages', 'POST', {
+    as_human: true,
+    content: 'Continue inspection',
+    mentions: [worker.member],
+  });
+  assert.equal((await poll).messages.at(-1)?.seq, latest + 1);
+  assert.equal((await status())?.last_read_seq, original.last_read_seq);
+  await client('set_status', { ...seat, status: 'offline' });
+  await assert.rejects(
+    client('company_inbox', seat),
+    (err) => err instanceof Error && /offline/i.test(err.message) && !/join_room/.test(err.message),
+  );
+});
+
 test('Windows install survives moving the source and rejects broken updates without losing its runtime', {
   skip: process.platform !== 'win32',
   timeout: 40000,
@@ -7297,6 +7375,19 @@ test('Windows install survives moving the source and rejects broken updates with
   const run = (exe: string, args: string[], input = '') =>
     execFileSync(exe, args, { env, input, encoding: 'utf8', windowsHide: true, stdio: 'pipe' });
   const dry = JSON.parse(run(app, ['install', '--clients', 'codex,omp', '--dry-run']));
+  assert.equal(dry.warnings, undefined);
+  const shadow = path.join(fixture, 'Other tools');
+  await mkdir(shadow);
+  const old = path.join(shadow, 'hakengaisya-room.exe');
+  await writeFile(old, 'inert fixture');
+  env.PATH = [shadow, path.dirname(active), env.PATH].join(path.delimiter);
+  const warning = JSON.parse(run(app, ['install', '--clients', 'none', '--dry-run']));
+  assert.equal(warning.warnings.length, 1);
+  assert.match(warning.warnings[0], /PATH.*installed launcher/);
+  assert.equal(warning.warnings[0].includes(shadow), false);
+  const usage = spawnSync(app, ['wait', '--help'], { env, encoding: 'utf8', windowsHide: true });
+  assert.match(usage.stderr, /one --follow per invitation/i);
+  assert.match(usage.stderr, /one shot.*exit 0/i);
   await assert.rejects(readFile(active), /ENOENT/);
   await assert.rejects(readFile(codex), /ENOENT/);
   const key = `hkw_${'a'.repeat(64)}`;
@@ -7304,6 +7395,10 @@ test('Windows install survives moving the source and rejects broken updates with
     run(app, ['install', '--clients', 'codex,omp', '--pair-stdin'], JSON.stringify({ codex: key })),
   );
   const entry = installed.binary_path;
+  assert.deepEqual(installed.warnings, warning.warnings);
+  assert.equal(await readFile(old, 'utf8'), 'inert fixture');
+  env.PATH = [path.dirname(entry), shadow, env.PATH].join(path.delimiter);
+  assert.equal(JSON.parse(run(app, ['install', '--dry-run'])).warnings, undefined);
   assert.equal(entry, dry.binary_path);
   assert.equal(entry, path.join(path.dirname(active), 'hakengaisya-room.exe'));
   const { verifyWindowsIcon } = await import('../scripts/windows/icon.ts');
@@ -7366,10 +7461,28 @@ test('Windows install survives moving the source and rejects broken updates with
   assert.match(run(entry, ['version']), /hakengaisya-room/);
   const binary = path.join(path.dirname(active), 'versions', first.trim(), 'hakengaisya-room.exe');
   verifyWindowsIcon(binary);
+  const shadowed = await launch(':memory:', {
+    binary,
+    env: { ...env, PATH: [shadow, env.PATH].join(path.delimiter) },
+  });
+  try {
+    const status = await shadowed.request<{ launcher_conflict?: boolean }>('updates');
+    assert.equal(status.launcher_conflict, true);
+    assert.ok(!JSON.stringify(status).includes('Other tools'));
+    const employee = await shadowed.invite('Reader', 'worker');
+    await assert.rejects(
+      shadowed.request('updates', 'GET', undefined, employee.token),
+      /FORBIDDEN/i,
+    );
+  } finally {
+    await shadowed.stop();
+  }
   const hub = await launch(':memory:', { binary, env });
   try {
     const meta = await hub.request<{ executable: string }>('meta');
     assert.equal(meta.executable, entry);
+    const status = await hub.request<{ launcher_conflict?: boolean }>('updates');
+    assert.equal(status.launcher_conflict, undefined);
     const lead = await hub.invite('Local lead');
     const board = await lead.act(intake);
     assert.equal(board.board.jobs[0].worker, lead.member);
