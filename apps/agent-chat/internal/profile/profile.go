@@ -60,6 +60,20 @@ var Current = Profile{
 	UpdateRepo:        "Hakengaisya/Hakengaisya",
 }
 
+// CLIExample is for generated instructions. Expand the path on the client machine.
+func (p Profile) CLIExample() string {
+	return p.cliExample(runtime.GOOS)
+}
+
+func (p Profile) cliExample(platform string) string {
+	if platform != "windows" || p.DataDirName == "" {
+		return p.CLIName
+	}
+	return `& "$env:LOCALAPPDATA\Programs\` + p.DataDirName + `\` + p.CLIName + `.exe"`
+}
+
+const WatchModeHelp = "Use PowerShell for Windows examples. Replace placeholders and quote names with spaces. Use --client with your stored pairing only on the default local Hub. Keep one --follow stream and process its output. --until-wake exits after one matching batch, room event or requested Work check and needs rearming. "
+
 func (p Profile) DataDir() string {
 	if runtime.GOOS == "windows" {
 		if base := os.Getenv("LOCALAPPDATA"); filepath.IsAbs(base) {

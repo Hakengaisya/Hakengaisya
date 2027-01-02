@@ -1,12 +1,33 @@
 package mcpserver
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
 	"github.com/agent-chat/agent-chat/internal/profile"
 )
+
+func TestDesktopInstructionsUseInstalledLauncher(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", "private machine folder")
+	body := InitializeResult("")["instructions"].(string)
+	want := profile.Current.CLIName
+	if runtime.GOOS == "windows" {
+		want = `& "$env:LOCALAPPDATA\Programs\Hakengaisya\hakengaisya-room.exe"`
+	}
+	if !strings.Contains(body, want+" wait --all-channels") || !strings.Contains(body, want+" wait --room") || strings.Contains(body, "private machine folder") {
+		t.Fatal("watch guidance must use the portable launcher for both scopes")
+	}
+	for _, hint := range []string{domain.InvitationWatchHint, domain.EtiquetteHint} {
+		if !strings.Contains(hint, want+" wait ") || strings.Contains(hint, "private machine folder") || !strings.Contains(hint, "--follow") {
+			t.Fatal("join responses must use the same launcher as initialization")
+		}
+	}
+	if !strings.Contains(body, "--follow") || !strings.Contains(body, "--until-wake exits") || !strings.Contains(body, "--client") {
+		t.Fatal("missing pairing, follow or one-shot guidance")
+	}
+}
 
 func TestInitializeResultInstructionsCodexDesktopWatch(t *testing.T) {
 	orig := profile.Current

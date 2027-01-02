@@ -407,8 +407,8 @@ func diagnoseAntigravityDesktopSession(sessionID, homeDir string) string {
 	if !hasAntigravityConversationFile(cliDir, id) && hasAntigravityConversationFile(appDir, id) {
 		return fmt.Sprintf(
 			"Antigravity 桌面端/IDE 会话 (%s) 仅存在于 ~/.gemini/antigravity，未导入到 agy CLI（~/.gemini/antigravity-cli），无法由后台 CLI 直接唤醒。请在 Antigravity 原对话窗口发消息并保持后台运行 %s wait --only-wake --until-wake 监听（或先在 agy 的 /resume -> Other 导入为 CLI 会话）。",
-			id, profile.Current.CLIName,
-		)
+			id, profile.Current.CLIExample(),
+		) + " Rearm this one-shot wait after each delivery. Use the same foreground MCP wait if the host cannot deliver job completion."
 	}
 	return ""
 }
@@ -690,7 +690,7 @@ func formatWakeFailureMessage(normHarness, convRef string, err error, retries in
 		if retries > 0 {
 			return fmt.Sprintf(
 				"Codex 会话 %s 持续被另一活跃 Codex 进程/窗口占用写入锁（thread-store conflict），已自动重试 %d 次仍被占用。若该线程正处于 Codex 桌面端或终端打开/运行状态，请等待当前回合结束或关闭占用窗口（关闭后将自动补发待处理消息），或在原窗口内改用 %s wait 监听。",
-				shortRef, retries, profile.Current.CLIName,
+				shortRef, retries, profile.Current.CLIExample(),
 			)
 		}
 		return fmt.Sprintf(

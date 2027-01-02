@@ -7354,15 +7354,15 @@ test('Windows install survives moving the source and rejects broken updates with
   t.after(() => rm(fixture, { recursive: true, force: true, maxRetries: 4 }));
   const source = path.join(fixture, 'New package');
   const app = path.join(source, 'hakengaisya.exe');
-  const active = path.join(fixture, 'Local', 'Programs', 'Hakengaisya', 'active-version');
-  const secrets = path.join(fixture, 'Local', 'Hakengaisya', 'clients');
+  const active = path.join(fixture, 'Local Tools', 'Programs', 'Hakengaisya', 'active-version');
+  const secrets = path.join(fixture, 'Local Tools', 'Hakengaisya', 'clients');
   const codex = path.join(fixture, '.codex', 'config.toml');
   const env: NodeJS.ProcessEnv = {
     SystemRoot: process.env.SystemRoot,
     PATH: path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32'),
     USERPROFILE: fixture,
     HOME: fixture,
-    LOCALAPPDATA: path.join(fixture, 'Local'),
+    LOCALAPPDATA: path.join(fixture, 'Local Tools'),
     APPDATA: path.join(fixture, 'Roaming'),
     CODEX_HOME: path.dirname(codex),
     TEMP: fixture,
@@ -7396,6 +7396,18 @@ test('Windows install survives moving the source and rejects broken updates with
   );
   const entry = installed.binary_path;
   assert.deepEqual(installed.warnings, warning.warnings);
+  assert.ok(installed.commands.length >= 2);
+  for (const file of installed.commands) {
+    assert.ok(file.startsWith(fixture + path.sep));
+    const doc = await readFile(file, 'utf8');
+    assert.ok(
+      doc.includes(
+        String.raw`& "$env:LOCALAPPDATA\Programs\Hakengaisya\hakengaisya-room.exe" wait --all-channels`,
+      ),
+    );
+    assert.doesNotMatch(doc, /hakengaisya-room (wait|listen|ask)\b/);
+    assert.ok(!doc.includes(key) && !doc.includes(fixture));
+  }
   assert.equal(await readFile(old, 'utf8'), 'inert fixture');
   env.PATH = [path.dirname(entry), shadow, env.PATH].join(path.delimiter);
   assert.equal(JSON.parse(run(app, ['install', '--dry-run'])).warnings, undefined);
@@ -11097,6 +11109,12 @@ test('creating a channel grants selected invitations before the first message', 
   const joined = await receiver.tool('join_room', { ...args, agent_name: 'Receiver' });
   assert.match(joined.etiquette_hint, /all_channels=true/);
   assert.doesNotMatch(joined.etiquette_hint, /update_room|invite_agent|mark_decision/);
+  const command =
+    process.platform === 'win32'
+      ? String.raw`& "$env:LOCALAPPDATA\Programs\Hakengaisya\hakengaisya-room.exe"`
+      : 'hakengaisya-room';
+  assert.ok(joined.etiquette_hint.includes(`${command} wait --all-channels`));
+  assert.doesNotMatch(joined.etiquette_hint, /wait --room|[a-z]:\\Users\\|--token /i);
   assert.equal(joined.member.auto_wake, false);
   assert.deepEqual((await receiver.tool('company_inbox', args)).items, []);
 });

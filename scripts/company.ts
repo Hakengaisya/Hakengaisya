@@ -226,6 +226,7 @@ if (action === 'build' || action === 'test' || action === 'package' || action ==
         'scripts/verify-assignment-evidence.ts',
         'scripts/verify-reply-mode.ts',
         'scripts/verify-mention-delivery.ts',
+        'scripts/verify-watch-commands.ts',
         'scripts/verify-task-questions.ts',
         'scripts/verify-speech.ts',
         'scripts/verify-work-roles.ts',

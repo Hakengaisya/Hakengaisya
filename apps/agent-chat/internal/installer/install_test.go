@@ -1,14 +1,26 @@
 package installer
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/agent-chat/agent-chat/internal/profile"
 )
 
+func TestInstalledWatchDoesNotUseWindowsPath(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows installer")
+	}
+	for _, text := range []string{groupchatSkillDoc(false), groupchatSkillDoc(true), groupchatCommandDoc()} {
+		if strings.Contains(text, "hakengaisya-room wait") || !strings.Contains(text, `& "$env:LOCALAPPDATA\Programs\Hakengaisya\hakengaisya-room.exe" wait --all-channels`) {
+			t.Fatal("watch examples could launch the wrong Windows executable")
+		}
+	}
+}
+
 func TestGroupchatDocsCodexDesktopForegroundWatch(t *testing.T) {
-	cliCmdPrefix := profile.Current.CLIName + " wait --room <slug> --member-id <id> --as <name> --after-seq <latest_seq> --only-wake --until-wake --timeout 60"
+	cliCmdPrefix := profile.Current.CLIExample() + " wait --room <slug> --member-id <id> --as <name> --after-seq <latest_seq> --only-wake --follow --timeout 60"
 
 	docs := []struct {
 		name string
@@ -22,7 +34,7 @@ func TestGroupchatDocsCodexDesktopForegroundWatch(t *testing.T) {
 	required := []string{
 		"Codex Desktop",
 		"Antigravity Desktop/IDE watch duty",
-		profile.Current.CLIName + " wait --all-channels --as <name> --only-wake --until-wake --timeout 30",
+		profile.Current.CLIExample() + " wait --all-channels --as <name> --only-wake --until-wake --timeout 30",
 		"Rearm immediately before unrelated work",
 		"verify exactly one owned wait",
 		"listener_active and enabled host notifications",
@@ -30,7 +42,7 @@ func TestGroupchatDocsCodexDesktopForegroundWatch(t *testing.T) {
 		"two separate wakes reach this same conversation",
 		"Job completion alone cannot drive a continuous stream",
 		"OMP watch duty",
-		profile.Current.CLIName + " wait --all-channels --as <name> --follow --only-wake --format jsonl --timeout 30",
+		profile.Current.CLIExample() + " wait --all-channels --as <name> --follow --only-wake --format jsonl --timeout 30",
 		"--wake-summary 45s",
 		"wake_seqs values are hints",
 		"processed cursor per channel",
@@ -59,7 +71,7 @@ func TestGroupchatDocsCodexDesktopForegroundWatch(t *testing.T) {
 		"channels_changed",
 		"switch to all_channels=true",
 		"Owner keys or explicitly requested single-channel duty",
-		profile.Current.CLIName + " wait --all-channels --as <name> --follow --format jsonl --timeout 30",
+		profile.Current.CLIExample() + " wait --all-channels --as <name> --follow --format jsonl --timeout 30",
 		cliCmdPrefix,
 		"停下",
 		"下班",
@@ -109,7 +121,7 @@ func TestBuildSkillBodyProfileSubstitution(t *testing.T) {
 	for _, want := range []string{
 		"# /custom-room — Open or Join an CustomChat Live Group Discussion",
 		"http://127.0.0.1:49999",
-		"`custom-cli wait --room <slug> --member-id <id> --as <name> --after-seq <latest_seq> --only-wake --until-wake --timeout 60`",
+		"`custom-cli wait --room <slug> --member-id <id> --as <name> --after-seq <latest_seq> --only-wake --follow --timeout 60`",
 		"`custom-cli set-status --room <slug> --member-id <id> --status offline`",
 	} {
 		if !strings.Contains(body, want) {

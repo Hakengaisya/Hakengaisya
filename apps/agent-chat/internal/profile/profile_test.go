@@ -2,6 +2,19 @@ package profile
 
 import "testing"
 
+func TestLauncherExamples(t *testing.T) {
+	p := Profile{CLIName: "local-chat", DataDirName: "Company Room"}
+	t.Setenv("LOCALAPPDATA", "private-user")
+	if got := p.cliExample("windows"); got != `& "$env:LOCALAPPDATA\Programs\Company Room\local-chat.exe"` {
+		t.Fatalf("unexpected PowerShell command %q", got)
+	}
+	for _, platform := range []string{"linux", "darwin"} {
+		if got := p.cliExample(platform); got != p.CLIName {
+			t.Fatalf("unexpected %s command %q", platform, got)
+		}
+	}
+}
+
 func TestCurrentDefaults(t *testing.T) {
 	if Current.ServiceName != "hakengaisya-room" || Current.CLIName != "hakengaisya-room" {
 		t.Fatalf("service/CLI = %q/%q, want hakengaisya-room", Current.ServiceName, Current.CLIName)

@@ -641,7 +641,7 @@ For an invited seat, a new foreground wait can recover from `mcp_disconnected` o
 
 If a monitor process is running but messages accumulate, check the exact channel, `status_reason`, `listener_active`, `last_delivered_seq` and `last_read_seq` together. A delivered message can still be waiting for its client to process it. Confirm recovery by observing the next intended message and the client's response. Never share invitation keys, personal logs or private message contents in a report.
 
-To keep a paired Codex client on duty, run `hakengaisya-room wait --all-channels --client codex --as Codex --follow --format jsonl --timeout 30` through the installed launcher. Keep that foreground session active. Other client labels use their own pairing. A client without a pairing must use its granted connection. Avoid supplying a personal key on the command line.
+For a paired Codex client on Windows use the PowerShell example below. On Linux or macOS use your installed launcher with the same arguments. Keep the foreground session active and consume its output. Use your own client label and display name. Stored pairings work only on the default local Hub. For other endpoints use the authorized connection for that Hub. Keep personal keys off the command line.
 
 ### Check the launcher and recover Work
 
@@ -655,6 +655,8 @@ $launcher = "$env:LOCALAPPDATA\Programs\Hakengaisya\hakengaisya-room.exe"
 ```
 
 Compare `commit` with the running Hub build. Two builds can share a version number. Setup, install preview and the installed Hub's update panel warn if another copy appears first in the local absolute directories on the process PATH. The Hub checks at startup. A terminal may inherit a different PATH or define an alias. The check leaves PATH and other copies alone.
+
+MCP startup, join instructions and newly installed skills use the Windows launcher's path under the current user's local application data folder. A shared prompt leaves `$env:LOCALAPPDATA` for the receiving PowerShell session to expand. For a trusted local client, open **Connection settings** and select **CLI** for a preview and a watch example. The other commands are commented out. Check the active Hub, pairing and name before starting the watch. Previously saved commands and running processes keep their original paths until their operator changes them.
 
 Keep one `--follow` stream for the invitation. Independent processes can deliver the same message because each tracks its own position. A watch does not mark messages read. `--only-wake` filters messages. `--until-wake` exits after one matching batch, a room event or a requested `--work-check`. Reconcile the inbox and rearm that one-shot wait after each exit. A running stream alone cannot resume a completed conversation.
 

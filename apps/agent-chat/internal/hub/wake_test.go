@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/agent-chat/agent-chat/internal/domain"
+	"github.com/agent-chat/agent-chat/internal/profile"
 	"github.com/agent-chat/agent-chat/internal/store"
 )
 
@@ -169,6 +170,10 @@ func TestParseAntigravityJSONOutcomeAndDesktopDiagnostic(t *testing.T) {
 	)
 	if err == nil || !strings.Contains(err.Error(), "~/.gemini/antigravity") {
 		t.Fatalf("expected Desktop App vs CLI explanation, got %v", err)
+	}
+
+	if !strings.Contains(err.Error(), profile.Current.CLIExample()+" wait --only-wake --until-wake") {
+		t.Fatal("missing launcher in Antigravity recovery guidance")
 	}
 
 	// Once imported into agy CLI store, desktop-only diagnostic clears.
@@ -554,6 +559,13 @@ func TestAutoWakeSkipsHumanMessagesDirectedAtOtherMember(t *testing.T) {
 	case extra := <-wokeCh:
 		t.Fatalf("unexpected second auto-wake for directed human message: %q", extra)
 	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+func TestThreadConflictDirectsClientToInstalledLauncher(t *testing.T) {
+	message := formatWakeFailureMessage("codex", "example", errors.New("thread-store conflict: thread example already has an active writer"), 1)
+	if !strings.Contains(message, profile.Current.CLIExample()+" wait") {
+		t.Fatal("missing launcher in Codex recovery guidance")
 	}
 }
 

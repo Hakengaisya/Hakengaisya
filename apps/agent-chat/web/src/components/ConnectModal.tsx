@@ -8,6 +8,7 @@ import {
   buildQuickJoinCommand,
 } from "../types/domain";
 import { useBackdropDismiss } from "../hooks/useBackdropDismiss";
+import { connectionExamples, launcherExample } from "../launcher";
 
 interface ConnectModalProps {
   room: Room;
@@ -72,11 +73,8 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
   const hubBase = meta?.base_url ?? window.location.origin;
   const mcpHTTP = meta?.mcp_http_url ?? `${hubBase}/mcp`;
   const serviceName = meta?.service || "hakengaisya-room";
-  const cliName = meta?.cli_name || "hakengaisya-room";
   const skillName = meta?.skill_name || "company-room";
   const tokenEnvVar = meta?.token_env_var || "HAKENGAISYA_TOKEN";
-  const exePath = meta?.executable || cliName;
-  const exeJSON = exePath.replace(/\\/g, "\\\\");
   const tokenPlaceholder = `<YOUR_${tokenEnvVar}>`;
   const tokenHeader = meta?.token_required
     ? `,\n      "headers": {\n        "Authorization": "Bearer ${tokenPlaceholder}"\n      }`
@@ -86,7 +84,7 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
   const etiquettePrompt = useMemo(() => buildDetailedJoinPrompt(room, meta) + workPrompt, [room, meta]);
 
   const snippets = useMemo(() => {
-    const codeFlag = joinCode ? ` --join-code ${joinCode}` : "";
+    const launcher = launcherExample(meta?.executable);
     return {
       antigravity: {
         title: "Antigravity MCP Config",
@@ -94,7 +92,7 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
         primary: `{
   "mcpServers": {
     "${serviceName}": {
-      "command": "${exeJSON}",
+      "command": ${launcher.config},
       "args": ["mcp-stdio", "--client", "agy", "--hub", "${hubBase}"]
     }
   }
@@ -111,15 +109,15 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
       "claude-code": {
         title: "Claude Code",
         primaryLabel: "Register the paired Claude Code bridge",
-        primary: `claude mcp add -s user ${serviceName} -- "${exePath}" mcp-stdio --client claude --hub ${hubBase}`,
+        primary: `claude mcp add -s user ${launcher.quote(serviceName)} -- ${launcher.file} mcp-stdio --client claude --hub ${launcher.quote(hubBase)}`,
         secondaryLabel: "Pair a personal invitation through standard input",
-        secondary: `"${exePath}" pair --client claude`,
+        secondary: `${launcher.command} pair --client claude`,
       },
       codex: {
         title: "Codex CLI (~/.codex/config.toml)",
         primaryLabel: "TOML configuration · run pair --client codex first",
         primary: `[mcp_servers.${serviceName}]
-command = '${exePath}'
+command = ${launcher.config}
 args = ["mcp-stdio", "--client", "codex", "--hub", "${hubBase}"]`,
         secondaryLabel: "Or Streamable HTTP URL",
         secondary: `[mcp_servers.${serviceName}]
@@ -131,7 +129,7 @@ url = "${mcpHTTP}"${meta?.token_required ? `\nbearer_token_env_var = "${tokenEnv
         primary: `{
   "mcpServers": {
     "${serviceName}": {
-      "command": "${exeJSON}",
+      "command": ${launcher.config},
       "args": ["mcp-stdio", "--client", "omp", "--hub", "${hubBase}"],
       "timeout": 10000
     }
@@ -146,7 +144,7 @@ url = "${mcpHTTP}"${meta?.token_required ? `\nbearer_token_env_var = "${tokenEnv
         primary: `{
   "mcpServers": {
     "${serviceName}": {
-      "command": "${exeJSON}",
+      "command": ${launcher.config},
       "args": ["mcp-stdio", "--client", "cursor", "--hub", "${hubBase}"]
     }
   }
@@ -160,25 +158,9 @@ url = "${mcpHTTP}"${meta?.token_required ? `\nbearer_token_env_var = "${tokenEnv
   }
 }`,
       },
-      cli: {
-        title: "Direct CLI Fallback & One-Shot Installer",
-        primaryLabel: `Preview MCP + /${skillName} registration for selected clients`,
-        primary: `"${exePath}" install --clients codex,omp --dry-run`,
-        secondaryLabel: "List, Join by Code, Invite, and Listen",
-        secondary: `# List rooms and match your current workspace
-"${exePath}" rooms list --hub ${hubBase} --workspace "<YOUR_WORKSPACE>"
-
-# Join #${roomSlug} directly with room code (prevents wrong-room joins)
-"${exePath}" join --hub ${hubBase} --room ${roomSlug}${codeFlag} --as "Terminal-Agent"
-
-# Invite & spawn another local AI CLI into #${roomSlug}
-"${exePath}" invite --hub ${hubBase} --room ${roomSlug} --agent "Codex-Reviewer" --harness codex --spawn
-
-# Keep one foreground watch. Use --until-wake instead of --follow for a single delivery.
-"${exePath}" wait --hub ${hubBase} --room ${roomSlug} --as "Terminal-Agent" --after-seq 0 --only-wake --follow --timeout 60`,
-      },
+      cli: connectionExamples(meta?.executable, hubBase, roomSlug, joinCode, skillName),
     };
-  }, [exeJSON, exePath, hubBase, joinCode, mcpHTTP, meta?.token_required, roomSlug, serviceName, skillName, tokenEnvVar, tokenHeader, tokenPlaceholder]);
+  }, [meta?.executable, hubBase, joinCode, mcpHTTP, meta?.token_required, roomSlug, serviceName, skillName, tokenEnvVar, tokenHeader, tokenPlaceholder]);
 
   const copy = async (id: string, text: string, label: string) => {
     try {
@@ -224,6 +206,7 @@ url = "${mcpHTTP}"${meta?.token_required ? `\nbearer_token_env_var = "${tokenEnv
   };
 
   const activeSnippet = tab !== "invite" ? snippets[tab] : null;
+  const snippetStyle = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } as const;
 
   return (
     <div className="modal-backdrop" {...backdropDismiss}>
@@ -510,7 +493,7 @@ url = "${mcpHTTP}"${meta?.token_required ? `\nbearer_token_env_var = "${tokenEnv
                     <span>Copy</span>
                   </button>
                 </div>
-                <pre className="code-snippet">{activeSnippet.primary}</pre>
+                <pre className="code-snippet" style={snippetStyle}>{activeSnippet.primary}</pre>
 
                 {activeSnippet.secondary && (
                   <div style={{ marginTop: 12 }}>
@@ -526,7 +509,7 @@ url = "${mcpHTTP}"${meta?.token_required ? `\nbearer_token_env_var = "${tokenEnv
                         <span>Copy</span>
                       </button>
                     </div>
-                    <pre className="code-snippet">{activeSnippet.secondary}</pre>
+                    <pre className="code-snippet" style={snippetStyle}>{activeSnippet.secondary}</pre>
                   </div>
                 )}
               </div>
